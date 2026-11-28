@@ -11,8 +11,10 @@ from pathlib import Path
 
 import pytest
 from hud import Task
-from hud.clients import HudProtocolError, connect
+from hud.environment import HudProtocolError
+from hud.environment.client import connect
 from hud.runtime import SubprocessRuntime
+from hud.types import Trace
 
 from env import cua_task
 
@@ -31,7 +33,7 @@ async def test_the_manifest_publishes_the_screen_and_a_prompt_box(desktop):
     row = cua_task(prompt="p", bash_checks=[PASS])
     async with served(row) as client:
         (template,) = await client.list_tasks()
-        screens = [binding.url for binding in client.manifest.bindings if binding.name == "screen"]
+        screens = [cap.env_url for cap in client.capabilities if cap.name == "screen"]
 
     assert screens == [f"rfb://127.0.0.1:{desktop}"]
     arguments = template["args"]
@@ -55,7 +57,7 @@ async def test_a_misconfigured_task_fails_before_the_agent_sees_a_prompt(argumen
     row = cua_task(prompt="p", **arguments)
     async with served(row) as client:
         with pytest.raises(HudProtocolError) as failure:
-            await client.start_task(row.id, row.args)
+            await client.start(row.id, row.args)
 
     assert message in failure.value.message
 
@@ -91,20 +93,20 @@ async def test_the_grade_weighs_named_checks_and_the_judge(arguments, score, wei
     monkeypatch.setenv("HUD_API_KEY", "runtime-key")
     row = cua_task(prompt="Say hello.", **arguments)
     async with served(row) as client:
-        started = await client.start_task(row.id, row.args)
-        grade = await client.grade({"answer": "hello"})
+        started = await client.start(row.id, row.args)
+        (grade,) = await client.grade(row.id, row.args, [Trace(content="hello")])
 
-    assert started["prompt"].endswith("Say hello.")
-    assert grade["score"] == pytest.approx(score)
-    assert {sub["name"]: sub["weight"] for sub in grade["subscores"]} == pytest.approx(weights)
+    assert started.record["prompt"].endswith("Say hello.")
+    assert grade.reward == pytest.approx(score)
+    assert {sub.name: sub.weight for sub in grade.subscores or []} == pytest.approx(weights)
     assert {authorization for authorization, _ in judge.requests} <= {"Bearer runtime-key"}
 
 
 async def test_a_desktop_serves_one_task():
     row = cua_task(prompt="first", bash_checks=[PASS])
     async with served(row) as client:
-        await client.start_task(row.id, row.args)
+        await client.start(row.id, row.args)
         with pytest.raises(HudProtocolError) as failure:
-            await client.start_task(row.id, {**row.args, "prompt": "second"})
+            await client.start(row.id, {**row.args, "prompt": "second"})
 
     assert "one task per host" in failure.value.message

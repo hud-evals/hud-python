@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -17,11 +18,11 @@ import pytest
 
 from hud import Environment, Task
 from hud.capabilities import SSHClient
-from hud.clients import connect
+from hud.environment.client import connect
 from hud.runtime import LocalRuntime, Runtime
 from tests.capabilities.conftest import relayed
-from tests.clients.conftest import Action, control_peer
 from tests.conftest import eventually
+from tests.fixtures.control_peer import Action, control_peer
 from tests.fixtures.relay import FlakyRelay, relay
 
 if TYPE_CHECKING:
@@ -43,7 +44,10 @@ async def shell(tmp_path: Path) -> AsyncGenerator[tuple[SSHClient, FlakyRelay, P
     async with (
         LocalRuntime(environment)(task) as runtime,
         connect(runtime) as control,
-        relayed(control.binding("shell")) as (capability, flaky),
+        relayed(next(cap for cap in control.capabilities if cap.name == "shell")) as (
+            capability,
+            flaky,
+        ),
     ):
         client = await SSHClient.connect(capability)
         try:
@@ -107,7 +111,7 @@ async def test_a_command_timeout_covers_a_stalled_reconnect(tmp_path: Path) -> N
     assert result.stdout == "back\n"
 
 
-async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with_the_connection(
+async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with_its_block(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "workspace"
@@ -116,7 +120,7 @@ async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with
     env.workspace(root, track_files=False)
     task = Task(env=env.name, id="scenario")
     async with LocalRuntime(env)(task) as runtime, connect(runtime) as workspace:
-        shell_binding = workspace.binding("shell")
+        shell_binding = next(cap for cap in workspace.capabilities if cap.name == "shell")
         address = urlsplit(shell_binding.url)
         assert address.hostname is not None and address.port is not None
         async with relay(address.hostname, address.port) as flaky:
@@ -127,13 +131,15 @@ async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with
                 [Action("answer", result={**hello, "bindings": [binding]})],
                 upstreams={"shell": ("127.0.0.1", flaky.port)},
             ) as peer:
-                async with connect(Runtime(peer.url)) as client:
-                    opened = await client.open("shell")
+                async with (
+                    connect(Runtime(peer.url)) as client,
+                    SSHClient.open(
+                        next(cap for cap in client.capabilities if cap.name == "shell")
+                    ) as opened,
+                ):
                     assert isinstance(opened, SSHClient)
                     result = await opened.run("echo through the tunnel", timeout=10)
-                    again = await client.open("ssh")
 
-                assert again is opened
                 assert opened.conn.is_closed()
                 await eventually(lambda: flaky.open == 0)
 

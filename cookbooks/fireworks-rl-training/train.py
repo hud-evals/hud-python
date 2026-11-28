@@ -19,6 +19,7 @@ from hud import Run, Taskset, Trace
 from hud.agents import Agent
 from hud.agents.types import AgentStep, Sample, Usage
 from hud.runtime import HUDRuntime, LocalRuntime, Provider
+from hud.types import PromptMessage, TextContent
 from tinker_cookbook.renderers import get_renderer, get_text_content
 from tinker_cookbook.tokenizer_utils import get_tokenizer
 
@@ -213,10 +214,13 @@ class FireworksAgent(Agent):
             stop=renderer.get_stop_sequences(),
         )
 
-    async def __call__(self, run: Run) -> None:
-        prompt = self.renderer.build_generation_prompt(
-            [{"role": "user", "content": run.prompt_text}]
-        )
+    async def __call__(self, run: Run, prompt: list[PromptMessage]) -> None:
+        turns = []
+        for message in prompt:
+            if not isinstance(message.content, TextContent):
+                raise ValueError(f"this sampler takes text turns, got {message.content.type}")
+            turns.append({"role": message.role, "content": message.content.text})
+        prompt = self.renderer.build_generation_prompt(turns)
         if prompt.length + self.sampling_params.max_tokens > self.max_seq_len:
             raise ValueError(
                 "rendered prompt plus max_tokens exceeds max_seq_len "
@@ -429,7 +433,14 @@ async def evaluate_policy(
         output_tokens = len(sample.output_token_ids)
         samples.append(
             {
-                "prompt": trace.prompt_text,
+                "prompt": next(
+                    (
+                        [message.model_dump(mode="json") for message in step.messages]
+                        for step in trace.steps
+                        if step.source == "user"
+                    ),
+                    None,
+                ),
                 "reward": trace.reward,
                 "info": trace.grade.info,
                 "answer": trace.content,

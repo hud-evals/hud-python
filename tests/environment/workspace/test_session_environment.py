@@ -10,13 +10,13 @@ and tools the task installed) reaches every process.
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from hud import Environment, Task
 from hud.capabilities import Connection, SSHClient
-from hud.clients import connect
+from hud.environment.client import connect
 from hud.environment.process_guard import process_connections_supported
 from hud.runtime import LocalRuntime
 from tests.conftest import SANDBOX
@@ -80,9 +80,9 @@ async def bound_connection_session(root: Path) -> dict[str, str]:
     async with (
         LocalRuntime(env)(Task(env=env.name, id="bound")) as runtime,
         connect(runtime) as client,
+        SSHClient.open(next(cap for cap in client.capabilities if cap.name == "shell")) as ssh,
     ):
         await client.bind((connection,))
-        ssh = cast("SSHClient", await client.open("shell"))
         process = await ssh.create_process(SHELL_ENV, connections=(connection,))
         return parsed((await process.wait(check=True)).stdout or b"")
 

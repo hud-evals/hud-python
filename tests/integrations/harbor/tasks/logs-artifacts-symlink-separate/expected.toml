@@ -1,0 +1,5 @@
+# Collection fails after copying /logs/artifacts. The verifier would pay on the answer
+# alone, so a reward here means it graded what was never fully collected.
+base = "agent-answer-separate"
+reward = 0.0
+error = "artifact /logs/artifacts contains a symbolic link"

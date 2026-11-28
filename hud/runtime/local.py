@@ -14,7 +14,7 @@ from weakref import WeakValueDictionary
 
 from hud.environment import load_environment
 from hud.environment.env import Environment
-from hud.environment.server import PORT_ANNOUNCEMENT, bind, unbind
+from hud.environment.server import PORT_ANNOUNCEMENT, bind
 from hud.utils.process import (
     OUTPUT_DRAIN_TIMEOUT,
     create_process_group_exec,
@@ -36,7 +36,8 @@ _ENVIRONMENT_LOCKS: WeakValueDictionary[Environment, asyncio.Lock] = WeakValueDi
 
 
 class LocalRuntime:
-    """The local provider: serve an environment in this process.
+    """The local provider: run an environment in this process, serving its control channel
+    on a loopback port, so a local session is the same as a served one.
 
     ``source`` is a ``.py`` file or directory loaded per acquisition (``env`` picks
     one of several environments, defaulting to the task's), a live ``Environment``,
@@ -99,19 +100,13 @@ class LocalRuntime:
                 ) from e
             if not isinstance(env, Environment):
                 raise TypeError(f"LocalRuntime: constructor returned {env!r}, not an Environment")
+
             async with _ENVIRONMENT_LOCKS.setdefault(env, asyncio.Lock()):
                 try:
                     await asyncio.wait_for(env.start(), self.ready_timeout)
-                    server = await bind(env, "127.0.0.1", 0)
-                    host, port = server.sockets[0].getsockname()[:2]
-                    serve_task = asyncio.create_task(server.serve_forever())
-                    try:
-                        yield Runtime(f"tcp://{host}:{port}")
-                    finally:
-                        serve_task.cancel()
-                        await unbind(server)
-                        with contextlib.suppress(asyncio.CancelledError):
-                            await serve_task
+                    async with bind(env) as server:
+                        port = server.sockets[0].getsockname()[1]
+                        yield Runtime(f"tcp://127.0.0.1:{port}")
                 finally:
                     await env.stop()
         finally:

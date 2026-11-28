@@ -2,13 +2,31 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
 import re
 import sys
 from abc import ABC, abstractmethod
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, Literal, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, Self
 from urllib.parse import urlsplit, urlunsplit
+
+from typing_extensions import TypeVar
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from .mcp import MCPClient
+    from .rfb import RFBClient
+    from .ssh import SSHClient
+
+_CONNECT_ATTEMPTS = 3
+_CONNECT_BASE_DELAY_SECONDS = 0.25
+ClientT_co = TypeVar(
+    "ClientT_co", bound="CapabilityClient", covariant=True, default="CapabilityClient"
+)
 
 
 def _normalize_url(url: str, *, default_scheme: str, default_port: int | None) -> str:
@@ -35,17 +53,26 @@ def _normalize_url(url: str, *, default_scheme: str, default_port: int | None) -
 
 
 @dataclass(frozen=True, slots=True)
-class Capability:
+class Capability(Generic[ClientT_co]):
     """One way into an environment: a named server speaking ``protocol`` at ``url``.
 
-    ``url`` is the real address of that server: what the manifest publishes and a
-    ``CapabilityClient`` dials. ``params`` carry protocol-specific settings.
+    ``url`` is the address a ``CapabilityClient`` dials. ``env_url`` is where the environment
+    serves it, which code running inside the environment dials; the two differ once a
+    session routes the capability to this process.
+
+    ``Capability[SSHClient]`` names a capability by the client that speaks its protocol;
+    an agent's ``__call__`` parameters use it to say what the agent takes.
     """
 
     name: str
     protocol: str
     url: str
     params: dict[str, Any] = field(default_factory=dict)
+    env_url: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.env_url:
+            object.__setattr__(self, "env_url", self.url)
 
     def to_manifest(self) -> dict[str, Any]:
         return {
@@ -57,10 +84,13 @@ class Capability:
 
     @classmethod
     def from_manifest(cls, data: dict[str, Any]) -> Capability:
-        protocol = data["protocol"]
+        # Environments built on released SDKs publish versioned ids; each protocol now
+        # settles its version in its own handshake, so the id is the bare name.
+        released = {"ssh/2": "ssh", "mcp/2025-11-25": "mcp", "rfb/3.8": "rfb", "cdp/1.3": "cdp"}
+        protocol = released.get(data["protocol"], data["protocol"])
         url = data["url"]
         params = dict(data["params"]) if "params" in data and data["params"] is not None else {}
-        if protocol.split("/", 1)[0] == "mcp" and "transport" not in params:
+        if protocol == "mcp" and "transport" not in params:
             params["transport"] = (
                 "websocket" if urlsplit(url).scheme in {"ws", "wss"} else "streamable-http"
             )
@@ -85,8 +115,8 @@ class Capability:
         cwd: str | None = None,
         isolation: Literal["bwrap", "none"] | None = None,
         process_connections: bool = False,
-    ) -> Capability:
-        """``ssh/2`` — SSH daemon with publickey auth.
+    ) -> Capability[SSHClient]:
+        """``ssh`` — SSH daemon with publickey auth.
 
         ``client_key`` is the private key's content and works across network
         namespaces; ``client_key_path`` works only when client and daemon share a
@@ -108,7 +138,7 @@ class Capability:
             params["isolation"] = isolation
         if process_connections:
             params["process_connections"] = True
-        return cls(name=name, protocol="ssh/2", url=normalized, params=params)
+        return Capability(name=name, protocol="ssh", url=normalized, params=params)
 
     @classmethod
     def rfb(
@@ -118,8 +148,8 @@ class Capability:
         url: str,
         password: str | None = None,
         display: int = 0,
-    ) -> Capability:
-        """``rfb/3.8`` — VNC/RFB pixel + HID server.
+    ) -> Capability[RFBClient]:
+        """``rfb`` — VNC/RFB pixel + HID server.
 
         A URL without a port gets ``5900 + display``. Envs with several screens publish
         one capability per display.
@@ -128,7 +158,7 @@ class Capability:
         params: dict[str, Any] = {"display": display}
         if password is not None:
             params["password"] = password
-        return cls(name=name, protocol="rfb/3.8", url=normalized, params=params)
+        return Capability(name=name, protocol="rfb", url=normalized, params=params)
 
     @classmethod
     def mcp(
@@ -138,18 +168,18 @@ class Capability:
         url: str,
         auth_token: str | None = None,
         transport: Literal["sse", "streamable-http", "websocket"] | None = None,
-    ) -> Capability:
-        """``mcp/2025-11-25`` — MCP server (ws/wss/http/https; no stdio)."""
+    ) -> Capability[MCPClient]:
+        """``mcp`` — MCP server (ws/wss/http/https; no stdio)."""
         m = re.match(r"^([a-zA-Z][a-zA-Z0-9+\-.]*):", url)
         if m and "://" not in url:
             raise ValueError(
-                f"mcp/2025-11-25: only ws/wss/http/https URLs are supported, got {m.group(1)!r}",
+                f"mcp: only ws/wss/http/https URLs are supported, got {m.group(1)!r}",
             )
         normalized = _normalize_url(url, default_scheme="ws", default_port=None)
         scheme = urlsplit(normalized).scheme
         if scheme not in {"ws", "wss", "http", "https"}:
             raise ValueError(
-                f"mcp/2025-11-25: only ws/wss/http/https URLs are supported, got {scheme!r}",
+                f"mcp: only ws/wss/http/https URLs are supported, got {scheme!r}",
             )
         if transport == "websocket" and scheme not in {"ws", "wss"}:
             raise ValueError("mcp websocket transport requires a ws:// or wss:// URL")
@@ -165,7 +195,7 @@ class Capability:
         params: dict[str, Any] = {"transport": transport}
         if auth_token is not None:
             params["auth_token"] = auth_token
-        return cls(name=name, protocol="mcp/2025-11-25", url=normalized, params=params)
+        return Capability(name=name, protocol="mcp", url=normalized, params=params)
 
 
 class CapabilityClient(ABC):
@@ -179,3 +209,29 @@ class CapabilityClient(ABC):
 
     @abstractmethod
     async def close(self) -> None: ...
+
+    @classmethod
+    @asynccontextmanager
+    async def open(cls, cap: Capability) -> AsyncGenerator[Self]:
+        """A connected client for ``cap``, closed on exit.
+
+        Connecting retries while the capability's server comes up.
+        """
+        if cap.protocol != cls.protocol:
+            raise ValueError(
+                f"{cls.__name__} speaks {cls.protocol!r}; "
+                f"capability {cap.name!r} is {cap.protocol!r}"
+            )
+        for attempt in range(_CONNECT_ATTEMPTS - 1):
+            try:
+                client = await cls.connect(cap)
+                break
+            except ConnectionError:
+                await asyncio.sleep(_CONNECT_BASE_DELAY_SECONDS * 2**attempt)
+        else:
+            client = await cls.connect(cap)
+        try:
+            yield client
+        finally:
+            with contextlib.suppress(Exception):
+                await client.close()

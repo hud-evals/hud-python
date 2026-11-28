@@ -1,46 +1,36 @@
 """Process boundary for JSONL CLI agents."""
 
-from __future__ import annotations
+# No ``from __future__ import annotations``: the rollout reads ``CLIAgent.__call__``'s
+# parameters at runtime to learn what a CLI agent takes.
 
 import asyncio
 import base64
 import contextlib
+import logging
 import os
 import shlex
-from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple
+from abc import abstractmethod
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import ClassVar, Literal, NamedTuple
 
 import asyncssh
 
 from hud.agents.base import Agent, ConfigT_co
+from hud.capabilities import Capability, Connection, MCPClient, RFBClient, SSHClient
+from hud.eval.run import Run
 from hud.settings import settings
 from hud.telemetry.context import get_trace_headers
 from hud.utils.gateway import provider_api_key, routes_to_gateway
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-
-    from hud.capabilities.connection import Connection
-    from hud.capabilities.ssh import SSHClient
-    from hud.eval.run import Run
-    from hud.runtime.core import RuntimeConfig
+logger = logging.getLogger(__name__)
 
 WINDOWS_SHELLS = ("cmd", "powershell")
 PROCESS_CLOSE_TIMEOUT_S = 5.0
-_DECLARED_OS = {"darwin": "darwin", "linux": "linux", "macos": "darwin", "windows": "windows"}
 _PROVIDER_URLS = {
     "anthropic": ("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
     "openai": ("OPENAI_BASE_URL", "https://api.openai.com/v1"),
 }
-
-
-class CLIAgent(Agent[ConfigT_co]):
-    """Agent that runs a coding CLI in the environment's workspace; the CLI calls its model itself.
-
-    In a sandboxed workspace, ``rollout`` relays those calls through an ``inference`` connection.
-    """
-
-    # The provider whose API the CLI speaks.
-    provider: ClassVar[Literal["anthropic", "openai"]]
 
 
 class ModelEndpoint(NamedTuple):
@@ -51,18 +41,109 @@ class ModelEndpoint(NamedTuple):
     connection: Connection | None
 
 
-def model_endpoint(
-    run: Run, provider: Literal["anthropic", "openai"], *, gateway: bool
-) -> ModelEndpoint | None:
-    """Where the CLI in ``run`` calls its model, or ``None`` to use the workspace's own login.
+@dataclass(frozen=True, slots=True)
+class CLILaunch:
+    """One CLI run: its ``command``, the ``stdin`` it reads, and how its JSON-lines output
+    becomes steps on the run's trace, a line at a time and then at exit."""
 
-    Through the run's ``inference`` connection when it has one. Otherwise the CLI
-    holds a key, which only a workspace declared unsandboxed (isolation ``none``)
-    is given.
+    command: str
+    stdin: str | None
+    consume: Callable[[str], None]
+    finish: Callable[[int, str], None]
+
+
+class CLIAgent(Agent[ConfigT_co]):
+    """Runs a coding CLI in the environment's workspace; the CLI calls its model itself.
+
+    ``__call__`` runs every CLI the same way. A CLI declares what differs as class
+    attributes, and ``launch`` turns its configuration into its own command.
     """
+
+    # The provider whose API the CLI speaks.
+    provider: ClassVar[Literal["anthropic", "openai"]]
+    executable: ClassVar[str]
+    # Where the runtime bundle installs the CLI, by platform.
+    managed_paths: ClassVar[dict[str, str]] = {}
+
+    async def __call__(
+        self,
+        run: Run,
+        prompt: str,
+        shell: Capability[SSHClient],
+        tools: list[Capability[MCPClient]],
+        screens: list[Capability[RFBClient]],
+    ) -> None:
+        endpoint = await model_endpoint(run, shell, self.provider, gateway=self.config.gateway)
+        connection = endpoint.connection if endpoint is not None else None
+        kind = shell.params.get("shell", "bash")
+        async with SSHClient.open(shell) as ssh:
+            executable = await resolve_executable(ssh, self.executable, self.managed_paths)
+            if connection is not None and kind not in WINDOWS_SHELLS:
+                # A launcher script (a Node shim) runs the real client as a child, which a
+                # process-bound connection refuses; the CLI would then retry silently.
+                head = await ssh.run(
+                    f"head -c 2 -- {shlex.quote(executable)}", check=True, encoding=None
+                )
+                if head.stdout == b"#!":
+                    raise RuntimeError(
+                        f"{executable} is a launcher script, but a process-bound inference "
+                        f"connection only reaches the launched process; put the native "
+                        f"{self.executable} binary on PATH or provide the managed runtime bundle"
+                    )
+            async with self.launch(run, ssh, executable, endpoint, prompt, tools, screens) as cli:
+                logger.info("SSH exec %s CLI (%d chars)", self.executable, len(cli.command))
+                returncode, stderr = await run_jsonl(
+                    ssh,
+                    cli.command,
+                    cli.consume,
+                    input_text=cli.stdin,
+                    connections=(connection,) if connection is not None else (),
+                )
+        logger.info("exit=%s stderr=%d", returncode, len(stderr))
+        cli.finish(returncode, stderr)
+
+    @abstractmethod
+    def launch(
+        self,
+        run: Run,
+        ssh: SSHClient,
+        executable: str,
+        endpoint: ModelEndpoint | None,
+        prompt: str,
+        tools: list[Capability[MCPClient]],
+        screens: list[Capability[RFBClient]],
+    ) -> contextlib.AbstractAsyncContextManager[CLILaunch]:
+        """This CLI's run for one rollout, its files in place for the block."""
+
+
+async def model_endpoint(
+    run: Run,
+    shell: Capability[SSHClient],
+    provider: Literal["anthropic", "openai"],
+    *,
+    gateway: bool,
+) -> ModelEndpoint | None:
+    """Where the CLI calls its model, or ``None`` to use the workspace's own login.
+
+    Through the run's ``inference`` connection when it has one. A sandboxed workspace that
+    supports process connections reaches the HUD gateway through a relay bound to the CLI's
+    process, which holds ``HUD_API_KEY`` outside the sandbox. Otherwise the CLI holds a key,
+    which only a workspace declared unsandboxed (isolation ``none``) is given.
+    """
+    routed = routes_to_gateway(provider, gateway=gateway)
+    relay = routed and settings.api_key and shell.params.get("process_connections")
+    if relay and "inference" not in run.connections:
+        await run.bind(
+            Connection(
+                name="inference",
+                capability=shell.name,
+                url=settings.hud_gateway_url,
+                headers={"Authorization": f"Bearer {settings.api_key}", **get_trace_headers()},
+            )
+        )
     if (connection := run.connections.get("inference")) is not None:
         return ModelEndpoint(connection.client_url, "hud-process-bound", {}, True, connection)
-    if routes_to_gateway(provider, gateway=gateway):
+    if routed:
         if not settings.api_key:
             raise ValueError("HUD_API_KEY is required for HUD gateway routing")
         endpoint = ModelEndpoint(
@@ -73,7 +154,6 @@ def model_endpoint(
         endpoint = ModelEndpoint(os.environ.get(variable) or default, key, {}, False, None)
     else:
         return None
-    shell = run.client.binding("ssh")
     if shell.params.get("isolation") != "none":
         raise RuntimeError(
             f"the {shell.name!r} workspace is sandboxed, so it isn't given the agent's model "
@@ -88,9 +168,8 @@ async def resolve_executable(
     ssh: SSHClient,
     command: str,
     managed_paths: dict[str, str],
-    runtime_config: RuntimeConfig | None,
 ) -> str:
-    """Resolve a CLI against the live SSH target and its declared runtime config."""
+    """Resolve a CLI against the live SSH target: its managed path, else its PATH."""
     if ssh.capability.params.get("shell", "bash") in WINDOWS_SHELLS:
         result = await ssh.run(
             powershell("[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture"),
@@ -115,13 +194,6 @@ async def resolve_executable(
         platform = f"{os_name}-{_normalize_arch(machine)}"
         if os_name == "linux" and libc == "musl":
             platform += "-musl"
-
-    declared = runtime_config.resources.os if runtime_config and runtime_config.resources else None
-    if declared is not None and _DECLARED_OS.get(declared.lower(), os_name) != os_name:
-        raise RuntimeError(
-            f"runtime_config.resources.os requested {declared!r}, "
-            f"but the SSH runtime reports {os_name!r}"
-        )
 
     managed = managed_paths.get(platform)
     if managed is not None:

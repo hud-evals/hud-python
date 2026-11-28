@@ -9,10 +9,11 @@ from typing import TYPE_CHECKING, Any, NotRequired, cast
 
 from typing_extensions import TypedDict
 
+from hud.environment.client import parse_grade
 from hud.types import AgentType, Grade, Step, Trace
 from hud.utils.platform import PlatformClient
 
-from .run import parent_trace, parse_grade, validate_rollout_timeouts
+from .run import parent_trace, validate_rollout_timeouts
 
 if TYPE_CHECKING:
     from hud.agents.base import Agent

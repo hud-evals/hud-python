@@ -1,4 +1,4 @@
-"""The control channel's client side: ``hud.clients.connect`` and ``HudClient`` against a
+"""The control channel's client side: ``Runtime.connect`` and ``HudClient`` against a
 scripted peer that answers each connection and records every frame it receives.
 """
 
@@ -6,41 +6,21 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import ClassVar, Self
 from urllib.parse import urlsplit
 
 import pytest
 
-from hud.capabilities import Capability, CapabilityClient
-from hud.clients import connect, register_client
+from hud.environment.client import connect
 from hud.runtime import Runtime
-from tests.clients.conftest import Action, control_peer
+from tests.fixtures.control_peer import Action, control_peer
 
 HELLO = {"session_id": "s-1", "env": {"name": "stub", "version": "1.0"}, "bindings": []}
 BINDINGS = [
-    {"name": "shell", "protocol": "ssh/2", "url": "ssh://agent@environment:22"},
-    {"name": "screen-0", "protocol": "rfb/3.8", "url": "rfb://environment:5900"},
-    {"name": "screen-1", "protocol": "rfb/3.8", "url": "rfb://environment:5901"},
-    {"name": "custom", "protocol": "custom/1", "url": "tcp://environment:7000"},
+    {"name": "shell", "protocol": "ssh", "url": "ssh://agent@environment:22"},
+    {"name": "screen-0", "protocol": "rfb", "url": "rfb://environment:5900"},
+    {"name": "screen-1", "protocol": "rfb", "url": "rfb://environment:5901"},
+    {"name": "custom", "protocol": "custom", "url": "tcp://environment:7000"},
 ]
-
-
-@register_client
-class EchoClient(CapabilityClient):
-    """A client for a protocol the SDK does not know, registered the way a harness package would."""
-
-    protocol: ClassVar[str] = "echo/1"
-
-    def __init__(self, capability: Capability) -> None:
-        self.capability = capability
-        self.closed = False
-
-    @classmethod
-    async def connect(cls, cap: Capability) -> Self:
-        return cls(cap)
-
-    async def close(self) -> None:
-        self.closed = True
 
 
 @pytest.mark.parametrize("immediately", [True, False], ids=["on-accept", "during-hello"])
@@ -51,9 +31,9 @@ async def test_connect_retries_an_env_that_hangs_up_until_it_answers_hello(
 
     async with (
         control_peer(not_ready, not_ready, [Action("answer", result=HELLO)]) as peer,
-        connect(Runtime(peer.url), ready_timeout=10) as client,
+        connect(Runtime(peer.url, ready_timeout=10)) as client,
     ):
-        assert client.manifest is not None
+        assert client.session_id == "s-1"
 
     assert peer.accepted == 3
 
@@ -77,12 +57,12 @@ async def test_connect_retries_a_port_that_refuses_until_the_env_starts_listenin
         return await asyncio.start_server(hello, "127.0.0.1", port)
 
     later = asyncio.create_task(listen_later())
-    async with connect(Runtime(f"tcp://127.0.0.1:{port}"), ready_timeout=10) as client:
-        manifest = client.manifest
+    async with connect(Runtime(f"tcp://127.0.0.1:{port}", ready_timeout=10)) as client:
+        session_id = client.session_id
     server = await later
     server.close()
 
-    assert manifest is not None and manifest.session_id == "s-1"
+    assert session_id == "s-1"
 
 
 async def test_an_env_that_keeps_hanging_up_is_given_up_on_at_the_runtimes_ready_timeout() -> None:
@@ -91,24 +71,18 @@ async def test_an_env_that_keeps_hanging_up_is_given_up_on_at_the_runtimes_ready
     async with control_peer([Action("hang_up")]) as peer:
         started = loop.time()
         with pytest.raises(EOFError, match="env closed connection during 'hello'"):
-            async with connect(Runtime(peer.url, params={"ready_timeout": 0.3}), ready_timeout=60):
+            async with connect(Runtime(peer.url, ready_timeout=0.3)):
                 pass
 
     assert loop.time() - started < 5
 
 
 @pytest.mark.parametrize(
-    ("ref", "scheme", "reached"),
-    [
-        ("ssh", "ssh", b"shell"),
-        ("ssh/2", "ssh", b"shell"),
-        ("screen-1", "rfb", b"screen-1"),
-    ],
-    ids=["by-protocol", "by-versioned-protocol", "by-name-among-same-protocol"],
+    ("name", "scheme"),
+    [("shell", "ssh"), ("screen-1", "rfb")],
+    ids=["only-of-its-protocol", "second-of-its-protocol"],
 )
-async def test_a_binding_resolves_to_a_local_tunnel_by_name_or_protocol(
-    ref: str, scheme: str, reached: bytes
-) -> None:
+async def test_each_binding_resolves_to_its_own_local_tunnel(name: str, scheme: str) -> None:
     async def announcer(name: str) -> asyncio.Server:
         async def announce(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             writer.write(name.encode())
@@ -129,7 +103,7 @@ async def test_a_binding_resolves_to_a_local_tunnel_by_name_or_protocol(
             ) as peer,
             connect(Runtime(peer.url)) as client,
         ):
-            url = urlsplit(client.binding(ref).url)
+            url = urlsplit(next(cap for cap in client.capabilities if cap.name == name).url)
             reader, writer = await asyncio.open_connection(url.hostname, url.port)
             received = await asyncio.wait_for(reader.read(), 10)
             writer.close()
@@ -137,7 +111,7 @@ async def test_a_binding_resolves_to_a_local_tunnel_by_name_or_protocol(
         for server in upstreams.values():
             server.close()
 
-    assert (url.scheme, url.hostname, received) == (scheme, "127.0.0.1", reached)
+    assert (url.scheme, url.hostname, received) == (scheme, "127.0.0.1", name.encode())
 
 
 async def test_a_stream_the_env_refuses_ends_the_local_connection() -> None:
@@ -145,30 +119,9 @@ async def test_a_stream_the_env_refuses_ends_the_local_connection() -> None:
         control_peer([Action("answer", result={**HELLO, "bindings": BINDINGS[:1]})]) as peer,
         connect(Runtime(peer.url)) as client,
     ):
-        local = urlsplit(client.binding("shell").url)
+        local = urlsplit(next(cap for cap in client.capabilities if cap.name == "shell").url)
         reader, writer = await asyncio.open_connection(local.hostname, local.port)
         received = await asyncio.wait_for(reader.read(), 10)
         writer.close()
 
     assert received == b""
-
-
-async def test_a_registered_client_class_opens_its_protocols_bindings() -> None:
-    echo = {"name": "echo", "protocol": "echo/1", "url": "tcp://environment:7100"}
-    async with (
-        control_peer([Action("answer", result={**HELLO, "bindings": [echo]})]) as peer,
-        connect(Runtime(peer.url)) as client,
-    ):
-        opened = await client.open("echo")
-
-    assert isinstance(opened, EchoClient)
-    assert (opened.capability.name, opened.closed) == ("echo", True)
-
-
-def test_a_second_client_class_for_a_registered_protocol_is_refused() -> None:
-    class OtherEchoClient(EchoClient):
-        pass
-
-    with pytest.raises(ValueError, match=r"'echo/1' is already registered to .*\.EchoClient"):
-        register_client(OtherEchoClient)
-    assert register_client(EchoClient) is EchoClient

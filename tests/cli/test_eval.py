@@ -269,7 +269,7 @@ LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float, int]]] = {
             '    answer = yield "answer ok"\n    yield {"score": 0.0, "answer": answer}\n',
             "judge.py": "from core import judge\n"
             '@judge.template(id="verify")\nasync def verify():\n'
-            '    result = yield ""\n    yield 1.0 if result["answer"] == "ok" else 0.0\n',
+            '    answer = yield ""\n    yield 1.0 if answer == "ok" else 0.0\n',
             "env.py": "from core import actor, judge\n"
             "from actor import solve\nfrom judge import verify\n",
             "tasks.py": "from env import solve, verify\n"

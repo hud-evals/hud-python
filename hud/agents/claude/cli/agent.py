@@ -5,19 +5,19 @@ from __future__ import annotations
 import json
 import logging
 import shlex
-from contextlib import AsyncExitStack
-from typing import TYPE_CHECKING, Any, cast
+from contextlib import AsyncExitStack, asynccontextmanager
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import asyncssh
+from typing_extensions import override
 
 from hud.agents.cli import (
     WINDOWS_SHELLS,
     CLIAgent,
-    model_endpoint,
+    CLILaunch,
+    ModelEndpoint,
     powershell,
     powershell_quote,
-    resolve_executable,
-    run_jsonl,
 )
 from hud.agents.computer import mcp as computer_mcp
 from hud.agents.types import ClaudeCLIConfig
@@ -27,7 +27,9 @@ from hud.utils.time import now_iso
 from .events import ClaudeEvents
 
 if TYPE_CHECKING:
-    from hud.capabilities.ssh import SSHClient
+    from collections.abc import AsyncGenerator
+
+    from hud.capabilities import Capability, MCPClient, RFBClient, SSHClient
     from hud.eval.run import Run
 
 logger = logging.getLogger(__name__)
@@ -38,11 +40,6 @@ RUN_SCRIPT_PATH = ".hud_run.bat"
 
 _MCP_SERVER_TYPES = {"streamable-http": "http", "sse": "sse", "websocket": "ws"}
 
-_MANAGED_CLAUDE_PATHS = {
-    "linux-x64": "/usr/local/lib/agents/claude/linux-x64/claude",
-    "linux-x64-musl": "/usr/local/lib/agents/claude/linux-x64-musl/claude",
-}
-
 
 class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
     """Runs ``claude`` CLI over SSH inside the env workspace.
@@ -52,46 +49,51 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
 
     config_cls = ClaudeCLIConfig
     provider = "anthropic"
+    executable = "claude"
+    managed_paths: ClassVar[dict[str, str]] = {
+        "linux-x64": "/usr/local/lib/agents/claude/linux-x64/claude",
+        "linux-x64-musl": "/usr/local/lib/agents/claude/linux-x64-musl/claude",
+    }
 
-    async def __call__(self, run: Run) -> None:
-        endpoint = model_endpoint(run, self.provider, gateway=self.config.gateway)
-        ssh = cast("SSHClient", await run.client.open("ssh"))
-        manifest = run.client.manifest
-        assert manifest is not None
+    @override
+    @asynccontextmanager
+    async def launch(
+        self,
+        run: Run,
+        ssh: SSHClient,
+        executable: str,
+        endpoint: ModelEndpoint | None,
+        prompt: str,
+        tools: list[Capability[MCPClient]],
+        screens: list[Capability[RFBClient]],
+    ) -> AsyncGenerator[CLILaunch]:
         shell = ssh.capability.params.get("shell", "bash")
         windows = shell in WINDOWS_SHELLS
         connection = endpoint.connection if endpoint is not None else None
-        executable = await resolve_executable(
-            ssh, "claude", _MANAGED_CLAUDE_PATHS, run.runtime_config
-        )
-        rfb_count = sum(cap.protocol.partition("/")[0] == "rfb" for cap in manifest.bindings)
-
         async with AsyncExitStack() as resources:
             mcp_servers: dict[str, dict[str, Any]] = {}
-            for cap in manifest.bindings:
-                family = cap.protocol.partition("/")[0]
-                if family == "mcp":
+            for cap in (*tools, *screens):
+                if cap.protocol == "mcp":
                     name = cap.name
                     headers = get_trace_headers()
                     if token := cap.params.get("auth_token"):
                         headers["Authorization"] = f"Bearer {token}"
                     server: dict[str, Any] = {
                         "type": _MCP_SERVER_TYPES[cap.params["transport"]],
-                        "url": cap.url,
+                        # The CLI runs inside the environment, where the server lives.
+                        "url": cap.env_url,
                         "headers": headers,
                     }
-                elif family == "rfb":
-                    name = "computer-use" if rfb_count == 1 else f"computer-use-{cap.name}"
+                else:
+                    name = "computer-use" if len(screens) == 1 else f"computer-use-{cap.name}"
                     server = await resources.enter_async_context(
                         computer_mcp.bridge_computer_mcp(
                             ssh,
-                            run.client.binding(cap.name),
+                            cap,
                             self.config.screenshot_encoding,
                             shell=shell,
                         )
                     )
-                else:
-                    continue
                 mcp_servers[name] = server
 
             env: dict[str, str] = {
@@ -184,7 +186,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                         "type": "user",
                         "message": {
                             "role": "user",
-                            "content": [{"type": "text", "text": run.prompt_text}],
+                            "content": [{"type": "text", "text": prompt}],
                         },
                     }
                 )
@@ -203,17 +205,10 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                     files += [INPUT_PATH, RUN_SCRIPT_PATH]
                     command = f"cmd /c {RUN_SCRIPT_PATH}"
 
-                logger.info("SSH exec claude CLI (%d chars)", len(command))
                 events = ClaudeEvents(run, started_at=now_iso())
-                returncode, stderr = await run_jsonl(
-                    ssh,
-                    command,
-                    events.consume,
-                    input_text=None if windows else input_text,
-                    connections=(connection,) if connection is not None else (),
+                yield CLILaunch(
+                    command, None if windows else input_text, events.consume, events.finish
                 )
-                logger.info("exit=%s stderr=%d", returncode, len(stderr))
-                events.finish(returncode=returncode, stderr=stderr)
             finally:
                 if files:
                     if windows:

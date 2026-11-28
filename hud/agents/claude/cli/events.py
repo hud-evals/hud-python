@@ -182,7 +182,7 @@ class ClaudeEvents:
                     if (value := message.get(key)) is not None:
                         trace.extra[key] = value
 
-    def finish(self, *, returncode: int, stderr: str) -> None:
+    def finish(self, returncode: int, stderr: str) -> None:
         """Fail the rollout unless the CLI delivered a complete terminal result.
 
         After a result event, a nonzero exit is an error only when stderr is non-empty; the

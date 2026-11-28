@@ -36,7 +36,7 @@ class SSHClient(CapabilityClient):
     command: relative paths resolve against the session cwd.
     """
 
-    protocol: ClassVar[str] = "ssh/2"
+    protocol: ClassVar[str] = "ssh"
 
     def __init__(self, capability: Capability, conn: asyncssh.SSHClientConnection) -> None:
         self.capability = capability
@@ -91,11 +91,7 @@ class SSHClient(CapabilityClient):
         """
         if connections and self.capability.params.get("process_connections") is not True:
             raise ValueError("SSH capability does not support process-bound connections")
-        capability_refs = {
-            self.capability.name,
-            self.capability.protocol,
-            self.capability.protocol.split("/", 1)[0],
-        }
+        capability_refs = {self.capability.name, self.capability.protocol}
         if mismatched := [
             connection.name
             for connection in connections

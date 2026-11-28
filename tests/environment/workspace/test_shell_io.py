@@ -1,6 +1,6 @@
 """What an agent's shell session carries over the SSH wire, and what survives it.
 
-Every scenario connects to a served workspace's ``ssh/2`` binding. The
+Every scenario connects to a served workspace's ``ssh`` binding. The
 ``backing`` axis runs the same scenario on whatever the host gives (sessions run
 directly where bubblewrap is unavailable) and in the sandbox lane, where each
 session is spawned by the sandbox's namespace host.

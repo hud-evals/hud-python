@@ -49,7 +49,7 @@ async def main(*, variants: int, group: int, max_concurrent: int, start: int, mo
     unattributed = 0
     variant_by_slug = {task.slug: task.args["variant"] for task in taskset}
     for trace in traces:
-        if trace.prompt_text is None:  # never launched, so no difficulty signal
+        if not any(step.source == "user" for step in trace.steps):  # task never started
             unattributed += 1
             continue
         k = len(bugs.broken_for(variant_by_slug[trace.slug]))

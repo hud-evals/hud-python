@@ -15,7 +15,7 @@ from rich import box
 from rich.table import Table
 
 from hud.cli import CLI, CliError, Result, parse_key_value
-from hud.eval.taskset import Taskset
+from hud.eval.taskset import Taskset, containers_or, is_container_row
 from hud.runtime.core import Runtime
 from hud.runtime.docker import DockerRuntime
 from hud.runtime.hosted import HostedRuntime
@@ -23,7 +23,7 @@ from hud.runtime.hud import HUDRuntime
 from hud.runtime.local import SubprocessRuntime
 from hud.runtime.modal import ModalRuntime
 from hud.settings import settings
-from hud.types import AgentType
+from hud.types import AgentType, TextContent
 from hud.utils.gateway import list_gateway_models, resolve_gateway_model
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from hud.eval.task import Task
     from hud.runtime.core import Provider
+    from hud.types import Trace
     from hud.utils.gateway import GatewayModelInfo
 
 hud_console = HUDConsole()
@@ -54,6 +55,19 @@ class Placement(StrEnum):
 
 
 TcpUrl = Annotated[AnyUrl, UrlConstraints(allowed_schemes=["tcp"])]
+
+
+def _prompt_cell(trace: Trace) -> str:
+    """The trace's prompt for the results table: its first user step, non-text parts named."""
+    user = next((step for step in trace.steps if step.source == "user"), None)
+    if user is None:
+        return ""
+    return " ".join(
+        message.content.text
+        if isinstance(message.content, TextContent)
+        else f"[{message.content.type}]"
+        for message in user.messages
+    )
 
 
 class EvalConfig(BaseModel):
@@ -332,36 +346,23 @@ def eval_command(
         case AnyUrl():
             placement = Runtime(str(cfg.runtime))
         case Placement.LOCAL:
-            rows = list(taskset)
-            rows.extend(
-                task.verifier
-                for task in taskset
-                if task.verifier is not None and not task.shares_verifier_runtime
-            )
             if not Path(source).exists() and any(
-                not (
-                    task.runtime_config
-                    and (task.runtime_config.image or task.runtime_config.compose)
-                )
-                for task in rows
+                not is_container_row(task) for task in taskset.placed_rows()
             ):
                 raise ValueError(
                     f"{source} is a platform taskset, so there is no env source to spawn "
                     "locally. Run it with --remote, --runtime hud, or --runtime tcp://host:port."
                 )
-            docker = DockerRuntime()
             source_path = Path(source).resolve()
             beside = SubprocessRuntime(source_path if source_path.is_dir() else source_path.parent)
 
             def spawn(task: Task) -> AbstractAsyncContextManager[Runtime]:
-                config = task.runtime_config
-                if config and (config.image or config.compose):
-                    return docker(task)
-                if task.environment is not None:
-                    return SubprocessRuntime(source_path)(task)
-                return beside(task)
+                # A row its source defines runs that source; a data row, the env beside it.
+                return (SubprocessRuntime(source_path) if task.environment is not None else beside)(
+                    task
+                )
 
-            placement = spawn
+            placement = containers_or(spawn)
         case Placement.HUD:
             placement = HUDRuntime()
         case Placement.HOSTED:
@@ -469,7 +470,7 @@ def eval_command(
             details.add_column("Reward", justify="right", style="green", width=8)
             for index, trace in enumerate(job.traces):
                 cells = []
-                for text in (trace.prompt_text, trace.content):
+                for text in (_prompt_cell(trace), trace.content):
                     flat = str(text).replace("\n", " ").strip() if text else ""
                     cells.append((flat[:33] + ".." if len(flat) > 35 else flat) or "—")
                 details.add_row(

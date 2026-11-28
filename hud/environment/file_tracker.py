@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import difflib
 import fnmatch
@@ -10,14 +9,15 @@ import hashlib
 import logging
 import mimetypes
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, TypeAlias
 
-from .utils import error, read_frame, reply, send_frame
-
 LOGGER = logging.getLogger("hud.environment.file_tracker")
+
+FileTrackingOp: TypeAlias = Literal["setup", "snapshot", "diff", "flush"]
 
 # Noise paths excluded from tracking entirely (build output, caches, VCS internals).
 DEFAULT_EXCLUDE_PATTERNS: tuple[str, ...] = (
@@ -234,6 +234,8 @@ class FileTracker:
 
         self._previous_snapshot: Snapshot | None = None
         self._baseline_snapshot: Snapshot | None = None
+        # Every session of the environment shares this tracker.
+        self._lock = threading.Lock()
 
         self._gitignore_patterns: list[str] = []
         self._gitignore_loaded = False
@@ -256,66 +258,6 @@ class FileTracker:
             snapshot.scan_duration_ms,
         )
         return snapshot
-
-    def take_setup_snapshot(self) -> DiffResult:
-        """Capture setup changes and establish the agent-edit baseline."""
-        if self._previous_snapshot is None:
-            baseline = self.take_baseline()
-            return DiffResult(
-                patches=[],
-                snapshot_timestamp=baseline.timestamp,
-                scan_duration_ms=baseline.scan_duration_ms,
-                files_scanned=len(baseline.files),
-                files_changed=0,
-            )
-
-        current = self._scan()
-        diff = self._diff(self._previous_snapshot, current)
-        # Agent tracking starts from the full post-setup state, even when this diff is capped.
-        self._baseline_snapshot = current
-        self._previous_snapshot = current
-        return diff
-
-    def advance_baseline(self) -> None:
-        """Establish the current filesystem state as the agent-edit baseline."""
-        current = self._scan()
-        self._baseline_snapshot = current
-        self._previous_snapshot = current
-
-    def take_snapshot(self) -> DiffResult:
-        """Scan and diff against the previous snapshot, which the scan then replaces."""
-        if self._previous_snapshot is None:
-            LOGGER.warning("No baseline snapshot; taking one now")
-            baseline = self.take_baseline()
-            return DiffResult(
-                patches=[],
-                snapshot_timestamp=baseline.timestamp,
-                scan_duration_ms=baseline.scan_duration_ms,
-                files_scanned=len(baseline.files),
-                files_changed=0,
-            )
-
-        return self._diff_current(self._scan())
-
-    def flush_changes(self) -> dict[str, Any]:
-        """Return the final diff plus changed artifact payloads in one scan."""
-        if self._previous_snapshot is None:
-            LOGGER.warning("No baseline snapshot; taking one now")
-            baseline = self.take_baseline()
-            return {
-                "diff": DiffResult(
-                    patches=[],
-                    snapshot_timestamp=baseline.timestamp,
-                    scan_duration_ms=baseline.scan_duration_ms,
-                    files_scanned=len(baseline.files),
-                    files_changed=0,
-                ).to_dict(),
-                "capture": self._capture_artifacts(baseline),
-            }
-
-        current = self._scan()
-        capture = self._capture_artifacts(current)
-        return {"diff": self._diff_current(current).to_dict(), "capture": capture}
 
     def _diff_current(self, current: Snapshot) -> DiffResult:
         if self._previous_snapshot is None:
@@ -341,16 +283,54 @@ class FileTracker:
             )
         return diff
 
-    def current_manifest(self) -> list[dict[str, Any]]:
-        """The latest snapshot's ``{path, size, content_hash}`` rows, without redacted files."""
-        snapshot = self._previous_snapshot or self._baseline_snapshot
-        if snapshot is None:
-            return []
-        return [
-            {"path": e.rel_path, "size": e.size, "content_hash": e.content_hash}
-            for e in sorted(snapshot.files.values(), key=lambda e: e.rel_path)
-            if not e.redacted
-        ]
+    def call(self, op: str) -> dict[str, Any]:
+        """Run one ``files.*`` operation and return its reply, one operation at a time.
+
+        ``setup`` reports the changes setup made and makes the current state the baseline
+        the agent's edits diff against; ``diff`` reports the changes since the last scan;
+        ``flush`` is a final ``diff`` plus the changed artifacts' contents; ``snapshot``
+        lists every tracked file.
+        """
+        if op not in ("setup", "diff", "flush", "snapshot"):
+            raise ValueError(f"unknown file tracking operation: {op!r}")
+        with self._lock:
+            if op == "snapshot":
+                latest = self._previous_snapshot or self._baseline_snapshot
+                files = (
+                    [
+                        {"path": e.rel_path, "size": e.size, "content_hash": e.content_hash}
+                        for e in sorted(latest.files.values(), key=lambda e: e.rel_path)
+                        if not e.redacted
+                    ]
+                    if latest is not None
+                    else []
+                )
+                return {"root": self._root.as_posix(), "files": files, "files_scanned": len(files)}
+            previous = self._previous_snapshot
+            if previous is None:
+                if op != "setup":
+                    LOGGER.warning("No baseline snapshot; taking one now")
+                current = self.take_baseline()
+                diff = DiffResult(
+                    patches=[],
+                    snapshot_timestamp=current.timestamp,
+                    scan_duration_ms=current.scan_duration_ms,
+                    files_scanned=len(current.files),
+                    files_changed=0,
+                )
+            elif op == "setup":
+                current = self._scan()
+                diff = self._diff(previous, current)
+                # Agent tracking starts from the full post-setup state, even when this
+                # diff is capped.
+                self._baseline_snapshot = current
+                self._previous_snapshot = current
+            else:
+                current = self._scan()
+                diff = self._diff_current(current)
+            if op == "flush":
+                return {"diff": diff.to_dict(), "capture": self._capture_artifacts(current)}
+            return diff.to_dict()
 
     def _capture_artifacts(self, current: Snapshot) -> dict[str, Any]:
         changed: list[tuple[ChangeStatus, FileEntry]] = []
@@ -725,61 +705,3 @@ class FileTracker:
                 lineterm="",
             )
         )
-
-
-class _FileTrackingHandler:
-    """Per-server dispatcher; one tracker shared across connections under a lock."""
-
-    def __init__(self, tracker: FileTracker) -> None:
-        self._tracker = tracker
-        self._lock = asyncio.Lock()
-
-    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        loop = asyncio.get_running_loop()
-        try:
-            while (msg := await read_frame(reader)) is not None:
-                msg_id = msg.get("id")
-                method = msg.get("method", "")
-                try:
-                    async with self._lock:
-                        if method == "diff":
-                            diff = await loop.run_in_executor(None, self._tracker.take_snapshot)
-                            result = diff.to_dict()
-                        elif method == "snapshot":
-                            manifest = self._tracker.current_manifest()
-                            result = {"files": manifest, "files_scanned": len(manifest)}
-                        elif method == "setup":
-                            setup = await loop.run_in_executor(
-                                None,
-                                self._tracker.take_setup_snapshot,
-                            )
-                            result = setup.to_dict()
-                        elif method == "advance":
-                            await loop.run_in_executor(None, self._tracker.advance_baseline)
-                            result = {"advanced": True}
-                        elif method == "flush":
-                            result = await loop.run_in_executor(None, self._tracker.flush_changes)
-                        else:
-                            raise ValueError(f"unknown filetracking method: {method!r}")
-                except Exception as exc:  # never tear the connection down on one bad call
-                    LOGGER.debug("filetracking %s failed: %s", method, exc)
-                    if isinstance(msg_id, int):
-                        await send_frame(writer, error(msg_id, -32000, str(exc)))
-                    continue
-                if isinstance(msg_id, int):
-                    await send_frame(writer, reply(msg_id, result))
-        except (ConnectionError, OSError):
-            pass
-        finally:
-            writer.close()
-
-
-async def serve_file_tracking(
-    tracker: FileTracker, host: str = "127.0.0.1", port: int = 0
-) -> asyncio.Server:
-    """Bind a ``filetracking/1`` server for ``tracker``; the caller closes it."""
-    handler = _FileTrackingHandler(tracker)
-    server = await asyncio.start_server(handler.handle, host, port)
-    sock = server.sockets[0].getsockname()
-    LOGGER.info("filetracking bound on %s:%s", sock[0], sock[1])
-    return server

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -13,14 +13,31 @@ from hud.cli import (
     CLI,
     CliError,
 )
-from hud.clients.client import HudProtocolError, connect
+from hud.environment.client import connect
 from hud.eval.taskset import Taskset
 from hud.runtime.core import Runtime
 from hud.runtime.local import SubprocessRuntime
+from hud.types import Trace
 from hud.utils.process import run_until_terminated
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from contextlib import AbstractAsyncContextManager
+
+# How long a session `hud task start` leaves on a served env stays open for `hud task grade`.
+_SESSION_LEASE_SECONDS = 24 * 60 * 60
+
+
+@contextmanager
+def _open_sessions() -> Generator[dict[str, str]]:
+    """The sessions `hud task start` left open on served envs, by env url and task, for
+    `hud task grade`; changes to the yielded mapping are saved."""
+    path = Path.home() / ".hud" / "task-sessions.json"
+    sessions = json.loads(path.read_text("utf-8")) if path.exists() else {}
+    yield sessions
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(sessions, indent=2), "utf-8")
+
 
 task_app = CLI(
     help="Start a task or grade an answer (attaches to a running env, or spawns from source).",
@@ -136,14 +153,18 @@ def start_command(
         hud task start fix_bug --source . --args '{}'[/not dim]
     """
     task_id, task_args, placement = _resolve(task, source, url, args)
+    # A served env keeps the session open for `hud task grade`; a spawned one exits with us.
+    lease = _SESSION_LEASE_SECONDS if url is not None else None
 
     async def _run() -> dict[str, Any]:
-        # Start and disconnect without grading; an attached (persistent) env keeps
-        # the session for a later `hud task grade` to resume.
-        async with placement as runtime, connect(runtime) as client:
-            return await client.start_task(task_id, task_args)
+        async with placement as runtime, connect(runtime, lease=lease) as session:
+            started = await session.start(task_id, task_args)
+            return {**started.record, "session_id": session.session_id}
 
     result = run_until_terminated(_run())
+    if url is not None:
+        with _open_sessions() as sessions:
+            sessions[f"{url} {task_id}"] = result["session_id"]
     prompt = result.get("prompt", result)
     typer.echo(prompt if isinstance(prompt, str) else json.dumps(prompt, default=str))
     return result
@@ -178,6 +199,12 @@ def grade_command(
         help="Run against this served control channel (tcp://host:port); --source may still "
         "resolve the task.",
     ),
+    session: str | None = typer.Option(
+        None,
+        "--session",
+        help="Grade the task in this session on --url (default: the one `hud task start` "
+        "left there).",
+    ),
 ) -> Any:
     """Grade an answer for a task and print its reward.
 
@@ -187,18 +214,19 @@ def grade_command(
         hud task grade fix_bug --answer-file answer.txt[/not dim]
     """
     answer_text = CLI.read_text(answer_file) if answer_file is not None else answer
+    if session is not None and url is None:
+        raise CliError(error="usage", message="--session needs the --url of the env serving it")
     task_id, task_args, placement = _resolve(task, source, url, args)
+    if url is not None and session is None:
+        # Attaching closes the session when this command ends, so it is forgotten either way.
+        with _open_sessions() as sessions:
+            session = sessions.pop(f"{url} {task_id}", None)
 
     async def _run() -> dict[str, Any]:
-        async with placement as runtime, connect(runtime) as client:
-            try:
-                return await client.grade({"answer": answer_text})  # resume a prior start
-            except HudProtocolError as exc:
-                if exc.code != -32600 or exc.message != "no task in progress":
-                    raise
-                # No held session: run the whole lifecycle here (start then grade).
-                await client.start_task(task_id, task_args)
-                return await client.grade({"answer": answer_text})
+        # In a session `hud task start` left, the task it holds; otherwise a fresh start.
+        async with placement as runtime, connect(runtime, session_id=session) as client:
+            (grade,) = await client.grade(task_id, task_args, [Trace(content=answer_text)])
+        return grade.model_dump(mode="json")
 
     result = run_until_terminated(_run())
     typer.echo(json.dumps(result.get("score", result), default=str))
