@@ -1,10 +1,11 @@
 """Stand-ins for the ``claude``, ``codex`` and ``pi`` executables a CLI agent launches.
 
 Each records what the agent handed it (argv, the variables it set, stdin, ``.hud_*``
-files), prints the JSONL stream the real CLI would, and exits as told. Like the real
-CLIs, each is a native executable: a compiled launcher that runs the stub script in its
-own process. ``answer`` and ``prompt`` speak either CLI's stream
-by its executable name.
+files, Pi's ``models.json``), can call what it was configured with (MCP servers, a
+computer, Pi's model), prints the JSONL stream the real CLI would, and exits as told.
+Like the real CLIs, each is a native executable: a compiled launcher that runs the stub
+script in its own process. ``answer`` and ``prompt`` speak either CLI's stream by
+its executable name.
 """
 
 from __future__ import annotations
@@ -64,6 +65,10 @@ record = {{
     }},
     "pid": os.getpid(),
 }}
+# Pi reads its model, endpoint and request settings from models.json in its agent directory.
+_pi_home = os.environ.get("PI_CODING_AGENT_DIR")
+if _pi_home and os.path.exists(os.path.join(_pi_home, "models.json")):
+    record["pi_models"] = json.load(open(os.path.join(_pi_home, "models.json")))
 
 
 def drive_computer(server, actions):
@@ -181,6 +186,35 @@ if behavior.get("computer"):
 if behavior.get("mcp"):
     record["mcp"] = [call_mcp_tool(**call) for call in behavior["mcp"]]
 
+
+# Ask the model Pi's --provider and --model name in models.json, over Chat Completions as
+# an ``openai-completions`` provider is; a failed request fails the CLI, as Pi's would.
+def ask_model():
+    import urllib.request
+
+    name = sys.argv[sys.argv.index("--model") + 1]
+    provider = record["pi_models"]["providers"][sys.argv[sys.argv.index("--provider") + 1]]
+    (model,) = [entry for entry in provider["models"] if entry["id"] == name]
+    key = provider["apiKey"]
+    key = os.environ[key[1:]] if key.startswith("$") else key
+    body = {{"model": name, "messages": [{{"role": "user", "content": record["stdin"]}}],
+            **model.get("samplingParams", {{}})}}
+    request = urllib.request.Request(
+        provider["baseUrl"].rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode(),
+        method="POST",
+    )
+    for header, value in {{**provider.get("headers", {{}}),
+                          "Authorization": "Bearer " + key,
+                          "Content-Type": "application/json"}}.items():
+        request.add_header(header, value)
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)["choices"][0]["message"]["content"]
+
+
+if behavior.get("model"):
+    record["model_reply"] = ask_model()
+
 # Named by time, not pid: sandboxed invocations share pids across pid namespaces.
 with open(os.path.join({captures!r}, f"{{time.time_ns()}}-{{os.getpid()}}.json"), "w") as capture:
     json.dump(record, capture)
@@ -214,6 +248,8 @@ class Stub:
     # Each ``{"name": server, "tool": ..., "arguments": {...}}`` is called on the MCP
     # server the CLI was configured with.
     mcp: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    # Pi only: send one model request, as Pi does, before printing ``stdout``.
+    model: bool = False
     shebang: bool = False
 
     @property
@@ -240,6 +276,7 @@ class Stub:
                     "hang": self.hang,
                     "computer": self.computer,
                     "mcp": self.mcp,
+                    "model": self.model,
                 }
             )
         )
@@ -332,20 +369,6 @@ def claude_result(text: str = "done", *, is_error: bool = False) -> dict[str, An
         "num_turns": 2,
         "total_cost_usd": 0.01,
     }
-
-
-CLAUDE_TURN_LIMIT = {
-    "type": "result",
-    "subtype": "error_max_turns",
-    "is_error": True,
-    "errors": ["Reached maximum number of turns (1)"],
-    "terminal_reason": "max_turns",
-    "stop_reason": "tool_use",
-    "session_id": "session-1",
-    "duration_ms": 5,
-    "num_turns": 2,
-    "total_cost_usd": 0.01,
-}
 
 
 def codex_item(kind: str, item_id: str, **fields: Any) -> dict[str, Any]:
