@@ -14,6 +14,7 @@ class FlakyRelay:
         self.upstream = upstream
         self.port = 0
         self.accepted = 0
+        self._drop_next_request = False
         self._released = asyncio.Event()
         self._released.set()
         self._changed = asyncio.Condition()
@@ -32,6 +33,9 @@ class FlakyRelay:
     def sever(self) -> None:
         for writer in list(self._writers):
             writer.transport.abort()
+
+    def drop_next_request(self) -> None:
+        self._drop_next_request = True
 
     def stall(self) -> None:
         self._released.clear()
@@ -74,7 +78,9 @@ class FlakyRelay:
                 await self._notify()
             up_reader, up_writer = await asyncio.open_connection(*self.upstream)
             try:
-                await asyncio.gather(_pipe(reader, up_writer), _pipe(up_reader, writer))
+                await asyncio.gather(
+                    self._forward(reader, up_writer, writer), _pipe(up_reader, writer)
+                )
             finally:
                 up_writer.transport.abort()
         except OSError:
@@ -84,6 +90,25 @@ class FlakyRelay:
             self.handlers.discard(task)
             writer.transport.abort()
             await self._notify()
+
+    async def _forward(
+        self,
+        reader: asyncio.StreamReader,
+        upstream: asyncio.StreamWriter,
+        downstream: asyncio.StreamWriter,
+    ) -> None:
+        try:
+            while data := await reader.read(65536):
+                if self._drop_next_request:
+                    self._drop_next_request = False
+                    downstream.close()
+                    return
+                upstream.write(data)
+                await upstream.drain()
+        except OSError:
+            pass
+        finally:
+            upstream.transport.abort()
 
 
 async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
