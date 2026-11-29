@@ -476,17 +476,14 @@ the loop sends back as the reply:
 
 ```python hud/environment/server.py · _ControlChannel.handle (hello)
 if method == "hello":
-    # ... parse connections; the connection's first hello opens the session ...
-    await session.bind(connections)
+    # ... the connection's first hello opens the session ...
     result = {"session_id": session.session_id,
               "task": session.task_id,          # the task the session holds
               "env": {"name": env.name, "version": env.version},
               "bindings": [c.to_manifest() for c in env.capabilities]}
 ```
 
-When the rollout has connections to bind, its own or the gateway
-relay a CLI agent in a sandboxed workspace is given, `rollout` binds them with `session.bind`: one
-more `hello` on the open session, which the heartbeat re-sends. Then `rollout` starts the task.
+The heartbeat re-sends that `hello` on the open session. Then `rollout` starts the task.
 
 ## Starting the task
 
@@ -500,7 +497,7 @@ async with session.setup(task.id, task.args) as setup:   # tasks.start
     _record(trace, Step(source="task", task_call=TaskCall(phase="setup", result=setup.model_dump(mode="json"), ...)))
     _record(trace, Step(source="user", messages=setup.prompt))
     arguments = _arguments(agent, setup.prompt, setup.capabilities)
-    run = Run(trace, connections, session.bind)
+    run = Run(trace)
     ...
 ```
 

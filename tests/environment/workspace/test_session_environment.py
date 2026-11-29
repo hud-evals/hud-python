@@ -85,7 +85,6 @@ async def bound_connection_session(root: Path) -> dict[str, str]:
         client.setup(task.id, task.args) as setup,
         SSHClient.open(next(cap for cap in setup.capabilities if cap.name == "shell")) as ssh,
     ):
-        await client.bind((connection,))
         process = await ssh.create_process(SHELL_ENV, connections=(connection,))
         return parsed((await process.wait(check=True)).stdout or b"")
 

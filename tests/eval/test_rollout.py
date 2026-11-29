@@ -8,7 +8,6 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from pathlib import Path
 from typing import Any, ClassVar, Self
 
 import pytest
@@ -16,8 +15,7 @@ import pytest
 from hud import Environment, Run, Setup, Task
 from hud.agents import Agent
 from hud.agents.types import AgentConfig
-from hud.capabilities import Capability, CapabilityClient, Connection
-from hud.eval.run import rollout
+from hud.capabilities import Capability, CapabilityClient
 from hud.runtime import LocalRuntime, Runtime
 from hud.types import ImageContent, PromptMessage, TextContent
 from tests.conftest import eventually
@@ -137,36 +135,6 @@ async def test_a_task_that_cannot_supply_what_the_agent_declares_never_runs_it(
     assert (trace.status, ran) == ("error", [])
     assert trace.error is not None
     assert f"Robot {refusal}" in trace.error
-
-
-@pytest.mark.e2e
-@pytest.mark.sandbox
-async def test_the_agent_holds_its_connections_only_while_it_runs(tmp_path: Path) -> None:
-    env = Environment("searching")
-    env.workspace(tmp_path / "ws")
-
-    @env.template()
-    async def look():
-        yield "go"
-        yield 1.0
-
-    search = Connection(
-        name="search",
-        capability="shell",
-        url="https://search.example/v1",
-        headers={"Authorization": "Bearer secret"},
-    )
-    held = []
-    runs: list[Run] = []
-
-    class Reader(Agent):
-        async def __call__(self, run: Run) -> None:
-            held.append(sorted(run.connections))
-            runs.append(run)
-
-    trace = await rollout(look(), Reader(), runtime=LocalRuntime(env), connections=[search])
-
-    assert (held, runs[0].connections, trace.reward) == ([["search"]], {}, 1.0)
 
 
 @pytest.mark.parametrize(

@@ -70,7 +70,6 @@ is where code running inside the environment does.
 |------|-------------|
 | `async with SSHClient.open(cap) as ssh:` | A connected client for the capability, closed on exit. |
 | `cap.url` | The wire address to hand to an external SDK that connects itself. |
-| `await run.bind(connection)` | Bind a process-bound connection (such as an inference relay) for a process in the environment. |
 
 When `__call__` returns, your access ends: the routes to the environment are cut before grading.
 

@@ -10,7 +10,7 @@ import logging
 import traceback
 import types
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -41,11 +41,10 @@ from .file_tracking import file_tracking_observer
 from .job import job_enter, trace_enter, trace_exit
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Sequence
     from contextlib import AbstractAsyncContextManager
 
     from hud.agents.base import Agent
-    from hud.capabilities.connection import Connection
     from hud.environment.env import Setup
     from hud.environment.file_tracker import FileTrackingOp
     from hud.runtime.core import Provider, RuntimeConfig
@@ -67,8 +66,6 @@ class EnvironmentSession(Protocol):
     """
 
     def setup(self, task_id: str, args: dict[str, Any]) -> AbstractAsyncContextManager[Setup]: ...
-
-    async def bind(self, connections: Sequence[Connection]) -> None: ...
 
     async def grade(
         self, task_id: str, args: dict[str, Any], rollouts: Sequence[Trace]
@@ -164,7 +161,7 @@ def _record(trace: Trace, step: Step) -> None:
 @dataclass
 class Run:
     """What an agent sees of one task besides the arguments its ``__call__`` declares: the
-    trace it writes and the connections an in-box process can bind.
+    trace it writes.
 
     The parameters after ``run`` are the agent's contract: a ``str`` takes the task's one
     user text turn and a ``list[PromptMessage]`` its turns; a ``Capability[Client]`` takes
@@ -174,8 +171,6 @@ class Run:
     """
 
     trace: Trace
-    connections: dict[str, Connection]
-    _bind: Callable[[Sequence[Connection]], Awaitable[None]] = field(repr=False)
 
     def record(self, step: Step) -> None:
         """Append ``step`` to the trace and export it under the trace's id.
@@ -183,11 +178,6 @@ class Run:
         A run whose trace has no id records in memory only.
         """
         _record(self.trace, step)
-
-    async def bind(self, connection: Connection) -> None:
-        """Bind ``connection`` for a process in the environment, beside the ones bound."""
-        self.connections[connection.name] = connection
-        await self._bind(list(self.connections.values()))
 
 
 def _arguments(
@@ -246,7 +236,6 @@ async def rollout(
     group_id: str | None = None,
     trace_id: str | None = None,
     rollout_timeout: float | None = None,
-    connections: Sequence[Connection] = (),
 ) -> Trace:
     """Run ``task`` with ``agent`` on ``runtime``, grade the run, and return the trace.
 
@@ -308,8 +297,6 @@ async def rollout(
                 )
             phase = "starting task"
             async with connect(addr) as session:
-                if connections:
-                    await session.bind(connections)
                 # Holds the run's file tracking from setup until after the agent's access
                 # ends, so its final capture sees nothing the agent does afterwards.
                 async with contextlib.AsyncExitStack() as tracking:
@@ -326,7 +313,7 @@ async def rollout(
                         _record(trace, Step(source="task", task_call=call, started_at=started_at))
                         _record(trace, Step(source="user", messages=setup.prompt))
                         arguments = _arguments(agent, setup.prompt, setup.capabilities)
-                        run = Run(trace, {c.name: c for c in connections}, session.bind)
+                        run = Run(trace)
                         live = True
                         phase = "agent loop"
                         await tracking.enter_async_context(
@@ -349,8 +336,6 @@ async def rollout(
                                 )
                             else:
                                 _record_failure(trace, phase, exc, launched=True)
-                        finally:
-                            run.connections.clear()
                 phase = "grading"
                 await _grade(trace, session, task.id, task.args, phase)
                 if verifier is not None:

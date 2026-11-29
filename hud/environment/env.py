@@ -7,14 +7,12 @@ connections the server binds. ``hud.environment.server`` puts it on the wire.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import functools
 import inspect
 import logging
 import types
 from contextvars import ContextVar
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, TypeVar, cast
 
 from pydantic import (
@@ -31,14 +29,12 @@ from hud.capabilities.base import Capability
 from hud.settings import settings
 from hud.types import PromptMessage, TextContent
 
-from .egress import ConnectionRelay, Peer
 from .workspace import Workspace
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
     from pathlib import Path
 
-    from hud.capabilities.connection import Connection
     from hud.eval.task import Task as EvalTask
 
     from .file_tracker import FileTracker
@@ -204,22 +200,6 @@ class TaskTemplate(Generic[P]):
         return Task(env=self.env.name, id=self.id, args=dict(bound.arguments), environment=self.env)
 
 
-@dataclass(frozen=True, slots=True)
-class _BoundConnection:
-    """A controller connection relayed into one workspace for one control session."""
-
-    connection: Connection
-    workspace: Workspace
-    peer: Peer
-    relay: ConnectionRelay
-    session: str
-
-    def release(self) -> None:
-        self.workspace.remove_process_connection(self.connection.name, self.peer)
-        self.workspace.remove_peer(self.peer)
-        self.relay.stop()
-
-
 class Environment:
     """Capabilities + tasks dispatched over the HUD wire protocol."""
 
@@ -247,8 +227,6 @@ class Environment:
         self._on_stop: list[Callable[[], Awaitable[None]]] = []
         self._on_task_teardown: list[Callable[[], Awaitable[None]]] = []
         self._workspaces: dict[str, Workspace] = {}
-        self._connections: dict[str, _BoundConnection] = {}
-        self._binding = asyncio.Lock()
 
     def template(
         self,
@@ -415,94 +393,11 @@ class Environment:
         for hook in reversed(self._on_stop):
             with contextlib.suppress(Exception):
                 await hook()
-        for bound in reversed(self._connections.values()):
-            bound.release()
-        self._connections.clear()
         self._started = False
         self._hooks_done = False
-
-    def _workspace_for(self, capability: str) -> Workspace:
-        workspace = self._workspaces.get(capability)
-        if workspace is None and capability == "ssh":
-            if len(self._workspaces) > 1:
-                names = ", ".join(sorted(self._workspaces))
-                raise RuntimeError(f"workspace capability {capability!r} is ambiguous: {names}")
-            workspace = next(iter(self._workspaces.values()), None)
-        if workspace is None:
-            raise RuntimeError(f"workspace capability {capability!r} does not exist")
-        return workspace
 
     async def open_session(self) -> None:
         """Start every workspace's sandbox, so a new session's first command does not pay
         for starting it inside its own timeout."""
         for workspace in self._workspaces.values():
             await workspace.sandbox_pid()
-
-    async def bind_connections(self, connections: Sequence[Connection], *, session: str) -> None:
-        """Install one control session's controller connections into their workspaces.
-
-        A connection belongs to the session that supplied it until
-        ``release_session``; a later ``hello`` on the session rebinds its own,
-        replacing a rotated credential, and no session can take a name another
-        one holds.
-        """
-        async with self._binding:
-            if not self._started:
-                raise RuntimeError("environment must be started before connections are bound")
-            owned = [
-                bound.connection for bound in self._connections.values() if bound.session == session
-            ]
-            if owned == list(connections):
-                return
-            for connection in connections:
-                holder = self._connections.get(connection.name)
-                if holder is not None and holder.session != session:
-                    raise RuntimeError(
-                        f"connection {connection.name!r} is bound to another control session"
-                    )
-            for name, held in reversed(list(self._connections.items())):
-                if held.session == session:
-                    held.release()
-                    del self._connections[name]
-
-            bound: list[_BoundConnection] = []
-            try:
-                for connection in connections:
-                    workspace = self._workspace_for(connection.capability)
-                    if not workspace.supports_process_connections:
-                        raise RuntimeError(
-                            f"workspace capability {connection.capability!r} does not support "
-                            "process-bound connections"
-                        )
-                    if any(
-                        peer.name == connection.host and peer.port == connection.port
-                        for peer in workspace.peers
-                    ):
-                        raise RuntimeError(
-                            f"connection endpoint {connection.host}:{connection.port} "
-                            "conflicts with an authored peer"
-                        )
-                    relay = ConnectionRelay(connection)
-                    relay.start()
-                    peer = Peer(
-                        connection.host,
-                        connection.port,
-                        target=("127.0.0.1", relay.port),
-                    )
-                    await workspace.add_peer(peer, first=True)
-                    workspace.add_process_connection(connection.name, peer)
-                    record = _BoundConnection(connection, workspace, peer, relay, session)
-                    self._connections[connection.name] = record
-                    bound.append(record)
-            except BaseException:
-                for record in reversed(bound):
-                    record.release()
-                    self._connections.pop(record.connection.name, None)
-                raise
-
-    def release_session(self, session: str) -> None:
-        """Release a control session's relays."""
-        for name, bound in reversed(list(self._connections.items())):
-            if bound.session == session:
-                bound.release()
-                del self._connections[name]

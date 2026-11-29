@@ -30,7 +30,6 @@ from tests.fixtures.environments import workspace_task
 from tests.fixtures.screen import fake_screen
 
 if TYPE_CHECKING:
-    from hud import Run
     from tests.conftest import HudEnv
 
 UNSANDBOXED = pytest.mark.skipif(
@@ -386,28 +385,6 @@ async def test_in_a_sandbox_an_agent_on_its_provider_key_is_refused_rather_than_
     assert trace.error is not None
     assert "isn't given the agent's model key" in trace.error
     assert stub.captures() == []
-
-
-class SeesConnections(Agent):
-    def __init__(self) -> None:
-        super().__init__()
-        self.seen: list[str] | None = None
-
-    async def __call__(self, run: Run) -> None:
-        self.seen = list(run.connections)
-
-
-@pytest.mark.e2e
-@pytest.mark.sandbox
-async def test_in_a_sandbox_an_agent_that_runs_no_cli_is_given_no_relay(tmp_path: Path) -> None:
-    task = workspace_task(
-        tmp_path / "ws", allowed_hosts={ANY_HOST}, require_isolation=True, track_files=False
-    )
-    agent = SeesConnections()
-
-    await rollout(task(), agent, runtime=LocalRuntime(task.env))
-
-    assert agent.seen == []
 
 
 async def test_a_sandboxed_workspace_that_cannot_relay_is_refused_the_model_key() -> None:

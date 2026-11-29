@@ -86,8 +86,9 @@ class SSHClient(CapabilityClient):
     ) -> asyncssh.SSHClientProcess[bytes]:
         """Open a binary exec channel, reconnecting a dropped transport first.
 
-        ``connections`` are exposed to this process only. The capability must set
-        ``process_connections``, and each connection's ``capability`` must name this one.
+        ``connections`` are relayed to this process only, for as long as it runs; the
+        request carries them whole. The capability must set ``process_connections``, and
+        each connection's ``capability`` must name this one.
         """
         if connections and self.capability.params.get("process_connections") is not True:
             raise ValueError("SSH capability does not support process-bound connections")
@@ -101,13 +102,15 @@ class SSHClient(CapabilityClient):
                 f"connections do not belong to SSH capability {self.capability.name!r}: "
                 f"{', '.join(mismatched)}"
             )
-        requested = list(dict.fromkeys(connection.name for connection in connections))
         try:
             conn = await self._connection()
             kwargs: dict[str, Any] = {"encoding": None}
-            if requested:
+            if connections:
                 kwargs["env"] = {
-                    PROCESS_CONNECTIONS_REQUEST: json.dumps(requested, separators=(",", ":"))
+                    PROCESS_CONNECTIONS_REQUEST: json.dumps(
+                        [connection.to_wire() for connection in connections],
+                        separators=(",", ":"),
+                    )
                 }
             return await conn.create_process(command, **kwargs)
         except asyncssh.ChannelOpenError as exc:

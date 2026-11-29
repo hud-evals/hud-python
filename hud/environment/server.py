@@ -9,7 +9,6 @@ import logging
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from hud.capabilities.connection import Connection
 from hud.environment import load_environment
 from hud.utils.process import run_until_terminated
 
@@ -194,13 +193,6 @@ class _Connection:
         limit = CONTROL_FRAME_LIMIT_BYTES
         try:
             if method == "hello":
-                raw_connections = params.get("connections", [])
-                if not isinstance(raw_connections, list):
-                    raise HudProtocolError(-32602, "hello: 'connections' must be a list")
-                try:
-                    connections = [Connection.from_wire(c) for c in raw_connections]
-                except ValueError as exc:
-                    raise HudProtocolError(-32602, f"hello: {exc}") from exc
                 requested = params.get("session_id")
                 if self.session is None and requested is not None:
                     raise HudProtocolError(
@@ -212,7 +204,6 @@ class _Connection:
                     self.session = await self.channel.open_session()
                 elif requested not in (None, self.session.session_id):
                     raise HudProtocolError(-32600, "this connection already has a session")
-                await self.session.bind(connections)
                 # env.start() ran before serving, so hook-published capabilities
                 # are concrete here.
                 result: dict[str, Any] = {

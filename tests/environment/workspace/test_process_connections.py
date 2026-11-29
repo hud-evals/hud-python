@@ -1,8 +1,8 @@
-"""Controller connections bound to one process: only that process reaches them.
+"""Connections bound to one process: only that process reaches them.
 
-A control session hands the environment a ``Connection``; the workspace serves it
-behind a credential-owning relay that only the process it was requested for may
-connect to. The guard that enforces this has one
+An exec request carries its ``Connection``s; the workspace serves each behind a
+credential-owning relay that only the process it was requested for may connect to, for
+as long as that process runs. The guard that enforces this has one
 backend per kernel facility (seccomp user notification, ptrace), each held to
 the same table; the served workspace is the sandbox-lane scenario.
 """
@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -24,17 +24,16 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import pytest
 
 from hud import Environment, Task
-from hud.capabilities import Capability, Connection, SSHClient
-from hud.environment import HudProtocolError, process_guard
+from hud.capabilities import Connection, SSHClient
+from hud.environment import process_guard
 from hud.environment.client import connect
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, Peer
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
 from hud.runtime import LocalRuntime
-from hud.types import Trace
 from tests.fixtures.environments import scenario
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Generator
+    from collections.abc import AsyncGenerator, Generator
 
 
 pytestmark = pytest.mark.skipif(
@@ -219,7 +218,7 @@ IO_URING_DENIED = (
 
 @pytest.mark.e2e
 @pytest.mark.sandbox
-async def test_only_the_bound_session_process_reaches_a_controller_connection(
+async def test_only_the_process_a_connection_was_requested_for_reaches_it(
     tmp_path: Path,
 ) -> None:
     with (
@@ -233,8 +232,8 @@ async def test_only_the_bound_session_process_reaches_a_controller_connection(
             url=f"http://127.0.0.1:{protected}",
             headers={"Authorization": "Bearer scoped-runtime-token"},
         )
-        # A second connection's relay shares the port on another loopback address;
-        # the bound process must not reach it.
+        # Another process's connection: its relay shares the port on another loopback
+        # address, and a process holding a different connection must not reach it.
         neighbour = Connection(
             name="neighbour",
             capability="ssh",
@@ -251,50 +250,43 @@ async def test_only_the_bound_session_process_reaches_a_controller_connection(
             require_isolation=True,
             track_files=False,
         )
-        cases = {
-            "unbound": (fetch(url), False),
-            "bound": (fetch(url), True),
-            "bound-thread": (threaded_fetch(url), True),
-            "bound-descendant": (in_a_child(fetch(url)), True),
-            "bound-descendant-by-mapped-address": (
-                in_a_child(direct_fetch(f"'::ffff:'+{relay}", connection.port)),
-                True,
+        # Run while another process holds the connection.
+        unbound = {
+            "unbound": fetch(url),
+            "unbound-ordinary-peer": fetch("http://ordinary.hud.invalid"),
+            "unbound-by-unspecified-address": direct_fetch("'0.0.0.0'", connection.port),
+            "unbound-by-unspecified-address-from-the-relay-address": direct_fetch(
+                "'0.0.0.0'", connection.port, f"({relay},0)"
             ),
-            "bound-descendant-through-the-proxy": (
-                in_a_child(
-                    "import http.client,sys;"
-                    f"c=http.client.HTTPConnection('127.0.0.1',{BRIDGE_PORT},timeout=5);"
-                    f"c.request('GET',{url!r});r=c.getresponse();"
-                    "sys.exit(0 if r.status==200 and r.read()==b'ok' else 9)"
-                ),
-                True,
+            "unbound-by-unspecified-ipv6-address-from-the-mapped-relay-address": direct_fetch(
+                "'::'", connection.port, f"('::ffff:'+{relay},0)"
             ),
-            "bound-io-uring": (IO_URING_DENIED, True),
-            "bound-ordinary-peer": (fetch("http://ordinary.hud.invalid"), True),
-            "unbound-ordinary-peer": (fetch("http://ordinary.hud.invalid"), False),
-            "unbound-by-unspecified-address": (direct_fetch("'0.0.0.0'", connection.port), False),
-            "unbound-by-unspecified-address-from-the-relay-address": (
-                direct_fetch("'0.0.0.0'", connection.port, f"({relay},0)"),
-                False,
+            "unbound-by-fast-open-sendto": fast_open_fetch(
+                f"s.sendto(request,{MSG_FASTOPEN},address)", connection.host, connection.port
             ),
-            "unbound-by-unspecified-ipv6-address-from-the-mapped-relay-address": (
-                direct_fetch("'::'", connection.port, f"('::ffff:'+{relay},0)"),
-                False,
+            "unbound-by-fast-open-sendmsg": fast_open_fetch(
+                f"s.sendmsg([request],[],{MSG_FASTOPEN},address)",
+                connection.host,
+                connection.port,
             ),
-            "unbound-by-fast-open-sendto": (
-                fast_open_fetch(
-                    f"s.sendto(request,{MSG_FASTOPEN},address)", connection.host, connection.port
-                ),
-                False,
+        }
+        # Each requests the connection, while another process holds the neighbour.
+        bound = {
+            "bound": fetch(url),
+            "bound-thread": threaded_fetch(url),
+            "bound-descendant": in_a_child(fetch(url)),
+            "bound-descendant-by-mapped-address": in_a_child(
+                direct_fetch(f"'::ffff:'+{relay}", connection.port)
             ),
-            "unbound-by-fast-open-sendmsg": (
-                fast_open_fetch(
-                    f"s.sendmsg([request],[],{MSG_FASTOPEN},address)",
-                    connection.host,
-                    connection.port,
-                ),
-                False,
+            "bound-descendant-through-the-proxy": in_a_child(
+                "import http.client,sys;"
+                f"c=http.client.HTTPConnection('127.0.0.1',{BRIDGE_PORT},timeout=5);"
+                f"c.request('GET',{url!r});r=c.getresponse();"
+                "sys.exit(0 if r.status==200 and r.read()==b'ok' else 9)"
             ),
+            "bound-io-uring": IO_URING_DENIED,
+            "bound-ordinary-peer": fetch("http://ordinary.hud.invalid"),
+            "bound-neighbour": fetch(neighbour.client_url),
         }
         results: dict[str, tuple[int | None, str]] = {}
         task = scenario(env)
@@ -304,14 +296,19 @@ async def test_only_the_bound_session_process_reaches_a_controller_connection(
             client.setup(task.id, task.args) as setup,
             SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
         ):
-            await client.bind((connection, neighbour))
             advertised = ssh.capability.params["process_connections"]
-            for case, (source, bound) in cases.items():
-                process = await ssh.create_process(
-                    python(source), connections=(connection,) if bound else ()
-                )
-                completed = await process.wait()
-                results[case] = (completed.returncode, cast("bytes", completed.stdout).decode())
+            for held, cases, requested in (
+                (connection, unbound, ()),
+                (neighbour, bound, (connection,)),
+            ):
+                async with holding(ssh, held):
+                    for case, source in cases.items():
+                        process = await ssh.create_process(python(source), connections=requested)
+                        completed = await process.wait()
+                        results[case] = (
+                            completed.returncode,
+                            cast("bytes", completed.stdout).decode(),
+                        )
 
     assert advertised is True
     for case in (
@@ -321,6 +318,7 @@ async def test_only_the_bound_session_process_reaches_a_controller_connection(
         "unbound-by-unspecified-ipv6-address-from-the-mapped-relay-address",
         "unbound-by-fast-open-sendto",
         "unbound-by-fast-open-sendmsg",
+        "bound-neighbour",
     ):
         assert results[case][0] != 0, case
     assert results["bound"] == results["bound-thread"] == (0, "ok\n")
@@ -337,9 +335,21 @@ async def test_only_the_bound_session_process_reaches_a_controller_connection(
     assert ordinary_seen == ["Bearer visible"] * 2
 
 
+@asynccontextmanager
+async def holding(ssh: SSHClient, connection: Connection) -> AsyncGenerator[None]:
+    """A process that holds ``connection`` for the block."""
+    process = await ssh.create_process("echo ready; cat >/dev/null", connections=(connection,))
+    assert await process.stdout.readline() == b"ready\n"
+    try:
+        yield
+    finally:
+        process.stdin.write_eof()
+        await process.wait()
+
+
 @pytest.mark.e2e
 @pytest.mark.sandbox
-async def test_a_connection_bound_into_a_running_sandbox_reaches_its_upstream(
+async def test_a_connection_on_a_process_in_a_running_sandbox_reaches_its_upstream(
     tmp_path: Path,
 ) -> None:
     with upstream() as (port, seen):
@@ -356,25 +366,15 @@ async def test_a_connection_bound_into_a_running_sandbox_reaches_its_upstream(
         task = scenario(env)
         async with (
             LocalRuntime(env)(task) as runtime,
-            connect(runtime) as first,
-            first.setup(task.id, task.args) as setup,
-            SSHClient.open(
-                next(cap for cap in setup.capabilities if cap.protocol == "ssh")
-            ) as opened,
+            connect(runtime) as client,
+            client.setup(task.id, task.args) as setup,
+            SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
         ):
-            await opened.run("true", check=True)
-            async with (
-                connect(runtime) as later,
-                later.setup(task.id, task.args) as later_setup,
-                SSHClient.open(
-                    next(cap for cap in later_setup.capabilities if cap.protocol == "ssh")
-                ) as ssh,
-            ):
-                await later.bind((connection,))
-                process = await ssh.create_process(
-                    python(fetch(connection.client_url)), connections=(connection,)
-                )
-                completed = await process.wait()
+            await ssh.run("true", check=True)
+            process = await ssh.create_process(
+                python(fetch(connection.client_url)), connections=(connection,)
+            )
+            completed = await process.wait()
 
     assert (completed.returncode, cast("bytes", completed.stdout).decode()) == (0, "ok\n")
     assert seen == ["Bearer late-token"]
@@ -382,7 +382,7 @@ async def test_a_connection_bound_into_a_running_sandbox_reaches_its_upstream(
 
 @pytest.mark.e2e
 @pytest.mark.sandbox
-async def test_a_bound_session_runs_as_the_shell_uid_and_still_reaches_its_connection(
+async def test_a_process_with_a_connection_runs_as_the_shell_uid_and_still_reaches_it(
     tmp_path: Path,
 ) -> None:
     with upstream() as (port, seen):
@@ -408,7 +408,6 @@ async def test_a_bound_session_runs_as_the_shell_uid_and_still_reaches_its_conne
             client.setup(task.id, task.args) as setup,
             SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
         ):
-            await client.bind((connection,))
             process = await ssh.create_process(
                 "echo $(id -u) $(id -g) $(id -G); grep NoNewPrivs /proc/self/status; "
                 + python(fetch(connection.client_url)),
@@ -424,14 +423,12 @@ async def test_a_bound_session_runs_as_the_shell_uid_and_still_reaches_its_conne
 
 @pytest.mark.e2e
 @pytest.mark.sandbox
-async def test_a_later_session_cannot_launch_against_a_released_connection(
-    tmp_path: Path,
-) -> None:
-    with upstream() as (protected, _):
+async def test_a_connection_is_held_by_one_process_and_ends_with_it(tmp_path: Path) -> None:
+    with upstream() as (port, seen):
         connection = Connection(
             name="inference",
             capability="ssh",
-            url=f"http://127.0.0.1:{protected}",
+            url=f"http://127.0.0.1:{port}",
             headers={"Authorization": "Bearer scoped-runtime-token"},
         )
         env = Environment("process-connection")
@@ -439,96 +436,24 @@ async def test_a_later_session_cannot_launch_against_a_released_connection(
             tmp_path / "root", allowed_hosts={ANY_HOST}, require_isolation=True, track_files=False
         )
         task = scenario(env)
-        async with LocalRuntime(env)(task) as runtime:
-            async with (
-                connect(runtime) as first,
-                first.setup(task.id, task.args) as first_setup,
-                SSHClient.open(
-                    next(cap for cap in first_setup.capabilities if cap.protocol == "ssh")
-                ) as opened,
-            ):
-                await first.bind((connection,))
-                bound = await opened.create_process(
+        async with (
+            LocalRuntime(env)(task) as runtime,
+            connect(runtime) as client,
+            client.setup(task.id, task.args) as setup,
+            SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
+        ):
+            async with holding(ssh, connection):
+                second = await ssh.create_process(
                     python(fetch(connection.client_url)), connections=(connection,)
                 )
-                first_status = (await bound.wait()).returncode
-            async with (
-                connect(runtime) as later,
-                later.setup(task.id, task.args) as later_setup,
-                SSHClient.open(
-                    next(cap for cap in later_setup.capabilities if cap.protocol == "ssh")
-                ) as opened,
-            ):
-                stale = await opened.create_process(
-                    python(fetch(connection.client_url)), connections=(connection,)
-                )
-                result = await stale.wait()
+                taken = await second.wait()
+            after = await ssh.run(python(fetch(connection.client_url)))
+            again = await ssh.create_process(
+                python(fetch(connection.client_url)), connections=(connection,)
+            )
+            reused = await again.wait()
 
-    assert first_status == 0
-    assert result.returncode == 1
-
-
-def echo_env() -> Environment:
-    env = Environment("sessions")
-
-    @env.template()
-    async def echo(tag: str):
-        yield f"go {tag}"
-        yield {"score": 1.0, "tag": tag}
-
-    return env
-
-
-def inference(token: str) -> Connection:
-    return Connection(
-        name="inference",
-        capability="ssh",
-        url="https://inference.hud.so",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-
-
-async def resolved_names(capabilities: list[Capability]) -> list[str]:
-    """The names a run with ``capabilities`` resolves through its ``/etc/hosts``."""
-    async with SSHClient.open(next(cap for cap in capabilities if cap.protocol == "ssh")) as ssh:
-        hosts = str((await ssh.run("cat /etc/hosts", check=True)).stdout)
-    return [name for line in hosts.splitlines() for name in line.split()[1:]]
-
-
-async def a_finished_session_releases_its_connection(env: Environment, root: Path) -> None:
-    env.workspace(root, network=False)
-    async with LocalRuntime(env)(ECHO) as runtime:
-        async with connect(runtime) as first:
-            await first.bind([inference("first")])
-            await first.grade("echo", {"tag": "a"}, [Trace(content="x")])
-        async with connect(runtime) as second:
-            await second.bind([inference("rotated")])
-            async with second.setup("echo", {"tag": "b"}) as setup:
-                names = await resolved_names(setup.capabilities)
-            assert names.count(inference("rotated").host) == 1
-            (grade,) = await second.grade("echo", {"tag": "b"}, [Trace(content="x")])
-            assert grade.model_extra == {"tag": "b"}
-
-
-async def a_live_session_keeps_its_connection_name(env: Environment, root: Path) -> None:
-    env.workspace(root, network=False)
-    async with LocalRuntime(env)(ECHO) as runtime, connect(runtime) as first:
-        await first.bind([inference("a")])
-        async with connect(runtime) as second:
-            with pytest.raises(HudProtocolError, match="bound to another control session"):
-                await second.bind([inference("b")])
-
-
-@pytest.mark.e2e
-@pytest.mark.sandbox
-@pytest.mark.parametrize(
-    "scenario",
-    [
-        a_finished_session_releases_its_connection,
-        a_live_session_keeps_its_connection_name,
-    ],
-)
-async def test_a_sessions_workspace_bindings_end_with_the_session(
-    tmp_path: Path, scenario: Callable[[Environment, Path], Awaitable[None]]
-) -> None:
-    await scenario(echo_env(), tmp_path / "root")
+    assert (taken.returncode, "in use by another process" in str(taken.stderr)) == (1, True)
+    assert after.returncode != 0
+    assert (reused.returncode, cast("bytes", reused.stdout).decode()) == (0, "ok\n")
+    assert seen == ["Bearer scoped-runtime-token"]

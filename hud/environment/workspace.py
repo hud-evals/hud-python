@@ -23,9 +23,11 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 import asyncssh
 
 from hud.capabilities.base import Capability
+from hud.capabilities.connection import Connection
 from hud.capabilities.ssh import PROCESS_CONNECTIONS_REQUEST
 from hud.environment.egress import (
     VISITOR_PORT,
+    ConnectionRelay,
     Egress,
     Peer,
     bind_addresses,
@@ -734,17 +736,50 @@ class Workspace:
             and process_connections_supported()
         )
 
-    def add_process_connection(self, name: str, peer: Peer) -> None:
-        if name in self._process_connections:
-            raise RuntimeError(f"process connection {name!r} was already bound")
-        if peer not in self.peers:
-            raise RuntimeError("process connection peer must be installed first")
-        self._process_connections[name] = peer
+    async def _install_connections(
+        self, connections: Sequence[Connection]
+    ) -> list[tuple[Connection, Peer, ConnectionRelay]]:
+        """Relay each of one process's connections into the workspace, for that process.
 
-    def remove_process_connection(self, name: str, peer: Peer) -> None:
-        if self._process_connections.get(name) != peer:
-            raise RuntimeError(f"process connection {name!r} is not bound to that peer")
-        del self._process_connections[name]
+        While a connection is installed every other process runs guarded away from it, so
+        a name another process holds is refused.
+        """
+        if connections and not self.supports_process_connections:
+            raise RuntimeError("this workspace does not support process-bound connections")
+        installed: list[tuple[Connection, Peer, ConnectionRelay]] = []
+        try:
+            for connection in connections:
+                if connection.name in self._process_connections:
+                    raise RuntimeError(
+                        f"connection {connection.name!r} is in use by another process"
+                    )
+                if any(
+                    peer.name == connection.host and peer.port == connection.port
+                    for peer in self.peers
+                ):
+                    raise RuntimeError(
+                        f"connection endpoint {connection.host}:{connection.port} conflicts "
+                        "with an authored peer"
+                    )
+                relay = ConnectionRelay(connection)
+                relay.start()
+                peer = Peer(connection.host, connection.port, target=("127.0.0.1", relay.port))
+                # Claimed before the await, so a concurrent process cannot take the name.
+                self._process_connections[connection.name] = peer
+                installed.append((connection, peer, relay))
+                await self.add_peer(peer, first=True)
+        except BaseException:
+            self._release_connections(installed)
+            raise
+        return installed
+
+    def _release_connections(
+        self, installed: Sequence[tuple[Connection, Peer, ConnectionRelay]]
+    ) -> None:
+        for connection, peer, relay in reversed(installed):
+            del self._process_connections[connection.name]
+            self.remove_peer(peer)
+            relay.stop()
 
     def _shell_identity(self) -> tuple[int, int] | None:
         """The (uid, gid) agent sessions drop to, if they drop at all.
@@ -1490,10 +1525,11 @@ class Workspace:
         auth_path.write_text(pub_path.read_text().strip() + "\n", encoding="ascii")
         return auth_path
 
-    def _requested_process_connections(
-        self,
+    @staticmethod
+    def _requested_connections(
         process: asyncssh.SSHServerProcess[bytes],
-    ) -> tuple[str, ...]:
+    ) -> tuple[Connection, ...]:
+        """The connections an exec request carries for its process alone."""
         raw = getattr(process, "env", {}).get(PROCESS_CONNECTIONS_REQUEST)
         if raw is None:
             return ()
@@ -1501,13 +1537,12 @@ class Workspace:
             requested = json.loads(raw)
         except json.JSONDecodeError as exc:
             raise ValueError("invalid process connection request") from exc
-        if not isinstance(requested, list) or not all(isinstance(name, str) for name in requested):
-            raise ValueError("process connection request must be a list of names")
-        names = tuple(dict.fromkeys(str(name) for name in requested))
-        missing = [name for name in names if name not in self._process_connections]
-        if missing:
-            raise ValueError(f"process connection is not bound: {', '.join(missing)}")
-        return names
+        if not isinstance(requested, list):
+            raise ValueError("process connection request must be a list of connections")
+        connections = tuple(Connection.from_wire(item) for item in requested)
+        if len({connection.name for connection in connections}) != len(connections):
+            raise ValueError("process connection request names a connection twice")
+        return connections
 
     def _process_connection_targets(self, names: Sequence[str]) -> frozenset[tuple[str, int]]:
         addresses = self.addresses
@@ -1626,6 +1661,25 @@ class Workspace:
         process.exit(child.returncode)
 
     async def _handle_process(self, process: asyncssh.SSHServerProcess[bytes]) -> None:
+        """Serve one exec request, with the connections it carries installed for it alone."""
+        try:
+            installed = await self._install_connections(self._requested_connections(process))
+        except (ValueError, RuntimeError) as exc:
+            LOGGER.warning("workspace session setup failed: %s", exc)
+            if not process.channel.is_closing():
+                process.stderr.write(f"workspace: cannot prepare shell: {exc}\n".encode())
+                process.exit(1)
+            return
+        try:
+            await self._serve_process(
+                process, tuple(connection.name for connection, *_ in installed)
+            )
+        finally:
+            self._release_connections(installed)
+
+    async def _serve_process(
+        self, process: asyncssh.SSHServerProcess[bytes], requested_connections: tuple[str, ...]
+    ) -> None:
         guard: ProcessConnectionGuard | None = None
         mount_view: Literal["workspace"] | list[str] = "workspace"
         privileges: Privileges | None = None
@@ -1637,7 +1691,6 @@ class Workspace:
             term_type = process.term_type
             wants_tty = bool(term_type)
             session_env = {"TERM": term_type} if term_type else None
-            requested_connections = self._requested_process_connections(process)
             if self._process_connections:
                 guard_interpreter = _process_guard_interpreter()
                 if (

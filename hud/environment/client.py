@@ -33,7 +33,6 @@ from .utils import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
-    from hud.capabilities.connection import Connection
     from hud.environment.file_tracker import FileTrackingOp
     from hud.runtime.core import Runtime
     from hud.runtime.dial import Streams
@@ -184,8 +183,6 @@ class HudClient:
         self._session_id: str | None = None
         # The environment's capabilities at their environment-native addresses.
         self._bindings: list[Capability] = []
-        # The routes and connections ``hello`` bound, which ``ping`` re-sends.
-        self._bound: dict[str, Any] = {}
         self._legacy_files: _LegacyFileTracking | None = None
         self._forwarders: list[asyncio.Server] = []
         self._tunnels: set[asyncio.Task[None]] = set()
@@ -227,7 +224,6 @@ class HudClient:
 
     async def hello(self) -> None:
         """Open this connection's session, which closes with the connection."""
-        self._bound = {}
         result = await self._call("hello", {})
         bindings = [Capability.from_manifest(binding) for binding in result["bindings"]]
         legacy = [b for b in bindings if b.protocol == _LEGACY_FILE_TRACKING]
@@ -237,14 +233,6 @@ class HudClient:
                 self._legacy_files = _LegacyFileTracking(legacy[0], self._dial)
         self._session_id = result["session_id"]
         self._bindings = bindings
-
-    async def bind(self, connections: Sequence[Connection]) -> None:
-        """Bind ``connections`` to this session in place of the ones it holds."""
-        bound = {key: value for key, value in self._bound.items() if key != "connections"}
-        if connections:
-            bound["connections"] = [connection.to_wire() for connection in connections]
-        await self._call("hello", {"session_id": self.session_id, **bound})
-        self._bound = bound
 
     async def list_tasks(self) -> list[dict[str, Any]]:
         """The env's task manifest entries: ``id``, ``description``, the ``args`` schema,
@@ -342,9 +330,7 @@ class HudClient:
 
     async def ping(self, *, reply_timeout: float) -> None:
         """Re-send this session's ``hello`` to probe the connection."""
-        await self._call(
-            "hello", {"session_id": self.session_id, **self._bound}, reply_timeout=reply_timeout
-        )
+        await self._call("hello", {"session_id": self.session_id}, reply_timeout=reply_timeout)
 
     async def files(self, op: FileTrackingOp) -> dict[str, Any] | None:
         """Run one file-tracking operation; ``None`` when the environment tracks no files."""

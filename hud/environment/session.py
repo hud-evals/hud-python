@@ -19,12 +19,10 @@ if TYPE_CHECKING:
     from collections.abc import (
         AsyncGenerator,
         Generator,
-        Sequence,
     )
     from pathlib import PurePosixPath
 
     from hud.capabilities.base import Capability
-    from hud.capabilities.connection import Connection
 
     from .env import Environment, TaskTemplate
 
@@ -132,10 +130,6 @@ class Session:
         """The id of the task this session holds suspended, if any."""
         return None if self._held is None else self._held[0].id
 
-    async def bind(self, connections: Sequence[Connection]) -> None:
-        """Bind ``connections`` in place of the ones the session holds."""
-        await self.env.bind_connections(connections, session=self.session_id)
-
     async def start_task(self, task_id: str, args: dict[str, Any]) -> Setup:
         """Start ``task_id``, replacing any task held here, and return its setup.
 
@@ -205,9 +199,8 @@ class Session:
                 await self._teardown(held[1])
 
     async def close(self) -> None:
-        """End the session: tear down any task it holds and release what ``bind`` installed."""
+        """End the session: tear down any task it holds."""
         await self.cancel()
-        self.env.release_session(self.session_id)
 
     @contextlib.contextmanager
     def _current(self) -> Generator[None]:

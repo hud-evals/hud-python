@@ -22,8 +22,6 @@ graded [`Trace`](#trace) the rollout returns.
 
 | Member | Type | Description |
 |--------|------|-------------|
-| `run.connections` | `dict[str, Connection]` | HUD-provided endpoints, such as inference, that a process inside the environment can bind. |
-| `await run.bind(connection)` | method | Bind one more process-bound connection, beside the ones bound. |
 | `run.trace` | `Trace` | The trajectory the agent fills. **The answer is `run.trace.content`.** |
 
 ## `Grade`

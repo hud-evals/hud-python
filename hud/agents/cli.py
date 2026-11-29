@@ -73,7 +73,7 @@ class CLIAgent(Agent[ConfigT_co]):
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
     ) -> None:
-        endpoint = await model_endpoint(run, shell, self.provider, gateway=self.config.gateway)
+        endpoint = model_endpoint(shell, self.provider, gateway=self.config.gateway)
         connection = endpoint.connection if endpoint is not None else None
         kind = shell.params.get("shell", "bash")
         async with SSHClient.open(shell) as ssh:
@@ -116,8 +116,7 @@ class CLIAgent(Agent[ConfigT_co]):
         """This CLI's run for one rollout, its files in place for the block."""
 
 
-async def model_endpoint(
-    run: Run,
+def model_endpoint(
     shell: Capability[SSHClient],
     provider: Literal["anthropic", "openai"],
     *,
@@ -125,30 +124,25 @@ async def model_endpoint(
 ) -> ModelEndpoint | None:
     """Where the CLI calls its model, or ``None`` to use the workspace's own login.
 
-    Through the run's ``inference`` connection when it has one. A sandboxed workspace that
-    supports process connections reaches the HUD gateway through a relay bound to the CLI's
-    process, which holds ``HUD_API_KEY`` outside the sandbox. Otherwise the CLI holds a key,
-    which only a workspace declared unsandboxed (isolation ``none``) is given.
+    The HUD gateway takes ``HUD_API_KEY``. A workspace that supports process connections
+    reaches it through a relay bound to the CLI's process alone, which holds the key outside
+    the sandbox. Otherwise the CLI holds a key, which only a
+    workspace declared unsandboxed (isolation ``none``) is given.
     """
     routed = routes_to_gateway(provider, gateway=gateway)
-    relay = routed and settings.api_key and shell.params.get("process_connections")
-    if relay and "inference" not in run.connections:
-        await run.bind(
-            Connection(
-                name="inference",
-                capability=shell.name,
-                url=settings.hud_gateway_url,
-                headers={"Authorization": f"Bearer {settings.api_key}", **get_trace_headers()},
-            )
+    key = settings.api_key
+    if routed and key and shell.params.get("process_connections"):
+        connection = Connection(
+            name="inference",
+            capability=shell.name,
+            url=settings.hud_gateway_url,
+            headers={"Authorization": f"Bearer {key}", **get_trace_headers()},
         )
-    if (connection := run.connections.get("inference")) is not None:
         return ModelEndpoint(connection.client_url, "hud-process-bound", {}, True, connection)
     if routed:
-        if not settings.api_key:
+        if not key:
             raise ValueError("HUD_API_KEY is required for HUD gateway routing")
-        endpoint = ModelEndpoint(
-            settings.hud_gateway_url, settings.api_key, get_trace_headers(), True, None
-        )
+        endpoint = ModelEndpoint(settings.hud_gateway_url, key, get_trace_headers(), True, None)
     elif key := provider_api_key(provider):
         variable, default = _PROVIDER_URLS[provider]
         endpoint = ModelEndpoint(os.environ.get(variable) or default, key, {}, False, None)
@@ -157,9 +151,9 @@ async def model_endpoint(
     if shell.params.get("isolation") != "none":
         raise RuntimeError(
             f"the {shell.name!r} workspace is sandboxed, so it isn't given the agent's model "
-            "key: pass the rollout an 'inference' connection, or give the workspace its own "
-            "network (network=False or allowed_hosts) on a host with a process guard so the "
-            "rollout relays HUD_API_KEY"
+            "key: give the workspace its own network (network=False or allowed_hosts) on a "
+            "host with a process guard, so the agent relays its gateway key to the CLI's "
+            "process"
         )
     return endpoint
 
