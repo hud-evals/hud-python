@@ -4,7 +4,8 @@ Clients that reconnect (``SSHClient``, the control-channel tunnels) are driven
 through ``relay`` to fake an unreliable network between them and a real
 server: ``FlakyRelay.sever`` drops every relayed connection,
 ``FlakyRelay.refuse`` closes the next connections as soon as they are
-accepted, and ``FlakyRelay.stall`` holds new connections without
+accepted, ``FlakyRelay.drop_next_request`` closes a connection as the next
+bytes arrive on it, and ``FlakyRelay.stall`` holds new connections without
 forwarding them until ``FlakyRelay.release``.
 """
 
@@ -28,6 +29,7 @@ class FlakyRelay:
         # Connections accepted so far, refused and stalled ones included.
         self.accepted = 0
         self._refusals = 0
+        self._drop_next_request = False
         self._released = asyncio.Event()
         self._released.set()
         self._changed = asyncio.Condition()
@@ -53,6 +55,10 @@ class FlakyRelay:
     def refuse(self, count: int) -> None:
         """Close each of the next ``count`` connections as soon as it is accepted."""
         self._refusals = count
+
+    def drop_next_request(self) -> None:
+        """Close the connection the next client bytes arrive on, without forwarding them."""
+        self._drop_next_request = True
 
     def stall(self) -> None:
         """Hold new connections open without forwarding them until ``release``."""
@@ -100,7 +106,9 @@ class FlakyRelay:
                 await self._notify()
             up_reader, up_writer = await asyncio.open_connection(*self.upstream)
             try:
-                await asyncio.gather(_pipe(reader, up_writer), _pipe(up_reader, writer))
+                await asyncio.gather(
+                    self._forward(reader, up_writer, writer), _pipe(up_reader, writer)
+                )
             finally:
                 up_writer.transport.abort()
         except OSError:
@@ -110,6 +118,25 @@ class FlakyRelay:
             self.handlers.discard(task)
             writer.transport.abort()
             await self._notify()
+
+    async def _forward(
+        self,
+        reader: asyncio.StreamReader,
+        upstream: asyncio.StreamWriter,
+        downstream: asyncio.StreamWriter,
+    ) -> None:
+        try:
+            while data := await reader.read(65536):
+                if self._drop_next_request:
+                    self._drop_next_request = False
+                    downstream.close()
+                    return
+                upstream.write(data)
+                await upstream.drain()
+        except OSError:
+            pass
+        finally:
+            upstream.transport.abort()
 
 
 async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
