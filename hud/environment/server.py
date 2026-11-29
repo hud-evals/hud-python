@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import contextlib
 import logging
-import math
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -57,20 +56,15 @@ def default_serve_command(port: int = DEFAULT_PORT) -> str:
 class _ControlChannel:
     """The open sessions of one bound server, by id.
 
-    A connection's first ``hello`` opens a session or attaches to an open one by id, and a
-    session has at most one connection. When its connection ends, even mid-call, a session
-    stays open for the lease that connection's ``hello`` asked for (none by default), so a
-    later connection can attach and carry on; a task start or grade in progress runs on
-    meanwhile. Then the session closes, cancelling its task, even mid-call, and releasing
-    its bindings. ``bye`` closes it at once.
+    A connection's first ``hello`` opens a session, which lives as long as that
+    connection: when it ends, even mid-call, or says ``bye``, the session closes,
+    cancelling its task and releasing its bindings.
     """
 
     def __init__(self, env: Environment) -> None:
         self.env = env
         self._open: dict[str, Session] = {}
-        self._attached: set[str] = set()
-        self._expiries: dict[str, asyncio.Task[None]] = {}
-        # The task start or grade each session is running, which can outlive its connection.
+        # The task start or grade each session is running.
         self.running: dict[str, asyncio.Task[dict[str, Any]]] = {}
 
     async def handle(
@@ -85,38 +79,16 @@ class _ControlChannel:
             await connection.serve(first, reader)
         finally:
             if connection.session is not None:
-                await self._detach(connection.session, connection.lease)
+                await self.close_session(connection.session)
 
-    async def attach(self, requested: str | None) -> Session:
-        """The session a connection's first ``hello`` names, or a new one."""
-        if requested is None:
-            session = await Session.open(self.env)
-            self._open[session.session_id] = session
-        elif requested in self._attached:
-            raise HudProtocolError(-32600, f"session {requested!r} has a live connection")
-        elif (session := self._open.get(requested)) is None:
-            raise HudProtocolError(-32600, f"unknown session: {requested!r}")
-        else:
-            self._expiries.pop(requested).cancel()
-        self._attached.add(session.session_id)
+    async def open_session(self) -> Session:
+        session = await Session.open(self.env)
+        self._open[session.session_id] = session
         return session
 
     def session(self, session_id: str) -> Session | None:
         """The open session ``session_id``, if any."""
         return self._open.get(session_id)
-
-    async def _detach(self, session: Session, lease: float) -> None:
-        """Close a session its connection left, or keep it open ``lease`` seconds longer."""
-        self._attached.discard(session.session_id)
-        if lease:
-            self._expiries[session.session_id] = asyncio.create_task(self._expire(session, lease))
-        else:
-            await self.close_session(session)
-
-    async def _expire(self, session: Session, lease: float) -> None:
-        await asyncio.sleep(lease)
-        del self._expiries[session.session_id]
-        await self.close_session(session)
 
     async def close_session(self, session: Session) -> None:
         del self._open[session.session_id]
@@ -131,18 +103,8 @@ class _ControlChannel:
 
     async def close(self) -> None:
         """Close every open session (server shutdown)."""
-        expiries = list(self._expiries.values())
-        self._expiries.clear()
-        for expiry in expiries:
-            expiry.cancel()
-        await asyncio.gather(*expiries, return_exceptions=True)
         for session in list(self._open.values()):
             await self.close_session(session)
-
-
-def _log_abandoned_failure(call: asyncio.Task[dict[str, Any]]) -> None:
-    if not call.cancelled() and (exc := call.exception()) is not None:
-        LOGGER.warning("a task call its connection left failed: %r", exc)
 
 
 class _Connection:
@@ -150,15 +112,13 @@ class _Connection:
 
     tasks.start and tasks.grade run the task's own code, which can take as long as it
     likes, so the connection awaits them beside its read loop: a cancel or a bye still
-    reaches the call, and any other request meanwhile is refused. A call the connection
-    leaves stays with its session, which the lease keeps open or closes.
+    reaches the call, and any other request meanwhile is refused.
     """
 
     def __init__(self, channel: _ControlChannel, writer: asyncio.StreamWriter) -> None:
         self.channel = channel
         self.writer = writer
         self.session: Session | None = None
-        self.lease = 0.0
         self._work: asyncio.Task[bool] | None = None
         self._work_id: int | str | None = None
         self._call: asyncio.Task[dict[str, Any]] | None = None
@@ -191,10 +151,6 @@ class _Connection:
                     return
         finally:
             next_frame.cancel()
-            if self._work is not None and self._call is not None and not self._call.done():
-                # The connection ended mid-call: the lease decides the rest, and a failure
-                # has no one to report to but the log.
-                self._call.add_done_callback(_log_abandoned_failure)
             await self._stop_work()
 
     async def _receive(self, msg: dict[str, Any]) -> bool:
@@ -246,23 +202,16 @@ class _Connection:
                 except ValueError as exc:
                     raise HudProtocolError(-32602, f"hello: {exc}") from exc
                 requested = params.get("session_id")
-                if requested is not None and not isinstance(requested, str):
-                    raise HudProtocolError(-32602, "hello: 'session_id' must be a string")
-                requested_lease = params.get("lease", 0)
-                if (
-                    isinstance(requested_lease, bool)
-                    or not isinstance(requested_lease, int | float)
-                    or not math.isfinite(requested_lease)
-                    or requested_lease < 0
-                ):
+                if self.session is None and requested is not None:
                     raise HudProtocolError(
-                        -32602, "hello: 'lease' must be a non-negative number of seconds"
+                        -32600,
+                        f"hello: cannot attach to session {requested!r}; a session lives only "
+                        "as long as the connection that opened it",
                     )
                 if self.session is None:
-                    self.session = await self.channel.attach(requested)
+                    self.session = await self.channel.open_session()
                 elif requested not in (None, self.session.session_id):
                     raise HudProtocolError(-32600, "this connection already has a session")
-                self.lease = float(requested_lease)
                 await self.session.bind(connections)
                 # env.start() ran before serving, so hook-published capabilities
                 # are concrete here.
@@ -283,11 +232,6 @@ class _Connection:
             elif (session := self.session) is None:
                 raise HudProtocolError(-32600, f"{method}: send hello first")
             elif method in ("tasks.start", "tasks.grade"):
-                running = self.channel.running.get(session.session_id)
-                if running is not None and not running.done():
-                    raise HudProtocolError(
-                        -32600, f"{method}: the session is still running an earlier call"
-                    )
                 if method == "tasks.start":
                     task_id, args = params.get("id"), params.get("args") or {}
                     if not isinstance(task_id, str):

@@ -153,7 +153,7 @@ The [runtime reference](/v6/reference/runtime) covers each constructor and how t
 
 `hud eval` starts and stops the env subprocess for you. `hud serve` instead exposes the same control
 channel as a standalone, long-lived process - useful for talking to a running env from a script, testing
-a packaged image by hand, or driving `hud task start` and `hud task grade` yourself.
+or testing a packaged image by hand with `hud eval --runtime tcp://host:port`.
 
 ```bash
 hud serve            # auto-detect env.py, bind :8765

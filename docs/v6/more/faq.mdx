@@ -81,7 +81,7 @@ Running locally with your own provider key (`hud serve`, `hud eval ... claude`) 
 
 <Accordion title="hud eval vs hud serve vs hud deploy - which when?">
 - **`hud eval tasks.py claude`** - run an agent over your tasks and grade them. Your main loop.
-- **`hud serve env.py`** - serve the environment locally so you can drive one task by hand (`hud task start` / `hud task grade`).
+- **`hud serve env.py`** - serve the environment locally so a script or `hud eval --runtime tcp://...` can run tasks against it.
 - **`hud deploy`** - upload the environment, build its image on the HUD platform, and publish it, in one step.
 
 Full surface in the [CLI reference](/v6/reference/cli).

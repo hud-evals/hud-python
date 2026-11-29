@@ -33,7 +33,7 @@ Every command that changes platform state takes `--dry-run`, which previews the 
 
 If the HUD API deprecates a route that `hud` calls, `hud` prints a warning to stderr with the route's sunset date and replacement. Upgrade `hud` when you see one. SDK code receives it as `hud.utils.exceptions.HudDeprecationWarning`, a `FutureWarning`.
 
-Resource commands use noun-verb grammar (`hud jobs list`, `hud models list`, `hud task start`).
+Resource commands use noun-verb grammar (`hud jobs list`, `hud models list`, `hud task list`).
 
 ## Build & iterate
 
@@ -177,22 +177,19 @@ timeout, is still graded when it can be; its `trace_error` says what failed.
 | `--json` | Structured results on stdout. |
 | `--dry-run` | Print the resolved eval plan without running. |
 
-## Run a packaged image
+## List tasks
 
-`hud task start` / `hud task grade` resolve authored task slugs and arguments from `--source` (default `.`). Without `--url`, HUD serves the bound environment's template file in a subprocess. With both `--source` and `--url`, it runs the resolved task against the already-served environment. Pass `--url` without `--source` to call a raw template id with explicit `--args`. `hud task list` always reads from source.
-
-With `--url`, `hud task start` leaves the task's session open on the served environment for a day and remembers its id in `~/.hud/task-sessions.json`; `hud task grade` with the same `--url` attaches to it, or to the session `--session` names. Without a session to attach to, `hud task grade` starts the task and grades it in one go.
+`hud task list` prints the slug, task id, and args of each task a source (`--source`, default `.`)
+exposes. To run them against a packaged image, serve it and pass `--runtime tcp://host:port` to
+`hud eval`.
 
 ```bash
 hud task list
-hud task start fix_bug --source tasks.py --url tcp://127.0.0.1:8765
-hud task grade fix_bug --source tasks.py --url tcp://127.0.0.1:8765 --answer "..."
+hud task list --source tasks.json --quiet
 ```
 
 | Command | Key options |
 |---------|-------------|
-| `hud task start <task>` | `--source`/`-s`, `--args` (JSON), `--url`/`-u`, `--json` |
-| `hud task grade <task>` | `--answer`, `--answer-file` (`-` reads stdin), `--source`, `--args`, `--url`, `--session`, `--json` |
 | `hud task list` | `--source`/`-s`, `--json`, `--quiet` |
 
 ## Platform

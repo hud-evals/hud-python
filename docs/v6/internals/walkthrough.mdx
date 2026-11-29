@@ -438,7 +438,7 @@ closes.
 
 ```python hud/environment/client.py · connect
 @asynccontextmanager
-async def connect(runtime, *, session_id=None, lease=None):
+async def connect(runtime):
     while True:                                     # until runtime.ready_timeout
         try:
             reader, writer = await asyncio.open_connection(host, port)
@@ -446,7 +446,7 @@ async def connect(runtime, *, session_id=None, lease=None):
             ...; continue                           # not accepting yet, retry
         client = HudClient(reader, writer, endpoint=(host, port))
         try:
-            await client.hello(...)                 # handshake
+            await client.hello()                    # handshake
             break
         except (EOFError, OSError):
             await client.close(); ...               # accepted but no env behind it, retry
@@ -459,28 +459,27 @@ async def connect(runtime, *, session_id=None, lease=None):
 ```
 
 `hello()` sends the frame and keeps the session id and the env's bindings from the reply. Routing
-them waits for a run's setup, which is the only time an agent reaches them. An optional `session_id` attaches to an open session instead of opening a fresh one;
-the [suspended task](/v6/internals/control-channel#the-suspended-task) section describes that path.
+them waits for a run's setup, which is the only time an agent reaches them. The session lives as long
+as this connection; the [suspended task](/v6/internals/control-channel#the-suspended-task) section
+describes how it ends.
 
 ```python hud/environment/client.py · HudClient.hello
-async def hello(self, session_id=None):
-    params = {} if session_id is None else {"session_id": session_id}
-    result = await self._call("hello", params)      # -> server session
+async def hello(self):
+    result = await self._call("hello", {})          # -> server session
     bindings = [Capability.from_manifest(b) for b in result["bindings"]]
     self._session_id, self._bindings = result["session_id"], bindings
 ```
 
 On the server, the `hello` branch binds the session's connections and answers with
-the env identity and its capabilities (a connection's first `hello` opens the session, or
-attaches to the open one it names; see the link above). Each branch produces a `result` that
+the env identity and its capabilities (a connection's first `hello` opens the session). Each branch produces a `result` that
 the loop sends back as the reply:
 
 ```python hud/environment/server.py · _ControlChannel.handle (hello)
 if method == "hello":
-    # ... parse connections and lease; open or attach the session ...
+    # ... parse connections; the connection's first hello opens the session ...
     await session.bind(connections)
     result = {"session_id": session.session_id,
-              "task": session.task_id,          # the task an attached session holds
+              "task": session.task_id,          # the task the session holds
               "env": {"name": env.name, "version": env.version},
               "bindings": [c.to_manifest() for c in env.capabilities]}
 ```
@@ -711,8 +710,7 @@ This reading path exposes the boundaries encoded by the rollout engine.
   `LocalRuntime`, a loopback port on an environment started in this process. A verifier in another environment causes
   a second acquisition after the actor acquisition exits.
 - **A session holds one suspended task.** A `_ControlChannel` keys its `Session`s by id, so
-  concurrent sessions each own their own task, and a session leased past its connection stays
-  open for a later one to attach and grade (see the
+  concurrent sessions each own their own task, and a session closes with its connection (see the
   [control channel](/v6/internals/control-channel#the-suspended-task)).
 - **The agent loop runs in the caller's process.** Every provider except `HostedRuntime` is
   *client-here*: the host can be anywhere, but `agent(run)` executes locally. With the

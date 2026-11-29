@@ -225,26 +225,10 @@ class HudClient:
         for tunnel in list(self._tunnels):
             tunnel.cancel()
 
-    async def hello(
-        self,
-        session_id: str | None = None,
-        *,
-        lease: float | None = None,
-    ) -> None:
-        """Open this connection's session, or attach to one.
-
-        ``session_id`` attaches to that open session, with any task it holds, instead
-        of opening a fresh one; it must be the connection's first ``hello``. ``lease``
-        keeps the session open that many seconds after this connection ends; by
-        default it closes with the connection, cancelling its task.
-        """
+    async def hello(self) -> None:
+        """Open this connection's session, which closes with the connection."""
         self._bound = {}
-        if lease is not None:
-            self._bound["lease"] = lease
-        params = dict(self._bound)
-        if session_id is not None:
-            params["session_id"] = session_id
-        result = await self._call("hello", params)
+        result = await self._call("hello", {})
         bindings = [Capability.from_manifest(binding) for binding in result["bindings"]]
         legacy = [b for b in bindings if b.protocol == _LEGACY_FILE_TRACKING]
         if legacy:
@@ -253,7 +237,6 @@ class HudClient:
                 self._legacy_files = _LegacyFileTracking(legacy[0], self._dial)
         self._session_id = result["session_id"]
         self._bindings = bindings
-        self._task = result.get("task")
 
     async def bind(self, connections: Sequence[Connection]) -> None:
         """Bind ``connections`` to this session in place of the ones it holds."""
@@ -422,14 +405,11 @@ class HudClient:
 
 
 @asynccontextmanager
-async def connect(
-    runtime: Runtime, *, session_id: str | None = None, lease: float | None = None
-) -> AsyncGenerator[HudClient]:
+async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
     """Open a session on the environment ``runtime`` places.
 
-    A served environment yields a ``HudClient`` over its control channel: ``session_id``
-    attaches to that open session instead, and ``lease`` keeps the session open that many
-    seconds after this connection ends, for a later one to attach. Connecting retries
+    A served environment yields a ``HudClient`` over its control channel, whose session
+    closes with the connection. Connecting retries
     until the environment answers ``hello``, for the runtime's ``ready_timeout``: a proxied
     port (``docker -p``, a port-forward) can accept before the environment behind it
     serves. While the session is open, a heartbeat probes the connection; a failure cancels
@@ -448,7 +428,7 @@ async def connect(
             continue
         client = HudClient(reader, writer, dial=dial)
         try:
-            await client.hello(session_id, lease=lease)
+            await client.hello()
             break
         except asyncio.CancelledError:
             client.abort()

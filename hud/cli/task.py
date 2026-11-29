@@ -1,97 +1,19 @@
-"""``hud task`` — start a task (get its prompt) or grade an answer."""
+"""``hud task``: the tasks a source exposes."""
 
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager, nullcontext
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import typer
 
-from hud.cli import (
-    CLI,
-    CliError,
-)
-from hud.environment.client import connect
+from hud.cli import CLI
 from hud.eval.taskset import Taskset
-from hud.runtime.core import Runtime
-from hud.runtime.local import SubprocessRuntime
-from hud.types import Trace
-from hud.utils.process import run_until_terminated
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
-    from contextlib import AbstractAsyncContextManager
-
-# How long a session `hud task start` leaves on a served env stays open for `hud task grade`.
-_SESSION_LEASE_SECONDS = 24 * 60 * 60
-
-
-@contextmanager
-def _open_sessions() -> Generator[dict[str, str]]:
-    """The sessions `hud task start` left open on served envs, by env url and task, for
-    `hud task grade`; changes to the yielded mapping are saved."""
-    path = Path.home() / ".hud" / "task-sessions.json"
-    sessions = json.loads(path.read_text("utf-8")) if path.exists() else {}
-    yield sessions
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(sessions, indent=2), "utf-8")
-
 
 task_app = CLI(
-    help="Start a task or grade an answer (attaches to a running env, or spawns from source).",
+    help="List the tasks a source exposes.",
     rich_markup_mode="rich",
 )
-
-
-def _resolve(
-    task: str, source: str | None, url: str | None, args: dict[str, Any] | None
-) -> tuple[str, dict[str, Any], AbstractAsyncContextManager[Runtime]]:
-    """``(task_id, args, placement)`` for ``start`` and ``grade``.
-
-    ``--url`` alone runs ``task`` as a raw template id with ``--args``. A source
-    (``--source``, default ``.``) resolves an authored slug/id/index to its template
-    id and bound args, and is spawned unless ``--url`` names a served env.
-    """
-    if url is not None and source is None:
-        return task, args or {}, nullcontext(Runtime(url))
-
-    taskset = Taskset.from_file(source or ".")
-    if not taskset:
-        raise CliError(
-            error="not_found",
-            message=f"No tasks found in {source or '.'}",
-            input={"source": source or "."},
-        )
-    matches = [
-        candidate
-        for index, (slug, candidate) in enumerate(taskset.items())
-        if task in (slug, candidate.id, str(index))
-    ]
-    if not matches:
-        available = ", ".join(sorted({t.id for t in taskset}))
-        raise CliError(
-            error="not_found",
-            message=f"No task matching {task!r} (available: {available})",
-            input={"task": task, "source": source or "."},
-            suggestion="Run 'hud task list' to see available slugs.",
-        )
-    if len(matches) > 1:
-        raise CliError(
-            error="usage",
-            message=f"Ambiguous task {task!r}; use a unique slug shown by hud task list.",
-        )
-    selected = matches[0]
-    if url is not None:
-        placement: AbstractAsyncContextManager[Runtime] = nullcontext(Runtime(url))
-    elif selected.environment is not None:
-        placement = SubprocessRuntime(selected.environment)(selected)
-    else:
-        # A data row (JSON/JSONL) names its env; the env source lives beside the file.
-        path = Path(source or ".").resolve()
-        placement = SubprocessRuntime(path if path.is_dir() else path.parent)(selected)
-    return selected.id, selected.args if args is None else args, placement
 
 
 @task_app.command("list")
@@ -119,121 +41,3 @@ def list_command(
             args = f" {json.dumps(item['args'])}" if item["args"] else ""
             typer.echo(f"{item['slug']}\t{item['id']}{args}")
     return items
-
-
-@task_app.command("start")
-def start_command(
-    task: str = typer.Argument(..., help="Task id or slug."),
-    source: str | None = typer.Option(
-        None,
-        "--source",
-        "-s",
-        help="Resolve the task from this source (.py/dir/JSON); spawn it unless --url is set.",
-    ),
-    args: dict[str, Any] | None = typer.Option(
-        None,
-        "--args",
-        "-a",
-        help="JSON object of task args.",
-        parser=lambda value: CLI.json_object(value, option="--args"),
-    ),
-    url: str | None = typer.Option(
-        None,
-        "--url",
-        "-u",
-        help="Run against this served control channel (tcp://host:port); --source may still "
-        "resolve the task.",
-    ),
-) -> Any:
-    """Start a task and print its prompt (the env's first yield).
-
-    [not dim]Examples:
-        hud task start fix_bug
-        hud task start fix_bug --json
-        hud task start fix_bug --source . --args '{}'[/not dim]
-    """
-    task_id, task_args, placement = _resolve(task, source, url, args)
-    # A served env keeps the session open for `hud task grade`; a spawned one exits with us.
-    lease = _SESSION_LEASE_SECONDS if url is not None else None
-
-    async def _run() -> dict[str, Any]:
-        async with (
-            placement as runtime,
-            connect(runtime, lease=lease) as session,
-            session.setup(task_id, task_args) as setup,
-        ):
-            return {**setup.model_dump(mode="json"), "session_id": session.session_id}
-
-    result = run_until_terminated(_run())
-    if url is not None:
-        with _open_sessions() as sessions:
-            sessions[f"{url} {task_id}"] = result["session_id"]
-    match result["prompt"]:
-        case [{"role": "user", "content": {"type": "text", "text": text}}]:
-            typer.echo(text)
-        case prompt:
-            typer.echo(json.dumps(prompt))
-    return result
-
-
-@task_app.command("grade")
-def grade_command(
-    task: str = typer.Argument(..., help="Task id or slug."),
-    answer: str = typer.Option("", "--answer", help="Answer to grade."),
-    answer_file: str | None = typer.Option(
-        None,
-        "--answer-file",
-        help="Read the answer from a file instead of --answer. Pass - to read stdin.",
-    ),
-    source: str | None = typer.Option(
-        None,
-        "--source",
-        "-s",
-        help="Resolve the task from this source (.py/dir/JSON); spawn it unless --url is set.",
-    ),
-    args: dict[str, Any] | None = typer.Option(
-        None,
-        "--args",
-        "-a",
-        help="JSON object of task args.",
-        parser=lambda value: CLI.json_object(value, option="--args"),
-    ),
-    url: str | None = typer.Option(
-        None,
-        "--url",
-        "-u",
-        help="Run against this served control channel (tcp://host:port); --source may still "
-        "resolve the task.",
-    ),
-    session: str | None = typer.Option(
-        None,
-        "--session",
-        help="Grade the task in this session on --url (default: the one `hud task start` "
-        "left there).",
-    ),
-) -> Any:
-    """Grade an answer for a task and print its reward.
-
-    [not dim]Examples:
-        hud task grade fix_bug --answer "done"
-        hud task grade fix_bug --answer-file - --json
-        hud task grade fix_bug --answer-file answer.txt[/not dim]
-    """
-    answer_text = CLI.read_text(answer_file) if answer_file is not None else answer
-    if session is not None and url is None:
-        raise CliError(error="usage", message="--session needs the --url of the env serving it")
-    task_id, task_args, placement = _resolve(task, source, url, args)
-    if url is not None and session is None:
-        # Attaching closes the session when this command ends, so it is forgotten either way.
-        with _open_sessions() as sessions:
-            session = sessions.pop(f"{url} {task_id}", None)
-
-    async def _run() -> dict[str, Any]:
-        # In a session `hud task start` left, the task it holds; otherwise a fresh start.
-        async with placement as runtime, connect(runtime, session_id=session) as client:
-            (grade,) = await client.grade(task_id, task_args, [Trace(content=answer_text)])
-        return grade.model_dump(mode="json")
-
-    result = run_until_terminated(_run())
-    typer.echo(json.dumps(result.get("score", result), default=str))
-    return result

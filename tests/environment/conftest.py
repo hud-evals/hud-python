@@ -83,9 +83,9 @@ async def wire(url: str) -> AsyncGenerator[Wire]:
 
 
 @asynccontextmanager
-async def session(url: str, **hello: Any) -> AsyncGenerator[Wire]:
-    """A raw connection whose ``hello`` opened a session, or attached to one by id."""
+async def session(url: str) -> AsyncGenerator[Wire]:
+    """A raw connection whose ``hello`` opened a session."""
     async with wire(url) as connection:
-        opened = await connection.call("hello", hello)
+        opened = await connection.call("hello", {})
         assert "result" in opened, opened
         yield connection

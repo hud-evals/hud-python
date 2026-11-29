@@ -46,7 +46,7 @@ sequenceDiagram
     Env-->>Agent: evaluation
 ```
 
-`hello` opens a session, or attaches to an open one by id, and returns the environment identity plus
+`hello` opens a session and returns the environment identity plus
 its capability bindings. `tasks.start` advances one task generator to its first
 yield and returns the run's setup: its prompt and any capabilities the run adds. The
 agent drives the run's capabilities while that generator remains suspended. `tasks.grade` sends the agent's answer into
@@ -62,7 +62,7 @@ A control session speaks JSON-RPC 2.0 for the connection's lifetime:
 
 | Method | Result |
 | --- | --- |
-| `hello` | Session id, environment name/version, and capability `bindings`. On a connection's first `hello`, `session_id` attaches to an open session instead of opening one. `lease` keeps the session open that many seconds after the connection ends (default 0). |
+| `hello` | Session id, environment name/version, and capability `bindings`. A first `hello` that names a `session_id` is refused: a session belongs to the connection that opened it. |
 | `tasks.list` | Registered task metadata for introspection and validation. |
 | `tasks.start` | The selected task's first yield as `{"setup": {"prompt": [...], "capabilities": [...]}}`. Images built on released SDKs reply with the frame dict the template yielded, whose top-level `prompt` key tells the two apart. |
 | `tasks.grade` | The selected task's evaluation, including numeric `score`. |
@@ -109,35 +109,23 @@ tunnels through its own stream or upgrade mechanism.
 `bind` creates one `_ControlChannel` for the served environment. That channel
 keeps the open `Session`s (`hud/environment/session.py`) by id, and each
 session holds at most one suspended task: `tasks.start` replaces it,
-`tasks.grade` consumes it, and `tasks.cancel` tears it down. `hello` reports the
-task an attached session holds, so a client grades it instead of starting another.
+`tasks.grade` consumes it, and `tasks.cancel` tears it down.
 
 A session belongs to the connection whose first `hello` opened it and closes
 when that connection ends: its task is cancelled, even mid-start or mid-grade,
 and its bindings released. The server keeps reading the connection while a
 `tasks.start` or `tasks.grade` runs, so it notices the connection ending even
 when that call never returns, and a `tasks.cancel` or `bye` interrupts the call;
-any other request meanwhile is refused. A connection can ask for a `lease` instead; the
-session then stays open that many seconds after the connection ends, a call it
-was running runs on, and a later connection attaches to it with `hello` and its
-`session_id`. Until that call finishes, the later connection's `tasks.start` and
-`tasks.grade` are refused and its `tasks.cancel` stops it. Attaching stops the
-clock, and `bye` closes a session at once.
+any other request meanwhile is refused. `bye` closes the session at once.
 
-```python hud/environment/server.py · _ControlChannel._detach
-async def _detach(self, session, lease):
-    self._attached.discard(session.session_id)
-    if lease:                               # open for a later connection
-        self._expiries[session.session_id] = asyncio.create_task(
-            self._expire(session, lease)
-        )
-    else:
-        await self._close(session)          # cancel its task, release its bindings
+```python hud/environment/server.py · _ControlChannel.handle
+connection = _Connection(self, writer)
+try:
+    await connection.serve(first, reader)
+finally:
+    if connection.session is not None:
+        await self.close_session(connection.session)   # cancel its task, release its bindings
 ```
-
-This is the mechanism behind split `hud task start` and `hud task grade`
-invocations: `start` asks for a long lease and remembers the session id, and
-`grade` attaches to it.
 
 ## Capability streams
 

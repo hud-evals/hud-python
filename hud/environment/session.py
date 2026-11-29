@@ -123,8 +123,7 @@ class Session:
     @classmethod
     async def open(cls, env: Environment) -> Session:
         """A new session of ``env``, its workspaces' sandboxes already started, so its first
-        command does not pay for starting one inside its own timeout. Attaching to an open
-        session starts nothing: it must answer within its heartbeat."""
+        command does not pay for starting one inside its own timeout."""
         await env.open_session()
         return cls(env)
 

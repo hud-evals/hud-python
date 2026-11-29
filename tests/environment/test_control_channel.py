@@ -251,31 +251,7 @@ async def test_concurrent_sessions_each_grade_their_own_task() -> None:
     assert graded == ["a", "b"]
 
 
-async def test_a_leased_session_outlives_its_connection_and_is_graded_by_its_id() -> None:
-    async with serving(tagged()) as runtime:
-        async with wire(runtime.url) as a:
-            session_id = (await a.call("hello", {"lease": 30}))["result"]["session_id"]
-            await a.call("tasks.start", {"id": "echo", "args": {"tag": "leased"}})
-            await a.hang_up()
-        async with session(runtime.url, session_id=session_id) as b:
-            graded = await b.call("tasks.grade", {"answer": "x"})
-
-    assert graded["result"]["tag"] == "leased"
-
-
-async def test_a_session_without_a_lease_closes_with_its_connection() -> None:
-    async with serving(tagged()) as runtime:
-        async with wire(runtime.url) as a:
-            session_id = (await a.call("hello", {}))["result"]["session_id"]
-            await a.call("tasks.start", {"id": "echo", "args": {"tag": "gone"}})
-            await a.hang_up()
-        async with wire(runtime.url) as b:
-            refused = await b.call("hello", {"session_id": session_id})
-
-    assert refused["error"]["code"] == BAD_STATE
-
-
-async def test_a_session_with_a_live_connection_cannot_be_resumed() -> None:
+async def test_another_connection_cannot_attach_to_a_session() -> None:
     async with (
         serving(tagged()) as runtime,
         wire(runtime.url) as a,
