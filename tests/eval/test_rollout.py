@@ -7,85 +7,36 @@ deadline did decides the run's reward, status and error."""
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar, Self
 
-import mcp.types as mcp_types
 import pytest
 
-from hud import Environment, Run, Task
+from hud import Environment, Run, Setup, Task
 from hud.agents import Agent
 from hud.agents.types import AgentConfig
 from hud.capabilities import Capability, CapabilityClient, Connection
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime, Runtime
-from hud.types import PromptMessage
+from hud.types import ImageContent, PromptMessage, TextContent
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked
 from tests.serving import serving
 
 
-@pytest.mark.parametrize(
-    ("prompt", "turns"),
-    [
-        pytest.param(
-            [
-                {"role": "system", "content": "be brief"},
-                {"role": "assistant", "content": {"type": "text", "text": "hi"}},
-                {"role": "user", "content": "add 2 3"},
-            ],
-            [("user", "be brief"), ("assistant", "hi"), ("user", "add 2 3")],
-            id="chat-turns-keep-their-roles-and-system-becomes-user",
-        ),
-        pytest.param(
-            [
-                {"role": "user", "content": "first"},
-                {"role": "user", "content": {"type": "image", "data": "aW1n", "mimeType": "x"}},
-                {"role": "user", "content": ""},
-                "second",
-            ],
-            [("user", "first"), ("user", None), ("user", ""), ("user", "second")],
-            id="image-and-empty-turns-are-kept",
-        ),
-        pytest.param(
-            [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": "what is this?"},
-                        {"type": "image", "data": "aW1n", "mimeType": "image/png"},
-                    ],
-                }
-            ],
-            [("user", "what is this?"), ("user", None)],
-            id="a-turn-of-several-blocks-is-one-message-per-block",
-        ),
-        pytest.param(
-            [
-                mcp_types.PromptMessage(
-                    role="assistant", content=mcp_types.TextContent(type="text", text="hi")
-                ),
-                mcp_types.PromptMessage(
-                    role="user",
-                    content=mcp_types.ImageContent(
-                        type="image", data="aW1n", mime_type="image/png"
-                    ),
-                ),
-            ],
-            [("assistant", "hi"), ("user", None)],
-            id="mcp-prompt-messages-keep-their-roles-and-content",
-        ),
-    ],
-)
-async def test_the_agent_is_handed_the_prompt_as_turns(
-    prompt: Any, turns: list[tuple[str, str | None]]
-) -> None:
+async def test_the_agent_is_handed_the_prompt_as_turns() -> None:
     env = Environment("prompts")
 
     @env.template()
     async def ask():
-        yield prompt
+        yield [
+            PromptMessage(role="assistant", content=TextContent(type="text", text="hi")),
+            PromptMessage(
+                role="user", content=ImageContent(type="image", data="aW1n", mimeType="image/png")
+            ),
+        ]
         yield 1.0
 
     handed = []
@@ -96,7 +47,7 @@ async def test_the_agent_is_handed_the_prompt_as_turns(
 
     await ask().run(Reader())
 
-    assert handed == [turns]
+    assert handed == [[("assistant", "hi"), ("user", None)]]
 
 
 class OpenpiClient(CapabilityClient):
@@ -113,13 +64,15 @@ class OpenpiClient(CapabilityClient):
         pass
 
 
-async def test_a_task_binds_its_episode_data_onto_the_capability_the_agent_declares() -> None:
+async def test_a_run_capability_replaces_the_environments_for_that_run() -> None:
+    robot = Capability(name="robot", protocol="openpi", url="ws://127.0.0.1:9091")
     env = Environment("slots")
-    env.add_capability(Capability(name="robot", protocol="openpi", url="ws://127.0.0.1:9091"))
+    env.add_capability(robot)
 
     @env.template()
     async def claim():
-        yield {"prompt": "pick up the cube", "bindings": {"robot": {"token": "slot-7"}}}
+        slot = replace(robot, params={"token": "slot-7"})
+        yield Setup("pick up the cube", capabilities=[slot])
         yield 1.0
 
     read = []
@@ -129,9 +82,18 @@ async def test_a_task_binds_its_episode_data_onto_the_capability_the_agent_decla
             read.append((prompt, robot.params))
 
     async with serving(env) as served:
-        await claim().run(Robot(), runtime=Runtime(served.url))
+        job = await claim().run(Robot(), runtime=Runtime(served.url))
 
+    (trace,) = job.traces
+    (recorded,) = [
+        Setup.model_validate(step.task_call.result)
+        for step in trace.steps
+        if step.task_call is not None and step.task_call.phase == "setup"
+    ]
     assert read == [("pick up the cube", {"token": "slot-7"})]
+    # The trace records where the environment serves the capability, not this process's route,
+    # and none of its params.
+    assert recorded.capabilities == [robot]
 
 
 @pytest.mark.parametrize(
@@ -279,6 +241,20 @@ async def test_a_task_that_ends_without_a_reward_is_an_error_grade() -> None:
     (trace,) = job.traces
     assert trace in job.errors
     assert trace.grade.content == "task 'forgets' ended without yielding a reward"
+
+
+async def test_the_recorded_setup_holds_no_capability_credentials() -> None:
+    env = Environment("credentialed")
+    env.add_capability(Capability.mcp(url="http://127.0.0.1:9/mcp", auth_token="secret-token"))
+
+    @env.template()
+    async def solve():
+        yield "go"
+        yield 1.0
+
+    (trace,) = (await solve().run(ScriptedAgent("x"))).traces
+
+    assert "secret-token" not in trace.model_dump_json()
 
 
 async def test_an_agent_that_raises_before_answering_is_graded_on_no_answer() -> None:

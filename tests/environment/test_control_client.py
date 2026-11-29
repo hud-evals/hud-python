@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from hud.environment import HudProtocolError
 from hud.environment.client import connect
 from hud.runtime import Runtime
 from tests.fixtures.control_peer import Action, control_peer
@@ -21,6 +22,8 @@ BINDINGS = [
     {"name": "screen-1", "protocol": "rfb", "url": "rfb://environment:5901"},
     {"name": "custom", "protocol": "custom", "url": "tcp://environment:7000"},
 ]
+# The reply of an image built on a released SDK to tasks.start.
+STARTED = Action("answer", result={"prompt": "go"})
 
 
 @pytest.mark.parametrize("immediately", [True, False], ids=["on-accept", "during-hello"])
@@ -95,15 +98,16 @@ async def test_each_binding_resolves_to_its_own_local_tunnel(name: str, scheme: 
     try:
         async with (
             control_peer(
-                [Action("answer", result={**HELLO, "bindings": BINDINGS})],
+                [Action("answer", result={**HELLO, "bindings": BINDINGS}), STARTED],
                 upstreams={
                     name: ("127.0.0.1", server.sockets[0].getsockname()[1])
                     for name, server in upstreams.items()
                 },
             ) as peer,
             connect(Runtime(peer.url)) as client,
+            client.setup("task", {}) as setup,
         ):
-            url = urlsplit(next(cap for cap in client.capabilities if cap.name == name).url)
+            url = urlsplit(next(cap for cap in setup.capabilities if cap.name == name).url)
             reader, writer = await asyncio.open_connection(url.hostname, url.port)
             received = await asyncio.wait_for(reader.read(), 10)
             writer.close()
@@ -116,12 +120,80 @@ async def test_each_binding_resolves_to_its_own_local_tunnel(name: str, scheme: 
 
 async def test_a_stream_the_env_refuses_ends_the_local_connection() -> None:
     async with (
-        control_peer([Action("answer", result={**HELLO, "bindings": BINDINGS[:1]})]) as peer,
+        control_peer(
+            [Action("answer", result={**HELLO, "bindings": BINDINGS[:1]}), STARTED]
+        ) as peer,
         connect(Runtime(peer.url)) as client,
+        client.setup("task", {}) as setup,
     ):
-        local = urlsplit(next(cap for cap in client.capabilities if cap.name == "shell").url)
+        local = urlsplit(next(cap for cap in setup.capabilities if cap.name == "shell").url)
         reader, writer = await asyncio.open_connection(local.hostname, local.port)
         received = await asyncio.wait_for(reader.read(), 10)
         writer.close()
 
     assert received == b""
+
+
+@pytest.mark.parametrize(
+    ("frame", "prompt", "params"),
+    [
+        ({"prompt": "go"}, [("user", "go")], {}),
+        ({"prompt": None}, [("user", "")], {}),
+        (
+            {"prompt": [{"role": "assistant", "content": "earlier"}, "now"]},
+            [("assistant", "earlier"), ("user", "now")],
+            {},
+        ),
+        (
+            {"prompt": "pick", "bindings": {"shell": {"token": "slot-7"}}},
+            [("user", "pick")],
+            {"token": "slot-7"},
+        ),
+        (
+            {"prompt": "read", "data_files": [{"path": "files/a.pdf", "file_id": "f"}]},
+            [("user", "read")],
+            {},
+        ),
+    ],
+    ids=["text", "none", "turns", "bindings-refine", "data-files-dropped"],
+)
+async def test_a_released_images_start_frame_still_sets_up_the_run(
+    frame: dict[str, object], prompt: list[tuple[str, str]], params: dict[str, object]
+) -> None:
+    hello = Action("answer", result={**HELLO, "bindings": BINDINGS[:1]})
+    async with (
+        control_peer([hello, Action("answer", result=frame)]) as peer,
+        connect(Runtime(peer.url)) as client,
+        client.setup("task", {}) as setup,
+    ):
+        turns = [(m.role, getattr(m.content, "text", None)) for m in setup.prompt]
+        (shell,) = setup.capabilities
+
+    assert (turns, shell.params, shell.env_url) == (prompt, params, BINDINGS[0]["url"])
+
+
+@pytest.mark.parametrize(
+    ("frame", "refusal"),
+    [
+        (
+            {"prompt": "pick", "bindings": {"robot": {"token": "slot-7"}}},
+            r"binds unknown capabilities \['robot'\]",
+        ),
+        (
+            {"prompt": "pick", "robot": {"token": "slot-7"}},
+            r"frame keys \['robot'\] are not part of a start frame",
+        ),
+    ],
+    ids=["unknown-binding", "unread-key"],
+)
+async def test_a_released_frame_the_run_cannot_honor_is_refused(
+    frame: dict[str, object], refusal: str
+) -> None:
+    hello = Action("answer", result={**HELLO, "bindings": BINDINGS[:1]})
+    async with (
+        control_peer([hello, Action("answer", result=frame)]) as peer,
+        connect(Runtime(peer.url)) as client,
+    ):
+        with pytest.raises(HudProtocolError, match=refusal):
+            async with client.setup("task", {}):
+                pass

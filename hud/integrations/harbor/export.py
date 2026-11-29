@@ -7,12 +7,13 @@ import json
 import shlex
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from hud.environment import load_environment
 from hud.environment.server import DEFAULT_PORT
 from hud.environment.session import Session
 from hud.eval.taskset import Taskset
+from hud.types import PromptMessage, TextContent
 from hud.utils.naming import normalize_environment_name
 
 if TYPE_CHECKING:
@@ -153,13 +154,17 @@ async def export(
             tests_dir.mkdir(parents=True, exist_ok=True)
 
             session = Session(env)
-            payload = await session.start_task(task.id, task.args)
+            setup = await session.start_task(task.id, task.args)
             await session.close()
-            prompt: Any = payload.get("prompt")
-            if not isinstance(prompt, str):
-                prompt = json.dumps(prompt, indent=2, default=str)
+            match setup.prompt:
+                case [PromptMessage(role="user", content=TextContent(text=text))]:
+                    instruction = text
+                case messages:
+                    instruction = json.dumps(
+                        [message.model_dump(mode="json") for message in messages], indent=2
+                    )
             (task_dir / "instruction.md").write_text(
-                prompt
+                instruction
                 + f"\n\n---\nWhen you have finished, write your final answer to `{answer_file}`.\n",
                 encoding="utf-8",
                 newline="\n",

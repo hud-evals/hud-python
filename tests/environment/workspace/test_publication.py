@@ -16,10 +16,11 @@ from urllib.parse import urlsplit
 import asyncssh
 import pytest
 
-from hud import Environment, Task
+from hud import Environment
 from hud.environment import Workspace
 from hud.environment.client import connect
 from hud.runtime import LocalRuntime
+from tests.fixtures.environments import scenario
 
 from .conftest import shell
 
@@ -31,13 +32,14 @@ async def test_a_workspace_lives_exactly_while_its_environment_serves(tmp_path: 
     env.workspace(tmp_path / "root")
     created_before_serving = (tmp_path / "root").exists()
 
-    async with LocalRuntime(env)(Task(env=env.name, id="test")) as runtime:
-        async with connect(runtime) as client:
-            first = next(cap for cap in client.capabilities if cap.name == "shell").params[
+    task = scenario(env)
+    async with LocalRuntime(env)(task) as runtime:
+        async with connect(runtime) as client, client.setup(task.id, task.args) as setup:
+            first = next(cap for cap in setup.capabilities if cap.name == "shell").params[
                 "host_pubkey"
             ]
-        async with connect(runtime) as client:
-            again = next(cap for cap in client.capabilities if cap.name == "shell").params[
+        async with connect(runtime) as client, client.setup(task.id, task.args) as setup:
+            again = next(cap for cap in setup.capabilities if cap.name == "shell").params[
                 "host_pubkey"
             ]
         backing_port = urlsplit(env.capability("shell").url).port

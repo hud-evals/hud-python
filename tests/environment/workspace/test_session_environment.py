@@ -14,12 +14,13 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Environment, Task
+from hud import Environment
 from hud.capabilities import Connection, SSHClient
 from hud.environment.client import connect
 from hud.environment.process_guard import process_connections_supported
 from hud.runtime import LocalRuntime
 from tests.conftest import SANDBOX
+from tests.fixtures.environments import scenario
 
 from .conftest import shell
 
@@ -77,10 +78,12 @@ async def bound_connection_session(root: Path) -> dict[str, str]:
     env.workspace(
         root, env=TASK_ENV, allowed_hosts={"pypi.org"}, require_isolation=True, track_files=False
     )
+    task = scenario(env)
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="bound")) as runtime,
+        LocalRuntime(env)(task) as runtime,
         connect(runtime) as client,
-        SSHClient.open(next(cap for cap in client.capabilities if cap.name == "shell")) as ssh,
+        client.setup(task.id, task.args) as setup,
+        SSHClient.open(next(cap for cap in setup.capabilities if cap.name == "shell")) as ssh,
     ):
         await client.bind((connection,))
         process = await ssh.create_process(SHELL_ENV, connections=(connection,))

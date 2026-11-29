@@ -157,16 +157,22 @@ def start_command(
     lease = _SESSION_LEASE_SECONDS if url is not None else None
 
     async def _run() -> dict[str, Any]:
-        async with placement as runtime, connect(runtime, lease=lease) as session:
-            started = await session.start(task_id, task_args)
-            return {**started.record, "session_id": session.session_id}
+        async with (
+            placement as runtime,
+            connect(runtime, lease=lease) as session,
+            session.setup(task_id, task_args) as setup,
+        ):
+            return {**setup.model_dump(mode="json"), "session_id": session.session_id}
 
     result = run_until_terminated(_run())
     if url is not None:
         with _open_sessions() as sessions:
             sessions[f"{url} {task_id}"] = result["session_id"]
-    prompt = result.get("prompt", result)
-    typer.echo(prompt if isinstance(prompt, str) else json.dumps(prompt, default=str))
+    match result["prompt"]:
+        case [{"role": "user", "content": {"type": "text", "text": text}}]:
+            typer.echo(text)
+        case prompt:
+            typer.echo(json.dumps(prompt))
     return result
 
 

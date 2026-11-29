@@ -7,18 +7,19 @@ import contextlib
 import itertools
 import logging
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from hud.capabilities.base import Capability
 from hud.graders.base import Grade, grade_problems
 from hud.runtime.dial import dialer
 from hud.types import PromptMessage, TextContent
 
+from .env import Setup
 from .utils import (
     CONTROL_FRAME_LIMIT_BYTES,
     FILE_TRACKING_FRAME_LIMIT_BYTES,
@@ -104,14 +105,60 @@ def parse_grade(frame: dict[str, Any]) -> Grade:
         raise HudProtocolError(-32603, f"tasks.grade: {grade_problems(exc)}") from exc
 
 
-@dataclass(frozen=True, slots=True)
-class Started:
-    """A run's start: the prompt, this attempt's capabilities, and the format's own record
-    of the start, which the trace keeps verbatim on its setup step."""
+class _ReleasedStart(BaseModel):
+    """A ``tasks.start`` frame from an image built before ``Setup``: the template's first
+    yield, a frame dict or a bare prompt wrapped as one."""
 
-    prompt: list[PromptMessage]
-    capabilities: list[Capability]
-    record: dict[str, Any]
+    prompt: Any = None
+    # Capability name -> params the run adds, such as a robot slot token.
+    bindings: dict[str, dict[str, Any]] | None = None
+    # Dropped: the platform finds staged data files by content.
+    data_files: Any = None
+
+
+def _run_setup(frame: dict[str, Any], environment: Sequence[Capability]) -> Setup:
+    """The run's ``Setup`` from a ``tasks.start`` frame, at environment-native addresses:
+    ``environment``'s capabilities with the run's replacing or joining them."""
+    try:
+        if "prompt" not in frame:
+            payload = frame.get("setup")
+            if not isinstance(payload, dict) or set(payload) - {"prompt", "capabilities"}:
+                raise HudProtocolError(
+                    -32603, f"tasks.start: expected a setup frame, got keys {sorted(frame)}"
+                )
+            setup = Setup.model_validate(payload)
+            run = {capability.name: capability for capability in setup.capabilities}
+            merged = [run.pop(capability.name, capability) for capability in environment]
+            return Setup(setup.prompt, capabilities=[*merged, *run.values()])
+        if unread := sorted(set(frame) - set(_ReleasedStart.model_fields)):
+            raise HudProtocolError(
+                -32603,
+                f"tasks.start: frame keys {unread} are not part of a start frame; rebuild the "
+                "environment on this SDK and yield a `hud.Setup`",
+            )
+        released = _ReleasedStart.model_validate(frame)
+    except ValidationError as exc:
+        raise HudProtocolError(-32603, f"tasks.start: {exc}") from exc
+    raw = released.prompt
+    prompt = (
+        _prompt_messages({"content": raw or ""})
+        if raw is None or isinstance(raw, str)
+        else [message for item in raw for message in _prompt_messages(item)]
+        if isinstance(raw, list)
+        else _prompt_messages(raw)
+    )
+    bindings = released.bindings or {}
+    if unknown := sorted(set(bindings) - {capability.name for capability in environment}):
+        raise HudProtocolError(-32603, f"tasks.start: binds unknown capabilities {unknown}")
+    return Setup(
+        prompt,
+        capabilities=[
+            replace(capability, params={**capability.params, **bindings[capability.name]})
+            if capability.name in bindings
+            else capability
+            for capability in environment
+        ],
+    )
 
 
 class HudClient:
@@ -140,7 +187,6 @@ class HudClient:
         # The routes and connections ``hello`` bound, which ``ping`` re-sends.
         self._bound: dict[str, Any] = {}
         self._legacy_files: _LegacyFileTracking | None = None
-        self._routes: dict[str, str] = {}
         self._forwarders: list[asyncio.Server] = []
         self._tunnels: set[asyncio.Task[None]] = set()
         # The task this session holds suspended, which ``grade`` resumes.
@@ -152,19 +198,6 @@ class HudClient:
         if self._session_id is None:
             raise RuntimeError("call hello() before accessing session_id")
         return self._session_id
-
-    @property
-    def capabilities(self) -> list[Capability]:
-        """The environment's capabilities at the local addresses that tunnel to them.
-
-        ``Capability.env_url`` keeps each one's address inside the environment.
-        """
-        if self._session_id is None:
-            raise RuntimeError("call hello() before accessing capabilities")
-        return [
-            replace(cap, url=self._routes[cap.name]) if cap.name in self._routes else cap
-            for cap in self._bindings
-        ]
 
     async def close(self) -> None:
         if self._closed:
@@ -178,10 +211,6 @@ class HudClient:
         with contextlib.suppress(Exception):
             await self._writer.wait_closed()
 
-    async def revoke(self) -> None:
-        """Cut the routes to the environment's capabilities; the control channel stays up."""
-        self._cut_routes()
-
     def abort(self) -> None:
         """Close the transport immediately without waiting for the peer."""
         self._cut_routes()
@@ -192,6 +221,7 @@ class HudClient:
     def _cut_routes(self) -> None:
         for forwarder in self._forwarders:
             forwarder.close()
+        self._forwarders.clear()
         for tunnel in list(self._tunnels):
             tunnel.cancel()
 
@@ -201,7 +231,7 @@ class HudClient:
         *,
         lease: float | None = None,
     ) -> None:
-        """Open this connection's session, or attach to one, and route its capabilities.
+        """Open this connection's session, or attach to one.
 
         ``session_id`` attaches to that open session, with any task it holds, instead
         of opening a fresh one; it must be the connection's first ``hello``. ``lease``
@@ -224,60 +254,6 @@ class HudClient:
         self._session_id = result["session_id"]
         self._bindings = bindings
         self._task = result.get("task")
-        self._routes.clear()
-        if self._dial is not None:
-            dial = self._dial
-
-            async def forward(
-                capability: Capability,
-                reader: asyncio.StreamReader,
-                writer: asyncio.StreamWriter,
-            ) -> None:
-                task = asyncio.current_task()
-                assert task is not None
-                self._tunnels.add(task)
-                try:
-                    try:
-                        up_reader, up_writer = await dial()
-                    except OSError as exc:
-                        LOGGER.warning("tunnel to the control channel failed: %s", exc)
-                        writer.close()
-                        return
-                    await send_frame(
-                        up_writer,
-                        {
-                            "jsonrpc": "2.0",
-                            "id": 1,
-                            "method": "tunnel.open",
-                            "params": {"capability": capability.name},
-                        },
-                        max_bytes=CONTROL_FRAME_LIMIT_BYTES,
-                    )
-                    opened = await read_frame(up_reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-                    if opened is None or "error" in opened:
-                        LOGGER.warning("tunnel.open %r refused: %s", capability.name, opened)
-                        up_writer.close()
-                        writer.close()
-                        return
-                    await splice((reader, writer), (up_reader, up_writer))
-                finally:
-                    self._tunnels.discard(task)
-
-            for capability in bindings:
-                forwarder = await asyncio.start_server(partial(forward, capability), "127.0.0.1", 0)
-                self._forwarders.append(forwarder)
-                local_port = forwarder.sockets[0].getsockname()[1]
-                parts = urlsplit(capability.url)
-                userinfo = f"{parts.username}@" if parts.username else ""
-                self._routes[capability.name] = urlunsplit(
-                    (
-                        parts.scheme,
-                        f"{userinfo}127.0.0.1:{local_port}",
-                        parts.path,
-                        parts.query,
-                        parts.fragment,
-                    )
-                )
 
     async def bind(self, connections: Sequence[Connection]) -> None:
         """Bind ``connections`` to this session in place of the ones it holds."""
@@ -296,40 +272,74 @@ class HudClient:
             raise HudProtocolError(-32603, "tasks.list: 'tasks' must be a list")
         return tasks
 
-    async def start(self, task_id: str, args: dict[str, Any]) -> Started:
-        """Start ``task_id`` with ``args`` on this session (``tasks.start``).
+    @asynccontextmanager
+    async def setup(self, task_id: str, args: dict[str, Any]) -> AsyncGenerator[Setup]:
+        """Start ``task_id`` with ``args`` on this session (``tasks.start``) and yield the
+        run's ``Setup``, its capabilities routed to this process; leaving the block cuts
+        the routes, ending the agent's access."""
+        setup = await self._start(task_id, args)
+        try:
+            yield Setup(setup.prompt, capabilities=await self._route(setup.capabilities))
+        finally:
+            self._cut_routes()
 
-        The frame's ``bindings`` (capability name -> data, e.g. a robot slot token) refine
-        the environment's capabilities for this attempt.
-        """
+    async def _start(self, task_id: str, args: dict[str, Any]) -> Setup:
         # The environment drops its held task before this setup can fail.
         self._task = None
         frame = await self._call("tasks.start", {"id": task_id, "args": args})
         self._task = task_id
-        raw_prompt = frame.get("prompt")
-        prompt = (
-            _prompt_messages({"content": raw_prompt or ""})
-            if raw_prompt is None or isinstance(raw_prompt, str)
-            else [message for item in raw_prompt for message in _prompt_messages(item)]
-        )
-        raw = frame.get("bindings")
-        if raw is None:
-            return Started(prompt, self.capabilities, frame)
-        if not isinstance(raw, dict) or not all(isinstance(v, dict) for v in raw.values()):
-            raise TypeError(
-                f"task start frame 'bindings' must map capability name -> object, got {raw!r}"
+        return _run_setup(frame, self._bindings)
+
+    async def _route(self, capabilities: Sequence[Capability]) -> list[Capability]:
+        """``capabilities`` at local addresses that tunnel to them through this session."""
+        if self._dial is None:
+            return list(capabilities)
+        routed: list[Capability] = []
+        for capability in capabilities:
+            forwarder = await asyncio.start_server(
+                partial(self._forward, capability.name), "127.0.0.1", 0
             )
-        episode = cast("dict[str, dict[str, Any]]", raw)
-        capabilities = self.capabilities
-        if unknown := sorted(set(episode) - {capability.name for capability in capabilities}):
-            raise ValueError(f"task start frame binds unknown capabilities: {unknown}")
-        refined = [
-            replace(capability, params={**capability.params, **episode[capability.name]})
-            if capability.name in episode
-            else capability
-            for capability in capabilities
-        ]
-        return Started(prompt, refined, frame)
+            self._forwarders.append(forwarder)
+            local_port = forwarder.sockets[0].getsockname()[1]
+            parts = urlsplit(capability.url)
+            userinfo = f"{parts.username}@" if parts.username else ""
+            local = (parts.scheme, f"{userinfo}127.0.0.1:{local_port}", *parts[2:])
+            routed.append(replace(capability, url=urlunsplit(local)))
+        return routed
+
+    async def _forward(
+        self, name: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        assert self._dial is not None
+        task = asyncio.current_task()
+        assert task is not None
+        self._tunnels.add(task)
+        try:
+            try:
+                up_reader, up_writer = await self._dial()
+            except OSError as exc:
+                LOGGER.warning("tunnel to the control channel failed: %s", exc)
+                writer.close()
+                return
+            await send_frame(
+                up_writer,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tunnel.open",
+                    "params": {"capability": name, "session_id": self.session_id},
+                },
+                max_bytes=CONTROL_FRAME_LIMIT_BYTES,
+            )
+            opened = await read_frame(up_reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
+            if opened is None or "error" in opened:
+                LOGGER.warning("tunnel.open %r refused: %s", name, opened)
+                up_writer.close()
+                writer.close()
+                return
+            await splice((reader, writer), (up_reader, up_writer))
+        finally:
+            self._tunnels.discard(task)
 
     async def grade(
         self, task_id: str, args: dict[str, Any], rollouts: Sequence[Trace]
@@ -342,7 +352,7 @@ class HudClient:
         if len(rollouts) != 1:
             raise ValueError(f"a HUD task grades one rollout at a time, got {len(rollouts)}")
         if self._task != task_id:
-            await self.start(task_id, args)
+            await self._start(task_id, args)
         self._task = None
         frame = await self._call("tasks.grade", {"answer": rollouts[0].content})
         return [parse_grade(frame)]
@@ -492,7 +502,7 @@ async def connect(
 class _LegacyFileTracking:
     """``files`` against images that publish ``filetracking/1`` instead of serving ``files.*``.
 
-    Dialed over a private tunnel, so revoking the agent's routes leaves it up. Remove once
+    Dialed over a private tunnel, so cutting the agent's routes leaves it up. Remove once
     images built before the control channel served ``files.*`` are rebuilt.
     """
 

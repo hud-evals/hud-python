@@ -24,18 +24,18 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import pytest
 
 from hud import Environment, Task
-from hud.capabilities import Connection, SSHClient
+from hud.capabilities import Capability, Connection, SSHClient
 from hud.environment import HudProtocolError, process_guard
 from hud.environment.client import connect
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, Peer
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
 from hud.runtime import LocalRuntime
 from hud.types import Trace
+from tests.fixtures.environments import scenario
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Generator
 
-    from hud.eval.run import EnvironmentSession
 
 pytestmark = pytest.mark.skipif(
     not process_connections_supported(), reason="process connection guards are unavailable"
@@ -297,12 +297,12 @@ async def test_only_the_bound_session_process_reaches_a_controller_connection(
             ),
         }
         results: dict[str, tuple[int | None, str]] = {}
+        task = scenario(env)
         async with (
-            LocalRuntime(env)(Task(env=env.name, id="test")) as runtime,
+            LocalRuntime(env)(task) as runtime,
             connect(runtime) as client,
-            SSHClient.open(
-                next(cap for cap in client.capabilities if cap.protocol == "ssh")
-            ) as ssh,
+            client.setup(task.id, task.args) as setup,
+            SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
         ):
             await client.bind((connection, neighbour))
             advertised = ssh.capability.params["process_connections"]
@@ -353,18 +353,21 @@ async def test_a_connection_bound_into_a_running_sandbox_reaches_its_upstream(
         env.workspace(
             tmp_path / "root", allowed_hosts={ANY_HOST}, require_isolation=True, track_files=False
         )
+        task = scenario(env)
         async with (
-            LocalRuntime(env)(Task(env=env.name, id="test")) as runtime,
+            LocalRuntime(env)(task) as runtime,
             connect(runtime) as first,
+            first.setup(task.id, task.args) as setup,
             SSHClient.open(
-                next(cap for cap in first.capabilities if cap.protocol == "ssh")
+                next(cap for cap in setup.capabilities if cap.protocol == "ssh")
             ) as opened,
         ):
             await opened.run("true", check=True)
             async with (
                 connect(runtime) as later,
+                later.setup(task.id, task.args) as later_setup,
                 SSHClient.open(
-                    next(cap for cap in later.capabilities if cap.protocol == "ssh")
+                    next(cap for cap in later_setup.capabilities if cap.protocol == "ssh")
                 ) as ssh,
             ):
                 await later.bind((connection,))
@@ -398,12 +401,12 @@ async def test_a_bound_session_runs_as_the_shell_uid_and_still_reaches_its_conne
             shell_uid=1000,
             shell_gid=2000,
         )
+        task = scenario(env)
         async with (
-            LocalRuntime(env)(Task(env=env.name, id="test")) as runtime,
+            LocalRuntime(env)(task) as runtime,
             connect(runtime) as client,
-            SSHClient.open(
-                next(cap for cap in client.capabilities if cap.protocol == "ssh")
-            ) as ssh,
+            client.setup(task.id, task.args) as setup,
+            SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
         ):
             await client.bind((connection,))
             process = await ssh.create_process(
@@ -435,11 +438,13 @@ async def test_a_later_session_cannot_launch_against_a_released_connection(
         env.workspace(
             tmp_path / "root", allowed_hosts={ANY_HOST}, require_isolation=True, track_files=False
         )
-        async with LocalRuntime(env)(Task(env=env.name, id="test")) as runtime:
+        task = scenario(env)
+        async with LocalRuntime(env)(task) as runtime:
             async with (
                 connect(runtime) as first,
+                first.setup(task.id, task.args) as first_setup,
                 SSHClient.open(
-                    next(cap for cap in first.capabilities if cap.protocol == "ssh")
+                    next(cap for cap in first_setup.capabilities if cap.protocol == "ssh")
                 ) as opened,
             ):
                 await first.bind((connection,))
@@ -449,8 +454,9 @@ async def test_a_later_session_cannot_launch_against_a_released_connection(
                 first_status = (await bound.wait()).returncode
             async with (
                 connect(runtime) as later,
+                later.setup(task.id, task.args) as later_setup,
                 SSHClient.open(
-                    next(cap for cap in later.capabilities if cap.protocol == "ssh")
+                    next(cap for cap in later_setup.capabilities if cap.protocol == "ssh")
                 ) as opened,
             ):
                 stale = await opened.create_process(
@@ -482,11 +488,9 @@ def inference(token: str) -> Connection:
     )
 
 
-async def resolved_names(session: EnvironmentSession) -> list[str]:
-    """The names ``session`` resolves through its ``/etc/hosts``."""
-    async with SSHClient.open(
-        next(cap for cap in session.capabilities if cap.protocol == "ssh")
-    ) as ssh:
+async def resolved_names(capabilities: list[Capability]) -> list[str]:
+    """The names a run with ``capabilities`` resolves through its ``/etc/hosts``."""
+    async with SSHClient.open(next(cap for cap in capabilities if cap.protocol == "ssh")) as ssh:
         hosts = str((await ssh.run("cat /etc/hosts", check=True)).stdout)
     return [name for line in hosts.splitlines() for name in line.split()[1:]]
 
@@ -499,8 +503,8 @@ async def a_finished_session_releases_its_connection(env: Environment, root: Pat
             await first.grade("echo", {"tag": "a"}, [Trace(content="x")])
         async with connect(runtime) as second:
             await second.bind([inference("rotated")])
-            await second.start("echo", {"tag": "b"})
-            names = await resolved_names(second)
+            async with second.setup("echo", {"tag": "b"}) as setup:
+                names = await resolved_names(setup.capabilities)
             assert names.count(inference("rotated").host) == 1
             (grade,) = await second.grade("echo", {"tag": "b"}, [Trace(content="x")])
             assert grade.model_extra == {"tag": "b"}

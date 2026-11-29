@@ -97,8 +97,8 @@ def _destination(root: Path, relative: str) -> Path:
 async def _stage(
     refs: list[DataFileRef],
     root: Path,
-) -> list[dict[str, str]]:
-    """Pull each referenced file into ``root``; returns the start-frame declarations."""
+) -> list[str]:
+    """Pull each referenced file into ``root``; returns their paths under the workspace."""
     if not refs:
         return []
     api_key = (settings.api_key or "").strip()
@@ -107,7 +107,7 @@ async def _stage(
 
     base = settings.hud_api_url.rstrip("/")
     headers = {"Authorization": f"Bearer {api_key}"}
-    declared: list[dict[str, str]] = []
+    staged: list[str] = []
 
     async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
 
@@ -136,13 +136,8 @@ async def _stage(
                     async for chunk in response.aiter_bytes(_CHUNK):
                         out.write(chunk)
 
-            declared.append(
-                {
-                    "path": str(destination.relative_to(WORKSPACE_ROOT)),
-                    "file_id": ref.file_id,
-                }
-            )
-    return declared
+            staged.append(str(destination.relative_to(WORKSPACE_ROOT)))
+    return staged
 
 
 async def _grade(answer: str, question: str, criteria: list[Criterion]) -> Grade:
@@ -174,20 +169,15 @@ async def review_files(
     # Clear prior tasks' leftovers so staging never writes through a stale symlink.
     shutil.rmtree(files_dir, ignore_errors=True)
     files_dir.mkdir(parents=True)
-    declared = await _stage(refs, files_dir)
+    staged = await _stage(refs, files_dir)
 
-    listing = "\n".join(f"- {entry['path']}" for entry in declared) or "- (none)"
+    listing = "\n".join(f"- {path}" for path in staged) or "- (none)"
     # A template that declares no `returns` is sent the agent's final text.
-    answer = yield {
-        "prompt": (
-            f"You have a shell in {WORKSPACE_ROOT}. These files are staged for you:\n"
-            f"{listing}\n\n"
-            "Read what you need, then reply with your answer as your final message.\n\n"
-            f"{prompt}"
-        ),
-        # Declaring the staged files lets the trace viewer read back contents
-        # file tracking cannot carry, such as a PDF's bytes.
-        "data_files": declared,
-    }
+    answer = yield (
+        f"You have a shell in {WORKSPACE_ROOT}. These files are staged for you:\n"
+        f"{listing}\n\n"
+        "Read what you need, then reply with your answer as your final message.\n\n"
+        f"{prompt}"
+    )
 
     yield await _grade(str(answer or ""), prompt, rows)

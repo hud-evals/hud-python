@@ -36,7 +36,7 @@ sequenceDiagram
     Agent->>Env: hello
     Env-->>Agent: session id + env identity + bindings
     Agent->>Env: tasks.start
-    Env-->>Agent: prompt
+    Env-->>Agent: setup: prompt + run capabilities
     rect rgb(238,238,238)
     Note over Agent,Caps: agent work uses separate capability streams
     Agent->>Caps: shell · browser · tools
@@ -48,8 +48,8 @@ sequenceDiagram
 
 `hello` opens a session, or attaches to an open one by id, and returns the environment identity plus
 its capability bindings. `tasks.start` advances one task generator to its first
-yield and returns the prompt. The agent drives the advertised capabilities while
-that generator remains suspended. `tasks.grade` sends the agent's answer into
+yield and returns the run's setup: its prompt and any capabilities the run adds. The
+agent drives the run's capabilities while that generator remains suspended. `tasks.grade` sends the agent's answer into
 the generator and returns its second yield as an evaluation.
 
 The environment defines what can be acted on and how the resulting state is
@@ -64,7 +64,7 @@ A control session speaks JSON-RPC 2.0 for the connection's lifetime:
 | --- | --- |
 | `hello` | Session id, environment name/version, and capability `bindings`. On a connection's first `hello`, `session_id` attaches to an open session instead of opening one. `lease` keeps the session open that many seconds after the connection ends (default 0). |
 | `tasks.list` | Registered task metadata for introspection and validation. |
-| `tasks.start` | The selected task's first yield, normalized to a prompt frame. |
+| `tasks.start` | The selected task's first yield as `{"setup": {"prompt": [...], "capabilities": [...]}}`. Images built on released SDKs reply with the frame dict the template yielded, whose top-level `prompt` key tells the two apart. |
 | `tasks.grade` | The selected task's evaluation, including numeric `score`. |
 | `tasks.cancel` | Cancels the session's task, whether suspended or still starting or grading. |
 | `bye` | Closes the session, cancelling its task, and ends the connection. |
@@ -159,11 +159,13 @@ sequenceDiagram
 ```
 
 The server resolves the named binding, opens its host and port, sends the one
-reply frame, and splices both byte streams until either side closes:
+reply frame, and splices both byte streams until either side closes. A `session_id`
+resolves the name through that session's run first, so a capability the run's setup
+added is reachable only while the session holds the run:
 
 ```python hud/environment/server.py · _stream
-name = (msg.get("params") or {}).get("capability")
-cap = env.capability(name)
+name, session_id = params.get("capability"), params.get("session_id")
+cap = channel.env.capability(name) if session_id is None else channel.session(session_id).capability(name)
 parts = urlsplit(cap.url)
 backend = await asyncio.open_connection(parts.hostname, parts.port)
 if msg_id is not None:
@@ -177,38 +179,26 @@ connections alongside the control-session connection.
 
 ## Client-side routes
 
-`connect` (`hud.environment.client`) opens a `HudClient` on the control endpoint. During `hello`,
-the client creates one loopback forwarder for every returned binding. Each
-forwarder accepts local connections, opens a `tunnel.open` connection to the
-control endpoint, and splices the local client to that tunnel.
+`connect` (`hud.environment.client`) opens a `HudClient` on the control endpoint. A run's
+`setup` block creates one loopback forwarder for each of the run's capabilities. Each
+forwarder accepts local connections, opens a `tunnel.open` connection naming the capability
+and the session, and splices the local client to that tunnel. Leaving the block closes the
+forwarders and cuts the open tunnels, so the agent's access ends with the setup scope.
 
-```python hud/environment/client.py · HudClient.hello
-bindings = [Capability.from_manifest(binding) for binding in result["bindings"]]
-
-for capability in bindings:
-    forwarder = await asyncio.start_server(
-        partial(forward, capability), "127.0.0.1", 0
-    )
-    self._forwarders.append(forwarder)
-    local_port = forwarder.sockets[0].getsockname()[1]
-    parts = urlsplit(capability.url)
-    userinfo = f"{parts.username}@" if parts.username else ""
-    self._routes[capability.name] = urlunsplit(
-        (
-            parts.scheme,
-            f"{userinfo}127.0.0.1:{local_port}",
-            parts.path,
-            parts.query,
-            parts.fragment,
-        )
-    )
+```python hud/environment/client.py · HudClient.setup
+@asynccontextmanager
+async def setup(self, task_id, args):
+    setup = await self._start(task_id, args)
+    try:
+        yield Setup(setup.prompt, capabilities=await self._route(setup.capabilities))
+    finally:
+        self._cut_routes()
 ```
 
-`HudClient.capabilities` returns every binding at its routed local URL, with
-`env_url` keeping the address inside the environment. Agents open those
-through a capability client's `open`, so all external capability traffic follows the control
-address even when a manifest binding contains a host-local or otherwise
-unreachable address.
+The yielded `Setup` carries every capability at its routed local URL, with `env_url` keeping
+the address inside the environment. Agents open those through a capability client's `open`,
+so all external capability traffic follows the control address even when a manifest binding
+contains a host-local or otherwise unreachable address.
 
 The [walkthrough](/v6/internals/walkthrough#connecting) places the handshake and
 forwarders on the execution path. [Placement](/v6/internals/placement) explains

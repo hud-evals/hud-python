@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from hud import Environment
+from hud import Environment, Task
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -24,6 +24,18 @@ def checked() -> Environment:
         yield 1.0 if answer == "yes" else 0.0
 
     return env
+
+
+def scenario(env: Environment) -> Task:
+    """A ``scenario`` task on ``env``: its setup hands the run the environment's
+    capabilities, and it pays 1.0."""
+
+    @env.template(id="scenario")
+    async def run():
+        yield "scenario"
+        yield 1.0
+
+    return run()
 
 
 def workspace_task(root: Path, *, capabilities: tuple[Capability, ...] = (), **workspace: Any):

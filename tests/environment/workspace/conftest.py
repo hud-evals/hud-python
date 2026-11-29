@@ -15,10 +15,11 @@ import sys
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
-from hud import Environment, Task
+from hud import Environment
 from hud.capabilities import SSHClient
 from hud.environment.client import connect
 from hud.runtime import LocalRuntime
+from tests.fixtures.environments import scenario
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -35,9 +36,11 @@ async def shell(root: Path, **options: Any) -> AsyncGenerator[tuple[Workspace, S
     """Serve a workspace over ``root`` and connect to its shell binding."""
     env = Environment("workspace")
     workspace = env.workspace(root, track_files=False, **options)
+    task = scenario(env)
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="scenario")) as runtime,
+        LocalRuntime(env)(task) as runtime,
         connect(runtime) as client,
-        SSHClient.open(next(cap for cap in client.capabilities if cap.name == "shell")) as ssh,
+        client.setup(task.id, task.args) as setup,
+        SSHClient.open(next(cap for cap in setup.capabilities if cap.name == "shell")) as ssh,
     ):
         yield workspace, ssh

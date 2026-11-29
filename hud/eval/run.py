@@ -24,7 +24,7 @@ from typing import (
 
 from hud.agents.types import AgentConfig
 from hud.capabilities.base import Capability
-from hud.environment.client import Started, connect
+from hud.environment.client import connect
 from hud.graders.base import Grade
 from hud.runtime.core import resolve_runtime_config
 from hud.telemetry.context import (
@@ -42,9 +42,11 @@ from .job import job_enter, trace_enter, trace_exit
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
+    from contextlib import AbstractAsyncContextManager
 
     from hud.agents.base import Agent
     from hud.capabilities.connection import Connection
+    from hud.environment.env import Setup
     from hud.environment.file_tracker import FileTrackingOp
     from hud.runtime.core import Provider, RuntimeConfig
     from hud.utils.serialization import JsonObject
@@ -58,24 +60,15 @@ class EnvironmentSession(Protocol):
     """One live environment as the engine drives it: each format's session maps running
     and grading onto that format's own operations.
 
-    ``capabilities`` are at the addresses this process reaches them. ``start`` begins a
-    run. ``revoke`` ends the agent's
-    access and must finish before ``grade``. ``grade`` returns one grade per rollout, in
-    order, and needs no ``start`` before it. ``files`` returns ``None`` when the
-    environment tracks no files. Closing the session cancels any task it still holds.
+    ``setup`` begins a run and yields its ``Setup``, capabilities at the addresses this
+    process reaches them; leaving the block ends the agent's access. ``grade`` returns one
+    grade per rollout, in order, and needs no setup before it. ``files`` returns ``None``
+    when the environment tracks no files. Closing the session cancels any task it holds.
     """
 
-    @property
-    def session_id(self) -> str: ...
-
-    @property
-    def capabilities(self) -> list[Capability]: ...
+    def setup(self, task_id: str, args: dict[str, Any]) -> AbstractAsyncContextManager[Setup]: ...
 
     async def bind(self, connections: Sequence[Connection]) -> None: ...
-
-    async def start(self, task_id: str, args: dict[str, Any]) -> Started: ...
-
-    async def revoke(self) -> None: ...
 
     async def grade(
         self, task_id: str, args: dict[str, Any], rollouts: Sequence[Trace]
@@ -317,39 +310,47 @@ async def rollout(
             async with connect(addr) as session:
                 if connections:
                     await session.bind(connections)
-                started_at = now_iso()
-                started = await session.start(task.id, task.args)
-                call = TaskCall(
-                    phase="setup", name=task.id, arguments=task.args, result=started.record
-                )
-                _record(trace, Step(source="task", task_call=call, started_at=started_at))
-                _record(trace, Step(source="user", messages=started.prompt))
-                arguments = _arguments(agent, started.prompt, started.capabilities)
-                run = Run(trace, {c.name: c for c in connections}, session.bind)
-                live = True
-                phase = "agent loop"
-                async with file_tracking_observer(session, trace.trace_id):
-                    deadline = asyncio.timeout(agent_timeout)
-                    try:
-                        async with deadline:
-                            await agent(run, **arguments)
-                    except Exception as exc:
-                        if isinstance(exc, TimeoutError) and deadline.expired():
-                            logger.warning("agent timed out after %gs", agent_timeout)
-                            trace.status = "error"
-                            trace.stop_reason = "timeout"
-                            run.record(
-                                Step(
-                                    source="system",
-                                    error=f"agent timed out after {agent_timeout:g}s",
+                # Holds the run's file tracking from setup until after the agent's access
+                # ends, so its final capture sees nothing the agent does afterwards.
+                async with contextlib.AsyncExitStack() as tracking:
+                    started_at = now_iso()
+                    async with session.setup(task.id, task.args) as setup:
+                        recorded = setup.model_dump(mode="json")
+                        for capability in recorded["capabilities"]:
+                            # Params carry connection credentials, such as a workspace's SSH
+                            # key or an MCP token; a trace never holds them.
+                            del capability["params"]
+                        call = TaskCall(
+                            phase="setup", name=task.id, arguments=task.args, result=recorded
+                        )
+                        _record(trace, Step(source="task", task_call=call, started_at=started_at))
+                        _record(trace, Step(source="user", messages=setup.prompt))
+                        arguments = _arguments(agent, setup.prompt, setup.capabilities)
+                        run = Run(trace, {c.name: c for c in connections}, session.bind)
+                        live = True
+                        phase = "agent loop"
+                        await tracking.enter_async_context(
+                            file_tracking_observer(session, trace.trace_id)
+                        )
+                        deadline = asyncio.timeout(agent_timeout)
+                        try:
+                            async with deadline:
+                                await agent(run, **arguments)
+                        except Exception as exc:
+                            if isinstance(exc, TimeoutError) and deadline.expired():
+                                logger.warning("agent timed out after %gs", agent_timeout)
+                                trace.status = "error"
+                                trace.stop_reason = "timeout"
+                                run.record(
+                                    Step(
+                                        source="system",
+                                        error=f"agent timed out after {agent_timeout:g}s",
+                                    )
                                 )
-                            )
-                        else:
-                            _record_failure(trace, phase, exc, launched=True)
-                    finally:
-                        # Access ends before the final file capture, which ends before grading.
-                        run.connections.clear()
-                        await session.revoke()
+                            else:
+                                _record_failure(trace, phase, exc, launched=True)
+                        finally:
+                            run.connections.clear()
                 phase = "grading"
                 await _grade(trace, session, task.id, task.args, phase)
                 if verifier is not None:

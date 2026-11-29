@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 import pytest
 from pydantic import BaseModel
 
-from hud import Environment, Task
+from hud import Environment, Setup, Task
 from hud.capabilities import Capability
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
@@ -57,7 +57,12 @@ async def test_start_arguments_arrive_as_their_annotated_types(
     async with serving(env) as runtime, session(runtime.url) as peer:
         started = await peer.call("tasks.start", {"id": "shout", "args": args})
 
-    assert started["result"] == {"prompt": prompt}
+    assert started["result"] == {
+        "setup": {
+            "prompt": [{"role": "user", "content": {"type": "text", "text": prompt}}],
+            "capabilities": [],
+        }
+    }
 
 
 @pytest.mark.parametrize("placement", ["in-process", "served"])
@@ -76,12 +81,10 @@ async def test_a_session_refuses_the_same_way_in_process_and_served(placement: s
     )
     refusals = []
     async with host as runtime, connect(runtime) as environment:
-        for call in (
-            environment.start("missing", {}),
-            environment.start("broken", {}),
-        ):
+        for task_id in ("missing", "broken"):
             with pytest.raises(HudProtocolError) as refused:
-                await call
+                async with environment.setup(task_id, {}):
+                    pass
             refusals.append((refused.value.code, refused.value.message))
 
     assert refusals == [
@@ -126,7 +129,11 @@ async def test_a_declared_return_type_parses_the_answer_and_keeps_it_raw(
         ("tasks.cancel", None, {"cancelled": True}),
         ("bye", None, {"goodbye": True}),
         ("tasks.grade", {"answer": "x"}, {"score": 1.0}),
-        ("tasks.start", {"id": "hold", "args": {"name": "second"}}, {"prompt": "holding second"}),
+        (
+            "tasks.start",
+            {"id": "hold", "args": {"name": "second"}},
+            {"setup": Setup("holding second").model_dump(mode="json")},
+        ),
     ],
     ids=["cancel", "bye", "grade", "a-new-start"],
 )
@@ -195,12 +202,12 @@ def start_of_size(size: int) -> dict[str, Any]:
     return frame
 
 
-async def test_a_request_at_the_frame_limit_round_trips_its_payload() -> None:
+async def test_a_request_at_the_frame_limit_reaches_its_task() -> None:
     env = Environment("limits")
 
     @env.template()
     async def echo(data: str):
-        yield data
+        yield f"{len(data)} {data[-8:]}"
         yield 1.0
 
     frame = start_of_size(FRAME_LIMIT)
@@ -211,7 +218,11 @@ async def test_a_request_at_the_frame_limit_round_trips_its_payload() -> None:
 
     data = frame["params"]["args"]["data"]
     assert started is not None
-    assert (started["result"]["prompt"], graded["result"]["score"]) == (data, 1.0)
+    (prompt,) = started["result"]["setup"]["prompt"]
+    assert (prompt["content"]["text"], graded["result"]["score"]) == (
+        f"{len(data)} {data[-8:]}",
+        1.0,
+    )
 
 
 def tagged() -> Environment:
@@ -298,10 +309,17 @@ async def echo_port() -> AsyncIterator[int]:
 
 
 def echo_env(port: int) -> Environment:
-    return Environment(
+    env = Environment(
         "echo-env",
         capabilities=[Capability(name="echo", protocol="rfb", url=f"rfb://127.0.0.1:{port}")],
     )
+
+    @env.template()
+    async def echo():
+        yield "echo"
+        yield 1.0
+
+    return env
 
 
 async def round_trip(host: str | None, port: int | None, payload: bytes) -> bytes:
@@ -321,8 +339,9 @@ async def test_concurrent_tunnel_streams_do_not_interleave(echo_port: int) -> No
     async with (
         serving(env) as runtime,
         connect(runtime) as client,
+        client.setup("echo", {}) as setup,
     ):
-        binding = urlsplit(next(cap for cap in client.capabilities if cap.name == "echo").url)
+        binding = urlsplit(next(cap for cap in setup.capabilities if cap.name == "echo").url)
         echoed = await asyncio.gather(
             *(round_trip(binding.hostname, binding.port, payload) for payload in payloads)
         )
@@ -379,3 +398,37 @@ async def test_malformed_frames_close_only_their_connection_without_a_traceback(
     ]
     assert len(warnings) == 1
     assert not any(record.exc_info for record in caplog.records)
+
+
+async def test_a_capability_a_run_adds_is_reachable_only_inside_its_setup(echo_port: int) -> None:
+    env = Environment("slots")
+
+    @env.template()
+    async def claim():
+        slot = Capability(name="slot", protocol="rfb", url=f"rfb://127.0.0.1:{echo_port}")
+        yield Setup("go", capabilities=[slot])
+        yield 1.0
+
+    async with serving(env) as runtime, connect(runtime) as client:
+        async with client.setup("claim", {}) as setup:
+            (slot,) = setup.capabilities
+            address = urlsplit(slot.url)
+            echoed = await round_trip(address.hostname, address.port, b"ping")
+        with pytest.raises(OSError):
+            await round_trip(address.hostname, address.port, b"ping")
+
+    assert (echoed, slot.env_url) == (b"ping", f"rfb://127.0.0.1:{echo_port}")
+
+
+async def test_a_template_that_yields_a_frame_dict_is_told_to_yield_a_setup() -> None:
+    env = Environment("released-style")
+
+    @env.template()
+    async def framed():
+        yield {"prompt": "go", "data_files": []}
+        yield 1.0
+
+    async with serving(env) as runtime, connect(runtime) as client:
+        with pytest.raises(HudProtocolError, match=r"first yielded dict; yield a `hud.Setup`"):
+            async with client.setup("framed", {}):
+                pass

@@ -16,13 +16,14 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from hud import Environment, Task
+from hud import Environment
 from hud.capabilities import SSHClient
 from hud.environment.client import connect
 from hud.runtime import LocalRuntime, Runtime
 from tests.capabilities.conftest import relayed
 from tests.conftest import eventually
 from tests.fixtures.control_peer import Action, control_peer
+from tests.fixtures.environments import scenario
 from tests.fixtures.relay import FlakyRelay, relay
 
 if TYPE_CHECKING:
@@ -40,11 +41,12 @@ async def shell(tmp_path: Path) -> AsyncGenerator[tuple[SSHClient, FlakyRelay, P
     root.mkdir()
     environment = Environment("ssh-faults")
     environment.workspace(root, guest_path=str(root), track_files=False)
-    task = Task(env=environment.name, id="scenario")
+    task = scenario(environment)
     async with (
         LocalRuntime(environment)(task) as runtime,
         connect(runtime) as control,
-        relayed(next(cap for cap in control.capabilities if cap.name == "shell")) as (
+        control.setup(task.id, task.args) as setup,
+        relayed(next(cap for cap in setup.capabilities if cap.name == "shell")) as (
             capability,
             flaky,
         ),
@@ -118,9 +120,13 @@ async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with
     root.mkdir()
     env = Environment("tunneled")
     env.workspace(root, track_files=False)
-    task = Task(env=env.name, id="scenario")
-    async with LocalRuntime(env)(task) as runtime, connect(runtime) as workspace:
-        shell_binding = next(cap for cap in workspace.capabilities if cap.name == "shell")
+    task = scenario(env)
+    async with (
+        LocalRuntime(env)(task) as runtime,
+        connect(runtime) as workspace,
+        workspace.setup(task.id, task.args) as setup,
+    ):
+        shell_binding = next(cap for cap in setup.capabilities if cap.name == "shell")
         address = urlsplit(shell_binding.url)
         assert address.hostname is not None and address.port is not None
         async with relay(address.hostname, address.port) as flaky:
@@ -128,13 +134,17 @@ async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with
             binding = {**shell_binding.to_manifest(), "url": "ssh://agent@environment:22"}
             hello = {"session_id": "s-1", "env": {"name": "stub", "version": "1.0"}}
             async with control_peer(
-                [Action("answer", result={**hello, "bindings": [binding]})],
+                [
+                    Action("answer", result={**hello, "bindings": [binding]}),
+                    Action("answer", result={"prompt": "go"}),
+                ],
                 upstreams={"shell": ("127.0.0.1", flaky.port)},
             ) as peer:
                 async with (
                     connect(Runtime(peer.url)) as client,
+                    client.setup("task", {}) as tunneled,
                     SSHClient.open(
-                        next(cap for cap in client.capabilities if cap.name == "shell")
+                        next(cap for cap in tunneled.capabilities if cap.name == "shell")
                     ) as opened,
                 ):
                     assert isinstance(opened, SSHClient)

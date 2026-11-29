@@ -43,6 +43,23 @@ This shape is deliberate. Everything the agent does - every step, tool call, and
 in the gap between the two yields, so you describe a task as plain Python: ask on one line, score on the
 next. The agent loop in the middle is HUD's job, not yours.
 
+The first yield is the run's `Setup`: its prompt and any capabilities that belong to this run alone. A
+string or a list of `PromptMessage` is shorthand for a `Setup` with no capabilities of its own. A run
+capability named like one of the environment's replaces it for the run, such as a robot slot carrying
+its token; the agent reaches it only until the run ends.
+
+```python
+from dataclasses import replace
+
+from hud import Setup
+
+@env.template()
+async def pick(cube: str):
+    slot = await claim_slot()
+    answer = yield Setup(f"Pick up the {cube} cube.", capabilities=[replace(robot, params={"token": slot})])
+    yield await score(slot)
+```
+
 The second yield can be a bare `float`, a [`Grade`](/v6/reference/types#grade), or a dict with a
 numeric `score`; the env layer normalizes any of them to the reward. A template that returns without
 a second yield grades as an error naming the task, not as `0.0`.

@@ -5,14 +5,14 @@ from __future__ import annotations
 import contextlib
 import inspect
 import secrets
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from hud.graders.base import Grade, grade_problems
 from hud.runtime.core import session_dir
 
-from .env import Answer, current_session_id
+from .env import Answer, Setup, current_session_id
 from .utils import HudProtocolError
 
 if TYPE_CHECKING:
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     )
     from pathlib import PurePosixPath
 
+    from hud.capabilities.base import Capability
     from hud.capabilities.connection import Connection
 
     from .env import Environment, TaskTemplate
@@ -71,6 +72,20 @@ def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]
     return coerced
 
 
+def _setup(task_id: str, first: Any) -> Setup:
+    """A template's first yield as its ``Setup``."""
+    match first:
+        case Setup():
+            return first
+        case str() | list():
+            return Setup(first)
+        case _:
+            raise TypeError(
+                f"task {task_id!r} first yielded {type(first).__name__}; yield a "
+                "`hud.Setup`, a string, or a list of `PromptMessage`"
+            )
+
+
 def _build_answer(return_type: Any, payload: dict[str, Any]) -> Any:
     if return_type is None:
         return payload.get("answer")
@@ -103,7 +118,7 @@ class Session:
     def __init__(self, env: Environment) -> None:
         self.env = env
         self.session_id = "sess-" + secrets.token_hex(4)
-        self._held: tuple[TaskTemplate[Any], AsyncGenerator[Any, Any]] | None = None
+        self._held: tuple[TaskTemplate[Any], AsyncGenerator[Any, Any], Setup] | None = None
 
     @classmethod
     async def open(cls, env: Environment) -> Session:
@@ -122,8 +137,8 @@ class Session:
         """Bind ``connections`` in place of the ones the session holds."""
         await self.env.bind_connections(connections, session=self.session_id)
 
-    async def start_task(self, task_id: str, args: dict[str, Any]) -> dict[str, Any]:
-        """Start ``task_id``, replacing any task held here, and return its prompt frame.
+    async def start_task(self, task_id: str, args: dict[str, Any]) -> Setup:
+        """Start ``task_id``, replacing any task held here, and return its setup.
 
         A start that fails tears its task down.
         """
@@ -139,21 +154,28 @@ class Session:
         with self._current():
             try:
                 gen = task.func(**_coerce_args(task.sig, args))
-                prompt = await gen.__anext__()
-                is_frame = isinstance(prompt, dict) and "prompt" in prompt
-                frame = _jsonable(prompt if is_frame else {"prompt": prompt})
+                setup = _setup(task.id, await gen.__anext__())
             except BaseException:
                 await self._teardown(gen)
                 raise
-        self._held = (task, gen)
-        return cast("dict[str, Any]", frame)
+        self._held = (task, gen, setup)
+        return setup
+
+    def capability(self, name: str) -> Capability:
+        """The capability ``name`` as the run held here sees it: its own, else the
+        environment's."""
+        if self._held is not None:
+            for capability in self._held[2].capabilities:
+                if capability.name == name:
+                    return capability
+        return self.env.capability(name)
 
     async def grade(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Send ``payload``'s answer to the task held here and return its grade frame."""
         held, self._held = self._held, None
         if held is None:
             raise HudProtocolError(-32600, "no task in progress")
-        task, gen = held
+        task, gen, _ = held
         with self._current():
             try:
                 evaluation = await gen.asend(_build_answer(task.return_type, payload))

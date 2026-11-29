@@ -101,6 +101,10 @@ class _ControlChannel:
         self._attached.add(session.session_id)
         return session
 
+    def session(self, session_id: str) -> Session | None:
+        """The open session ``session_id``, if any."""
+        return self._open.get(session_id)
+
     async def _detach(self, session: Session, lease: float) -> None:
         """Close a session its connection left, or keep it open ``lease`` seconds longer."""
         self._attached.discard(session.session_id)
@@ -290,7 +294,7 @@ class _Connection:
                         raise HudProtocolError(-32602, "tasks.start: 'id' must be a string")
                     if not isinstance(args, dict):
                         raise HudProtocolError(-32602, "tasks.start: 'args' must be an object")
-                    self._call = asyncio.create_task(session.start_task(task_id, args))
+                    self._call = asyncio.create_task(_start(session, task_id, args))
                 else:
                     self._call = asyncio.create_task(session.grade(params))
                 self.channel.running[session.session_id] = self._call
@@ -321,6 +325,13 @@ class _Connection:
         return method != "bye" or self.session is not None
 
 
+async def _start(session: Session, task_id: str, args: dict[str, Any]) -> dict[str, Any]:
+    """The ``tasks.start`` reply: the run's setup, under its own key so no released
+    client mistakes it for the frame dict it parses."""
+    setup = await session.start_task(task_id, args)
+    return {"setup": setup.model_dump(mode="json")}
+
+
 async def _send_control_error(
     writer: asyncio.StreamWriter, msg_id: int | str | None, code: int, message: str
 ) -> None:
@@ -338,18 +349,28 @@ async def _send_control_error(
 
 
 async def _stream(
-    env: Environment,
+    channel: _ControlChannel,
     msg: dict[str, Any],
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
-    """One capability stream: dial the resolved daemon and splice raw bytes."""
+    """One capability stream: dial the resolved daemon and splice raw bytes.
+
+    With a ``session_id`` the capability resolves through that session's run, so a
+    capability its setup added is reachable only while the run holds it.
+    """
     msg_id = msg.get("id")
     try:
-        name = (msg.get("params") or {}).get("capability")
+        params = msg.get("params") or {}
+        name, session_id = params.get("capability"), params.get("session_id")
         if not isinstance(name, str):
             raise ValueError("tunnel.open: 'capability' must be a string")
-        cap = env.capability(name)
+        if session_id is None:
+            cap = channel.env.capability(name)
+        elif (session := channel.session(session_id)) is None:
+            raise ValueError(f"tunnel.open: unknown session {session_id!r}")
+        else:
+            cap = session.capability(name)
         parts = urlsplit(cap.url)
         if parts.hostname is None or parts.port is None:
             raise ValueError(f"capability {name!r} has no host:port to tunnel to")
@@ -401,7 +422,7 @@ async def bind(
             if first is None:
                 return
             if first.get("method") == "tunnel.open":
-                await _stream(env, first, reader, writer)
+                await _stream(channel, first, reader, writer)
             else:
                 await channel.handle(first, reader, writer)
         except InvalidFrameError as exc:

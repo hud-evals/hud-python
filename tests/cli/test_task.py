@@ -88,8 +88,7 @@ async def test_grade_attaches_to_a_started_session_or_runs_the_task_itself(
     async with serving(counting_env(started)) as runtime:
         session: list[str] = []
         if leased:
-            async with connect(runtime, lease=60) as client:
-                await client.start("solve", {})
+            async with connect(runtime, lease=60) as client, client.setup("solve", {}):
                 session = ["--session", client.session_id]
         result = await asyncio.to_thread(
             hud,

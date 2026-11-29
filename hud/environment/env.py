@@ -17,10 +17,19 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, TypeVar, cast
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, create_model
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    create_model,
+    field_serializer,
+    field_validator,
+)
 
 from hud.capabilities.base import Capability
 from hud.settings import settings
+from hud.types import PromptMessage, TextContent
 
 from .egress import ConnectionRelay, Peer
 from .workspace import Workspace
@@ -64,6 +73,49 @@ class Answer(BaseModel, Generic[T]):
 
     content: T = Field(description="The parsed structured answer")
     raw: str = Field(default="", description="Original answer string before parsing")
+
+
+class Setup(BaseModel):
+    """What a run's setup hands it: the prompt and the run's capabilities.
+
+    A template's first ``yield`` is a ``Setup``, or a string or message list as shorthand
+    for one without run capabilities. A run capability named like one of the
+    environment's replaces it for the run; the others are added beside them. The engine
+    receives the run's full set, routed to where it reaches them.
+    """
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    prompt: list[PromptMessage]
+    capabilities: list[Capability] = Field(default_factory=list)
+
+    def __init__(
+        self,
+        prompt: str | Sequence[PromptMessage],
+        *,
+        capabilities: Sequence[Capability] = (),
+    ) -> None:
+        super().__init__(prompt=prompt, capabilities=list(capabilities))
+
+    @field_validator("prompt", mode="before")
+    @classmethod
+    def _text_prompt(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return [PromptMessage(role="user", content=TextContent(type="text", text=value))]
+        return value
+
+    @field_validator("capabilities", mode="before")
+    @classmethod
+    def _manifests(cls, value: Any) -> Any:
+        if not isinstance(value, list):
+            return value
+        return [Capability.from_manifest(c) if isinstance(c, dict) else c for c in value]
+
+    @field_serializer("capabilities")
+    def _dump_capabilities(self, capabilities: list[Capability]) -> list[dict[str, Any]]:
+        # A capability's address is where the environment serves it; a routed copy's
+        # local address means nothing outside the process that routed it.
+        return [{**c.to_manifest(), "url": c.env_url} for c in capabilities]
 
 
 def _args_json_schema(sig: inspect.Signature) -> dict[str, Any]:
@@ -208,9 +260,9 @@ class Environment:
     ) -> Callable[[_TaskFunction[P]], TaskTemplate[P]]:
         """Register an async-generator task template; calling it with args returns a ``Task``.
 
-        The generator yields a prompt, then, once the answer is sent back, a reward:
-        ``yield prompt`` then ``yield reward``, or ``yield {"prompt": ...}`` then
-        ``yield {"score": ...}``. ``input`` and ``returns`` declare the agent's input
+        The generator yields the run's ``Setup``, then, once the answer is sent back, its
+        grade: ``yield Setup(...)``, or a prompt string or message list as shorthand,
+        then ``yield Grade(...)`` or a number. ``input`` and ``returns`` declare the agent's input
         and answer types, published in the manifest as JSON schemas; ``returns`` also
         parses the answer into ``Answer[T]``.
         """

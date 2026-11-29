@@ -65,14 +65,11 @@ async def test_attachments_are_staged_with_the_runtime_key_and_declared(platform
     task = row(attachments=[{"file_id": "notes", "path": "reading/notes.md"}, {"file_id": "report"}])
 
     async with served(task) as client:
-        started = await client.start(task.id, task.args)
+        async with client.setup(task.id, task.args) as setup:
+            (prompt,) = setup.prompt
 
-    assert started.record["data_files"] == [
-        {"path": "files/reading/notes.md", "file_id": "notes"},
-        {"path": "files/report.pdf", "file_id": "report"},
-    ]
-    assert "- files/reading/notes.md\n- files/report.pdf" in started.record["prompt"]
-    assert started.record["prompt"].endswith("Name three primes.")
+    assert "- files/reading/notes.md\n- files/report.pdf" in prompt.content.text
+    assert prompt.content.text.endswith("Name three primes.")
     assert (workspace / "files/reading/notes.md").read_bytes() == b"three primes"
     assert (workspace / "files/report.pdf").read_bytes() == b"%PDF"
     assert {item.authorization for item in platform.requests("GET", "/v2/data")} == {"Bearer runtime-key"}
@@ -119,7 +116,8 @@ async def test_a_file_that_cannot_be_staged_fails_the_start_before_anything_is_w
 
     async with served(task) as client:
         with pytest.raises(HudProtocolError) as failure:
-            await client.start(task.id, task.args)
+            async with client.setup(task.id, task.args):
+                pass
 
     assert message in failure.value.message
     assert platform.requests("GET", "/storage") == []
@@ -134,7 +132,8 @@ async def test_staging_without_a_hud_key_fails_the_start(monkeypatch, platform):
 
     async with served(task) as client:
         with pytest.raises(HudProtocolError) as failure:
-            await client.start(task.id, task.args)
+            async with client.setup(task.id, task.args):
+                pass
 
     assert "HUD_API_KEY is unset" in failure.value.message
     assert platform.received == []
@@ -147,10 +146,10 @@ async def test_a_previous_task_leaves_nothing_in_the_files_directory(workspace):
     task = row()
 
     async with served(task) as client:
-        started = await client.start(task.id, task.args)
+        async with client.setup(task.id, task.args) as setup:
+            (prompt,) = setup.prompt
 
-    assert started.record["data_files"] == []
-    assert "- (none)" in started.record["prompt"]
+    assert "- (none)" in prompt.content.text
     assert list(files.iterdir()) == []
 
 
@@ -158,7 +157,8 @@ async def test_the_criteria_reach_the_judge_unchanged(platform):
     task = row()
 
     async with served(task) as client:
-        await client.start(task.id, task.args)
+        async with client.setup(task.id, task.args):
+            pass
         (grade,) = await client.grade(task.id, task.args, [Trace(content="2, 3 and 5")])
 
     assert grade.reward == pytest.approx(1.0)
@@ -174,7 +174,8 @@ async def test_a_row_without_criteria_is_a_grading_error(platform):
     task = row(criteria=[])
 
     async with served(task) as client:
-        await client.start(task.id, task.args)
+        async with client.setup(task.id, task.args):
+            pass
         with pytest.raises(HudProtocolError, match="at least one criterion"):
             await client.grade(task.id, task.args, [Trace(content="2, 3 and 5")])
 
@@ -193,8 +194,10 @@ async def test_concurrent_sessions_grade_with_the_runtime_key(rejected, platform
         connect(runtime) as one,
         connect(runtime) as two,
     ):
-        await one.start(first.id, first.args)
-        await two.start(second.id, second.args)
+        async with one.setup(first.id, first.args):
+            pass
+        async with two.setup(second.id, second.args):
+            pass
         grades = await asyncio.gather(
             one.grade(first.id, first.args, [Trace(content="first")]),
             two.grade(second.id, second.args, [Trace(content="second")]),
