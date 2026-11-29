@@ -18,6 +18,42 @@ from typing import Any, Literal, TypeAlias
 LOGGER = logging.getLogger("hud.environment.file_tracker")
 
 FileTrackingOp: TypeAlias = Literal["setup", "snapshot", "diff", "flush"]
+ObservationOp: TypeAlias = Literal["open", "poll", "close"]
+
+# The observation a tracking workspace's capability declares, and the persisted schema the
+# platform reads its ``filetracking.*`` spans under.
+OBSERVATION = "filetracking"
+SCHEMA = "hud.filetracking.v1"
+
+
+@dataclass(frozen=True, slots=True)
+class ObservationRecord:
+    """One record an observation returns: ``name`` suffixes the observation's span name."""
+
+    name: str
+    payload: dict[str, Any]
+
+
+def opened(setup: dict[str, Any], snapshot: dict[str, Any]) -> list[ObservationRecord]:
+    """What setup changed, when it reported anything, and the file manifest."""
+    first = [ObservationRecord("setup", setup)] if setup else []
+    return [*first, ObservationRecord("snapshot", snapshot)]
+
+
+def polled(diff: dict[str, Any]) -> list[ObservationRecord]:
+    """The diff since the last poll, when anything changed."""
+    return [ObservationRecord("diff", diff)] if diff.get("files_changed") else []
+
+
+def closed(flush: dict[str, Any]) -> list[ObservationRecord]:
+    """The final diff and the changed artifacts, each when it holds anything."""
+    capture = flush["capture"]
+    captured = any(
+        capture.get(key)
+        for key in ("files_captured", "files_skipped", "files_eligible", "truncated")
+    )
+    return [*polled(flush["diff"]), *([ObservationRecord("capture", capture)] if captured else [])]
+
 
 # Noise paths excluded from tracking entirely (build output, caches, VCS internals).
 DEFAULT_EXCLUDE_PATTERNS: tuple[str, ...] = (
@@ -283,54 +319,64 @@ class FileTracker:
             )
         return diff
 
-    def call(self, op: str) -> dict[str, Any]:
-        """Run one ``files.*`` operation and return its reply, one operation at a time.
+    def observe(self, op: ObservationOp) -> list[ObservationRecord]:
+        """Answer one call on the ``filetracking`` observation, one call at a time.
+
+        ``open`` reports setup's changes and the manifest, ``poll`` the changes since the
+        last call, ``close`` the final changes and the changed artifacts.
+        """
+        with self._lock:
+            if op == "open":
+                return opened(self._call("setup"), self._call("snapshot"))
+            if op == "poll":
+                return polled(self._call("diff"))
+            return closed(self._call("flush"))
+
+    def _call(self, op: FileTrackingOp) -> dict[str, Any]:
+        """Run one tracking operation; the caller holds the lock.
 
         ``setup`` reports the changes setup made and makes the current state the baseline
         the agent's edits diff against; ``diff`` reports the changes since the last scan;
         ``flush`` is a final ``diff`` plus the changed artifacts' contents; ``snapshot``
         lists every tracked file.
         """
-        if op not in ("setup", "diff", "flush", "snapshot"):
-            raise ValueError(f"unknown file tracking operation: {op!r}")
-        with self._lock:
-            if op == "snapshot":
-                latest = self._previous_snapshot or self._baseline_snapshot
-                files = (
-                    [
-                        {"path": e.rel_path, "size": e.size, "content_hash": e.content_hash}
-                        for e in sorted(latest.files.values(), key=lambda e: e.rel_path)
-                        if not e.redacted
-                    ]
-                    if latest is not None
-                    else []
-                )
-                return {"root": self._root.as_posix(), "files": files, "files_scanned": len(files)}
-            previous = self._previous_snapshot
-            if previous is None:
-                if op != "setup":
-                    LOGGER.warning("No baseline snapshot; taking one now")
-                current = self.take_baseline()
-                diff = DiffResult(
-                    patches=[],
-                    snapshot_timestamp=current.timestamp,
-                    scan_duration_ms=current.scan_duration_ms,
-                    files_scanned=len(current.files),
-                    files_changed=0,
-                )
-            elif op == "setup":
-                current = self._scan()
-                diff = self._diff(previous, current)
-                # Agent tracking starts from the full post-setup state, even when this
-                # diff is capped.
-                self._baseline_snapshot = current
-                self._previous_snapshot = current
-            else:
-                current = self._scan()
-                diff = self._diff_current(current)
-            if op == "flush":
-                return {"diff": diff.to_dict(), "capture": self._capture_artifacts(current)}
-            return diff.to_dict()
+        if op == "snapshot":
+            latest = self._previous_snapshot or self._baseline_snapshot
+            files = (
+                [
+                    {"path": e.rel_path, "size": e.size, "content_hash": e.content_hash}
+                    for e in sorted(latest.files.values(), key=lambda e: e.rel_path)
+                    if not e.redacted
+                ]
+                if latest is not None
+                else []
+            )
+            return {"root": self._root.as_posix(), "files": files, "files_scanned": len(files)}
+        previous = self._previous_snapshot
+        if previous is None:
+            if op != "setup":
+                LOGGER.warning("No baseline snapshot; taking one now")
+            current = self.take_baseline()
+            diff = DiffResult(
+                patches=[],
+                snapshot_timestamp=current.timestamp,
+                scan_duration_ms=current.scan_duration_ms,
+                files_scanned=len(current.files),
+                files_changed=0,
+            )
+        elif op == "setup":
+            current = self._scan()
+            diff = self._diff(previous, current)
+            # Agent tracking starts from the full post-setup state, even when this
+            # diff is capped.
+            self._baseline_snapshot = current
+            self._previous_snapshot = current
+        else:
+            current = self._scan()
+            diff = self._diff_current(current)
+        if op == "flush":
+            return {"diff": diff.to_dict(), "capture": self._capture_artifacts(current)}
+        return diff.to_dict()
 
     def _capture_artifacts(self, current: Snapshot) -> dict[str, Any]:
         changed: list[tuple[ChangeStatus, FileEntry]] = []

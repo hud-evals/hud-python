@@ -7,19 +7,23 @@ import contextlib
 import itertools
 import logging
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from hud.capabilities.base import Capability
 from hud.graders.base import Grade, grade_problems
 from hud.runtime.dial import dialer
-from hud.types import PromptMessage, TextContent
+from hud.settings import settings
+from hud.types import Observation, PromptMessage, TextContent
+from hud.utils.serialization import JsonObject
+from hud.utils.time import now_iso
 
 from .env import Setup
+from .file_tracker import OBSERVATION, SCHEMA, ObservationRecord, closed, opened, polled
 from .utils import (
     CONTROL_FRAME_LIMIT_BYTES,
     FILE_TRACKING_FRAME_LIMIT_BYTES,
@@ -43,7 +47,6 @@ _LEGACY_FILE_TRACKING = "filetracking/1"
 _CONNECT_RETRY_SECONDS = 0.5
 _HEARTBEAT_INTERVAL_SECONDS = 120.0
 _HEARTBEAT_TIMEOUT_SECONDS = 5.0
-_METHOD_NOT_FOUND = -32601
 
 
 def _prompt_messages(item: Any) -> list[PromptMessage]:
@@ -244,15 +247,39 @@ class HudClient:
         return tasks
 
     @asynccontextmanager
-    async def setup(self, task_id: str, args: dict[str, Any]) -> AsyncGenerator[Setup]:
+    async def setup(
+        self,
+        task_id: str,
+        args: dict[str, Any],
+        *,
+        observe: Callable[[Observation], None] | None = None,
+    ) -> AsyncGenerator[Setup]:
         """Start ``task_id`` with ``args`` on this session (``tasks.start``) and yield the
         run's ``Setup``, its capabilities routed to this process; leaving the block cuts
-        the routes, ending the agent's access."""
+        the routes, ending the agent's access.
+
+        With ``observe``, every observation the environment's capabilities declare reports
+        through it for the block: opened on entry, polled while the agent works, and closed
+        once its access has ended.
+        """
         setup = await self._start(task_id, args)
-        try:
+        async with contextlib.AsyncExitStack() as scope:
+            if observe is not None:
+                await scope.enter_async_context(_observing(self._observations(), observe))
+            scope.callback(self._cut_routes)
             yield Setup(setup.prompt, capabilities=await self._route(setup.capabilities))
-        finally:
-            self._cut_routes()
+
+    def _observations(self) -> list[_Observation]:
+        """The observations the environment declared, an image built on a released SDK's
+        ``filetracking/1`` among them."""
+        declared: list[_Observation] = [
+            _ChannelObservation(self._call, capability.name, name, schema)
+            for capability in self._bindings
+            for name, schema in capability.observations.items()
+        ]
+        if self._legacy_files is not None:
+            declared.append(_LegacyObservation(self._legacy_files))
+        return declared
 
     async def _start(self, task_id: str, args: dict[str, Any]) -> Setup:
         # The environment drops its held task before this setup can fail.
@@ -331,19 +358,6 @@ class HudClient:
     async def ping(self, *, reply_timeout: float) -> None:
         """Re-send this session's ``hello`` to probe the connection."""
         await self._call("hello", {"session_id": self.session_id}, reply_timeout=reply_timeout)
-
-    async def files(self, op: FileTrackingOp) -> dict[str, Any] | None:
-        """Run one file-tracking operation; ``None`` when the environment tracks no files."""
-        if self._legacy_files is not None:
-            return await self._legacy_files.call(op)
-        try:
-            return await self._call(
-                f"files.{op}", {}, reply_limit_bytes=FILE_TRACKING_FRAME_LIMIT_BYTES
-            )
-        except HudProtocolError as exc:
-            if exc.code == _METHOD_NOT_FOUND:
-                return None
-            raise
 
     async def _call(
         self,
@@ -463,6 +477,134 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
         if heartbeat_error is not None:
             raise heartbeat_error from None
         raise
+
+
+# What an observation call raises when the call, not the run, failed.
+_OBSERVATION_ERRORS = (HudProtocolError, OSError, EOFError)
+
+
+class _Records(BaseModel):
+    """An ``observe.*`` reply: the observation's records as they stand."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    class Record(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        name: str
+        payload: JsonObject
+
+    records: list[Record]
+
+
+class _Observation(Protocol):
+    """One observation a capability declares, as the session drives it."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def schema(self) -> str: ...
+
+    async def open(self) -> list[ObservationRecord]: ...
+    async def poll(self) -> list[ObservationRecord]: ...
+    async def close(self) -> list[ObservationRecord]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _ChannelObservation:
+    """An observation served as ``observe.*`` on the control channel."""
+
+    # The session's request call over its control channel.
+    call: Callable[..., Awaitable[dict[str, Any]]]
+    capability: str
+    name: str
+    schema: str
+
+    async def open(self) -> list[ObservationRecord]:
+        return await self._call("observe.open")
+
+    async def poll(self) -> list[ObservationRecord]:
+        return await self._call("observe.poll")
+
+    async def close(self) -> list[ObservationRecord]:
+        return await self._call("observe.close")
+
+    async def _call(self, method: str) -> list[ObservationRecord]:
+        reply = await self.call(
+            method,
+            {"capability": self.capability, "name": self.name},
+            reply_limit_bytes=FILE_TRACKING_FRAME_LIMIT_BYTES,
+        )
+        try:
+            records = _Records.model_validate(reply).records
+        except ValidationError as exc:
+            raise HudProtocolError(-32603, f"{method}: {exc}") from exc
+        return [ObservationRecord(record.name, record.payload) for record in records]
+
+
+@dataclass(frozen=True, slots=True)
+class _LegacyObservation:
+    """The ``filetracking`` observation of an image that publishes ``filetracking/1``."""
+
+    tracking: _LegacyFileTracking
+    name: str = OBSERVATION
+    schema: str = SCHEMA
+
+    async def open(self) -> list[ObservationRecord]:
+        return opened(await self.tracking.call("setup"), await self.tracking.call("snapshot"))
+
+    async def poll(self) -> list[ObservationRecord]:
+        return polled(await self.tracking.call("diff"))
+
+    async def close(self) -> list[ObservationRecord]:
+        return closed(await self.tracking.call("flush"))
+
+
+@asynccontextmanager
+async def _observing(
+    observations: Sequence[_Observation], observe: Callable[[Observation], None]
+) -> AsyncGenerator[None]:
+    """Report ``observations`` through ``observe`` for the block: opened on entry, polled
+    while it runs, closed on exit. One whose call fails logs a warning and stops reporting;
+    the run goes on."""
+
+    async def report(
+        observation: _Observation, call: Callable[[], Awaitable[list[ObservationRecord]]]
+    ) -> bool:
+        started_at = now_iso()
+        try:
+            records = await call()
+        except _OBSERVATION_ERRORS as exc:
+            LOGGER.warning("observation %r failed: %s", observation.name, exc)
+            return False
+        for record in records:
+            name = f"{observation.name}.{record.name}"
+            observe(Observation(name, observation.schema, record.payload, started_at))
+        return True
+
+    live = [
+        observation for observation in observations if await report(observation, observation.open)
+    ]
+    stop = asyncio.Event()
+
+    async def poll() -> None:
+        while live and not stop.is_set():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), timeout=settings.file_tracking_interval)
+            if stop.is_set():
+                return
+            live[:] = [
+                observation for observation in live if await report(observation, observation.poll)
+            ]
+
+    poller = asyncio.create_task(poll())
+    try:
+        yield
+    finally:
+        stop.set()
+        await asyncio.gather(poller, return_exceptions=True)
+        for observation in live:
+            await report(observation, observation.close)
 
 
 class _LegacyFileTracking:

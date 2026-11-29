@@ -34,7 +34,7 @@ from hud.environment.egress import (
     hosts_text,
     proxy_environment,
 )
-from hud.environment.file_tracker import FileTracker
+from hud.environment.file_tracker import OBSERVATION, SCHEMA, FileTracker
 from hud.environment.namespace import (
     NamespaceHost,
     NamespaceProcess,
@@ -939,7 +939,7 @@ class Workspace:
         client on the other side of a container boundary.
         """
         key_path = self.ssh_client_key_path
-        return Capability.ssh(
+        capability = Capability.ssh(
             name=name,
             url=self.ssh_url,
             user=self.ssh_user,
@@ -950,6 +950,9 @@ class Workspace:
             isolation="bwrap" if self.bwrap_available else "none",
             process_connections=self.supports_process_connections,
         )
+        if not self._track_files:
+            return capability
+        return replace(capability, observations={OBSERVATION: SCHEMA})
 
     @property
     def tracks_files(self) -> bool:

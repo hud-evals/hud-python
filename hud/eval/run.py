@@ -27,6 +27,7 @@ from hud.capabilities.base import Capability
 from hud.environment.client import connect
 from hud.graders.base import Grade
 from hud.runtime.core import resolve_runtime_config
+from hud.settings import settings
 from hud.telemetry.context import (
     get_current_trace_id,
     get_mcp_trace_id,
@@ -34,19 +35,17 @@ from hud.telemetry.context import (
 )
 from hud.telemetry.exporter import export
 from hud.telemetry.span import normalize_trace_id
-from hud.types import PromptMessage, Step, TaskCall, TextContent, Trace
+from hud.types import Observation, PromptMessage, Step, TaskCall, TextContent, Trace
 from hud.utils.time import now_iso
 
-from .file_tracking import file_tracking_observer
 from .job import job_enter, trace_enter, trace_exit
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from contextlib import AbstractAsyncContextManager
 
     from hud.agents.base import Agent
     from hud.environment.env import Setup
-    from hud.environment.file_tracker import FileTrackingOp
     from hud.runtime.core import Provider, RuntimeConfig
     from hud.utils.serialization import JsonObject
 
@@ -61,17 +60,22 @@ class EnvironmentSession(Protocol):
 
     ``setup`` begins a run and yields its ``Setup``, capabilities at the addresses this
     process reaches them; leaving the block ends the agent's access. ``grade`` returns one
-    grade per rollout, in order, and needs no setup before it. ``files`` returns ``None``
-    when the environment tracks no files. Closing the session cancels any task it holds.
+    grade per rollout, in order, and needs no setup before it. Within ``setup``, a session
+    that records the run, such as a tracked workspace's diffs, hands each record to
+    ``observe``. Closing the session cancels any task it holds.
     """
 
-    def setup(self, task_id: str, args: dict[str, Any]) -> AbstractAsyncContextManager[Setup]: ...
+    def setup(
+        self,
+        task_id: str,
+        args: dict[str, Any],
+        *,
+        observe: Callable[[Observation], None] | None = None,
+    ) -> AbstractAsyncContextManager[Setup]: ...
 
     async def grade(
         self, task_id: str, args: dict[str, Any], rollouts: Sequence[Trace]
     ) -> list[Grade]: ...
-
-    async def files(self, op: FileTrackingOp) -> dict[str, Any] | None: ...
 
 
 def validate_rollout_timeouts(
@@ -149,6 +153,21 @@ def export_step(trace_id: str, step: Step[Any]) -> None:
         started_at=step.started_at,
         ended_at=step.ended_at,
         error=step.error,
+    )
+
+
+def _traced() -> bool:
+    """Whether a trace is recorded anywhere: a local file or the platform."""
+    return settings.trace_dir is not None or settings.reporting_enabled
+
+
+def _export_observation(trace_id: str, observation: Observation) -> None:
+    export(
+        trace_id,
+        name=observation.name,
+        schema=observation.schema,
+        payload=observation.payload,
+        started_at=observation.started_at,
     )
 
 
@@ -261,6 +280,8 @@ async def rollout(
         trace_id=trace_id or uuid.uuid4().hex, job_id=job_id, group_id=group_id, slug=task.slug
     )
     assert trace.trace_id is not None
+    # Where the session's records of the run go: its trace, when that is recorded anywhere.
+    observe = functools.partial(_export_observation, trace.trace_id) if _traced() else None
     parent = parent_trace(trace.trace_id)
     parent_trace_id = parent.hex if parent is not None else None
     config = getattr(agent, "config", None)
@@ -297,45 +318,39 @@ async def rollout(
                 )
             phase = "starting task"
             async with connect(addr) as session:
-                # Holds the run's file tracking from setup until after the agent's access
-                # ends, so its final capture sees nothing the agent does afterwards.
-                async with contextlib.AsyncExitStack() as tracking:
-                    started_at = now_iso()
-                    async with session.setup(task.id, task.args) as setup:
-                        recorded = setup.model_dump(mode="json")
-                        for capability in recorded["capabilities"]:
-                            # Params carry connection credentials, such as a workspace's SSH
-                            # key or an MCP token; a trace never holds them.
-                            del capability["params"]
-                        call = TaskCall(
-                            phase="setup", name=task.id, arguments=task.args, result=recorded
-                        )
-                        _record(trace, Step(source="task", task_call=call, started_at=started_at))
-                        _record(trace, Step(source="user", messages=setup.prompt))
-                        arguments = _arguments(agent, setup.prompt, setup.capabilities)
-                        run = Run(trace)
-                        live = True
-                        phase = "agent loop"
-                        await tracking.enter_async_context(
-                            file_tracking_observer(session, trace.trace_id)
-                        )
-                        deadline = asyncio.timeout(agent_timeout)
-                        try:
-                            async with deadline:
-                                await agent(run, **arguments)
-                        except Exception as exc:
-                            if isinstance(exc, TimeoutError) and deadline.expired():
-                                logger.warning("agent timed out after %gs", agent_timeout)
-                                trace.status = "error"
-                                trace.stop_reason = "timeout"
-                                run.record(
-                                    Step(
-                                        source="system",
-                                        error=f"agent timed out after {agent_timeout:g}s",
-                                    )
+                started_at = now_iso()
+                async with session.setup(task.id, task.args, observe=observe) as setup:
+                    recorded = setup.model_dump(mode="json")
+                    for capability in recorded["capabilities"]:
+                        # Params carry connection credentials, such as a workspace's SSH
+                        # key or an MCP token; a trace never holds them.
+                        del capability["params"]
+                    call = TaskCall(
+                        phase="setup", name=task.id, arguments=task.args, result=recorded
+                    )
+                    _record(trace, Step(source="task", task_call=call, started_at=started_at))
+                    _record(trace, Step(source="user", messages=setup.prompt))
+                    arguments = _arguments(agent, setup.prompt, setup.capabilities)
+                    run = Run(trace)
+                    live = True
+                    phase = "agent loop"
+                    deadline = asyncio.timeout(agent_timeout)
+                    try:
+                        async with deadline:
+                            await agent(run, **arguments)
+                    except Exception as exc:
+                        if isinstance(exc, TimeoutError) and deadline.expired():
+                            logger.warning("agent timed out after %gs", agent_timeout)
+                            trace.status = "error"
+                            trace.stop_reason = "timeout"
+                            run.record(
+                                Step(
+                                    source="system",
+                                    error=f"agent timed out after {agent_timeout:g}s",
                                 )
-                            else:
-                                _record_failure(trace, phase, exc, launched=True)
+                            )
+                        else:
+                            _record_failure(trace, phase, exc, launched=True)
                 phase = "grading"
                 await _grade(trace, session, task.id, task.args, phase)
                 if verifier is not None:

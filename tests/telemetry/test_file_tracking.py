@@ -100,6 +100,34 @@ async def test_a_tracked_rollout_exports_its_setup_a_snapshot_its_diffs_and_deli
     assert [f["path"] for f in payloads["filetracking.capture"]["files"]] == ["report.pdf"]
 
 
+async def test_every_tracked_workspace_reports_its_own_changes(tmp_path: Path) -> None:
+    env = Environment("tracked")
+    env.workspace(tmp_path / "code", track_files=True)
+    env.workspace(tmp_path / "data", name="data", track_files=True)
+
+    @env.template()
+    async def write():
+        yield "write your files"
+        yield 1.0
+
+    class WritesBoth(Agent):
+        async def __call__(self, run: Run) -> None:
+            (tmp_path / "code" / "main.py").write_text("print('hi')\n")
+            (tmp_path / "data" / "rows.csv").write_text("a,b\n")
+            await asyncio.sleep(0.2)
+            run.trace.content = "done"
+
+    trace = await rollout(write(), WritesBoth(), runtime=LocalRuntime(env))
+
+    changed = sorted(
+        patch["path"]
+        for name, payload in exported(trace)
+        if name == "filetracking.diff"
+        for patch in payload["patches"]
+    )
+    assert (trace.reward, changed) == (1.0, ["main.py", "rows.csv"])
+
+
 async def test_a_large_workspace_snapshot_arrives_whole(tmp_path: Path) -> None:
     root = tmp_path / "ws"
 

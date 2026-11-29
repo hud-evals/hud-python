@@ -1,12 +1,12 @@
-"""The control channel's ``files.*`` calls: what a served workspace with ``track_files=True``
-reports about its files: what it tracks, the deliverables it captures, and what never
-leaves the workspace."""
+"""A served workspace's ``filetracking`` observation over the control channel: what a
+workspace with ``track_files=True`` reports about its files, what it tracks, the
+deliverables it captures, and what never leaves the workspace."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 
 from hud import Environment
 from tests.conftest import write_files
@@ -16,6 +16,8 @@ from tests.serving import serving
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.environment.conftest import Wire
+
 # Larger than the per-file capture limit (5 MiB).
 BIG_PDF = 5 * 1024 * 1024 + 1
 
@@ -24,6 +26,12 @@ def tracked(root: Path) -> Environment:
     env = Environment("tracked")
     env.workspace(root, track_files=True)
     return env
+
+
+async def observe(peer: Wire, op: Literal["open", "poll", "close"]) -> dict[str, Any]:
+    """The records one call on the workspace's observation returns, by name."""
+    reply = await peer.call(f"observe.{op}", {"capability": "shell", "name": "filetracking"})
+    return {record["name"]: record["payload"] for record in reply["result"]["records"]}
 
 
 async def test_a_snapshot_lists_the_files_it_tracks_leaving_out_what_is_not_the_work(
@@ -51,9 +59,9 @@ async def test_a_snapshot_lists_the_files_it_tracks_leaving_out_what_is_not_the_
         serving(env) as runtime,
         session(runtime.url) as peer,
     ):
-        snapshot = await peer.call("files.snapshot")
+        snapshot = (await observe(peer, "open"))["snapshot"]
 
-    files = {entry["path"]: entry["content_hash"] for entry in snapshot["result"]["files"]}
+    files = {entry["path"]: entry["content_hash"] for entry in snapshot["files"]}
     assert sorted(files) == [".gitignore", "a.txt", "pkg/.gitignore", "pkg/data.txt"]
     assert files["a.txt"] == hashlib.sha256(b"line1\n").hexdigest()
 
@@ -70,7 +78,7 @@ async def test_secrets_never_leave_in_a_diff(tmp_path: Path) -> None:
         serving(env) as runtime,
         session(runtime.url) as peer,
     ):
-        await peer.call("files.snapshot")
+        await observe(peer, "open")
         write_files(
             root,
             {
@@ -79,9 +87,9 @@ async def test_secrets_never_leave_in_a_diff(tmp_path: Path) -> None:
                 ".git/config": "url = https://new-token@x/repo.git\n",
             },
         )
-        edited = await peer.call("files.diff")
+        edited = (await observe(peer, "poll"))["diff"]
 
-    assert {patch["path"] for patch in edited["result"]["patches"]} == {".env", ".gitmodules"}
+    assert {patch["path"] for patch in edited["patches"]} == {".env", ".gitmodules"}
     for secret in ("supersecretvalue", "hunter2", "new-token"):
         assert secret not in str(edited)
 
@@ -97,7 +105,7 @@ async def test_a_flush_diffs_the_deliverables_and_captures_the_documents_under_t
         serving(env) as runtime,
         session(runtime.url) as peer,
     ):
-        await peer.call("files.snapshot")
+        await observe(peer, "open")
         write_files(
             root,
             {
@@ -108,7 +116,7 @@ async def test_a_flush_diffs_the_deliverables_and_captures_the_documents_under_t
                 "large.pdf": "%" * BIG_PDF,
             },
         )
-        flushed = (await peer.call("files.flush"))["result"]
+        flushed = await observe(peer, "close")
 
     assert {p["path"]: p["status"] for p in flushed["diff"]["patches"]} == {
         "analysis.py": "added",

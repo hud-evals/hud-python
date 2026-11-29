@@ -62,11 +62,12 @@ A control session speaks JSON-RPC 2.0 for the connection's lifetime:
 
 | Method | Result |
 | --- | --- |
-| `hello` | Session id, environment name/version, and capability `bindings`. A first `hello` that names a `session_id` is refused: a session belongs to the connection that opened it. |
+| `hello` | Session id, environment name/version, and capability `bindings`, each with the `observations` it declares. A first `hello` that names a `session_id` is refused: a session belongs to the connection that opened it. |
 | `tasks.list` | Registered task metadata for introspection and validation. |
 | `tasks.start` | The selected task's first yield as `{"setup": {"prompt": [...], "capabilities": [...]}}`. Images built on released SDKs reply with the frame dict the template yielded, whose top-level `prompt` key tells the two apart. |
 | `tasks.grade` | The selected task's evaluation, including numeric `score`. |
 | `tasks.cancel` | Cancels the session's task, whether suspended or still starting or grading. |
+| `observe.open`, `observe.poll`, `observe.close` | Records of one observation a capability declares, named by `capability` and `name`: for `filetracking`, what setup changed and the file manifest, the changes since the last call, then the final diff and the captured artifacts. |
 | `bye` | Closes the session, cancelling its task, and ends the connection. |
 
 Each request and response is one newline-delimited JSON frame. Calls on a

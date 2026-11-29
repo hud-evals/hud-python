@@ -62,6 +62,10 @@ class Capability(Generic[ClientT_co]):
 
     ``Capability[SSHClient]`` names a capability by the client that speaks its protocol;
     an agent's ``__call__`` parameters use it to say what the agent takes.
+
+    ``observations`` maps each record the capability can report of a run, such as a
+    workspace's ``filetracking``, to the schema of its spans. Only the control channel
+    opens one.
     """
 
     name: str
@@ -69,18 +73,22 @@ class Capability(Generic[ClientT_co]):
     url: str
     params: dict[str, Any] = field(default_factory=dict)
     env_url: str = ""
+    observations: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.env_url:
             object.__setattr__(self, "env_url", self.url)
 
     def to_manifest(self) -> dict[str, Any]:
-        return {
+        manifest: dict[str, Any] = {
             "name": self.name,
             "protocol": self.protocol,
             "url": self.url,
             "params": dict(self.params),
         }
+        if self.observations:
+            manifest["observations"] = dict(self.observations)
+        return manifest
 
     @classmethod
     def from_manifest(cls, data: dict[str, Any]) -> Capability:
@@ -99,6 +107,7 @@ class Capability(Generic[ClientT_co]):
             protocol=protocol,
             url=url,
             params=params,
+            observations=dict(data.get("observations") or {}),
         )
 
     @classmethod

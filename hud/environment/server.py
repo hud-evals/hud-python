@@ -6,12 +6,13 @@ import argparse
 import asyncio
 import contextlib
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from hud.environment import load_environment
 from hud.utils.process import run_until_terminated
 
+from .file_tracker import OBSERVATION
 from .session import Session
 from .utils import (
     CONTROL_FRAME_LIMIT_BYTES,
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from .env import Environment
+    from .file_tracker import ObservationOp
 
 LOGGER = logging.getLogger("hud.environment.server")
 
@@ -214,9 +216,8 @@ class _Connection:
                 }
             elif method == "tasks.list":
                 result = {"tasks": [t.manifest_entry() for t in env.tasks.values()]}
-            # An environment without a tracked workspace serves no files.* methods.
-            elif method.startswith("files.") and (tracker := env.file_tracker) is not None:
-                result = await asyncio.to_thread(tracker.call, method.removeprefix("files."))
+            elif method in ("observe.open", "observe.poll", "observe.close"):
+                result = await _observe(env, method, params)
                 limit = FILE_TRACKING_FRAME_LIMIT_BYTES
             elif method not in ("tasks.start", "tasks.grade", "tasks.cancel", "bye"):
                 raise HudProtocolError(-32601, f"method not found: {method}")
@@ -258,6 +259,22 @@ class _Connection:
             if msg_id is not None:
                 await _send_control_error(self.writer, msg_id, -32000, str(exc))
         return method != "bye" or self.session is not None
+
+
+async def _observe(env: Environment, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    """One call on an observation a capability declares: its records as they stand."""
+    capability, name = params.get("capability"), params.get("name")
+    if not isinstance(capability, str) or name != OBSERVATION:
+        raise HudProtocolError(
+            -32602, f"{method}: capability {capability!r} declares no observation {name!r}"
+        )
+    try:
+        tracker = env.file_tracker(capability)
+    except ValueError as exc:
+        raise HudProtocolError(-32602, f"{method}: {exc}") from exc
+    op = cast("ObservationOp", method.removeprefix("observe."))
+    records = await asyncio.to_thread(tracker.observe, op)
+    return {"records": [{"name": record.name, "payload": record.payload} for record in records]}
 
 
 async def _start(session: Session, task_id: str, args: dict[str, Any]) -> dict[str, Any]:

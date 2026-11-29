@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias
 
@@ -281,6 +282,17 @@ StopReason: TypeAlias = Literal["done", "max_steps", "length", "timeout", "malfo
 
 # The stop reasons a single model output can carry (``AgentStep.stop_reason``).
 StopCondition: TypeAlias = Literal["length", "malformed_tool_call"]
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    """One schema-tagged record a session makes of a run, such as a workspace diff; the
+    engine exports it on the run's trace as a span named ``name``."""
+
+    name: str
+    schema: str
+    payload: JsonObject
+    started_at: str
 
 
 class Trace(BaseModel):

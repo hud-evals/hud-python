@@ -327,13 +327,13 @@ class Environment:
             raise KeyError(f"unknown capability: {name!r}")
         return cap
 
-    @property
-    def file_tracker(self) -> FileTracker | None:
-        """The started tracking workspace's tracker, served as the control channel's ``files.*``."""
-        return next(
-            (ws.file_tracker for ws in self._workspaces.values() if ws.file_tracker is not None),
-            None,
-        )
+    def file_tracker(self, capability: str) -> FileTracker:
+        """The tracker of the started workspace ``capability`` names, which serves its
+        ``filetracking`` observation."""
+        workspace = self._workspaces.get(capability)
+        if workspace is None or workspace.file_tracker is None:
+            raise ValueError(f"capability {capability!r} has no tracked workspace")
+        return workspace.file_tracker
 
     def workspace(
         self,
@@ -349,15 +349,12 @@ class Environment:
         nothing touches the filesystem until the env actually serves. Extra
         kwargs go to ``Workspace`` (``network=``, ``env=``, ...).
 
-        With ``track_files`` the rollout streams this workspace's setup and agent
-        file diffs over the control channel. One workspace per environment can track
-        files; the ``HUD_FILE_TRACKING_ENABLED`` default applies only to the first.
+        With ``track_files`` (default ``HUD_FILE_TRACKING_ENABLED``) its capability
+        declares the ``filetracking`` observation, and a rollout records this workspace's
+        setup and agent file diffs.
         """
-        tracked = any(ws.tracks_files for ws in self._workspaces.values())
         if track_files is None:
-            track_files = settings.file_tracking_enabled and not tracked
-        elif track_files and tracked:
-            raise ValueError("another workspace already tracks files; pass track_files=False")
+            track_files = settings.file_tracking_enabled
         if name in self._workspaces:
             raise ValueError(f"workspace capability {name!r} is already attached")
         ws = Workspace(root, track_files=track_files, **kwargs)
