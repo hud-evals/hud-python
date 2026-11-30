@@ -32,18 +32,7 @@ class Payload(BaseModel):
     text: str
 
 
-@pytest.mark.parametrize(
-    ("args", "prompt"),
-    [
-        ({"mode": '"upper"', "payload": '{"text":"hello"}', "retries": "3"}, "HELLO!!!"),
-        ({"mode": "lower", "payload": {"text": "HeLLo"}}, "hello"),
-        ({"mode": "upper", "payload": {"text": "hi"}, "retries": None}, "HI"),
-    ],
-    ids=["json-strings-are-parsed-to-their-types", "native-values-validate", "none-is-kept"],
-)
-async def test_start_arguments_arrive_as_their_annotated_types(
-    args: dict[str, Any], prompt: str
-) -> None:
+def typed() -> Environment:
     env = Environment("typed")
 
     @env.template()
@@ -52,13 +41,36 @@ async def test_start_arguments_arrive_as_their_annotated_types(
         yield text + "!" * (retries or 0)
         yield 1.0
 
-    async with serving(env) as runtime, session(runtime.url) as peer:
+    return env
+
+
+@pytest.mark.parametrize(
+    ("args", "prompt"),
+    [
+        ({"mode": "lower", "payload": {"text": "HeLLo"}, "retries": "3"}, "hello!!!"),
+        ({"mode": "upper", "payload": {"text": "hi"}, "retries": None}, "HI"),
+    ],
+    ids=["native-values-validate", "none-is-kept"],
+)
+async def test_setup_arguments_arrive_as_their_annotated_types(
+    args: dict[str, Any], prompt: str
+) -> None:
+    async with serving(typed()) as runtime, session(runtime.url) as peer:
         started = await peer.call("tasks.setup", {"id": "shout", "args": args})
 
     assert started["result"] == {
         "prompt": [{"role": "user", "content": {"type": "text", "text": prompt}}],
         "capabilities": [],
     }
+
+
+async def test_an_argument_sent_as_a_json_string_is_refused_naming_it() -> None:
+    args = {"mode": "upper", "payload": '{"text": "hello"}'}
+
+    async with serving(typed()) as runtime, session(runtime.url) as peer:
+        refused = await peer.call("tasks.setup", {"id": "shout", "args": args})
+
+    assert "argument 'payload'" in refused["error"]["message"], refused
 
 
 @pytest.mark.parametrize("placement", ["in-process", "served"])

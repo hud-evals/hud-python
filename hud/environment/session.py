@@ -46,8 +46,8 @@ def session_state_dir(session_id: str | None = None) -> PurePosixPath:
 
 
 def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:
-    """``args`` validated against their parameters' annotations; a string argument may carry
-    its value as JSON. One that does not validate raises ``TypeError`` naming it."""
+    """``args`` validated against their parameters' annotations; one that does not validate
+    raises ``TypeError`` naming it."""
     coerced: dict[str, Any] = {}
     for name, value in args.items():
         param = sig.parameters.get(name)
@@ -55,16 +55,10 @@ def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]
         if annotation in (inspect.Parameter.empty, Any):
             coerced[name] = value
             continue
-        adapter = TypeAdapter(annotation)
         try:
-            coerced[name] = adapter.validate_python(value)
+            coerced[name] = TypeAdapter(annotation).validate_python(value)
         except ValidationError as exc:
-            if not isinstance(value, str):
-                raise TypeError(f"argument {name!r}: {exc}") from exc
-            try:
-                coerced[name] = adapter.validate_json(value)
-            except ValidationError:
-                raise TypeError(f"argument {name!r}: {exc}") from exc
+            raise TypeError(f"argument {name!r}: {grade_problems(exc)}") from exc
     return coerced
 
 
