@@ -231,7 +231,7 @@ For a complete desktop image with Xvfb, XFCE, Chromium, TigerVNC, supervisor, ta
 
 ## Workspace file tracking
 
-Workspace file tracking records what changed in a [`Workspace`](#workspace) over a run, so HUD can show file diffs in the trace. A tracked workspace's capability declares the `filetracking` observation, and the rollout opens it on a stream of its own beside the workspace's; the agent cannot. `env.workspace(...)` enables it by default for every workspace (the `HUD_FILE_TRACKING_ENABLED` setting); set `HUD_FILE_TRACKING_ENABLED=false` or pass `track_files=False` to opt out:
+Workspace file tracking records what changed in a [`Workspace`](#workspace) over a run, so HUD can show file diffs in the trace. A tracked workspace's capability declares the `filetracking` observation, and the rollout opens it on a stream of its own beside the workspace's; the agent cannot. `env.workspace(...)` enables it for every workspace; pass `track_files=False` to opt out:
 
 ```python env.py
 env.workspace("workspace")                     # ssh plus file tracking
@@ -301,7 +301,7 @@ For a complete repository workspace with hidden-test grading, run `hud init my-c
 | `require_isolation` | `bool` | Refuse to start unless `bwrap` can sandbox sessions, instead of running them unisolated. Default `False`. |
 | `credentials_dir` | `Path \| str \| None` | Where the session's SSH keys are written. Defaults to a fresh temporary directory; point it inside anything you mask from sessions. |
 | `hosts_path` | `Path \| str \| None` | Where the workspace's own `/etc/hosts` is written. Defaults to `credentials_dir`. |
-| `track_files` | `bool` | Track file changes under `root` for the rollout to stream. Constructor default `False`; `env.workspace(...)` defaults it to `HUD_FILE_TRACKING_ENABLED` (on). |
+| `track_files` | `bool` | Track file changes under `root` for the rollout to stream. Constructor default `False`; `env.workspace(...)` defaults it to `True`. |
 
 | Member | Description |
 |--------|-------------|
