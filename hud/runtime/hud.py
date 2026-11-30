@@ -15,7 +15,7 @@ from hud.telemetry.context import get_current_trace_id
 from hud.telemetry.exporter import reporting
 from hud.utils.platform import PlatformClient
 
-from .core import Runtime
+from .core import READY_TIMEOUT_SECONDS, Runtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -23,8 +23,6 @@ if TYPE_CHECKING:
     from hud.eval.task import Task
 
 logger = logging.getLogger("hud.runtime")
-
-_RUNTIME_READY_TIMEOUT = 300.0
 
 
 class HUDRuntime:
@@ -80,7 +78,7 @@ class HUDRuntime:
         try:
             yield Runtime(
                 _runtime_tunnel_ws_url(runtime_url, session_id),
-                ready_timeout=_RUNTIME_READY_TIMEOUT,
+                ready_timeout=READY_TIMEOUT_SECONDS,
                 headers={"Authorization": f"Bearer {api_key}"},
             )
         finally:

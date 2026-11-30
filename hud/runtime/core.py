@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from hud.eval.task import Task
 
 # How long a connect waits for a freshly provisioned env to serve when nothing sets a limit.
-READY_TIMEOUT_SECONDS = 240.0
+READY_TIMEOUT_SECONDS = 300
 
 
 # Where a session keeps, inside its host, the state it hands to a verifier placed elsewhere.

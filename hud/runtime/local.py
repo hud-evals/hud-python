@@ -23,7 +23,7 @@ from hud.utils.process import (
     stream_output,
 )
 
-from .core import Runtime
+from .core import READY_TIMEOUT_SECONDS, Runtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
@@ -53,7 +53,7 @@ class LocalRuntime:
         source: str | Path | Environment | Callable[[Task], Environment],
         *,
         env: str | None = None,
-        ready_timeout: float = 120.0,
+        ready_timeout: float = READY_TIMEOUT_SECONDS,
     ) -> None:
         self.ready_timeout = ready_timeout
         self._source_dir: Path | None = None
@@ -130,7 +130,7 @@ class SubprocessRuntime:
         source: str | Path | Environment,
         *,
         env: str | None = None,
-        ready_timeout: float = 120.0,
+        ready_timeout: float = READY_TIMEOUT_SECONDS,
     ) -> None:
         if isinstance(source, Environment):
             if env is not None:

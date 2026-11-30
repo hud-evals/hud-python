@@ -92,7 +92,7 @@ sizing proceed with their default capacity.
 `HUDRuntime` proceeds on the deployed environment's defaults and warns when it ignores CPU, memory,
 or storage requirements; it rejects GPU, OS, TPU, and `limits`. Modal accepts one GPU type.
 Docker and Modal apply `startup_timeout_s` to starting the environment and to waiting for it to
-answer; without it, Docker waits up to 240 seconds for the environment to answer, and Modal 600.
+answer; without it, every runtime waits up to 300 seconds for the environment to answer.
 Docker and Modal tear the environment down after `run_timeout_s`. `LocalRuntime` rejects a
 per-task `runtime_config`.
 
@@ -122,7 +122,7 @@ The constructor for each built-in runtime:
 ### `LocalRuntime`
 
 ```python
-LocalRuntime(source, *, env=None, ready_timeout=120.0)
+LocalRuntime(source, *, env=None, ready_timeout=300.0)
 ```
 
 Runs an environment in the current Python process. The rollout drives its tasks directly, with no
@@ -147,7 +147,7 @@ separate Python processes.
 ### `SubprocessRuntime`
 
 ```python
-SubprocessRuntime(source, *, env=None, ready_timeout=120.0)
+SubprocessRuntime(source, *, env=None, ready_timeout=300.0)
 ```
 
 Starts a new process for each rollout and stops it afterward.
@@ -251,7 +251,7 @@ custom `model_client` must use `HUDRuntime` or `LocalRuntime`.
 ### `Runtime`
 
 ```python
-Runtime(url, ready_timeout=240, config=None, headers={})
+Runtime(url, ready_timeout=300, config=None, headers={})
 ```
 
 - **`url`** - control-channel address of an already-running host: `tcp://host:8765`, `tls://host:443` (the same stream inside TLS), or `ws://` / `wss://` (a WebSocket whose binary messages carry it).

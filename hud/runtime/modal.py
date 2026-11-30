@@ -19,6 +19,7 @@ from hud.utils.process import finish_output, stream_output
 
 from .compose import SECCOMP_PROFILE, ComposeConfig
 from .core import (
+    READY_TIMEOUT_SECONDS,
     SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
@@ -257,7 +258,7 @@ class ModalRuntime:
         # default allowance for startup, grading, and teardown.
         agent_timeout = (task.agent_config or {}).get("timeout_seconds")
         run_timeout = 3600 + (math.ceil(agent_timeout) if agent_timeout is not None else 0)
-        ready_timeout = 600
+        ready_timeout = READY_TIMEOUT_SECONDS
         if config.limits is not None:
             run_timeout = config.limits.run_timeout_s or run_timeout
             ready_timeout = config.limits.startup_timeout_s or ready_timeout
