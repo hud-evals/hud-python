@@ -57,7 +57,7 @@ class GeminiAgent(ToolAgent[genai_types.Content, GeminiConfig]):
         GeminiComputerTool,
         GeminiMCPProxyTool,
     )
-    _deprecated_as = ("`GeminiAgent`", "agent type `gemini` becomes a Gemini CLI agent")
+    _deprecated_as = ("`GeminiAgent`", "hud v0.7.0 has no Gemini agent")
 
     def __init__(self, config: GeminiConfig | None = None) -> None:
         super().__init__(config)
