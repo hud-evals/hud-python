@@ -11,7 +11,7 @@ import shlex
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import ClassVar, Literal, NamedTuple
+from typing import ClassVar, Literal, NamedTuple, cast
 
 import asyncssh
 from pydantic import Field, field_validator
@@ -201,7 +201,8 @@ async def resolve_executable(
             encoding=None,
         )
         os_name = "windows"
-        platform = f"windows-{_normalize_arch(_output_text(result.stdout).strip().lower())}"
+        arch = cast("bytes", result.stdout).decode(errors="replace").strip().lower()
+        platform = f"windows-{_normalize_arch(arch)}"
     else:
         result = await ssh.run(
             "uname -s; uname -m; "
@@ -210,7 +211,8 @@ async def resolve_executable(
             encoding=None,
         )
         system, machine, libc = (
-            line.strip().lower() for line in _output_text(result.stdout).splitlines()
+            line.strip().lower()
+            for line in cast("bytes", result.stdout).decode(errors="replace").splitlines()
         )
         if system not in ("darwin", "linux"):
             raise RuntimeError(f"unsupported SSH runtime operating system {system!r}")
@@ -232,7 +234,7 @@ async def resolve_executable(
             f"{command} is unavailable for runtime platform {platform}; "
             "install it in the environment or provide a managed runtime bundle"
         )
-    return _output_text(result.stdout).splitlines()[0].strip()
+    return cast("bytes", result.stdout).decode(errors="replace").splitlines()[0].strip()
 
 
 def _normalize_arch(value: str) -> str:
@@ -246,12 +248,6 @@ def _normalize_arch(value: str) -> str:
     if normalized is None:
         raise RuntimeError(f"unsupported SSH runtime architecture {value!r}")
     return normalized
-
-
-def _output_text(value: bytes | str | None) -> str:
-    if isinstance(value, bytes):
-        return value.decode(errors="replace")
-    return value or ""
 
 
 def powershell_quote(value: str) -> str:
