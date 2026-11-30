@@ -14,7 +14,7 @@ SCHEMA_ATTRIBUTE = "hud.schema"
 PAYLOAD_ATTRIBUTE = "hud.payload"
 TASK_RUN_ID_ATTRIBUTE = "hud.task_run_id"
 # Schema of a trace's root span: who ran it and how it ended.
-TRACE_SCHEMA = "hud.trace.v1"
+TRACE_ROOT_SCHEMA = "hud.trace.v1"
 
 
 class SpanEvent(BaseModel):

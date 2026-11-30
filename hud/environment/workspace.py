@@ -36,7 +36,7 @@ from hud.environment.egress import (
 )
 from hud.environment.file_tracker import OBSERVATION, SCHEMA, FileTracker
 from hud.environment.namespace import (
-    NamespaceHost,
+    NamespaceHostClient,
     NamespaceProcess,
     Privileges,
     entry_argv,
@@ -602,7 +602,7 @@ class Workspace:
         self._file_tracker: FileTracker | None = None
         self._sandbox: asyncio.subprocess.Process | None = None
         self._sandbox_init: int | None = None
-        self._namespace: NamespaceHost | None = None
+        self._namespace: NamespaceHostClient | None = None
         self._bridge: NamespaceProcess | None = None
         # The ``(host, port)`` addresses the bridge listens on.
         self._listening: set[tuple[str, int]] = set()
@@ -1260,7 +1260,7 @@ class Workspace:
             if not ready:
                 raise RuntimeError(f"the sandbox never became ready: {await self._sandbox_error()}")
             pid = int(json.loads(ready)["holder_pid"])
-            self._namespace = NamespaceHost(socket_path)
+            self._namespace = NamespaceHostClient(socket_path)
             await self._namespace.connect()
             for port in sorted(self.ports):
                 await self._namespace.forward(port)

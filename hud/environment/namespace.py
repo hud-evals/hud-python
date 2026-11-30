@@ -334,7 +334,7 @@ async def _relay_stdin(reader: asyncssh.SSHReader[bytes], writer: asyncio.Stream
         writer.close()
 
 
-class NamespaceHost:
+class NamespaceHostClient:
     """Client for the trusted process which owns a Workspace namespace."""
 
     def __init__(self, socket_path: Path) -> None:

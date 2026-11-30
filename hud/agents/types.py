@@ -29,7 +29,7 @@ from hud.utils.serialization import json_safe_value
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
 CodexReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 # A name a shell assignment accepts.
-EnvironmentName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+ShellVariableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
 
 
@@ -52,7 +52,7 @@ class ClaudeCLIConfig(AgentConfig):
     # Extra variables for the CLI's environment, such as its model tiers. They reach
     # the CLI as given, inside the workspace, and travel with the serialized config.
     # No key may name a variable the agent sets; names compare case-insensitively.
-    env: dict[EnvironmentName, str] = Field(default_factory=dict)
+    env: dict[ShellVariableName, str] = Field(default_factory=dict)
     screenshot_encoding: ScreenshotEncoding = Field(default_factory=WebPScreenshotEncoding)
     allowed_tools: list[str] = Field(
         default_factory=lambda: [

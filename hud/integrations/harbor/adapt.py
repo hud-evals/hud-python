@@ -37,13 +37,6 @@ from hud.runtime.core import (
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
 
-from .build import (
-    ImageResolutionError,
-    image_environment,
-    image_ports,
-    require_docker,
-    resolve_images,
-)
 from .config import (
     Artifact,
     Collect,
@@ -53,6 +46,13 @@ from .config import (
     Network,
     PhasePolicy,
     VerifierImage,
+)
+from .images import (
+    ImageResolutionError,
+    image_environment,
+    image_ports,
+    require_docker,
+    resolve_images,
 )
 
 LOGGER = logging.getLogger(__name__)

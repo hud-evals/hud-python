@@ -19,7 +19,7 @@ from hud.telemetry import trace_dir
 from hud.telemetry.span import (
     PAYLOAD_ATTRIBUTE,
     SCHEMA_ATTRIBUTE,
-    TRACE_SCHEMA,
+    TRACE_ROOT_SCHEMA,
     normalize_trace_id,
 )
 from hud.types import STEP_SCHEMA, Step, TextContent
@@ -148,7 +148,7 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
         if not isinstance(payload, dict):
             continue
         schema = attrs.get(SCHEMA_ATTRIBUTE)
-        if schema == TRACE_SCHEMA:
+        if schema == TRACE_ROOT_SCHEMA:
             outcome = {
                 "kind": "outcome",
                 "status": payload.get("status"),
