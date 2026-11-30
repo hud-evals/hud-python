@@ -49,6 +49,8 @@ def _jsonable(value: Any) -> Any:
 
 
 def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:
+    """``args`` validated against their parameters' annotations; a string argument may carry
+    its value as JSON. One that does not validate raises ``TypeError`` naming it."""
     coerced: dict[str, Any] = {}
     for name, value in args.items():
         param = sig.parameters.get(name)
@@ -59,14 +61,13 @@ def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]
         adapter = TypeAdapter(annotation)
         try:
             coerced[name] = adapter.validate_python(value)
-        except ValidationError:
+        except ValidationError as exc:
             if not isinstance(value, str):
-                coerced[name] = value
-                continue
+                raise TypeError(f"argument {name!r}: {exc}") from exc
             try:
                 coerced[name] = adapter.validate_json(value)
             except ValidationError:
-                coerced[name] = value
+                raise TypeError(f"argument {name!r}: {exc}") from exc
     return coerced
 
 
@@ -118,13 +119,6 @@ class Session:
         self.session_id = "sess-" + secrets.token_hex(4)
         self._held: tuple[TaskTemplate[Any], AsyncGenerator[Any, Any], Setup] | None = None
 
-    @classmethod
-    async def open(cls, env: Environment) -> Session:
-        """A new session of ``env``, its workspaces' sandboxes already started, so its first
-        command does not pay for starting one inside its own timeout."""
-        await env.open_session()
-        return cls(env)
-
     async def start_task(self, task_id: str, args: dict[str, Any]) -> Setup:
         """Start ``task_id``, replacing any task held here, and return its setup.
 
@@ -158,8 +152,8 @@ class Session:
                     return capability
         return self.env.capability(name)
 
-    async def grade(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Send ``payload``'s answer to the task held here and return its grade frame."""
+    async def grade(self, payload: dict[str, Any]) -> Grade:
+        """Send ``payload``'s answer to the task held here and return its grade."""
         held, self._held = self._held, None
         if held is None:
             raise HudProtocolError(-32600, "no task in progress")
@@ -181,10 +175,9 @@ class Session:
                 f"'score' (keys: {sorted(evaluation)})"
             )
         try:
-            grade = Grade.model_validate(_jsonable(evaluation), by_name=False)
+            return Grade.model_validate(_jsonable(evaluation), by_name=False)
         except ValidationError as exc:
             raise ValueError(f"task {task.id!r} graded with {grade_problems(exc)}") from exc
-        return grade.model_dump(mode="json")
 
     async def cancel(self) -> None:
         """Tear down the task held here, if any."""
@@ -192,10 +185,6 @@ class Session:
         if held is not None:
             with self._current():
                 await self._teardown(held[1])
-
-    async def close(self) -> None:
-        """End the session: tear down any task it holds."""
-        await self.cancel()
 
     @contextlib.contextmanager
     def _current(self) -> Generator[None]:

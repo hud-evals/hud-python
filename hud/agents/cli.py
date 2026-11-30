@@ -14,17 +14,50 @@ from dataclasses import dataclass
 from typing import ClassVar, Literal, NamedTuple
 
 import asyncssh
+from pydantic import Field, field_validator
+from pydantic_core import PydanticUseDefault
 
 from hud.agents.base import Agent, ConfigT_co
 from hud.capabilities import Capability, Connection, MCPClient, RFBClient, SSHClient
 from hud.eval.run import Run
+from hud.settings import HudSettings
 from hud.telemetry.context import get_trace_headers
-from hud.utils.gateway import model_route
+from hud.utils.platform import PlatformClient
 
 logger = logging.getLogger(__name__)
 
 WINDOWS_SHELLS = ("cmd", "powershell")
 PROCESS_CLOSE_TIMEOUT_S = 5.0
+
+
+class _ProviderSettings(HudSettings):
+    anthropic_api_key: str | None = Field(
+        default=None,
+        description="API key for Anthropic models",
+        validation_alias="ANTHROPIC_API_KEY",
+    )
+    openai_api_key: str | None = Field(
+        default=None,
+        description="API key for OpenAI models",
+        validation_alias="OPENAI_API_KEY",
+    )
+    anthropic_base_url: str = Field(
+        default="https://api.anthropic.com",
+        description="Anthropic API endpoint for calls made with ANTHROPIC_API_KEY",
+        validation_alias="ANTHROPIC_BASE_URL",
+    )
+    openai_base_url: str = Field(
+        default="https://api.openai.com/v1",
+        description="OpenAI-compatible API endpoint for calls made with OPENAI_API_KEY",
+        validation_alias="OPENAI_BASE_URL",
+    )
+
+    @field_validator("anthropic_base_url", "openai_base_url", mode="before")
+    @classmethod
+    def _empty_is_the_default(cls, value: object) -> object:
+        if value == "":
+            raise PydanticUseDefault
+        return value
 
 
 class ModelEndpoint(NamedTuple):
@@ -118,24 +151,33 @@ def model_endpoint(
 ) -> ModelEndpoint | None:
     """Where the CLI calls its model, or ``None`` to use the workspace's own login.
 
-    The HUD gateway takes ``HUD_API_KEY``. A workspace that supports process connections
+    The HUD gateway carries it when ``gateway`` forces it, or when the provider has no key
+    of its own and ``HUD_API_KEY`` is set; else the provider's own API with its key, read
+    with its base URL from ``ANTHROPIC_*`` or ``OPENAI_*``. A workspace that supports
+    process connections
     reaches it through a relay bound to the CLI's process alone, which holds the key outside
     the sandbox. Otherwise the CLI holds a key, which only a
     workspace declared unsandboxed (isolation ``none``) is given.
     """
-    route = model_route(provider, gateway=gateway)
-    if route is None:
+    providers = _ProviderSettings()
+    own = {"anthropic": providers.anthropic_api_key, "openai": providers.openai_api_key}[provider]
+    platform = PlatformClient.from_settings()
+    if gateway or (not own and platform.api_key):
+        key = platform.require_key()
+        if shell.params.get("process_connections"):
+            connection = Connection(
+                name="inference",
+                capability=shell.name,
+                url=platform.gateway_url,
+                headers={"Authorization": f"Bearer {key}", **get_trace_headers()},
+            )
+            return ModelEndpoint(connection.client_url, "hud-process-bound", {}, True, connection)
+        endpoint = ModelEndpoint(platform.gateway_url, key, get_trace_headers(), True, None)
+    elif own:
+        url = {"anthropic": providers.anthropic_base_url, "openai": providers.openai_base_url}
+        endpoint = ModelEndpoint(url[provider], own, {}, False, None)
+    else:
         return None
-    if route.gateway and shell.params.get("process_connections"):
-        connection = Connection(
-            name="inference",
-            capability=shell.name,
-            url=route.url,
-            headers={"Authorization": f"Bearer {route.key}", **get_trace_headers()},
-        )
-        return ModelEndpoint(connection.client_url, "hud-process-bound", {}, True, connection)
-    headers = get_trace_headers() if route.gateway else {}
-    endpoint = ModelEndpoint(route.url, route.key, headers, route.gateway, None)
     if shell.params.get("isolation") != "none":
         raise RuntimeError(
             f"the {shell.name!r} workspace is sandboxed, so it isn't given the agent's model "

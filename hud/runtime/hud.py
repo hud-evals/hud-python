@@ -13,7 +13,6 @@ import httpx2
 
 from hud.telemetry.context import get_current_trace_id
 from hud.telemetry.exporter import reporting
-from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.platform import PlatformClient
 
 from .core import Runtime
@@ -76,9 +75,7 @@ class HUDRuntime:
                     sorted(softly_ignored),
                 )
         platform = PlatformClient.from_settings()
-        api_key, runtime_url = platform.api_key, platform.runtime_url
-        if api_key is None:
-            raise HudAuthenticationError("HUD_API_KEY is required to lease a HUD runtime")
+        api_key, runtime_url = platform.require_key(), platform.runtime_url
         session_id = await self._create_runtime_session(runtime_url, api_key, task)
         try:
             yield Runtime(

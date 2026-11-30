@@ -98,14 +98,15 @@ class _TelemetrySettings(HudSettings):
     def _empty_is_off(cls, value: object) -> object:
         return None if value == "" else value
 
+    @property
+    def reporting(self) -> bool:
+        """Whether runs and spans reach the HUD platform: telemetry is on and signed in."""
+        return self.telemetry_enabled and PlatformClient.from_settings().api_key is not None
+
 
 def reporting() -> bool:
     """Whether runs and spans reach the HUD platform: telemetry is on and an API key is set."""
-    return _reports(_TelemetrySettings())
-
-
-def _reports(telemetry: _TelemetrySettings) -> bool:
-    return telemetry.telemetry_enabled and PlatformClient.from_settings().api_key is not None
+    return _TelemetrySettings().reporting
 
 
 def trace_dir() -> Path | None:
@@ -120,7 +121,7 @@ def export_span(span: Span) -> None:
     """
     telemetry = _TelemetrySettings()
     _write_local(span, telemetry.trace_dir)
-    if _reports(telemetry):
+    if telemetry.reporting:
         _UPLOADER.put(span.model_dump(mode="json"))
 
 

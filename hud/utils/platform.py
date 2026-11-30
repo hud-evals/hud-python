@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from pydantic import BaseModel, Field
 
 from hud.settings import HudSettings
+from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.requests import make_request, make_request_sync
 
 T = TypeVar("T")
@@ -64,7 +65,8 @@ class PlatformClient:
     version-free paths such as ``/tasks/upload``. The other URLs locate the platform's
     services: the web app people view its records in, the inference gateway, the runtime
     service that leases deployed environments, and telemetry ingestion. ``api_key`` is
-    ``None`` when signed out; a request then raises ``HudAuthenticationError``.
+    ``None`` when signed out; ``require_key`` and every request then raise
+    ``HudAuthenticationError``.
     """
 
     api_url: str
@@ -88,6 +90,12 @@ class PlatformClient:
             telemetry_url=platform.telemetry_url,
         )
 
+    def require_key(self) -> str:
+        """``api_key``, or ``HudAuthenticationError`` when signed out."""
+        if self.api_key is None:
+            raise HudAuthenticationError("HUD_API_KEY is required")
+        return self.api_key
+
     @property
     def base_url(self) -> str:
         """Origin + version prefix, e.g. ``https://api.hud.ai/v2``."""
@@ -108,7 +116,9 @@ class PlatformClient:
     def get(
         self, path: str, reply: type[T] | None = None, *, params: dict[str, Any] | None = None
     ) -> Any:
-        return make_request_sync("GET", self.url(path, params), api_key=self.api_key, reply=reply)
+        return make_request_sync(
+            "GET", self.url(path, params), api_key=self.require_key(), reply=reply
+        )
 
     @overload
     def post(self, path: str, reply: type[T], *, json: Any | None = None) -> T: ...
@@ -116,11 +126,11 @@ class PlatformClient:
     def post(self, path: str, reply: None = None, *, json: Any | None = None) -> Any: ...
     def post(self, path: str, reply: type[T] | None = None, *, json: Any | None = None) -> Any:
         return make_request_sync(
-            "POST", self.url(path), json=json, api_key=self.api_key, reply=reply
+            "POST", self.url(path), json=json, api_key=self.require_key(), reply=reply
         )
 
     def delete(self, path: str) -> Any:
-        return make_request_sync("DELETE", self.url(path), api_key=self.api_key)
+        return make_request_sync("DELETE", self.url(path), api_key=self.require_key())
 
     @overload
     async def aget(
@@ -133,7 +143,9 @@ class PlatformClient:
     async def aget(
         self, path: str, reply: type[T] | None = None, *, params: dict[str, Any] | None = None
     ) -> Any:
-        return await make_request("GET", self.url(path, params), api_key=self.api_key, reply=reply)
+        return await make_request(
+            "GET", self.url(path, params), api_key=self.require_key(), reply=reply
+        )
 
     @overload
     async def apost(self, path: str, reply: type[T], *, json: Any | None = None) -> T: ...
@@ -143,5 +155,5 @@ class PlatformClient:
         self, path: str, reply: type[T] | None = None, *, json: Any | None = None
     ) -> Any:
         return await make_request(
-            "POST", self.url(path), json=json, api_key=self.api_key, reply=reply
+            "POST", self.url(path), json=json, api_key=self.require_key(), reply=reply
         )

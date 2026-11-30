@@ -14,7 +14,6 @@ import httpx2
 from pydantic import TypeAdapter
 
 from hud.utils.exceptions import (
-    HudAuthenticationError,
     HudDeprecationWarning,
     HudNetworkError,
     HudReplyError,
@@ -150,50 +149,47 @@ def _parse_reply(response: httpx2.Response, reply: type[T] | None) -> Any:
 async def make_request(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
     client: httpx2.AsyncClient | None = None,
-    *,
     reply: type[T],
 ) -> T: ...
 @overload
 async def make_request(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
     client: httpx2.AsyncClient | None = None,
-    *,
     reply: None = None,
 ) -> Any: ...
 async def make_request(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
     client: httpx2.AsyncClient | None = None,
-    *,
     reply: type[T] | None = None,
 ) -> Any:
     """Send an authenticated request to the HUD API; return the body as ``reply``, or its
     decoded JSON without one.
 
     Retries 429/502/503/504 responses and network errors, waiting out ``Retry-After`` or
-    backing off exponentially from ``retry_delay`` seconds. Raises
-    ``HudAuthenticationError`` without ``api_key``, ``HudTimeoutError`` on a timeout (not
+    backing off exponentially from ``retry_delay`` seconds. Raises ``HudTimeoutError`` on a
+    timeout (not
     retried), ``HudNetworkError`` when network errors outlast the retries,
     ``HudReplyError`` for a body that is not JSON or not a ``reply``, and
     ``HudRequestError`` for any other failure.
     """
-    if not api_key:
-        raise HudAuthenticationError("HUD_API_KEY is required")
-
     headers = {"Authorization": f"Bearer {api_key}"}
     attempt = 0
     should_close_client = False
@@ -240,11 +236,11 @@ async def make_request(
 def make_request_sync(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
-    *,
     client: httpx2.Client | None = None,
     reply: type[T],
 ) -> T: ...
@@ -252,29 +248,26 @@ def make_request_sync(
 def make_request_sync(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
-    *,
     client: httpx2.Client | None = None,
     reply: None = None,
 ) -> Any: ...
 def make_request_sync(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
-    *,
     client: httpx2.Client | None = None,
     reply: type[T] | None = None,
 ) -> Any:
     """The blocking form of ``make_request``."""
-    if not api_key:
-        raise HudAuthenticationError("HUD_API_KEY is required")
-
     headers = {"Authorization": f"Bearer {api_key}"}
     attempt = 0
     should_close_client = False

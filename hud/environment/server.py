@@ -34,9 +34,10 @@ from .utils import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+    from hud.graders.base import Grade
     from hud.runtime.dial import Streams
 
-    from .env import Environment, TaskTemplate
+    from .env import Environment, Setup, TaskTemplate
     from .file_tracker import FileTracker
 
 LOGGER = logging.getLogger("hud.environment.server")
@@ -71,24 +72,13 @@ class _ControlChannel:
         self.env = env
         self._open: dict[str, Session] = {}
         # The task start or grade each session is running.
-        self.running: dict[str, asyncio.Task[dict[str, Any]]] = {}
-
-    async def handle(
-        self,
-        first: dict[str, Any],
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-    ) -> None:
-        """Serve one control connection's requests until it hangs up."""
-        connection = _Connection(self, writer)
-        try:
-            await connection.serve(first, reader)
-        finally:
-            if connection.session is not None:
-                await self.close_session(connection.session)
+        self.running: dict[str, asyncio.Task[Setup | Grade]] = {}
 
     async def open_session(self) -> Session:
-        session = await Session.open(self.env)
+        """A new session, its workspaces' sandboxes already started, so its first command
+        does not pay for starting one inside its own timeout."""
+        await self.env.open_session()
+        session = Session(self.env)
         self._open[session.session_id] = session
         return session
 
@@ -99,7 +89,7 @@ class _ControlChannel:
     async def close_session(self, session: Session) -> None:
         del self._open[session.session_id]
         await self.stop_call(session)
-        await session.close()
+        await session.cancel()
 
     async def stop_call(self, session: Session) -> None:
         """Cancel the task start or grade ``session`` is running, if any."""
@@ -127,7 +117,6 @@ class _Connection:
         self.session: Session | None = None
         self._work: asyncio.Task[bool] | None = None
         self._work_id: int | str | None = None
-        self._call: asyncio.Task[dict[str, Any]] | None = None
 
     async def serve(self, first: dict[str, Any], reader: asyncio.StreamReader) -> None:
         # The first frame is already read.
@@ -234,12 +223,12 @@ class _Connection:
                         raise HudProtocolError(-32602, "tasks.start: 'id' must be a string")
                     if not isinstance(args, dict):
                         raise HudProtocolError(-32602, "tasks.start: 'args' must be an object")
-                    self._call = asyncio.create_task(_start(session, task_id, args))
+                    task_call = asyncio.create_task(session.start_task(task_id, args))
                 else:
-                    self._call = asyncio.create_task(session.grade(params))
-                self.channel.running[session.session_id] = self._call
+                    task_call = asyncio.create_task(session.grade(params))
+                self.channel.running[session.session_id] = task_call
                 # Shielded: the connection can stop waiting while the call runs on.
-                result = await asyncio.shield(self._call)
+                result = (await asyncio.shield(task_call)).model_dump(mode="json")
             elif method == "tasks.cancel":
                 await self.channel.stop_call(session)
                 await session.cancel()
@@ -311,12 +300,6 @@ def _args_json_schema(sig: inspect.Signature) -> dict[str, Any]:
     schema.pop("title", None)
     schema["additionalProperties"] = allow_additional
     return schema
-
-
-async def _start(session: Session, task_id: str, args: dict[str, Any]) -> dict[str, Any]:
-    """The ``tasks.start`` reply: the run's ``Setup``."""
-    setup = await session.start_task(task_id, args)
-    return setup.model_dump(mode="json")
 
 
 async def _send_control_error(
@@ -449,7 +432,12 @@ async def bind(
             if first.get("method") == "tunnel.open":
                 await _stream(channel, first, reader, writer)
             else:
-                await channel.handle(first, reader, writer)
+                connection = _Connection(channel, writer)
+                try:
+                    await connection.serve(first, reader)
+                finally:
+                    if connection.session is not None:
+                        await channel.close_session(connection.session)
         except InvalidFrameError as exc:
             LOGGER.warning("rejecting control frame: %s", exc)
         except FrameTooLargeError as exc:

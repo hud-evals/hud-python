@@ -165,12 +165,6 @@ def _export_observation(trace_id: str, observation: Observation) -> None:
     )
 
 
-def _record(trace: Trace, step: Step) -> None:
-    trace.record(step)
-    if trace.trace_id is not None:
-        export_step(trace.trace_id, step)
-
-
 @dataclass
 class Run:
     """What an agent sees of one task besides the arguments its ``__call__`` declares: the
@@ -190,7 +184,9 @@ class Run:
 
         A run whose trace has no id records in memory only.
         """
-        _record(self.trace, step)
+        self.trace.record(step)
+        if self.trace.trace_id is not None:
+            export_step(self.trace.trace_id, step)
 
 
 def _arguments(
@@ -266,6 +262,7 @@ async def rollout(
         trace_id=trace_id or uuid.uuid4().hex, job_id=job_id, group_id=group_id, slug=task.slug
     )
     assert trace.trace_id is not None
+    run = Run(trace)
     # Where the session's records of the run go: its trace, when that is recorded anywhere.
     observe = functools.partial(_export_observation, trace.trace_id)
     parent = parent_trace(trace.trace_id)
@@ -320,10 +317,9 @@ async def rollout(
                     call = TaskCall(
                         phase="setup", name=task.id, arguments=task.args, result=recorded
                     )
-                    _record(trace, Step(source="task", task_call=call, started_at=started_at))
-                    _record(trace, Step(source="user", messages=setup.prompt))
+                    run.record(Step(source="task", task_call=call, started_at=started_at))
+                    run.record(Step(source="user", messages=setup.prompt))
                     arguments = _arguments(agent, setup.prompt, setup.capabilities)
-                    run = Run(trace)
                     live = True
                     phase = "agent loop"
                     deadline = asyncio.timeout(agent_timeout)
@@ -343,15 +339,15 @@ async def rollout(
                             )
                         else:
                             logger.warning("rollout failed (%s)", phase, exc_info=True)
-                            _record_failure(trace, phase, exc)
+                            _record_failure(run, phase, exc)
                 phase = "grading"
-                await _grade(trace, session, task.id, task.args, phase)
+                await _grade(run, session, task.id, task.args, phase)
                 if verifier is not None:
                     # The verifier's grade is the run's; no task grade survives its failure.
                     trace.grade = Grade.ungraded()
                 if shares:
                     phase = "verifying"
-                    await _grade(trace, session, verifier.id, verifier.args, phase)
+                    await _grade(run, session, verifier.id, verifier.args, phase)
             if verifier is None or shares:
                 phase = "actor cleanup"
                 await _close_shielded(actor)
@@ -374,7 +370,7 @@ async def rollout(
                     if archive is not None:
                         await verifier_addr.restore_session(verifier_session.session_id, archive)
                     phase = "verifying"
-                    await _grade(trace, verifier_session, verifier.id, verifier.args, phase)
+                    await _grade(run, verifier_session, verifier.id, verifier.args, phase)
                     phase = "cleanup"
         finally:
             # Closes the actor's placement when the body failed before it did.
@@ -402,7 +398,7 @@ async def rollout(
                 driver.cancel()
             driver.add_done_callback(_consume_task_result)
             if not live:
-                _record(trace, Step(source="system", error=f"[{phase}] cancelled"))
+                run.record(Step(source="system", error=f"[{phase}] cancelled"))
             trace.status = "cancelled"
             # The platform still closes the trace; a hung report must not hold the cancel.
             with contextlib.suppress(TimeoutError):
@@ -411,7 +407,7 @@ async def rollout(
         if done:
             if (exc := driver.exception()) is not None:
                 logger.warning("rollout failed (%s)", phase, exc_info=exc)
-                _record_failure(trace, phase, exc)
+                _record_failure(run, phase, exc)
         else:
             abandoned = True
             detail = f"rollout timed out after {rollout_timeout:g}s during {phase}"
@@ -422,22 +418,23 @@ async def rollout(
                 driver.cancel()
             driver.add_done_callback(_consume_task_result)
             trace.status = "error"
-            _record(trace, Step(source="system", error=detail))
+            run.record(Step(source="system", error=detail))
         await report()
     return trace
 
 
 async def _grade(
-    trace: Trace, session: EnvironmentSession, task_id: str, args: dict[str, Any], phase: str
+    run: Run, session: EnvironmentSession, task_id: str, args: dict[str, Any], phase: str
 ) -> None:
-    """Grade the run on ``trace`` with ``task_id`` on ``session`` and record it; a failure
-    is recorded under ``phase`` and leaves the run ungraded."""
+    """Grade ``run`` with ``task_id`` on ``session`` and record it; a failure is recorded
+    under ``phase`` and leaves the run ungraded."""
+    trace = run.trace
     started_at = now_iso()
     try:
         (grade,) = await session.grade(task_id, args, [trace])
     except Exception as exc:
         logger.warning("rollout failed (%s)", phase, exc_info=True)
-        _record_failure(trace, phase, exc)
+        _record_failure(run, phase, exc)
         return
     trace.grade = grade
     # What the trace view shows for the grade call: the answer it graded, as on released SDKs.
@@ -447,26 +444,25 @@ async def _grade(
         arguments={"answer": trace.content},
         result=grade.model_dump(mode="json"),
     )
-    _record(
-        trace,
+    run.record(
         Step(
             source="task",
             task_call=call,
             started_at=started_at,
             error=grade.content if grade.is_error else None,
-        ),
+        )
     )
     if trace.status is None:
         trace.status = "completed"
 
 
-def _record_failure(trace: Trace, phase: str, exc: BaseException) -> None:
-    """Error ``trace`` with ``exc``, recorded under the phase it interrupted; the caller
+def _record_failure(run: Run, phase: str, exc: BaseException) -> None:
+    """Error ``run`` with ``exc``, recorded under the phase it interrupted; the caller
     logs its traceback."""
     # Unlike str(exc), this keeps the __notes__ providers attach (e.g. env output).
     detail = "".join(traceback.format_exception_only(exc)).strip()
-    trace.status = "error"
-    _record(trace, Step(source="system", error=f"[{phase}] {detail}"))
+    run.trace.status = "error"
+    run.record(Step(source="system", error=f"[{phase}] {detail}"))
 
 
 async def _close_shielded(stack: contextlib.AsyncExitStack) -> None:

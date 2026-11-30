@@ -7,7 +7,6 @@ environment, else the working directory's ``.env``, else ``~/.hud/.env`` (``hud 
 
 from __future__ import annotations
 
-import functools
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -42,16 +41,19 @@ class HudSettings(BaseSettings):
         )
 
 
+# Each .env file's variables as last parsed, keyed by path, with the stat they were read at.
+_PARSED: dict[Path, tuple[tuple[int, int], dict[str, str]]] = {}
+
+
 def _dotenv(path: Path) -> dict[str, str]:
-    """``path``'s variables; none when there is no such file."""
+    """``path``'s variables, parsed again only once the file changes; none when it is absent."""
     try:
         stat = path.stat()
     except FileNotFoundError:
         return {}
-    return _parsed(path, stat.st_mtime_ns, stat.st_size)
-
-
-@functools.cache
-def _parsed(path: Path, mtime_ns: int, size: int) -> dict[str, str]:
-    """``path``'s variables, parsed again only once the file changes."""
-    return {name: value for name, value in dotenv_values(path).items() if value is not None}
+    seen = (stat.st_mtime_ns, stat.st_size)
+    cached = _PARSED.get(path)
+    if cached is None or cached[0] != seen:
+        values = {name: value for name, value in dotenv_values(path).items() if value is not None}
+        _PARSED[path] = cached = (seen, values)
+    return cached[1]
