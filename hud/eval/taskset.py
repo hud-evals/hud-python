@@ -14,7 +14,7 @@ from hud.runtime.docker import DockerRuntime
 from hud.runtime.hosted import HostedRuntime
 from hud.runtime.hud import HUDRuntime
 from hud.runtime.local import LocalRuntime
-from hud.telemetry.exporter import flush
+from hud.telemetry import flush
 from hud.utils.exceptions import HudRequestError
 from hud.utils.modules import iter_modules
 from hud.utils.platform import PlatformClient

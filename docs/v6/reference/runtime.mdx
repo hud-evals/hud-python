@@ -265,6 +265,12 @@ Provisioned runtimes expose `snapshot_session(session_id)` and
 independent verifier. The base runtime is a no-op; providers such as Docker and
 Modal implement the transfer directly on their provisioned endpoint.
 
+The files transferred are the session's directory, `/runtime/sessions/<session id>`
+(`hud.runtime.sessions.session_dir`), where task code writes what a verifier placed elsewhere
+needs. A provider that implements the transfer mounts `SESSION_STATE_ROOT` where every process of
+the environment sees it, archives the directory from the actor's host, and restores it at the same
+path on the verifier's.
+
 ### `Shared`
 
 ```python

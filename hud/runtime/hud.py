@@ -11,8 +11,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx2
 
+from hud.telemetry import is_reporting
 from hud.telemetry.context import get_current_trace_id
-from hud.telemetry.exporter import is_reporting
 from hud.utils.platform import PlatformClient
 
 from .core import READY_TIMEOUT_SECONDS, Runtime

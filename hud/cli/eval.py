@@ -22,7 +22,7 @@ from hud.runtime.hosted import HostedRuntime
 from hud.runtime.hud import HUDRuntime
 from hud.runtime.local import SubprocessRuntime
 from hud.runtime.modal import ModalRuntime
-from hud.telemetry.exporter import trace_dir
+from hud.telemetry import trace_dir
 from hud.types import AgentType, TextContent
 from hud.utils.gateway import list_gateway_models, resolve_gateway_model
 from hud.utils.hud_console import HUDConsole

@@ -17,7 +17,7 @@ from hud.cli import (
     CLI,
     CliError,
 )
-from hud.telemetry.exporter import trace_dir
+from hud.telemetry import trace_dir
 from hud.telemetry.span import (
     PAYLOAD_ATTRIBUTE,
     SCHEMA_ATTRIBUTE,
