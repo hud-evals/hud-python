@@ -238,10 +238,10 @@ def test_an_exported_taskset_reads_back_as_the_same_tasks(
     holding(platform, TASKSET_ID, "demo", remote)
 
     result = hud("sync", "tasks", "demo", "--export", target, "--json")
-    rows = hud("task", "list", "--source", target, "--json")
+    rows = hud("eval", target, "--all", "--dry-run", "--json")
 
     assert result.exit_code == 0, result
-    assert [(r["slug"], r["id"], r["args"]) for r in rows.json] == [
+    assert [(r["slug"], r["id"], r["args"]) for r in rows.json["tasks"]] == [
         (t["name"], t["scenario"], t["args"]) for t in remote
     ]
 

@@ -98,6 +98,42 @@ class EvalConfig(BaseModel):
         )
 
 
+def _taskset(source: str, cfg: EvalConfig) -> Taskset:
+    """The rows an eval of ``source`` runs: its tasks, narrowed to ``cfg.task_ids``, or to
+    the first unless ``cfg.all``."""
+    if Path(source).exists():
+        hud_console.info(f"Loading tasks from: {source}")
+        taskset = Taskset.from_file(source)
+    else:
+        hud_console.info(f"Loading platform taskset: {source}")
+        taskset = Taskset.from_api(source)
+    if not taskset:
+        raise ValueError(
+            f"No runnable Tasks found in {source}. Define a `hud.Environment` with "
+            "`@env.template` and expose Tasks (for example, `t = my_task(arg=...)`)."
+        )
+    if cfg.task_ids:
+        wanted = set(cfg.task_ids)
+        taskset = taskset.filter(
+            slug
+            for index, (slug, task) in enumerate(taskset.items())
+            if slug in wanted or task.id in wanted or str(index) in wanted
+        )
+        if not taskset:
+            raise ValueError(f"No tasks matching: {', '.join(cfg.task_ids)}")
+        hud_console.info(f"Filtered to {len(taskset)} task(s)")
+    elif not cfg.all:
+        total = len(taskset)
+        taskset = taskset.filter([next(iter(taskset.tasks))])
+        if total > 1:
+            hud_console.warning(
+                f"Running only 1 of {total} tasks (the first). "
+                f"Add --all to run all {total}, or --task-ids to pick specific ones."
+            )
+    hud_console.info(f"Loaded {len(taskset)} task(s)")
+    return taskset
+
+
 def eval_command(
     source: str | None = typer.Argument(None, help="Tasks file (.py, .json) or platform taskset"),
     agent: str | None = typer.Argument(
@@ -158,6 +194,7 @@ def eval_command(
         hud eval tasks.json claude-sonnet-4-6 --runtime hud  # Use the HUD runtime tunnel
         hud eval tasks.json claude-sonnet-4-6 --runtime hosted  # Execute the rollout remotely
         hud eval tasks.py claude --yes --json
+        hud eval tasks.py --all --dry-run             # The rows it would run, nothing more
         hud eval tasks.py claude --dry-run --json
     """
     hud_console.info("Initializing evaluation...")
@@ -220,21 +257,29 @@ def eval_command(
 
     if dry_run:
         agent_type = cfg.agent_type
-        if cfg.source is None or agent_type is None:
+        if cfg.source is None:
             raise CliError(
-                "usage",
-                "Dry-run requires an explicit task source and agent (or configured defaults).",
+                "usage", "Dry-run requires an explicit task source (or a configured default)."
             )
         planned = cfg.runtime or (
             Placement.LOCAL if Path(cfg.source).exists() else Placement.HOSTED
         )
+        rows = [
+            {"slug": slug, "id": task.id, "args": task.args}
+            for slug, task in _taskset(cfg.source, cfg).items()
+        ]
+        for row in rows:
+            args = f" {json.dumps(row['args'])}" if row["args"] else ""
+            typer.echo(f"{row['slug']}\t{row['id']}{args}")
         hud_console.info("--dry-run: no evaluation started")
         return {
             "dry_run": True,
             "action": "eval",
             "source": cfg.source,
-            "agent": agent_type.value,
-            "model": cfg.model or cfg.agent_config.get(agent_type.value, {}).get("model"),
+            "tasks": rows,
+            "agent": agent_type.value if agent_type is not None else None,
+            "model": cfg.model
+            or (cfg.agent_config.get(agent_type.value, {}).get("model") if agent_type else None),
             "runtime": planned,
             "remote": planned is Placement.HOSTED,
             "all": cfg.all,
@@ -310,36 +355,7 @@ def eval_command(
     if cfg.gateway or cfg.runtime in (Placement.HUD, Placement.HOSTED):
         PlatformClient.from_settings()
 
-    if Path(source).exists():
-        hud_console.info(f"Loading tasks from: {source}")
-        taskset = Taskset.from_file(source)
-    else:
-        hud_console.info(f"Loading platform taskset: {source}")
-        taskset = Taskset.from_api(source)
-    if not taskset:
-        raise ValueError(
-            f"No runnable Tasks found in {source}. Define a `hud.Environment` with "
-            "`@env.template` and expose Tasks (for example, `t = my_task(arg=...)`)."
-        )
-    if cfg.task_ids:
-        wanted = set(cfg.task_ids)
-        taskset = taskset.filter(
-            slug
-            for index, (slug, task) in enumerate(taskset.items())
-            if slug in wanted or task.id in wanted or str(index) in wanted
-        )
-        if not taskset:
-            raise ValueError(f"No tasks matching: {', '.join(cfg.task_ids)}")
-        hud_console.info(f"Filtered to {len(taskset)} task(s)")
-    elif not cfg.all:
-        total = len(taskset)
-        taskset = taskset.filter([next(iter(taskset.tasks))])
-        if total > 1:
-            hud_console.warning(
-                f"Running only 1 of {total} tasks (the first). "
-                f"Add --all to run all {total}, or --task-ids to pick specific ones."
-            )
-    hud_console.info(f"Loaded {len(taskset)} task(s)")
+    taskset = _taskset(source, cfg)
 
     placement: Provider | HostedRuntime
     match cfg.runtime:

@@ -28,7 +28,6 @@ from hud.cli.project import project_app
 from hud.cli.qa import qa_app
 from hud.cli.serve import serve_command
 from hud.cli.sync import sync_app
-from hud.cli.task import task_app
 from hud.cli.trace import trace_app
 from hud.utils.exceptions import HudDeprecationWarning
 from hud.utils.hud_console import HUDConsole
@@ -301,7 +300,6 @@ app.command(name="init")(init_command)
 app.command(name="serve")(serve_command)
 app.command(name="deploy")(deploy_command)
 app.command(name="eval")(eval_command)
-app.add_typer(task_app, name="task")
 app.add_typer(project_app, name="project")
 app.add_typer(sync_app, name="sync")
 app.add_typer(harbor_app, name="harbor")
