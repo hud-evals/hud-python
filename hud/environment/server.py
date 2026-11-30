@@ -22,6 +22,7 @@ from .utils import (
     FrameTooLargeError,
     HudProtocolError,
     InvalidFrameError,
+    ObservationReply,
     encode_frame,
     error,
     read_frame,
@@ -415,7 +416,7 @@ async def _observe(
             LOGGER.warning("observation %r failed: %s", call, exc)
             await send_frame(writer, error(msg_id, -32000, f"observation {call!r}: {exc}"))
             continue
-        result = {"records": records}
+        result = ObservationReply(records=records).model_dump(mode="json")
         await send_frame(writer, reply(msg_id, result), max_bytes=OBSERVATION_FRAME_LIMIT_BYTES)
         if call == "close":
             return

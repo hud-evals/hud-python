@@ -9,8 +9,6 @@ from typing import TYPE_CHECKING, Any, NotRequired, cast
 
 from typing_extensions import TypedDict
 
-from hud.environment.client import parse_grade
-from hud.environment.utils import HudProtocolError
 from hud.types import AgentType, Grade, Step, Trace
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
@@ -90,7 +88,7 @@ async def hosted_rollout(
         logger.warning(detail)
         trace = Trace.failed(detail)
         trace.stop_reason = "timeout"
-    except (HudException, HudProtocolError, ValueError) as exc:
+    except (HudException, ValueError) as exc:
         logger.warning("hosted rollout failed: %s", exc)
         trace = Trace.failed(str(exc))
     trace.trace_id = trace_id
@@ -159,7 +157,7 @@ def _fold(state: _TraceState, trace_id: str) -> Trace:
         }.get(trace.status, "rollout finished without a grade")
     evaluation_result = state.get("evaluation_result")
     trace.grade = (
-        parse_grade(evaluation_result)
+        Grade.model_validate(evaluation_result, by_name=False)
         if evaluation_result is not None
         else Grade(
             reward=reward if reward is not None else 0.0,

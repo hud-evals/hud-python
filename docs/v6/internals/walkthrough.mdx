@@ -605,7 +605,7 @@ async def grade(self, task_id, args, rollouts):
     if self._task != task_id:                        # a task this session does not hold
         await self._start(task_id, args)
     frame = await self._call("tasks.grade", {"answer": rollouts[0].content})
-    return [parse_grade(frame)]                      # score -> Grade.reward
+    return [Grade.model_validate(frame, by_name=False)]  # score -> Grade.reward
 ```
 
 The server's `tasks.grade` branch grades the session's task:
@@ -628,7 +628,7 @@ async def grade(self, payload):
 ```
 
 The score travels back: `Session.grade` -> server reply -> `HudClient.grade` ->
-`parse_grade` -> `trace.grade.reward`.
+`Grade` -> `trace.grade.reward`.
 
 When `task.verifier` is present, the actor grade is provisional and the verifier grades the run:
 `session.grade(verifier.id, verifier.args, [trace])`. A verifier in the same environment with no

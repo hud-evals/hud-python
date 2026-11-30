@@ -72,7 +72,7 @@ async def test_an_env_that_keeps_hanging_up_is_given_up_on_at_the_runtimes_ready
 
     async with control_peer([Action("hang_up")]) as peer:
         started = loop.time()
-        with pytest.raises(EOFError, match="env closed connection during 'hello'"):
+        with pytest.raises(EOFError, match="the peer closed the stream during 'hello'"):
             async with connect(Runtime(peer.url, ready_timeout=0.3)):
                 pass
 

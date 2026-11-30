@@ -9,10 +9,10 @@ import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 
 from hud.capabilities.base import Capability
 from hud.graders.base import Grade, grade_problems
@@ -25,19 +25,20 @@ from .utils import (
     CONTROL_FRAME_LIMIT_BYTES,
     OBSERVATION_FRAME_LIMIT_BYTES,
     HudProtocolError,
-    encode_frame,
-    read_frame,
-    send_frame,
+    ObservationRecord,
+    ObservationReply,
+    call,
     splice,
 )
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
-    from hud.environment.file_tracker import ObservationCall, WireRecord
     from hud.runtime.core import Runtime
     from hud.runtime.dial import Streams
     from hud.types import Trace
+
+    from .utils import ObservationCall
 
 LOGGER = logging.getLogger("hud.environment.client")
 _CONNECT_RETRY_SECONDS = 0.5
@@ -45,26 +46,6 @@ _CONNECT_RETRY_SECONDS = 0.5
 _OBSERVATION_POLL_SECONDS = 2.0
 _HEARTBEAT_INTERVAL_SECONDS = 120.0
 _HEARTBEAT_TIMEOUT_SECONDS = 5.0
-
-
-def parse_grade(frame: dict[str, Any]) -> Grade:
-    """A grade frame, a ``Grade`` as JSON, as a ``Grade``."""
-    try:
-        return Grade.model_validate(frame, by_name=False)
-    except ValidationError as exc:
-        raise HudProtocolError(-32603, f"grade frame: {grade_problems(exc)}") from exc
-
-
-def _run_setup(frame: dict[str, Any], environment: Sequence[Capability]) -> Setup:
-    """The run's ``Setup`` from a ``tasks.start`` reply, at environment-native addresses:
-    ``environment``'s capabilities with the run's replacing or joining them."""
-    try:
-        setup = Setup.model_validate(frame)
-    except ValidationError as exc:
-        raise HudProtocolError(-32603, f"tasks.start: {exc}") from exc
-    run = {capability.name: capability for capability in setup.capabilities}
-    merged = [run.pop(capability.name, capability) for capability in environment]
-    return Setup(setup.prompt, capabilities=[*merged, *run.values()])
 
 
 class HudClient:
@@ -151,24 +132,29 @@ class HudClient:
         setup = await self._start(task_id, args)
         async with contextlib.AsyncExitStack() as scope:
             if observe is not None:
-                await scope.enter_async_context(_observing(self._observations(), observe))
+                observations = [
+                    _TunnelObservation(self._tunnel, capability.name, name, schema)
+                    for capability in self._bindings
+                    for name, schema in capability.observations.items()
+                ]
+                await scope.enter_async_context(_observing(observations, observe))
             scope.callback(self._cut_routes)
             yield Setup(setup.prompt, capabilities=await self._route(setup.capabilities))
 
-    def _observations(self) -> list[_Observation]:
-        """The observations the environment's capabilities declare."""
-        return [
-            _TunnelObservation(self._tunnel, capability.name, name, schema)
-            for capability in self._bindings
-            for name, schema in capability.observations.items()
-        ]
-
     async def _start(self, task_id: str, args: dict[str, Any]) -> Setup:
+        """Start ``task_id``: the run's ``Setup`` at environment-native addresses, the
+        environment's capabilities with the run's replacing or joining them."""
         # The environment drops its held task before this setup can fail.
         self._task = None
         frame = await self._call("tasks.start", {"id": task_id, "args": args})
         self._task = task_id
-        return _run_setup(frame, self._bindings)
+        try:
+            setup = Setup.model_validate(frame)
+        except ValidationError as exc:
+            raise HudProtocolError(-32603, f"tasks.start: {exc}") from exc
+        run = {capability.name: capability for capability in setup.capabilities}
+        merged = [run.pop(capability.name, capability) for capability in self._bindings]
+        return Setup(setup.prompt, capabilities=[*merged, *run.values()])
 
     async def _route(self, capabilities: Sequence[Capability]) -> list[Capability]:
         """``capabilities`` at local addresses that tunnel to them through this session."""
@@ -194,7 +180,7 @@ class HudClient:
         try:
             try:
                 upstream = await self._tunnel({"capability": name})
-            except OSError as exc:
+            except (OSError, EOFError, HudProtocolError) as exc:
                 LOGGER.warning("tunnel to capability %r failed: %s", name, exc)
                 writer.close()
                 return
@@ -206,23 +192,16 @@ class HudClient:
         """A stream to what ``params`` names, through this session (``tunnel.open``)."""
         reader, writer = await self._dial()
         try:
-            await send_frame(
-                writer,
-                {
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "tunnel.open",
-                    "params": {**params, "session_id": self.session_id},
-                },
+            await call(
+                (reader, writer),
+                1,
+                "tunnel.open",
+                {**params, "session_id": self.session_id},
                 max_bytes=CONTROL_FRAME_LIMIT_BYTES,
             )
-            opened = await read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
         except BaseException:
             writer.close()
             raise
-        if opened is None or "error" in opened:
-            writer.close()
-            raise ConnectionError(f"tunnel.open {params} refused: {opened}")
         return reader, writer
 
     async def grade(
@@ -239,7 +218,10 @@ class HudClient:
             await self._start(task_id, args)
         self._task = None
         frame = await self._call("tasks.grade", {"answer": rollouts[0].content})
-        return [parse_grade(frame)]
+        try:
+            return [Grade.model_validate(frame, by_name=False)]
+        except ValidationError as exc:
+            raise HudProtocolError(-32603, f"tasks.grade: {grade_problems(exc)}") from exc
 
     async def ping(self, *, reply_timeout: float) -> None:
         """Re-send this session's ``hello`` to probe the connection."""
@@ -253,35 +235,15 @@ class HudClient:
         reply_timeout: float | None = None,
     ) -> dict[str, Any]:
         async with self._call_lock:
-            msg_id = next(self._ids)
-            frame = encode_frame(
-                {"jsonrpc": "2.0", "id": msg_id, "method": method, "params": params},
-                max_bytes=CONTROL_FRAME_LIMIT_BYTES,
-            )
             try:
                 async with asyncio.timeout(reply_timeout):
-                    self._writer.write(frame)
-                    await self._writer.drain()
-                    reply = await read_frame(self._reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-                    if reply is None:
-                        raise EOFError(f"env closed connection during {method!r}")
-                    if reply.get("id") != msg_id:
-                        self.abort()
-                        if reply.get("id") is not None or "error" not in reply:
-                            raise HudProtocolError(
-                                -32603,
-                                f"{method!r}: reply id did not match request",
-                            )
-                    if "error" in reply:
-                        err = reply["error"]
-                        raise HudProtocolError(
-                            int(err.get("code", -32000)),
-                            str(err.get("message", "")),
-                        )
-                    result = reply.get("result")
-                    if not isinstance(result, dict):
-                        raise HudProtocolError(-32603, f"{method!r}: result was not an object")
-                    return result
+                    return await call(
+                        (self._reader, self._writer),
+                        next(self._ids),
+                        method,
+                        params,
+                        max_bytes=CONTROL_FRAME_LIMIT_BYTES,
+                    )
             except HudProtocolError:
                 raise
             except BaseException:
@@ -370,43 +332,6 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
 _OBSERVATION_ERRORS = (HudProtocolError, OSError, EOFError)
 
 
-class _Record(BaseModel):
-    """One record an observation reports: ``name`` suffixes the observation's span name."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    name: str
-    payload: dict[str, Any]
-
-
-class _Reply(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    records: list[_Record]
-
-
-def _records(call: str, records: list[WireRecord]) -> list[_Record]:
-    try:
-        return _Reply.model_validate({"records": records}).records
-    except ValidationError as exc:
-        raise HudProtocolError(-32603, f"observation {call!r}: {exc}") from exc
-
-
-class _Observation(Protocol):
-    """One observation a capability declares, as the session drives it."""
-
-    @property
-    def name(self) -> str: ...
-    @property
-    def schema(self) -> str: ...
-
-    async def open(self) -> list[_Record]: ...
-    async def poll(self) -> list[_Record]: ...
-    async def close(self) -> list[_Record]: ...
-    def abort(self) -> None:
-        """Stop reading it without its final records."""
-
-
 @dataclass(slots=True)
 class _TunnelObservation:
     """An observation a capability declares, read over its side channel: a stream
@@ -421,14 +346,14 @@ class _TunnelObservation:
     streams: Streams | None = None
     ids: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
 
-    async def open(self) -> list[_Record]:
+    async def open(self) -> list[ObservationRecord]:
         self.streams = await self.tunnel({"capability": self.capability, "observation": self.name})
         return await self._call("open")
 
-    async def poll(self) -> list[_Record]:
+    async def poll(self) -> list[ObservationRecord]:
         return await self._call("poll")
 
-    async def close(self) -> list[_Record]:
+    async def close(self) -> list[ObservationRecord]:
         try:
             return await self._call("close")
         finally:
@@ -438,37 +363,31 @@ class _TunnelObservation:
         if self.streams is not None:
             self.streams[1].close()
 
-    async def _call(self, call: ObservationCall) -> list[_Record]:
+    async def _call(self, method: ObservationCall) -> list[ObservationRecord]:
         assert self.streams is not None
-        reader, writer = self.streams
-        await send_frame(
-            writer, {"jsonrpc": "2.0", "id": next(self.ids), "method": call, "params": {}}
+        result = await call(
+            self.streams, next(self.ids), method, {}, max_bytes=OBSERVATION_FRAME_LIMIT_BYTES
         )
-        reply = await read_frame(reader, max_bytes=OBSERVATION_FRAME_LIMIT_BYTES)
-        if reply is None:
-            raise EOFError(f"observation {self.name!r} closed during {call!r}")
-        if (failure := reply.get("error")) is not None:
-            raise HudProtocolError(failure.get("code", -32000), str(failure.get("message", "")))
-        result = reply.get("result")
-        if not isinstance(result, dict):
-            raise HudProtocolError(-32603, f"observation {call!r}: reply has no result")
-        return _records(call, result.get("records"))
+        try:
+            return ObservationReply.model_validate(result).records
+        except ValidationError as exc:
+            raise HudProtocolError(-32603, f"observation {method!r}: {exc}") from exc
 
 
 @asynccontextmanager
 async def _observing(
-    observations: Sequence[_Observation], observe: Callable[[Observation], None]
+    observations: Sequence[_TunnelObservation], observe: Callable[[Observation], None]
 ) -> AsyncGenerator[None]:
     """Report ``observations`` through ``observe`` for the block: opened on entry, polled
     while it runs, closed on exit. One whose call fails logs a warning and stops reporting;
     the run goes on."""
 
     async def report(
-        observation: _Observation, call: Callable[[], Awaitable[list[_Record]]]
+        observation: _TunnelObservation, step: Callable[[], Awaitable[list[ObservationRecord]]]
     ) -> bool:
         started_at = now_iso()
         try:
-            records = await call()
+            records = await step()
         except _OBSERVATION_ERRORS as exc:
             LOGGER.warning("observation %r failed: %s", observation.name, exc)
             observation.abort()

@@ -5,10 +5,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
+
+from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:
     import asyncssh
+
+    from hud.runtime.dial import Streams
 
 
 CONTROL_FRAME_LIMIT_BYTES = 16 * 1024 * 1024
@@ -33,6 +37,25 @@ class HudProtocolError(RuntimeError):
 
 class FrameTooLargeError(ValueError):
     """An encoded JSON-RPC frame exceeds its channel's byte limit."""
+
+
+# The calls an observation's stream answers, each replying with an ``ObservationReply``.
+ObservationCall: TypeAlias = Literal["open", "poll", "close"]
+
+
+class ObservationRecord(BaseModel):
+    """One record an observation reports; ``name`` suffixes the observation's span name."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    payload: dict[str, Any]
+
+
+class ObservationReply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    records: list[ObservationRecord]
 
 
 def encode_frame(msg: dict[str, Any], *, max_bytes: int | None = None) -> bytes:
@@ -96,6 +119,33 @@ async def read_frame(
     if not isinstance(msg, dict):
         raise InvalidFrameError("frame must be a JSON object")
     return msg
+
+
+async def call(
+    streams: Streams, msg_id: int, method: str, params: dict[str, Any], *, max_bytes: int
+) -> dict[str, Any]:
+    """Send one JSON-RPC request on ``streams`` and return its result.
+
+    An error reply raises ``HudProtocolError``; a closed stream ``EOFError``; a reply to
+    another request ``InvalidFrameError``, since the stream is then out of step.
+    """
+    reader, writer = streams
+    await send_frame(
+        writer,
+        {"jsonrpc": "2.0", "id": msg_id, "method": method, "params": params},
+        max_bytes=CONTROL_FRAME_LIMIT_BYTES,
+    )
+    answer = await read_frame(reader, max_bytes=max_bytes)
+    if answer is None:
+        raise EOFError(f"the peer closed the stream during {method!r}")
+    if (failure := answer.get("error")) is not None:
+        raise HudProtocolError(int(failure.get("code", -32000)), str(failure.get("message", "")))
+    if answer.get("id") != msg_id:
+        raise InvalidFrameError(f"{method!r}: the reply answers request {answer.get('id')!r}")
+    result = answer.get("result")
+    if not isinstance(result, dict):
+        raise HudProtocolError(-32603, f"{method!r}: the result is not an object")
+    return result
 
 
 def reply(msg_id: int | str, result: dict[str, Any]) -> dict[str, Any]:

@@ -15,20 +15,15 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, TypeAlias
 
+from .utils import ObservationCall, ObservationRecord
+
 LOGGER = logging.getLogger("hud.environment.file_tracker")
 
-ObservationCall: TypeAlias = Literal["open", "poll", "close"]
-# One record an observation reports, as it goes on the wire: ``{"name": ..., "payload": {...}}``.
-WireRecord: TypeAlias = dict[str, Any]
 
 # The observation a tracking workspace's capability declares, and the persisted schema the
 # platform reads its ``filetracking.*`` spans under.
 OBSERVATION = "filetracking"
 SCHEMA = "hud.filetracking.v1"
-
-
-def _record(name: str, payload: dict[str, Any]) -> WireRecord:
-    return {"name": name, "payload": payload}
 
 
 # Noise paths excluded from tracking entirely (build output, caches, VCS internals).
@@ -271,7 +266,7 @@ class FileTracker:
             )
         return diff
 
-    def observe(self, call: ObservationCall) -> list[WireRecord]:
+    def observe(self, call: ObservationCall) -> list[ObservationRecord]:
         """Answer one call on the ``filetracking`` observation, one call at a time.
 
         ``open`` reports setup's changes and the file manifest, and makes the current state
@@ -314,15 +309,20 @@ class FileTracker:
                     "files": files,
                     "files_scanned": len(files),
                 }
-                return [_record("setup", payload), _record("snapshot", manifest)]
-            records = [_record("diff", payload)] if diff.files_changed else []
+                return [
+                    ObservationRecord(name="setup", payload=payload),
+                    ObservationRecord(name="snapshot", payload=manifest),
+                ]
+            records = (
+                [ObservationRecord(name="diff", payload=payload)] if diff.files_changed else []
+            )
             if call == "close":
                 capture = self._capture_artifacts(current)
                 if any(
                     capture.get(key)
                     for key in ("files_captured", "files_skipped", "files_eligible", "truncated")
                 ):
-                    records.append(_record("capture", capture))
+                    records.append(ObservationRecord(name="capture", payload=capture))
             return records
 
     def _capture_artifacts(self, current: Snapshot) -> dict[str, Any]:
