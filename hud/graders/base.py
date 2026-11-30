@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from hud.utils.deprecation import warn_deprecated
+from hud.utils.deprecation import warn_deprecated, warn_outside_hud
 from hud.utils.serialization import json_safe_dict
 
 _SUMMARY_SERIALIZATION_CONTEXT = "hud_summary"
@@ -85,6 +85,24 @@ class Grade(BaseModel):
     info: dict[str, Any] = Field(default_factory=dict)
     is_error: bool = Field(default=False, alias="isError")
     subscores: list[SubScore] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _states_its_reward(cls, data: Any) -> Any:
+        if (
+            isinstance(data, dict)
+            and data.keys().isdisjoint({"reward", "score"})
+            and not (data.get("is_error") or data.get("isError"))
+        ):
+            # Frames: this, pydantic's ``__init__`` or ``model_validate``, then the caller.
+            warn_outside_hud(
+                "A `Grade` without a reward (read as 0.0)",
+                "pass `reward=`, or `is_error=True` with `content=` for a run that could not be "
+                "graded",
+                change="will raise",
+                stacklevel=3,
+            )
+        return data
 
     @model_validator(mode="after")
     def _subscores_explain_reward(self) -> Grade:

@@ -43,7 +43,7 @@ from hud.environment.namespace import (
 )
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
 from hud.environment.utils import forward_output
-from hud.utils.deprecation import warn_deprecated
+from hud.utils.deprecation import warn_deprecated, warn_outside_hud
 from hud.utils.process import ProcessGroup, ProcessOutput, ProcessResult, create_process_group_exec
 
 if sys.platform != "win32":  # the pty a session runs on has no Windows analogue
@@ -950,6 +950,10 @@ class Workspace:
 
     def file_tracking_capability(self, name: str = "filetracking") -> Capability:
         """The concrete ``filetracking/1`` capability (requires ``track_files=True``)."""
+        warn_outside_hud(
+            "`Workspace.file_tracking_capability`",
+            "it has no replacement; the workspace's own capability declares file tracking there",
+        )
         if self._ft_host is None or self._ft_port is None:
             raise RuntimeError("file tracking not started; call start() with track_files=True")
         return Capability(
