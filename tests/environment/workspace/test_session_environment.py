@@ -60,7 +60,7 @@ async def bound_connection_session(root: Path) -> dict[str, str]:
         pytest.skip("process connection guards are unavailable")
     connection = Connection(
         name="inference",
-        capability="ssh",
+        capability="shell",
         url="http://127.0.0.1:9",
         headers={"Authorization": "Bearer scoped-runtime-token"},
     )

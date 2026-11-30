@@ -76,18 +76,13 @@ class SSHClient(CapabilityClient):
         *,
         connections: Sequence[Connection] = (),
     ) -> asyncssh.SSHClientProcess[bytes]:
-        """Open a binary exec channel, reconnecting a dropped transport first.
-
-        ``connections`` reach this process alone while it runs; the capability must set
-        ``process_connections`` and each connection must name it.
-        """
+        """Open a binary exec channel, reconnecting a dropped transport first."""
         if connections and self.capability.params.get("process_connections") is not True:
             raise ValueError("SSH capability does not support process-bound connections")
-        capability_refs = {self.capability.name, self.capability.protocol}
         if mismatched := [
             connection.name
             for connection in connections
-            if connection.capability not in capability_refs
+            if connection.capability != self.capability.name
         ]:
             raise ValueError(
                 f"connections do not belong to SSH capability {self.capability.name!r}: "
