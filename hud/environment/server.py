@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import inspect
 import logging
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+
+from pydantic import BaseModel, TypeAdapter, create_model
 
 from hud.environment import load_environment
 from hud.utils.process import run_until_terminated
@@ -32,7 +35,7 @@ if TYPE_CHECKING:
 
     from hud.runtime.dial import Streams
 
-    from .env import Environment
+    from .env import Environment, TaskTemplate
     from .file_tracker import FileTracker
 
 LOGGER = logging.getLogger("hud.environment.server")
@@ -213,7 +216,12 @@ class _Connection:
                     "bindings": [c.to_manifest() for c in env.capabilities],
                 }
             elif method == "tasks.list":
-                result = {"tasks": [t.manifest_entry() for t in env.tasks.values()]}
+                result = {
+                    "tasks": [
+                        _task_entry(t).model_dump(mode="json", exclude_unset=True)
+                        for t in env.tasks.values()
+                    ]
+                }
             elif method not in ("tasks.start", "tasks.grade", "tasks.cancel", "bye"):
                 raise HudProtocolError(-32601, f"method not found: {method}")
             elif (session := self.session) is None:
@@ -256,6 +264,52 @@ class _Connection:
             if msg_id is not None:
                 await _send_control_error(self.writer, msg_id, -32000, str(exc))
         return method != "bye" or self.session is not None
+
+
+class _TaskEntry(BaseModel):
+    """One task in the ``tasks.list`` reply: ``args`` is the JSON Schema the platform
+    validates a stored task's arguments against; ``input`` and ``returns`` appear only when
+    the task declares the agent's types."""
+
+    id: str
+    description: str | None
+    args: dict[str, Any]
+    input: dict[str, Any] | None = None
+    returns: dict[str, Any] | None = None
+
+
+def _task_entry(task: TaskTemplate[Any]) -> _TaskEntry:
+    declared = {
+        key: TypeAdapter(typ).json_schema()
+        for key, typ in (("input", task.input_type), ("returns", task.return_type))
+        if typ is not None
+    }
+    return _TaskEntry(
+        id=task.id, description=task.description, args=_args_json_schema(task.sig), **declared
+    )
+
+
+def _args_json_schema(sig: inspect.Signature) -> dict[str, Any]:
+    """JSON Schema for a task function's parameters, published in the ``tasks.list`` manifest.
+
+    The platform validates stored task args against it and renders argument forms
+    from it. Unannotated parameters accept anything.
+    """
+    fields: dict[str, Any] = {}
+    allow_additional = False
+    for name, param in sig.parameters.items():
+        if param.kind is inspect.Parameter.VAR_KEYWORD:
+            allow_additional = True
+            continue
+        if param.kind is inspect.Parameter.VAR_POSITIONAL:
+            continue
+        annotation = Any if param.annotation is inspect.Parameter.empty else param.annotation
+        default = ... if param.default is inspect.Parameter.empty else param.default
+        fields[name] = (annotation, default)
+    schema = create_model("TaskArgs", **fields).model_json_schema()
+    schema.pop("title", None)
+    schema["additionalProperties"] = allow_additional
+    return schema
 
 
 async def _start(session: Session, task_id: str, args: dict[str, Any]) -> dict[str, Any]:

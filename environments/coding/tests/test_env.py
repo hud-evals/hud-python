@@ -90,13 +90,9 @@ def tamper_with_the_tests(repo: Path) -> None:
 
 async def test_the_description_is_the_prompt(repo):
     row = widget_task()
-    async with served(row) as client:
-        (template,) = await client.list_tasks()
-        async with client.setup(row.id, row.args) as setup:
-            (prompt,) = setup.prompt
+    async with served(row) as client, client.setup(row.id, row.args) as setup:
+        (prompt,) = setup.prompt
 
-    assert template["id"] == "coding-task"
-    assert template["args"]["properties"]["description"]["x-hud-hint"] == "prompt"
     assert prompt.content.text == "Fix the widget."
     assert (repo / "widget.py").read_text() == "BROKEN = True\n"
     assert not (repo / "test_widget.py").exists()

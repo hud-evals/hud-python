@@ -132,15 +132,6 @@ class HudClient:
         self._session_id = result["session_id"]
         self._bindings = [Capability.from_manifest(binding) for binding in result["bindings"]]
 
-    async def list_tasks(self) -> list[dict[str, Any]]:
-        """The env's task manifest entries: ``id``, ``description``, the ``args`` schema,
-        and ``input``/``returns`` schemas when declared."""
-        result = await self._call("tasks.list", {})
-        tasks = result.get("tasks") or []
-        if not isinstance(tasks, list):
-            raise HudProtocolError(-32603, "tasks.list: 'tasks' must be a list")
-        return tasks
-
     @asynccontextmanager
     async def setup(
         self,

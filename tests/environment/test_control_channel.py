@@ -5,11 +5,11 @@ resume, capability streams tunneled through its port, and malformed frames."""
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from hud import Environment, Setup, Task
 from hud.capabilities import Capability
@@ -406,3 +406,27 @@ async def test_a_template_that_yields_a_frame_dict_is_told_to_yield_a_setup() ->
         with pytest.raises(HudProtocolError, match=r"first yielded dict; yield a `hud.Setup`"):
             async with client.setup("framed", {}):
                 pass
+
+
+# A task's annotations resolve in its module, so the hinted type lives at module level.
+Prompt = Annotated[str, Field(json_schema_extra={"x-hud-hint": "prompt"})]
+
+
+async def test_tasks_list_publishes_each_argument_schema_with_its_authors_hints() -> None:
+    env = Environment("hinted")
+
+    @env.template(description="Ask once.")
+    async def ask(prompt: Prompt, tries: int = 1):
+        yield prompt
+        yield 1.0
+
+    async with serving(env) as runtime, session(runtime.url) as peer:
+        listed = await peer.call("tasks.list")
+
+    (task,) = listed["result"]["tasks"]
+    assert (task["id"], task["description"]) == ("ask", "Ask once.")
+    assert task["args"]["properties"]["prompt"]["x-hud-hint"] == "prompt"
+    assert (task["args"]["required"], task["args"]["properties"]["tries"]["default"]) == (
+        ["prompt"],
+        1,
+    )

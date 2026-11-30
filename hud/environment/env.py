@@ -19,8 +19,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    TypeAdapter,
-    create_model,
     field_serializer,
     field_validator,
 )
@@ -113,29 +111,6 @@ class Setup(BaseModel):
         return [{**c.to_manifest(), "url": c.env_url} for c in capabilities]
 
 
-def _args_json_schema(sig: inspect.Signature) -> dict[str, Any]:
-    """JSON Schema for a task function's parameters, published in the ``tasks.list`` manifest.
-
-    The platform validates stored task args against it and renders argument forms
-    from it. Unannotated parameters accept anything.
-    """
-    fields: dict[str, Any] = {}
-    allow_additional = False
-    for name, param in sig.parameters.items():
-        if param.kind is inspect.Parameter.VAR_KEYWORD:
-            allow_additional = True
-            continue
-        if param.kind is inspect.Parameter.VAR_POSITIONAL:
-            continue
-        annotation = Any if param.annotation is inspect.Parameter.empty else param.annotation
-        default = ... if param.default is inspect.Parameter.empty else param.default
-        fields[name] = (annotation, default)
-    schema = create_model("TaskArgs", **fields).model_json_schema()
-    schema.pop("title", None)
-    schema["additionalProperties"] = allow_additional
-    return schema
-
-
 def _parameter_signature(func: types.FunctionType) -> inspect.Signature:
     """``func``'s signature with its parameter annotations evaluated.
 
@@ -179,17 +154,6 @@ class TaskTemplate(Generic[P]):
         self.return_type = returns
         self.sig = _parameter_signature(cast("types.FunctionType", func))
         functools.update_wrapper(self, func)
-
-    def manifest_entry(self) -> dict[str, Any]:
-        entry: dict[str, Any] = {
-            "id": self.id,
-            "description": self.description,
-            "args": _args_json_schema(self.sig),
-        }
-        for key, typ in (("input", self.input_type), ("returns", self.return_type)):
-            if typ is not None:
-                entry[key] = TypeAdapter(typ).json_schema()
-        return entry
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> EvalTask:
         # Avoid the environment -> eval import cycle.

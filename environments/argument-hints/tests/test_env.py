@@ -43,22 +43,6 @@ async def served(task: Task):
         yield client
 
 
-async def test_every_editable_argument_declares_its_hint():
-    async with served(row()) as client:
-        (template,) = await client.list_tasks()
-
-    arguments = template["args"]
-    hints = {name: spec.get("x-hud-hint") for name, spec in arguments["properties"].items()}
-    assert hints == {
-        "prompt": "prompt",
-        "attachments": "data-files",
-        "criteria": "grading",
-    }
-    # The console resolves the attachment reference through $defs.
-    assert arguments["properties"]["attachments"]["items"]["$ref"] == "#/$defs/DataFileRef"
-    assert "file_id" in arguments["$defs"]["DataFileRef"]["properties"]
-
-
 async def test_attachments_are_staged_with_the_runtime_key_and_declared(platform, workspace):
     platform.upload("notes", "notes.txt", b"three primes")
     platform.upload("report", "report.pdf", b"%PDF")

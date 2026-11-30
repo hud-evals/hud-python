@@ -29,16 +29,12 @@ async def served(row: Task):
         yield client
 
 
-async def test_the_manifest_publishes_the_screen_and_a_prompt_box(desktop):
+async def test_the_run_gets_the_screen(desktop):
     row = cua_task(prompt="p", bash_checks=[PASS])
     async with served(row) as client, client.setup(row.id, row.args) as setup:
-        (template,) = await client.list_tasks()
         screens = [cap.env_url for cap in setup.capabilities if cap.name == "screen"]
 
     assert screens == [f"rfb://127.0.0.1:{desktop}"]
-    arguments = template["args"]
-    assert arguments["properties"]["prompt"]["x-hud-hint"] == "prompt"
-    assert arguments["required"] == ["prompt"]
 
 
 @pytest.mark.parametrize(
