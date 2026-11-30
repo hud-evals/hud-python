@@ -31,7 +31,7 @@ A capability is `(name, protocol, url, params)` - concrete wire data carrying th
 | `protocol` | `str` | Protocol name (e.g. `"ssh"`). |
 | `url` | `str` | Connection URL. |
 | `params` | `dict` | Protocol-specific connection params. |
-| `observations` | `dict[str, str]` | What the capability can report of a run, each observation's name mapped to the schema of its spans, such as `{"filetracking": "hud.filetracking.v1"}` on a tracked workspace. Only the rollout opens one, over the control channel. |
+| `observations` | `dict[str, str]` | What the capability can report of a run, each observation's name mapped to the schema of its spans, such as `{"filetracking": "hud.filetracking.v1"}` on a tracked workspace. Only the rollout opens one, on its own stream beside the capability's. |
 
 `Capability.ssh`, `Capability.mcp` and `Capability.rfb` build a capability for their protocol: they set the `protocol`, fill in the URL's default scheme and port, and pack the params. Other protocols, `cdp` among them, use the constructor. `cap.to_manifest()` and `Capability.from_manifest(data)` convert to and from the wire format.
 
@@ -233,7 +233,7 @@ For a complete desktop image with Xvfb, XFCE, Chromium, TigerVNC, supervisor, ta
 
 ## Workspace file tracking
 
-Workspace file tracking records what changed in a [`Workspace`](#workspace) over a run, so HUD can show file diffs in the trace. A tracked workspace's capability declares the `filetracking` observation, and the rollout opens it over the environment's control channel; the agent cannot. `env.workspace(...)` enables it by default for every workspace (the `HUD_FILE_TRACKING_ENABLED` setting); set `HUD_FILE_TRACKING_ENABLED=false` or pass `track_files=False` to opt out:
+Workspace file tracking records what changed in a [`Workspace`](#workspace) over a run, so HUD can show file diffs in the trace. A tracked workspace's capability declares the `filetracking` observation, and the rollout opens it on a stream of its own beside the workspace's; the agent cannot. `env.workspace(...)` enables it by default for every workspace (the `HUD_FILE_TRACKING_ENABLED` setting); set `HUD_FILE_TRACKING_ENABLED=false` or pass `track_files=False` to opt out:
 
 ```python env.py
 env.workspace("workspace")                     # ssh plus file tracking

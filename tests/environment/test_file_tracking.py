@@ -1,4 +1,4 @@
-"""A served workspace's ``filetracking`` observation over the control channel: what a
+"""A served workspace's ``filetracking`` observation over its side channel: what a
 workspace with ``track_files=True`` reports about its files, what it tracks, the
 deliverables it captures, and what never leaves the workspace."""
 
@@ -6,14 +6,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Literal
 
 from hud import Environment
 from tests.conftest import write_files
-from tests.environment.conftest import session
+from tests.environment.conftest import wire
 from tests.serving import serving
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
     from pathlib import Path
 
     from tests.environment.conftest import Wire
@@ -28,9 +30,20 @@ def tracked(root: Path) -> Environment:
     return env
 
 
-async def observe(peer: Wire, op: Literal["open", "poll", "close"]) -> dict[str, Any]:
-    """The records one call on the workspace's observation returns, by name."""
-    reply = await peer.call(f"observe.{op}", {"capability": "shell", "name": "filetracking"})
+@asynccontextmanager
+async def tracking(url: str) -> AsyncGenerator[Wire]:
+    """The workspace's ``filetracking`` observation, opened as a session opens it."""
+    async with wire(url) as peer:
+        opened = await peer.call(
+            "tunnel.open", {"capability": "shell", "observation": "filetracking"}
+        )
+        assert "result" in opened, opened
+        yield peer
+
+
+async def observe(files: Wire, call: Literal["open", "poll", "close"]) -> dict[str, Any]:
+    """The records one call on the observation returns, by name."""
+    reply = await files.call(call)
     return {record["name"]: record["payload"] for record in reply["result"]["records"]}
 
 
@@ -57,9 +70,9 @@ async def test_a_snapshot_lists_the_files_it_tracks_leaving_out_what_is_not_the_
     env = tracked(root)
     async with (
         serving(env) as runtime,
-        session(runtime.url) as peer,
+        tracking(runtime.url) as files,
     ):
-        snapshot = (await observe(peer, "open"))["snapshot"]
+        snapshot = (await observe(files, "open"))["snapshot"]
 
     files = {entry["path"]: entry["content_hash"] for entry in snapshot["files"]}
     assert sorted(files) == [".gitignore", "a.txt", "pkg/.gitignore", "pkg/data.txt"]
@@ -76,9 +89,9 @@ async def test_secrets_never_leave_in_a_diff(tmp_path: Path) -> None:
     env = tracked(root)
     async with (
         serving(env) as runtime,
-        session(runtime.url) as peer,
+        tracking(runtime.url) as files,
     ):
-        await observe(peer, "open")
+        await observe(files, "open")
         write_files(
             root,
             {
@@ -87,7 +100,7 @@ async def test_secrets_never_leave_in_a_diff(tmp_path: Path) -> None:
                 ".git/config": "url = https://new-token@x/repo.git\n",
             },
         )
-        edited = (await observe(peer, "poll"))["diff"]
+        edited = (await observe(files, "poll"))["diff"]
 
     assert {patch["path"] for patch in edited["patches"]} == {".env", ".gitmodules"}
     for secret in ("supersecretvalue", "hunter2", "new-token"):
@@ -103,9 +116,9 @@ async def test_a_flush_diffs_the_deliverables_and_captures_the_documents_under_t
     env = tracked(root)
     async with (
         serving(env) as runtime,
-        session(runtime.url) as peer,
+        tracking(runtime.url) as files,
     ):
-        await observe(peer, "open")
+        await observe(files, "open")
         write_files(
             root,
             {
@@ -116,7 +129,7 @@ async def test_a_flush_diffs_the_deliverables_and_captures_the_documents_under_t
                 "large.pdf": "%" * BIG_PDF,
             },
         )
-        flushed = await observe(peer, "close")
+        flushed = await observe(files, "close")
 
     assert {p["path"]: p["status"] for p in flushed["diff"]["patches"]} == {
         "analysis.py": "added",

@@ -6,17 +6,16 @@ import argparse
 import asyncio
 import contextlib
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from hud.environment import load_environment
 from hud.utils.process import run_until_terminated
 
-from .file_tracker import OBSERVATION
 from .session import Session
 from .utils import (
     CONTROL_FRAME_LIMIT_BYTES,
-    FILE_TRACKING_FRAME_LIMIT_BYTES,
+    OBSERVATION_FRAME_LIMIT_BYTES,
     FrameTooLargeError,
     HudProtocolError,
     InvalidFrameError,
@@ -31,8 +30,10 @@ from .utils import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+    from hud.runtime.dial import Streams
+
     from .env import Environment
-    from .file_tracker import ObservationOp
+    from .file_tracker import FileTracker
 
 LOGGER = logging.getLogger("hud.environment.server")
 
@@ -192,7 +193,6 @@ class _Connection:
         method = msg.get("method", "")
         params = msg.get("params") or {}
         msg_id = msg.get("id")
-        limit = CONTROL_FRAME_LIMIT_BYTES
         try:
             if method == "hello":
                 requested = params.get("session_id")
@@ -216,9 +216,6 @@ class _Connection:
                 }
             elif method == "tasks.list":
                 result = {"tasks": [t.manifest_entry() for t in env.tasks.values()]}
-            elif method in ("observe.open", "observe.poll", "observe.close"):
-                result = await _observe(env, method, params)
-                limit = FILE_TRACKING_FRAME_LIMIT_BYTES
             elif method not in ("tasks.start", "tasks.grade", "tasks.cancel", "bye"):
                 raise HudProtocolError(-32601, f"method not found: {method}")
             elif (session := self.session) is None:
@@ -246,7 +243,9 @@ class _Connection:
                 result = {"goodbye": True}
             if msg_id is not None:
                 try:
-                    await send_frame(self.writer, reply(msg_id, result), max_bytes=limit)
+                    await send_frame(
+                        self.writer, reply(msg_id, result), max_bytes=CONTROL_FRAME_LIMIT_BYTES
+                    )
                 except FrameTooLargeError:
                     if method == "tasks.start" and self.session is not None:
                         await self.session.cancel()  # its prompt never reaches the client
@@ -259,22 +258,6 @@ class _Connection:
             if msg_id is not None:
                 await _send_control_error(self.writer, msg_id, -32000, str(exc))
         return method != "bye" or self.session is not None
-
-
-async def _observe(env: Environment, method: str, params: dict[str, Any]) -> dict[str, Any]:
-    """One call on an observation a capability declares: its records as they stand."""
-    capability, name = params.get("capability"), params.get("name")
-    if not isinstance(capability, str) or name != OBSERVATION:
-        raise HudProtocolError(
-            -32602, f"{method}: capability {capability!r} declares no observation {name!r}"
-        )
-    try:
-        tracker = env.file_tracker(capability)
-    except ValueError as exc:
-        raise HudProtocolError(-32602, f"{method}: {exc}") from exc
-    op = cast("ObservationOp", method.removeprefix("observe."))
-    records = await asyncio.to_thread(tracker.observe, op)
-    return {"records": [{"name": record.name, "payload": record.payload} for record in records]}
 
 
 async def _start(session: Session, task_id: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -306,7 +289,8 @@ async def _stream(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
-    """One capability stream: dial the resolved daemon and splice raw bytes.
+    """One capability stream: dial the resolved daemon and splice raw bytes, or, with an
+    ``observation``, serve that observation of the capability on the stream.
 
     With a ``session_id`` the capability resolves through that session's run, so a
     capability its setup added is reachable only while the run holds it.
@@ -315,6 +299,7 @@ async def _stream(
     try:
         params = msg.get("params") or {}
         name, session_id = params.get("capability"), params.get("session_id")
+        observation = params.get("observation")
         if not isinstance(name, str):
             raise ValueError("tunnel.open: 'capability' must be a string")
         if session_id is None:
@@ -323,15 +308,22 @@ async def _stream(
             raise ValueError(f"tunnel.open: unknown session {session_id!r}")
         else:
             cap = session.capability(name)
-        parts = urlsplit(cap.url)
-        if parts.hostname is None or parts.port is None:
-            raise ValueError(f"capability {name!r} has no host:port to tunnel to")
         response = (
             encode_frame(reply(msg_id, {"capability": name}), max_bytes=CONTROL_FRAME_LIMIT_BYTES)
             if msg_id is not None
             else None
         )
-        backend = await asyncio.open_connection(parts.hostname, parts.port)
+        if observation is not None:
+            if observation not in cap.observations:
+                raise ValueError(
+                    f"tunnel.open: capability {name!r} declares no observation {observation!r}"
+                )
+            target: FileTracker | Streams = channel.env.file_tracker(name)
+        else:
+            parts = urlsplit(cap.url)
+            if parts.hostname is None or parts.port is None:
+                raise ValueError(f"capability {name!r} has no host:port to tunnel to")
+            target = await asyncio.open_connection(parts.hostname, parts.port)
     except Exception as exc:
         LOGGER.warning("refusing capability stream: %s", exc)
         if msg_id is not None:
@@ -342,11 +334,40 @@ async def _stream(
         if response is not None:
             writer.write(response)
             await writer.drain()
-        await splice((reader, writer), backend)
+        if isinstance(target, tuple):
+            await splice((reader, writer), target)
+        else:
+            await _observe(target, reader, writer)
     finally:
-        backend[1].close()
-        with contextlib.suppress(Exception):
-            await backend[1].wait_closed()
+        if isinstance(target, tuple):
+            target[1].close()
+            with contextlib.suppress(Exception):
+                await target[1].wait_closed()
+
+
+async def _observe(
+    tracker: FileTracker, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> None:
+    """Answer ``open``, ``poll`` and ``close`` on one observation's stream until ``close``
+    or the session hangs up."""
+    while (msg := await read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)) is not None:
+        msg_id, call = msg.get("id"), msg.get("method")
+        if msg_id is None:
+            await send_frame(writer, error(None, -32600, "observation calls take an id"))
+            continue
+        if call not in ("open", "poll", "close"):
+            await send_frame(writer, error(msg_id, -32601, f"observation: no call {call!r}"))
+            continue
+        try:
+            records = await asyncio.to_thread(tracker.observe, call)
+        except OSError as exc:
+            LOGGER.warning("observation %r failed: %s", call, exc)
+            await send_frame(writer, error(msg_id, -32000, f"observation {call!r}: {exc}"))
+            continue
+        result = {"records": records}
+        await send_frame(writer, reply(msg_id, result), max_bytes=OBSERVATION_FRAME_LIMIT_BYTES)
+        if call == "close":
+            return
 
 
 @contextlib.asynccontextmanager

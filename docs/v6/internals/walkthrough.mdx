@@ -574,8 +574,9 @@ async with session.setup(task.id, task.args, observe=observe) as setup:
 
 `observe` is how a session records the run: each `Observation` it hands over (a name, a schema
 and a payload) becomes a span on the run's trace. HUD's session opens every observation the
-environment's capabilities declare (a tracked workspace declares `filetracking`) with
-`observe.open`, polls it while the agent works, and closes it once the agent's access has ended.
+environment's capabilities declare (a tracked workspace declares `filetracking`) on its own
+stream, `tunnel.open` with `observation`: it opens the observation, polls it while the agent
+works, and closes it once the agent's access has ended.
 An image built on a released SDK publishes a `filetracking/1` capability instead, which the
 session reads as the same observation. For files that is the setup changes and file manifest,
 then diffs, then the final diff and capture, all as `filetracking.*` spans.

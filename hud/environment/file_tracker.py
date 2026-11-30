@@ -18,7 +18,9 @@ from typing import Any, Literal, TypeAlias
 LOGGER = logging.getLogger("hud.environment.file_tracker")
 
 FileTrackingOp: TypeAlias = Literal["setup", "snapshot", "diff", "flush"]
-ObservationOp: TypeAlias = Literal["open", "poll", "close"]
+ObservationCall: TypeAlias = Literal["open", "poll", "close"]
+# One record an observation reports, as it goes on the wire: ``{"name": ..., "payload": {...}}``.
+WireRecord: TypeAlias = dict[str, Any]
 
 # The observation a tracking workspace's capability declares, and the persisted schema the
 # platform reads its ``filetracking.*`` spans under.
@@ -26,33 +28,32 @@ OBSERVATION = "filetracking"
 SCHEMA = "hud.filetracking.v1"
 
 
-@dataclass(frozen=True, slots=True)
-class ObservationRecord:
-    """One record an observation returns: ``name`` suffixes the observation's span name."""
-
-    name: str
-    payload: dict[str, Any]
+def _record(name: str, payload: dict[str, Any]) -> WireRecord:
+    return {"name": name, "payload": payload}
 
 
-def opened(setup: dict[str, Any], snapshot: dict[str, Any]) -> list[ObservationRecord]:
+def opened(setup: dict[str, Any], snapshot: dict[str, Any]) -> list[WireRecord]:
     """What setup changed, when it reported anything, and the file manifest."""
-    first = [ObservationRecord("setup", setup)] if setup else []
-    return [*first, ObservationRecord("snapshot", snapshot)]
+    first = [_record("setup", setup)] if setup else []
+    return [*first, _record("snapshot", snapshot)]
 
 
-def polled(diff: dict[str, Any]) -> list[ObservationRecord]:
+def polled(diff: dict[str, Any]) -> list[WireRecord]:
     """The diff since the last poll, when anything changed."""
-    return [ObservationRecord("diff", diff)] if diff.get("files_changed") else []
+    return [_record("diff", diff)] if diff.get("files_changed") else []
 
 
-def closed(flush: dict[str, Any]) -> list[ObservationRecord]:
+def closed(flush: dict[str, Any]) -> list[WireRecord]:
     """The final diff and the changed artifacts, each when it holds anything."""
     capture = flush["capture"]
     captured = any(
         capture.get(key)
         for key in ("files_captured", "files_skipped", "files_eligible", "truncated")
     )
-    return [*polled(flush["diff"]), *([ObservationRecord("capture", capture)] if captured else [])]
+    return [
+        *polled(flush["diff"]),
+        *([_record("capture", capture)] if captured else []),
+    ]
 
 
 # Noise paths excluded from tracking entirely (build output, caches, VCS internals).
@@ -319,16 +320,16 @@ class FileTracker:
             )
         return diff
 
-    def observe(self, op: ObservationOp) -> list[ObservationRecord]:
+    def observe(self, call: ObservationCall) -> list[WireRecord]:
         """Answer one call on the ``filetracking`` observation, one call at a time.
 
         ``open`` reports setup's changes and the manifest, ``poll`` the changes since the
         last call, ``close`` the final changes and the changed artifacts.
         """
         with self._lock:
-            if op == "open":
+            if call == "open":
                 return opened(self._call("setup"), self._call("snapshot"))
-            if op == "poll":
+            if call == "poll":
                 return polled(self._call("diff"))
             return closed(self._call("flush"))
 

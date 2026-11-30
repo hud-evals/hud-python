@@ -7,7 +7,7 @@ import contextlib
 import itertools
 import logging
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlsplit, urlunsplit
@@ -19,14 +19,13 @@ from hud.graders.base import Grade, grade_problems
 from hud.runtime.dial import dialer
 from hud.settings import settings
 from hud.types import Observation, PromptMessage, TextContent
-from hud.utils.serialization import JsonObject
 from hud.utils.time import now_iso
 
 from .env import Setup
-from .file_tracker import OBSERVATION, SCHEMA, ObservationRecord, closed, opened, polled
+from .file_tracker import OBSERVATION, SCHEMA, closed, opened, polled
 from .utils import (
     CONTROL_FRAME_LIMIT_BYTES,
-    FILE_TRACKING_FRAME_LIMIT_BYTES,
+    OBSERVATION_FRAME_LIMIT_BYTES,
     HudProtocolError,
     encode_frame,
     read_frame,
@@ -37,7 +36,7 @@ from .utils import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
-    from hud.environment.file_tracker import FileTrackingOp
+    from hud.environment.file_tracker import FileTrackingOp, ObservationCall, WireRecord
     from hud.runtime.core import Runtime
     from hud.runtime.dial import Streams
     from hud.types import Trace
@@ -273,7 +272,7 @@ class HudClient:
         """The observations the environment declared, an image built on a released SDK's
         ``filetracking/1`` among them."""
         declared: list[_Observation] = [
-            _ChannelObservation(self._call, capability.name, name, schema)
+            _TunnelObservation(self._tunnel, capability.name, name, schema)
             for capability in self._bindings
             for name, schema in capability.observations.items()
         ]
@@ -314,30 +313,38 @@ class HudClient:
         self._tunnels.add(task)
         try:
             try:
-                up_reader, up_writer = await self._dial()
+                upstream = await self._tunnel({"capability": name})
             except OSError as exc:
-                LOGGER.warning("tunnel to the control channel failed: %s", exc)
+                LOGGER.warning("tunnel to capability %r failed: %s", name, exc)
                 writer.close()
                 return
+            await splice((reader, writer), upstream)
+        finally:
+            self._tunnels.discard(task)
+
+    async def _tunnel(self, params: dict[str, Any]) -> Streams:
+        """A stream to what ``params`` names, through this session (``tunnel.open``)."""
+        assert self._dial is not None
+        reader, writer = await self._dial()
+        try:
             await send_frame(
-                up_writer,
+                writer,
                 {
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "tunnel.open",
-                    "params": {"capability": name, "session_id": self.session_id},
+                    "params": {**params, "session_id": self.session_id},
                 },
                 max_bytes=CONTROL_FRAME_LIMIT_BYTES,
             )
-            opened = await read_frame(up_reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-            if opened is None or "error" in opened:
-                LOGGER.warning("tunnel.open %r refused: %s", name, opened)
-                up_writer.close()
-                writer.close()
-                return
-            await splice((reader, writer), (up_reader, up_writer))
-        finally:
-            self._tunnels.discard(task)
+            opened = await read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
+        except BaseException:
+            writer.close()
+            raise
+        if opened is None or "error" in opened:
+            writer.close()
+            raise ConnectionError(f"tunnel.open {params} refused: {opened}")
+        return reader, writer
 
     async def grade(
         self, task_id: str, args: dict[str, Any], rollouts: Sequence[Trace]
@@ -365,7 +372,6 @@ class HudClient:
         params: dict[str, Any],
         *,
         reply_timeout: float | None = None,
-        reply_limit_bytes: int = CONTROL_FRAME_LIMIT_BYTES,
     ) -> dict[str, Any]:
         async with self._call_lock:
             msg_id = next(self._ids)
@@ -377,7 +383,7 @@ class HudClient:
                 async with asyncio.timeout(reply_timeout):
                     self._writer.write(frame)
                     await self._writer.drain()
-                    reply = await read_frame(self._reader, max_bytes=reply_limit_bytes)
+                    reply = await read_frame(self._reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
                     if reply is None:
                         raise EOFError(f"env closed connection during {method!r}")
                     if reply.get("id") != msg_id:
@@ -483,18 +489,26 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
 _OBSERVATION_ERRORS = (HudProtocolError, OSError, EOFError)
 
 
-class _Records(BaseModel):
-    """An ``observe.*`` reply: the observation's records as they stand."""
+class _Record(BaseModel):
+    """One record an observation reports: ``name`` suffixes the observation's span name."""
 
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    payload: dict[str, Any]
+
+
+class _Reply(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    class Record(BaseModel):
-        model_config = ConfigDict(extra="forbid")
+    records: list[_Record]
 
-        name: str
-        payload: JsonObject
 
-    records: list[Record]
+def _records(call: str, records: list[WireRecord]) -> list[_Record]:
+    try:
+        return _Reply.model_validate({"records": records}).records
+    except ValidationError as exc:
+        raise HudProtocolError(-32603, f"observation {call!r}: {exc}") from exc
 
 
 class _Observation(Protocol):
@@ -505,41 +519,59 @@ class _Observation(Protocol):
     @property
     def schema(self) -> str: ...
 
-    async def open(self) -> list[ObservationRecord]: ...
-    async def poll(self) -> list[ObservationRecord]: ...
-    async def close(self) -> list[ObservationRecord]: ...
+    async def open(self) -> list[_Record]: ...
+    async def poll(self) -> list[_Record]: ...
+    async def close(self) -> list[_Record]: ...
+    def abort(self) -> None:
+        """Stop reading it without its final records."""
 
 
-@dataclass(frozen=True, slots=True)
-class _ChannelObservation:
-    """An observation served as ``observe.*`` on the control channel."""
+@dataclass(slots=True)
+class _TunnelObservation:
+    """An observation a capability declares, read over its side channel: a stream
+    ``tunnel.open`` opens with the observation beside the capability, on which ``open``,
+    ``poll`` and ``close`` each return its records."""
 
-    # The session's request call over its control channel.
-    call: Callable[..., Awaitable[dict[str, Any]]]
+    # Opens a ``tunnel.open`` stream through the session.
+    tunnel: Callable[[dict[str, Any]], Awaitable[Streams]]
     capability: str
     name: str
     schema: str
+    streams: Streams | None = None
+    ids: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
 
-    async def open(self) -> list[ObservationRecord]:
-        return await self._call("observe.open")
+    async def open(self) -> list[_Record]:
+        self.streams = await self.tunnel({"capability": self.capability, "observation": self.name})
+        return await self._call("open")
 
-    async def poll(self) -> list[ObservationRecord]:
-        return await self._call("observe.poll")
+    async def poll(self) -> list[_Record]:
+        return await self._call("poll")
 
-    async def close(self) -> list[ObservationRecord]:
-        return await self._call("observe.close")
-
-    async def _call(self, method: str) -> list[ObservationRecord]:
-        reply = await self.call(
-            method,
-            {"capability": self.capability, "name": self.name},
-            reply_limit_bytes=FILE_TRACKING_FRAME_LIMIT_BYTES,
-        )
+    async def close(self) -> list[_Record]:
         try:
-            records = _Records.model_validate(reply).records
-        except ValidationError as exc:
-            raise HudProtocolError(-32603, f"{method}: {exc}") from exc
-        return [ObservationRecord(record.name, record.payload) for record in records]
+            return await self._call("close")
+        finally:
+            self.abort()
+
+    def abort(self) -> None:
+        if self.streams is not None:
+            self.streams[1].close()
+
+    async def _call(self, call: ObservationCall) -> list[_Record]:
+        assert self.streams is not None
+        reader, writer = self.streams
+        await send_frame(
+            writer, {"jsonrpc": "2.0", "id": next(self.ids), "method": call, "params": {}}
+        )
+        reply = await read_frame(reader, max_bytes=OBSERVATION_FRAME_LIMIT_BYTES)
+        if reply is None:
+            raise EOFError(f"observation {self.name!r} closed during {call!r}")
+        if (failure := reply.get("error")) is not None:
+            raise HudProtocolError(failure.get("code", -32000), str(failure.get("message", "")))
+        result = reply.get("result")
+        if not isinstance(result, dict):
+            raise HudProtocolError(-32603, f"observation {call!r}: reply has no result")
+        return _records(call, result.get("records"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -550,14 +582,18 @@ class _LegacyObservation:
     name: str = OBSERVATION
     schema: str = SCHEMA
 
-    async def open(self) -> list[ObservationRecord]:
-        return opened(await self.tracking.call("setup"), await self.tracking.call("snapshot"))
+    async def open(self) -> list[_Record]:
+        setup, snapshot = await self.tracking.call("setup"), await self.tracking.call("snapshot")
+        return _records("open", opened(setup, snapshot))
 
-    async def poll(self) -> list[ObservationRecord]:
-        return polled(await self.tracking.call("diff"))
+    async def poll(self) -> list[_Record]:
+        return _records("poll", polled(await self.tracking.call("diff")))
 
-    async def close(self) -> list[ObservationRecord]:
-        return closed(await self.tracking.call("flush"))
+    async def close(self) -> list[_Record]:
+        return _records("close", closed(await self.tracking.call("flush")))
+
+    def abort(self) -> None:
+        """The session owns the legacy stream and closes it with itself."""
 
 
 @asynccontextmanager
@@ -569,13 +605,14 @@ async def _observing(
     the run goes on."""
 
     async def report(
-        observation: _Observation, call: Callable[[], Awaitable[list[ObservationRecord]]]
+        observation: _Observation, call: Callable[[], Awaitable[list[_Record]]]
     ) -> bool:
         started_at = now_iso()
         try:
             records = await call()
         except _OBSERVATION_ERRORS as exc:
             LOGGER.warning("observation %r failed: %s", observation.name, exc)
+            observation.abort()
             return False
         for record in records:
             name = f"{observation.name}.{record.name}"
@@ -632,7 +669,7 @@ class _LegacyFileTracking:
             await send_frame(
                 writer, {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": {}}
             )
-            reply = await read_frame(reader, max_bytes=FILE_TRACKING_FRAME_LIMIT_BYTES)
+            reply = await read_frame(reader, max_bytes=OBSERVATION_FRAME_LIMIT_BYTES)
         if reply is None:
             raise EOFError(f"file tracking closed during {method!r}")
         if "error" in reply:
