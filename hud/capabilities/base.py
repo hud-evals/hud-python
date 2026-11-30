@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal, Self
 from urllib.parse import urlsplit, urlunsplit
 
-from hud.utils.deprecation import warn_deprecated
+from hud.utils.deprecation import warn_deprecated, warn_outside_hud
 
 
 def _normalize_url(url: str, *, default_scheme: str, default_port: int | None) -> str:
@@ -48,6 +48,10 @@ class Capability:
     protocol: str
     url: str
     params: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # Frames: this, the dataclass __init__, then whoever built the capability.
+        warn_versioned_protocol(self.protocol, stacklevel=3)
 
     def to_manifest(self) -> dict[str, Any]:
         return {
@@ -123,7 +127,7 @@ class Capability:
         """``cdp/1.3`` — Chromium DevTools over WebSocket."""
         warn_deprecated(
             "`Capability.cdp`",
-            'use `Capability(name="browser", protocol="cdp/1.3", url="ws://host:port")`',
+            'use `Capability(name="browser", protocol="cdp", url="ws://host:port")`',
         )
         normalized = _normalize_url(url, default_scheme="ws", default_port=9222)
         params: dict[str, Any] = {}
@@ -189,10 +193,30 @@ class Capability:
         return cls(name=name, protocol="mcp/2025-11-25", url=normalized, params=params)
 
 
+def warn_versioned_protocol(protocol: str, *, stacklevel: int) -> None:
+    """Warn when code outside ``hud`` names a versioned protocol id, which hud v0.7.0 drops.
+
+    ``stacklevel`` names the frame that named it, as ``warn_outside_hud``'s does.
+    """
+    family, versioned, _ = protocol.partition("/")
+    if versioned:
+        warn_outside_hud(
+            f"The versioned protocol id {protocol!r}",
+            f"use the bare name {family!r} there",
+            stacklevel=stacklevel + 1,
+        )
+
+
 class CapabilityClient(ABC):
     """Live connection to a ``Capability``; subclasses expose protocol-native methods."""
 
     protocol: ClassVar[str]
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if "protocol" in cls.__dict__:
+            # Frames: this, ABCMeta.__new__, then the class statement.
+            warn_versioned_protocol(cls.protocol, stacklevel=3)
 
     @classmethod
     @abstractmethod

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, create_model
 
 from hud.capabilities.base import Capability
 from hud.settings import settings
+from hud.utils.deprecation import warn_deprecated
 
 from .egress import ConnectionRelay, Peer
 from .workspace import Workspace
@@ -314,9 +315,21 @@ class Environment:
         capability the rollout streams setup and agent diffs from.
         """
         if track_files is None:
+            if "file_tracking_enabled" in settings.model_fields_set:
+                warn_deprecated(
+                    "`HUD_FILE_TRACKING_ENABLED`",
+                    "pass `track_files=` to `env.workspace(...)`; there a workspace tracks files "
+                    "unless `track_files=False`",
+                )
             track_files = settings.file_tracking_enabled
         if name in self._workspaces:
             raise ValueError(f"workspace capability {name!r} is already attached")
+        if track_files and any(ws.tracks_files for ws in self._workspaces.values()):
+            warn_deprecated(
+                "More than one file-tracking workspace",
+                "pass `track_files=False` to all but one `env.workspace(...)`",
+                change="will raise",
+            )
         ws = Workspace(root, track_files=track_files, **kwargs)
         self._workspaces[name] = ws
 

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from hud.environment import load_environment
 from hud.environment.server import DEFAULT_PORT, TaskRunner
 from hud.eval.taskset import Taskset
+from hud.utils.deprecation import warn_deprecated
 from hud.utils.naming import normalize_environment_name
 
 if TYPE_CHECKING:
@@ -68,6 +69,7 @@ async def export(
     authored environment and Dockerfile. Each task becomes one self-contained
     Harbor task folder.
     """
+    warn_deprecated("`hud.integrations.harbor.export`", "it has no replacement")
     src = await asyncio.to_thread(Path(source).resolve)
     source_dir = src.parent if src.is_file() else src
     out = await asyncio.to_thread(Path(out_dir).resolve)

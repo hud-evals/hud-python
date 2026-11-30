@@ -20,6 +20,8 @@ from hud.capabilities.connection import Connection
 from hud.environment import load_environment
 from hud.graders import EvaluationResult
 from hud.graders.base import Grade, grade_problems
+from hud.types import PromptMessage
+from hud.utils.deprecation import warn_deprecated
 from hud.utils.process import run_until_terminated
 
 from .env import Answer, current_session_id
@@ -79,7 +81,7 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
-def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:
+def _coerce_args(task_id: str, sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:
     coerced: dict[str, Any] = {}
     for name, value in args.items():
         param = sig.parameters.get(name)
@@ -90,14 +92,27 @@ def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]
         adapter = TypeAdapter(annotation)
         try:
             coerced[name] = adapter.validate_python(value)
+            continue
         except ValidationError:
-            if not isinstance(value, str):
-                coerced[name] = value
-                continue
+            pass
+        if isinstance(value, str):
             try:
                 coerced[name] = adapter.validate_json(value)
             except ValidationError:
-                coerced[name] = value
+                pass
+            else:
+                warn_deprecated(
+                    f"Task {task_id!r} argument {name!r} sent as a JSON string",
+                    "send the value itself there",
+                    change="will be refused",
+                )
+                continue
+        warn_deprecated(
+            f"Task {task_id!r} argument {name!r} that does not match its annotation",
+            "send a value of the annotated type",
+            change="will be refused",
+        )
+        coerced[name] = value
     return coerced
 
 
@@ -121,6 +136,20 @@ def _build_answer(return_type: Any, payload: dict[str, Any]) -> Any:
     )
 
 
+def _setup_prompt(prompt: Any) -> bool:
+    """Whether hud v0.7.0's ``Setup`` takes ``prompt``: a ``str`` or ``PromptMessage`` items."""
+    if isinstance(prompt, str):
+        return True
+    if not isinstance(prompt, list):
+        return False
+    try:
+        for item in cast("list[Any]", prompt):
+            PromptMessage.model_validate(item)
+    except ValidationError:
+        return False
+    return True
+
+
 class TaskRunner:
     """Holds one task's suspended generator between ``tasks.start`` and ``tasks.grade``."""
 
@@ -138,9 +167,25 @@ class TaskRunner:
             ) from exc
 
     async def start(self) -> dict[str, Any]:
-        self._gen = self.task.func(**_coerce_args(self.task.sig, self._args))
+        self._gen = self.task.func(**_coerce_args(self.task.id, self.task.sig, self._args))
         prompt = await self._gen.__anext__()
-        frame = prompt if isinstance(prompt, dict) and "prompt" in prompt else {"prompt": prompt}
+        if isinstance(prompt, dict) and "prompt" in prompt:
+            warn_deprecated(
+                f"Task {self.task.id!r} yielding a start frame dict first",
+                "yield `hud.Setup(prompt, capabilities=[...])` there; `data_files` has no "
+                "replacement",
+                change="will be refused",
+            )
+            frame = prompt
+        else:
+            frame = {"prompt": prompt}
+        if not _setup_prompt(frame["prompt"]):
+            warn_deprecated(
+                f"Task {self.task.id!r} yielding the prompt {frame['prompt']!r}",
+                "yield a `str`, or a list of `PromptMessage` (role `user` or `assistant`, one "
+                "content block each) there",
+                change="will be refused",
+            )
         return cast("dict[str, Any]", _jsonable(frame))
 
     async def grade(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -149,6 +194,11 @@ class TaskRunner:
         try:
             evaluation = await self._gen.asend(_build_answer(self.task.return_type, payload))
         except StopAsyncIteration:
+            warn_deprecated(
+                f"Task {self.task.id!r} returning without yielding a reward (graded 0.0)",
+                "yield the reward after the answer",
+                change="will grade as an error",
+            )
             evaluation = 0.0
         finally:
             await self.cancel()
