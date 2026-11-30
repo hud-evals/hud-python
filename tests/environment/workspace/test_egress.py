@@ -504,12 +504,9 @@ def test_the_bridge_ignores_workspace_imports_and_closes_reset_connections(
     tmp_path: Path,
 ) -> None:
     workspace = tmp_path / "workspace"
-    package = workspace / "hud" / "environment"
-    package.mkdir(parents=True)
-    (workspace / "hud" / "__init__.py").write_text("")
-    (package / "__init__.py").write_text("")
+    workspace.mkdir()
     marker = workspace / "imported"
-    (package / "utils.py").write_text(
+    (workspace / "json.py").write_text(
         f"from pathlib import Path\nPath({str(marker)!r}).write_text('imported')\n"
     )
 

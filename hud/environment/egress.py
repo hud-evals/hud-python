@@ -839,7 +839,7 @@ class Egress:
         if visitor_socket is not None:
             routes.append(("127.0.0.1", VISITOR_PORT, str(visitor_socket)))
         config = json.dumps(routes).encode() + b"\n"
-        return [sys.executable, "-c", _BRIDGE], config
+        return [sys.executable, "-I", "-c", _BRIDGE], config
 
     def environment(self, port: int = BRIDGE_PORT) -> dict[str, str]:
         """Proxy variables for what this serves, or none when no host is permitted.
