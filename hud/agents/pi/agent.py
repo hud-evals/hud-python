@@ -1,5 +1,3 @@
-"""Pi CLI harness over a workspace SSH capability."""
-
 from __future__ import annotations
 
 import json
@@ -42,8 +40,6 @@ _PI_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class PiEvents:
-    """Translate ``pi --mode json`` events into canonical HUD steps."""
-
     def __init__(self, run: Run, *, started_at: str) -> None:
         self.run = run
         self.message_started_at = started_at
@@ -168,10 +164,11 @@ class PiEvents:
 
 
 class PiAgent(CLIAgent[PiConfig]):
-    """Runs ``pi --mode json`` over SSH inside the environment workspace.
+    """Runs ``pi --mode json`` in the environment's workspace over SSH.
 
-    Pi reads a throwaway agent directory, so the workspace user's Pi login and settings
-    stay out of the run.
+    Pi reads a throwaway agent directory, so the workspace user's Pi login and settings stay
+    out of the run, and it trusts the workspace's own ``.pi`` resources, which belong to the
+    environment.
     """
 
     config_cls = PiConfig
@@ -255,11 +252,9 @@ class PiAgent(CLIAgent[PiConfig]):
                         )
                     headers = get_trace_headers()
                     if token := capability.params.get("auth_token"):
-                        # Pi expands the variable, so the token stays out of the config file.
                         variable = f"HUD_MCP_TOKEN_{len(mcp_servers)}"
                         env[variable] = token
                         headers["Authorization"] = f"Bearer ${{{variable}}}"
-                    # Pi runs inside the environment, where the server lives.
                     server: dict[str, Any] = {"url": capability.env_url, "headers": headers}
                 else:
                     name = (

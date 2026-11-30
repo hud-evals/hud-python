@@ -1,5 +1,3 @@
-"""``hud models`` — list gateway models."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -25,21 +23,22 @@ models_app = CLI(
 )
 
 
-@models_app.command("list")
-def list_models(
-    quiet: bool = typer.Option(
-        False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
-    ),
-) -> Any:
-    """List models available through the HUD inference gateway.
+@models_app.command(
+    "list",
+    help="""List models available through the HUD inference gateway.
 
     These are the models create_agent and hud eval resolve names against.
 
     [not dim]Examples:
         hud models list
         hud models list --json
-        hud models list --quiet[/not dim]
-    """
+        hud models list --quiet[/not dim]""",
+)
+def list_models(
+    quiet: bool = typer.Option(
+        False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
+    ),
+) -> Any:
     models = sorted(list_gateway_models(), key=lambda m: (m.name or m.id).lower())
     rows = [model.model_dump() for model in models]
     if quiet:

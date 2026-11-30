@@ -1,5 +1,3 @@
-"""Trace propagation: the ``Trace-Id`` a rollout sends, and the one an MCP request carries."""
-
 from __future__ import annotations
 
 import contextvars
@@ -11,7 +9,6 @@ from fastmcp.server.dependencies import get_context, get_http_headers
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-# MCP request meta key carrying the caller's trace id.
 TRACE_ID_META_KEY = "hud/trace-id"
 
 _current_trace_headers: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
@@ -20,7 +17,6 @@ _current_trace_headers: contextvars.ContextVar[dict[str, str] | None] = contextv
 
 
 def get_current_trace_id() -> str | None:
-    """Get the current trace ID (task_run_id) from context, or None."""
     headers = _current_trace_headers.get()
     return headers.get("Trace-Id") if headers else None
 
@@ -32,10 +28,6 @@ def get_trace_headers() -> dict[str, str]:
 
 
 def get_mcp_trace_id() -> str | None:
-    """The trace id on the active inbound MCP request, or ``None``.
-
-    The ``hud/trace-id`` request meta key wins over the ``trace-id`` HTTP header.
-    """
     try:
         context = get_context()
     except RuntimeError:
@@ -56,7 +48,6 @@ def set_trace_context(
     *,
     parent_trace_id: str | None = None,
 ) -> Generator[None, None, None]:
-    """Temporarily bind an active trace and its immediate parent."""
     headers = {"Trace-Id": trace_id}
     if parent_trace_id is not None:
         headers["X-HUD-Parent-Trace-Id"] = parent_trace_id

@@ -1,6 +1,3 @@
-"""One rollout: what the agent is handed, and how what the agent, the grader or a
-deadline did decides the run's reward, status and error."""
-
 # No ``from __future__ import annotations``: the rollout reads the test agents' ``__call__``
 # parameters at runtime.
 
@@ -49,8 +46,6 @@ async def test_the_agent_is_handed_the_prompt_as_turns() -> None:
 
 
 class OpenpiClient(CapabilityClient):
-    """A client for an ``openpi`` protocol."""
-
     protocol: ClassVar[str] = "openpi"
 
     @classmethod
@@ -89,8 +84,6 @@ async def test_a_run_capability_replaces_the_environments_for_that_run() -> None
         if step.task_call is not None and step.task_call.phase == "setup"
     ]
     assert read == [("pick up the cube", {"token": "slot-7"})]
-    # The trace records where the environment serves the capability, not this process's route,
-    # and none of its params.
     assert recorded.capabilities == [robot]
 
 
@@ -451,6 +444,21 @@ async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
     assert (trace.status, trace.stop_reason, trace.runtime) == ("error", "timeout", None)
     assert trace.error is not None
     assert "during provisioning" in trace.error
+
+
+async def test_a_placement_failure_shows_the_notes_its_provider_attached() -> None:
+    @asynccontextmanager
+    async def fails_to_start(task: Task) -> AsyncGenerator[Runtime]:
+        error = RuntimeError("env exited")
+        error.add_note("env output: no module named sums")
+        raise error
+        yield Runtime("tcp://127.0.0.1:1")
+
+    job = await Task(env="checked", id="check").run(ScriptedAgent("yes"), runtime=fails_to_start)
+
+    (trace,) = job.traces
+    assert trace.error is not None
+    assert "env output: no module named sums" in trace.error
 
 
 async def test_a_limit_the_placed_runtime_applied_that_does_not_fit_errors_the_run() -> None:

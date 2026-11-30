@@ -1,5 +1,3 @@
-"""MCPClient — a fastmcp session whose results come back as ``hud.types`` models."""
-
 from __future__ import annotations
 
 from contextlib import AsyncExitStack
@@ -17,8 +15,6 @@ from .base import Capability, CapabilityClient
 
 
 class MCPClient(CapabilityClient):
-    """Live MCP session opened over the URL in an ``mcp`` capability."""
-
     protocol: ClassVar[str] = "mcp"
 
     def __init__(
@@ -47,7 +43,6 @@ class MCPClient(CapabilityClient):
         return cls(cap, client, stack)
 
     async def list_tools(self) -> list[Tool]:
-        """Tools advertised by the MCP server."""
         tools = await self._client.list_tools()
         return [Tool.model_validate(tool.model_dump(mode="json", by_alias=True)) for tool in tools]
 

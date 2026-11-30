@@ -1,5 +1,3 @@
-"""``hud eval`` — run an agent over a taskset."""
-
 from __future__ import annotations
 
 import json
@@ -40,13 +38,10 @@ if TYPE_CHECKING:
 hud_console = HUDConsole()
 
 
+_RUNNABLE_AGENTS = tuple(agent for agent in AgentType if agent is not AgentType.GEMINI)
+
+
 class Placement(StrEnum):
-    """Named ``--runtime`` choices; a ``tcp://`` url attaches to a served env instead.
-
-    ``LOCAL`` starts each row in Docker or a subprocess; the other names are providers
-    each row's ``runtime_config`` is handed to as-is.
-    """
-
     LOCAL = "local"
     HUD = "hud"
     HOSTED = "hosted"
@@ -58,7 +53,6 @@ TcpUrl = Annotated[AnyUrl, UrlConstraints(allowed_schemes=["tcp"])]
 
 
 def _prompt_cell(trace: Trace) -> str:
-    """The trace's prompt for the results table: its first user step, non-text parts named."""
     user = next((step for step in trace.steps if step.source == "user"), None)
     if user is None:
         return ""
@@ -99,7 +93,6 @@ class EvalConfig(BaseModel):
 
 
 def _taskset(source: str, config: EvalConfig) -> Taskset:
-    """The rows an eval of ``source`` runs: ``config.task_ids``, every row, or the first."""
     if Path(source).exists():
         hud_console.info(f"Loading tasks from: {source}")
         taskset = Taskset.from_file(source)
@@ -133,11 +126,29 @@ def _taskset(source: str, config: EvalConfig) -> Taskset:
     return taskset
 
 
+EVAL_HELP = """Run an agent over a tasks file or a platform taskset.
+
+A tasks file (tasks.py, a directory, or JSON/JSONL beside its env source) runs
+locally, each rollout in a fresh subprocess; a platform taskset runs hosted.
+
+[not dim]Examples:
+    hud eval tasks.py claude-sonnet-4-6
+    hud eval tasks.py claude
+    hud eval "My Tasks" claude-sonnet-4-6 --all    # Platform taskset, run on the platform
+    hud eval tasks.py claude --config max_tokens=32768
+    hud eval tasks.py claude --gateway             # Route LLM calls through HUD Gateway
+    hud eval tasks.json claude-sonnet-4-6 --runtime hud  # Use the HUD runtime tunnel
+    hud eval tasks.json claude-sonnet-4-6 --runtime hosted  # Execute the rollout remotely
+    hud eval tasks.py claude --yes --json
+    hud eval tasks.py --all --dry-run             # The rows it would run, nothing more
+    hud eval tasks.py claude --dry-run --json[/not dim]"""
+
+
 def eval_command(
     source: str | None = typer.Argument(None, help="Tasks file (.py, .json) or platform taskset"),
     agent: str | None = typer.Argument(
         None,
-        help=f"Model name (e.g. claude-sonnet-4-6) or agent type ({', '.join(AgentType)})",
+        help=f"Model name (e.g. claude-sonnet-4-6) or agent type ({', '.join(_RUNNABLE_AGENTS)})",
     ),
     all: bool = typer.Option(False, "--all", help="Run every task instead of only the first."),
     model: str | None = typer.Option(None, "--model", "-m", help="Model name"),
@@ -145,7 +156,8 @@ def eval_command(
         None,
         "--config",
         "-c",
-        help="Agent config: key=value, the value read as JSON when it parses (5, true, {...}), "
+        help="Agent config: key=value for the selected agent, or <agent>.key=value for one agent "
+        "(claude.max_tokens=32768); the value read as JSON when it parses (5, true, {...}), "
         "else as text",
     ),
     max_concurrent: int | None = typer.Option(
@@ -179,23 +191,6 @@ def eval_command(
         "Default: local for a tasks file; hosted for a platform taskset.",
     ),
 ) -> dict[str, Any] | Result:
-    """Run an agent over a tasks file or a platform taskset.
-
-    A tasks file (tasks.py, a directory, or JSON/JSONL beside its env source) runs
-    locally, each rollout in a fresh subprocess; a platform taskset runs hosted.
-
-    Examples:
-        hud eval tasks.py claude-sonnet-4-6
-        hud eval tasks.py claude
-        hud eval "My Tasks" claude-sonnet-4-6 --all    # Platform taskset, run on the platform
-        hud eval tasks.py claude --config max_tokens=32768
-        hud eval tasks.py claude --gateway             # Route LLM calls through HUD Gateway
-        hud eval tasks.json claude-sonnet-4-6 --runtime hud  # Use the HUD runtime tunnel
-        hud eval tasks.json claude-sonnet-4-6 --runtime hosted  # Execute the rollout remotely
-        hud eval tasks.py claude --yes --json
-        hud eval tasks.py --all --dry-run             # The rows it would run, nothing more
-        hud eval tasks.py claude --dry-run --json
-    """
     hud_console.info("Initializing evaluation...")
     cfg = EvalConfig()
 
@@ -231,7 +226,6 @@ def eval_command(
     if task_ids is not None:
         overrides["task_ids"] = [t.strip() for t in task_ids.split(",") if t.strip()]
     if config:
-        # ``claude.max_tokens=1`` targets one agent; a bare key applies to the selected agent.
         selected = overrides.get("agent_type", cfg.agent_type)
         sections: dict[str, dict[str, Any]] = {}
         for item in config:
@@ -300,11 +294,10 @@ def eval_command(
         hud_console.success(f"Selected: {cfg.source}")
 
     if cfg.agent_type is None:
-        # Pick the agent type, then a current catalog model of that type, newest first.
         picked_type = AgentType(
             hud_console.select(
                 "Select an agent:",
-                choices=[agent.value for agent in AgentType if agent is not AgentType.GEMINI],
+                choices=[agent.value for agent in _RUNNABLE_AGENTS],
                 default=0,
             )
         )
@@ -366,13 +359,12 @@ def eval_command(
             ):
                 raise ValueError(
                     f"{source} is a platform taskset, so there is no env source to spawn "
-                    "locally. Run it with --remote, --runtime hud, or --runtime tcp://host:port."
+                    "locally. Run it with --runtime hosted, --runtime hud, or --runtime tcp://host:port."
                 )
             source_path = Path(source).resolve()
             beside = SubprocessRuntime(source_path if source_path.is_dir() else source_path.parent)
 
             def spawn(task: Task) -> AbstractAsyncContextManager[Runtime]:
-                # A row its source defines runs that source; a data row, the env beside it.
                 return (SubprocessRuntime(source_path) if task.environment is not None else beside)(
                     task
                 )
@@ -498,7 +490,7 @@ def eval_command(
 
     runs = []
     for trace in job.traces:
-        assert trace.slug is not None  # a rollout's trace carries its task's slug
+        assert trace.slug is not None
         runs.append(
             {
                 "task_id": task_id_by_slug[trace.slug],
@@ -518,5 +510,4 @@ def eval_command(
         "elapsed_seconds": elapsed,
         "runs": runs,
     }
-    # Errored runs among graded ones still leave a measurement; none graded leaves nothing.
     return result if graded else Result(result)

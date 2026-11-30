@@ -35,7 +35,6 @@ jobs:
         run: |
           stable() { git tag --list "$1" | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1; }
           newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
-          # A maintenance branch release/X.Y publishes its own line's stable versions only.
           tags='v*'
           if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
             line=${GITHUB_REF#refs/heads/release/}
@@ -60,7 +59,6 @@ jobs:
               exit 1
             fi
             echo "version=${RELEASE}" >> "$GITHUB_OUTPUT"
-            # The newest stable release of any line moves the docs and is GitHub's "Latest".
             if newer "v$RELEASE" "$(stable 'v*')"; then
               echo "newest=true" >> "$GITHUB_OUTPUT"
             fi

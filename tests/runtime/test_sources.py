@@ -1,6 +1,3 @@
-"""``LocalRuntime`` and ``SubprocessRuntime`` serve an environment from the source a user
-has: a file, a directory, a package, a live instance, or a constructor."""
-
 from __future__ import annotations
 
 import asyncio

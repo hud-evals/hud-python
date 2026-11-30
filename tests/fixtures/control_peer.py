@@ -1,5 +1,3 @@
-"""A scripted control-channel peer."""
-
 from __future__ import annotations
 
 import asyncio
@@ -40,12 +38,9 @@ class Frame:
 
 @dataclass
 class ControlPeer:
-    """The peer's record. Use ``control_peer``."""
-
     scripts: Sequence[Sequence[Action]]
     upstreams: dict[str, tuple[str, int]]
     port: int = 0
-    # Control connections accepted, tunnel streams excluded.
     accepted: int = 0
     tunnels: int = 0
     frames: list[Frame] = field(default_factory=list)
@@ -56,7 +51,6 @@ class ControlPeer:
         return f"tcp://127.0.0.1:{self.port}"
 
     def requests(self, method: str | None = None) -> list[dict[str, Any]]:
-        """The request frames received, those calling ``method`` when given."""
         return [
             frame.message
             for frame in self.frames
@@ -149,7 +143,6 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
 async def control_peer(
     *scripts: Sequence[Action], upstreams: dict[str, tuple[str, int]] | None = None
 ) -> AsyncGenerator[ControlPeer]:
-    """Serve a ``ControlPeer`` answering connections from ``scripts`` for the block."""
     peer = ControlPeer(scripts=scripts or ([],), upstreams=upstreams or {})
     server = await asyncio.start_server(peer.handle, "127.0.0.1", 0)
     peer.port = server.sockets[0].getsockname()[1]

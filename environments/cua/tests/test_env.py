@@ -1,9 +1,3 @@
-"""The CUA environment, served the way HUD serves it and driven over its control channel.
-
-Each test starts a fresh environment process, starts a task with the arguments a
-task row carries, and grades an answer: what a rollout does, without an agent.
-"""
-
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
@@ -24,7 +18,6 @@ PASS = {"name": "ok", "command": "true", "weight": 1.0}
 
 @asynccontextmanager
 async def served(row: Task):
-    """A fresh environment process serving ``row``, and a client connected to it."""
     async with SubprocessRuntime(ENV_SOURCE)(row) as runtime, connect(runtime) as client:
         yield client
 

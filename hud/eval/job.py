@@ -1,5 +1,3 @@
-"""Jobs, each trace's root span, and their platform reporting."""
-
 from __future__ import annotations
 
 import asyncio
@@ -11,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from hud.graders.base import Grade
 from hud.telemetry import is_reporting
 from hud.telemetry.exporter import export
-from hud.telemetry.span import TRACE_SCHEMA
+from hud.telemetry.span import TRACE_ROOT_SCHEMA
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 
@@ -24,12 +22,6 @@ logger = logging.getLogger("hud.eval.job")
 
 @dataclass(slots=True, kw_only=True)
 class Job:
-    """The graded traces reported under one platform job id.
-
-    Pass one as ``job=`` to several ``run`` calls, in one process or many, and each run
-    registers it and reports under it.
-    """
-
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     name: str
     traces: list[Trace] = field(default_factory=list)
@@ -52,12 +44,11 @@ class Job:
 
     @property
     def errors(self) -> list[Trace]:
-        """Traces whose grade is an error, which ``reward`` excludes."""
         return [trace for trace in self.traces if trace.grade.is_error]
 
     @property
     def results(self) -> dict[str, list[Trace]]:
-        """Traces by task slug, a list per slug since ``group`` repeats each task."""
+        """Traces keyed by task slug."""
         out: dict[str, list[Trace]] = {}
         for trace in self.traces:
             out.setdefault(trace.slug or "", []).append(trace)
@@ -125,7 +116,7 @@ async def trace_exit(
     export(
         trace.trace_id,
         name="trace",
-        schema=TRACE_SCHEMA,
+        schema=TRACE_ROOT_SCHEMA,
         payload=root,
         started_at=started_at,
         error=error,
@@ -136,8 +127,6 @@ async def trace_exit(
 
 async def _report(path: str, payload: dict[str, Any]) -> None:
     body = {k: v for k, v in payload.items() if v is not None}
-    # Retried once on any rejection, a plain 500 included; a report still lost is only
-    # logged, since telemetry never fails the run.
     for attempt in (1, 2):
         try:
             await PlatformClient.from_settings().apost(path, json=body)

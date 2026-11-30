@@ -1,5 +1,3 @@
-"""Managed subprocess helpers, and running a coroutine as this process's main task."""
-
 from __future__ import annotations
 
 import array
@@ -28,12 +26,10 @@ _PROCESS_EXIT_POLL_INTERVAL = 0.05
 
 
 def inherit_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment a spawned process starts from: this process's, with ``extra`` over it."""
     return {**os.environ, **(extra or {})}
 
 
 def export_environment(values: Mapping[str, str]) -> None:
-    """Add ``values`` to the environment every process this one spawns afterwards inherits."""
     os.environ.update(values)
 
 
@@ -147,8 +143,6 @@ class _OutputProtocol(asyncio.StreamReaderProtocol):
 
 
 class ProcessOutput:
-    """Capture a command's pipe, retaining bytes pending when its leader exits."""
-
     def __init__(self, fd: int) -> None:
         self.file = os.fdopen(fd, "rb", buffering=0)
         self.reader = asyncio.StreamReader()
@@ -170,8 +164,6 @@ class ProcessOutput:
             return
         transport.pause_reading()
         try:
-            # Descendants may retain the write end. Capture bytes already in
-            # the pipe without waiting for those descendants to exit.
             available = array.array("i", [0])
             fcntl.ioctl(self.file.fileno(), termios.FIONREAD, available, True)
             remaining = available[0]
@@ -187,8 +179,6 @@ class ProcessOutput:
 
 @dataclass(frozen=True, slots=True)
 class ProcessResult:
-    """Captured outcome of a managed process group."""
-
     returncode: int | None
     stdout: bytes
     stderr: bytes
@@ -248,13 +238,6 @@ class ProcessGroup:
         *,
         max_wait: float | None = None,
     ) -> ProcessResult:
-        """Wait up to ``max_wait`` for the leader, tear the group down, and return its output.
-
-        A timeout sets ``timed_out`` instead of raising.
-
-        The deadline follows the process leader rather than pipe EOF: a
-        background child may inherit the pipes after the leader has finished.
-        """
         stdout = bytearray()
         stderr = bytearray()
 

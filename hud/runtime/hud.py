@@ -1,5 +1,3 @@
-"""HUD runtime tunnel provider."""
-
 from __future__ import annotations
 
 import contextlib
@@ -26,12 +24,6 @@ logger = logging.getLogger("hud.runtime")
 
 
 class HUDRuntime:
-    """HUD tunnel placement: local agent loop against a HUD-hosted environment.
-
-    Each acquisition leases a runtime session by environment name and yields the
-    gateway's WebSocket tunnel to its control channel.
-    """
-
     def __init__(self) -> None:
         self._warned_unsupported_config = False
 
@@ -87,7 +79,6 @@ class HUDRuntime:
     async def _create_runtime_session(self, runtime_url: str, api_key: str, task: Task) -> str:
         payload: dict[str, Any] = {"environment": task.env}
         trace_id = get_current_trace_id()
-        # Only a trace the platform has registered can own the session.
         if trace_id is not None and is_reporting():
             with contextlib.suppress(ValueError):
                 payload["trace_id"] = str(uuid.UUID(trace_id))

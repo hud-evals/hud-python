@@ -1,5 +1,3 @@
-"""``hud trace`` — render a rollout's conversation turns."""
-
 from __future__ import annotations
 
 import json
@@ -21,7 +19,7 @@ from hud.telemetry import trace_dir
 from hud.telemetry.span import (
     PAYLOAD_ATTRIBUTE,
     SCHEMA_ATTRIBUTE,
-    TRACE_SCHEMA,
+    TRACE_ROOT_SCHEMA,
     normalize_trace_id,
 )
 from hud.types import STEP_SCHEMA, Step, TextContent
@@ -50,19 +48,20 @@ trace_app = CLI(
 )
 
 
-@trace_app.command("get")
-def get_command(
-    trace_id: str = typer.Argument(..., help="Trace ID (UUID or 32-hex OTel id)"),
-) -> Any:
-    """Render the turns and tool calls for one rollout.
+@trace_app.command(
+    "get",
+    help="""Render the turns and tool calls for one rollout.
 
     Reads the local trace file (HUD_TRACE_DIR, ~/.hud/traces by default), else
     the HUD platform.
 
     [not dim]Examples:
         hud trace get <trace-id>
-        hud trace get <trace-id> --json[/not dim]
-    """
+        hud trace get <trace-id> --json[/not dim]""",
+)
+def get_command(
+    trace_id: str = typer.Argument(..., help="Trace ID (UUID or 32-hex OTel id)"),
+) -> Any:
     otel_id = normalize_trace_id(trace_id)
     local = directory / f"{otel_id}.jsonl" if (directory := trace_dir()) else None
 
@@ -89,8 +88,6 @@ def get_command(
     )
     hud_console.stdout.print(f"[dim]Source: {source}[/dim]\n")
 
-    # Payloads render as Text, never as markup: rich would read a literal
-    # `[len(s) // 2]` in agent output as a style tag and drop it.
     turn = 0
     for event in events:
         kind = event.get("kind")
@@ -130,7 +127,6 @@ def get_command(
 
 
 def _local_events(path: Path) -> list[dict[str, Any]]:
-    """A local trace file as the platform's ``/trace/{id}/events`` events, then its outcome."""
     spans: list[dict[str, Any]] = []
     incomplete = 0
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -139,7 +135,7 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
         try:
             spans.append(json.loads(line))
         except json.JSONDecodeError:
-            incomplete += 1  # the exporter appends; an interrupted write leaves a partial line
+            incomplete += 1
     if incomplete:
         hud_console.warning(f"Skipped {incomplete} incomplete span record(s) in {path}")
 
@@ -151,7 +147,7 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
         if not isinstance(payload, dict):
             continue
         schema = attrs.get(SCHEMA_ATTRIBUTE)
-        if schema == TRACE_SCHEMA:
+        if schema == TRACE_ROOT_SCHEMA:
             outcome = {
                 "kind": "outcome",
                 "status": payload.get("status"),
@@ -171,7 +167,6 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
 
 
 def _step_event(payload: dict[str, Any], span_name: str | None) -> dict[str, Any] | None:
-    """One step as the platform projects it; ``None`` for one it shows only as a raw event."""
     match payload.get("source"):
         case "user":
             messages = Step.model_validate(payload).messages

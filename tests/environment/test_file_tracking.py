@@ -1,7 +1,3 @@
-"""A served workspace's ``filetracking`` observation, read with ``observe`` on a session:
-what a workspace with ``track_files=True`` reports about its files, what it tracks, the
-deliverables it captures, and what never leaves the workspace."""
-
 from __future__ import annotations
 
 import base64
@@ -20,7 +16,6 @@ if TYPE_CHECKING:
 
     from tests.environment.conftest import Wire
 
-# Larger than the per-file capture limit (5 MiB).
 BIG_PDF = 5 * 1024 * 1024 + 1
 
 
@@ -32,7 +27,6 @@ def tracked(root: Path) -> Environment:
 
 @asynccontextmanager
 async def tracking(url: str) -> AsyncGenerator[Wire]:
-    """A session on the served workspace, whose ``observe`` reports its file tracking."""
     async with wire(url) as peer:
         hello = await peer.call("hello")
         assert "result" in hello, hello
@@ -40,8 +34,6 @@ async def tracking(url: str) -> AsyncGenerator[Wire]:
 
 
 async def observe(files: Wire, *, final: bool = False) -> dict[str, Any]:
-    """The ``filetracking`` records one ``observe`` returns, by record name: the first
-    call's baseline, later calls' changes, and the ``final`` call's changes and capture."""
     reply = await files.call("observe", {"final": final})
     return {
         record["name"].removeprefix("filetracking."): record["payload"]

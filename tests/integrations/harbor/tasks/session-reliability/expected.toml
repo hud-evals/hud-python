@@ -1,3 +1,2 @@
-# Many back-to-back SSH sessions each run the solution to completion.
 base = "agent-answer"
 repeat = 40

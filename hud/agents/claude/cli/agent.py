@@ -1,5 +1,3 @@
-"""ClaudeCLIAgent — runs ``claude`` CLI over SSH inside the env workspace."""
-
 from __future__ import annotations
 
 import json
@@ -42,11 +40,6 @@ _MCP_SERVER_TYPES = {"streamable-http": "http", "sse": "sse", "websocket": "ws"}
 
 
 class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
-    """Runs the ``claude`` CLI in the environment's workspace over SSH.
-
-    The run's MCP capabilities become its MCP servers; RFB computers are bridged in over SSH.
-    """
-
     config_cls = ClaudeCLIConfig
     provider = "anthropic"
     executable = "claude"
@@ -81,7 +74,6 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                         headers["Authorization"] = f"Bearer {token}"
                     server: dict[str, Any] = {
                         "type": _MCP_SERVER_TYPES[capability.params["transport"]],
-                        # The CLI runs inside the environment, where the server lives.
                         "url": capability.env_url,
                         "headers": headers,
                     }
@@ -114,7 +106,6 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                     )
                 if endpoint.gateway:
                     env["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] = "1"
-            # PowerShell's environment ignores case.
             taken = {key.casefold() for key in env}
             if endpoint is not None:
                 taken.add("claude_config_dir")

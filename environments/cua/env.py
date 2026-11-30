@@ -1,5 +1,3 @@
-"""A virtual Linux desktop exposed through an RFB capability."""
-
 import asyncio
 import os
 from collections.abc import Awaitable
@@ -15,7 +13,6 @@ env = Environment(name="cua")  # literal name - `hud deploy` static-parses it
 _task_started = False
 
 _HOST = "127.0.0.1"
-# supervisord runs the VNC server on 5900; tests point this at their own VNC listener.
 _VNC_PORT = int(os.environ.get("VNC_PORT", "5900"))
 
 
@@ -40,13 +37,12 @@ async def _up() -> None:
     env.add_capability(Capability.rfb(name="screen", url=f"rfb://{_HOST}:{_VNC_PORT}"))
 
 
-@env.template()
+@env.template(description="Run a computer-use task with shell checks, an LLM judge, or both.")
 async def cua_task(
     prompt: Annotated[str, Field(json_schema_extra={"x-hud-hint": "prompt"})],
     bash_checks: list[dict[str, Any]] | None = None,
     grading_criteria: list[str] | None = None,
 ):
-    """Run a computer-use task with shell checks, an LLM judge, or both."""
     global _task_started
 
     if not bash_checks and not grading_criteria:

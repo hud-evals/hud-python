@@ -1,5 +1,3 @@
-"""The docker CLI, invoked the same way wherever the SDK shells out to it."""
-
 from __future__ import annotations
 
 import asyncio

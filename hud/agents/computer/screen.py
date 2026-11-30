@@ -1,5 +1,3 @@
-"""``Screen``: pointer, keys and screenshots on a remote display over RFB."""
-
 from __future__ import annotations
 
 import asyncio
@@ -58,13 +56,11 @@ _KEYSYMS: dict[str, str] = {
 
 
 def keysym(name: str) -> str:
-    """The X11 keysym for a key as a model names it."""
+    """The X11 keysym for a key as a model names it; an unlisted name is a keysym already."""
     return _KEYSYMS.get(name.lower(), name)
 
 
 class Screen:
-    """A remote display driven over an ``RFBClient``."""
-
     def __init__(self, client: RFBClient, screenshot_encoding: ScreenshotEncoding) -> None:
         self.client = client
         self.screenshot_encoding = screenshot_encoding
@@ -103,7 +99,6 @@ class Screen:
         interval: float = 0,
         hold_keys: Iterable[str] = (),
     ) -> None:
-        """Click ``count`` times, ``interval`` seconds apart, at ``at`` or where the pointer is."""
         if at is not None:
             self.client.move(*at)
         with self.client.holding_keys(*hold_keys):
@@ -114,7 +109,6 @@ class Screen:
         await self.client.drain()
 
     async def mouse_down(self, button: Button = "left") -> None:
-        """Press ``button`` without releasing (for cross-turn drag sequences)."""
         self.client.button_down(_BUTTON_INDEX[button])
         await self.client.drain()
 
@@ -187,7 +181,6 @@ class Screen:
         await self.client.drain()
 
     async def hold_key(self, key: str, *, duration: float) -> None:
-        """Hold a single key for ``duration`` seconds, then release it."""
         with self.client.holding_keys(key):
             await asyncio.sleep(duration)
         await self.client.drain()

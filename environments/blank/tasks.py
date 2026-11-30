@@ -1,5 +1,3 @@
-"""Example tasks for the blank environment."""
-
 from env import count
 
 tasks = [

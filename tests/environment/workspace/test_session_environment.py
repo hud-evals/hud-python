@@ -1,12 +1,3 @@
-"""What environment a process the workspace starts sees.
-
-HUD's own variables in the serving process are a credential leak where they hold
-a key, and a tell everywhere else: an agent that finds ``HUD_`` anything knows
-what is running it. So no entry point hands them on. What the task declares is
-the task's, HUD-shaped name or not, and the image's ``PATH`` (the interpreters
-and tools the task installed) reaches every process.
-"""
-
 from __future__ import annotations
 
 import os
@@ -33,8 +24,6 @@ if TYPE_CHECKING:
 
 TASK_ENV = {"WORKSPACE_ENV": "present", "HUD_TASK_DECLARED": "mine"}
 
-# What the workspace handed the session's shell, read before a login profile
-# rewrites it where /proc shows it (Debian's /etc/profile resets PATH).
 SHELL_ENV = "if [ -r /proc/$$/environ ]; then tr '\\0' '\\n' < /proc/$$/environ; else env; fi"
 
 

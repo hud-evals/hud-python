@@ -1,10 +1,3 @@
-"""A served workspace, reached the way an agent reaches it: over its ``ssh`` capability.
-
-``shell`` serves ``env.workspace(root, ...)`` on loopback and yields the attached
-``Workspace`` with an SSH client on its published capability. Rows marked ``SANDBOX`` need
-Linux, root and bubblewrap and run in the sandbox lane (``-m "e2e and sandbox"``).
-"""
-
 from __future__ import annotations
 
 import sys
@@ -29,7 +22,6 @@ if sys.platform == "win32":
 
 @asynccontextmanager
 async def shell(root: Path, **options: Any) -> AsyncGenerator[tuple[Workspace, SSHClient]]:
-    """Serve a workspace over ``root`` and connect to its shell binding."""
     env = Environment("workspace")
     workspace = env.workspace(root, track_files=False, **options)
     task = scenario(env)

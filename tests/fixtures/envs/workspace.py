@@ -1,5 +1,3 @@
-"""A file to fix in a real workspace: a reward of 1 proves the agent's own tools edited it."""
-
 from __future__ import annotations
 
 import shutil

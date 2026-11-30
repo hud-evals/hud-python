@@ -1,7 +1,3 @@
-"""A place a run reports to that fails never fails the run: the local span directory, the
-HUD telemetry service, and the platform's job and trace records. A report retried until
-it lands arrives intact; one given up on leaves a warning."""
-
 from __future__ import annotations
 
 import logging

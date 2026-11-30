@@ -102,8 +102,6 @@ REFUSED = [case for case in CASES if case.startup_error is not None]
 
 
 class Oracle(Agent):
-    """Run the fixture's reference solution; its stdout is the answer."""
-
     def __init__(self, solution: str, *, repeat: int, probe: str | None) -> None:
         super().__init__()
         self.solution = solution
@@ -140,7 +138,6 @@ def adapted(case: Case, sdk_wheel: Path, tmp_path: Path) -> harbor.AdaptResult:
 
 
 def report(trace: Trace) -> str:
-    """Everything a failed trace says about why, for assertions and their messages."""
     info = trace.grade.info
     return "\n".join(
         str(part)

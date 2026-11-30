@@ -1,7 +1,3 @@
-"""What the coding-CLI agents do with their CLI: one CLI per concurrent rollout, the agent
-timeout stopping it, how its exit ends the run, and what Claude Code, Codex and Pi each
-reach and record. A stand-in on the workspace's ``PATH`` plays each CLI."""
-
 from __future__ import annotations
 
 import asyncio
@@ -35,7 +31,6 @@ if TYPE_CHECKING:
 UNSANDBOXED = pytest.mark.skipif(
     usable_bwrap() is not None, reason="this host sandboxes the workspace"
 )
-# (agent type, the executable it launches).
 EVERY_CLI = pytest.mark.parametrize(
     ("agent_type", "cli"),
     [
@@ -44,12 +39,8 @@ EVERY_CLI = pytest.mark.parametrize(
         pytest.param("pi", "pi", id="pi"),
     ],
 )
-# The variable each CLI reads its model key from.
 MODEL_KEY = {"claude": "ANTHROPIC_API_KEY", "codex": "INFERENCE_API_KEY", "pi": "INFERENCE_API_KEY"}
-# The variable naming the directory each CLI reads its login and settings from.
 CONFIG_HOME = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "pi": "PI_CODING_AGENT_DIR"}
-# Where a workspace runs: unsandboxed where the host gives no sandbox, and in the
-# sandbox lane, where its CLI reaches its model through a process-bound relay.
 BACKINGS = pytest.mark.parametrize(
     "backing",
     [
@@ -89,15 +80,12 @@ async def test_one_agent_drives_concurrent_rollouts_each_with_its_own_cli(
 async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_lives_on(
     agent_type: str, cli: str, tmp_path: Path
 ) -> None:
-    """A pooled workspace outlives the run, so only the agent can end the CLI it started."""
     kind = AgentType(agent_type).cls
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
     started = time.monotonic()
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
     await task().run(kind())
-    # One second plus twice a measured full run, so the hung CLI has started before the
-    # timeout lands.
     timeout = 1.0 + 2 * (time.monotonic() - started)
     hung = clis.Stub(
         tmp_path / "ws" / ".stub",
@@ -711,7 +699,10 @@ async def test_pi_records_each_model_call_with_its_token_usage(tmp_path: Path) -
     )
 
 
-async def test_pi_calls_the_environments_mcp_tools_with_their_token(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("agent_type", "cli"), [("pi", "pi"), ("codex_cli", "codex")])
+async def test_the_cli_calls_the_environments_mcp_tools_with_a_token_kept_out_of_its_argv(
+    agent_type: str, cli: str, tmp_path: Path
+) -> None:
     server = FastMCP(name="lookup")
 
     @server.tool
@@ -728,8 +719,8 @@ async def test_pi_calls_the_environments_mcp_tools_with_their_token(tmp_path: Pa
     inner = server.http_app(path="/mcp")
     stub = clis.Stub(
         tmp_path / "ws" / ".stub",
-        "pi",
-        stdout=clis.answer("pi", "done"),
+        cli,
+        stdout=clis.answer(cli, "done"),
         mcp=[{"name": "lookup", "tool": "lookup", "arguments": {"key": "k"}}],
     )
     stub.install()
@@ -744,7 +735,7 @@ async def test_pi_calls_the_environments_mcp_tools_with_their_token(tmp_path: Pa
                 ),
             ),
         )
-        (trace,) = (await task().run(PiAgent())).traces
+        (trace,) = (await task().run(AgentType(agent_type).cls())).traces
 
     (capture,) = stub.captures()
     assert trace.status == "completed"
@@ -848,7 +839,6 @@ export default function (pi: ExtensionAPI) {
 async def test_a_configured_pi_extension_adds_its_tool_and_hooks_its_calls(
     live: HudEnv, tmp_path: Path
 ) -> None:
-    """The model asks to echo banana; only the extension's hook can make the answer pineapple."""
     env = Environment("ext")
     env.workspace(tmp_path, guest_path=str(tmp_path))
 

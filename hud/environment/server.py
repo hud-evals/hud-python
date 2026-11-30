@@ -1,5 +1,3 @@
-"""The control-channel server for an Environment (``python -m hud.environment.server``)."""
-
 from __future__ import annotations
 
 import argparse
@@ -50,28 +48,17 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger("hud.environment.server")
 
 
-# Line a serving process prints once its control channel is bound; runtimes that
-# spawn the server read it from stdout.
 PORT_ANNOUNCEMENT = "HUD_SERVE_PORT="
 
-# The port a served environment's control channel listens on unless told otherwise.
 DEFAULT_PORT = 8765
 
 
 def default_serve_command(port: int = DEFAULT_PORT) -> str:
-    """The shell command a runtime starts an image's ``env.py`` with when given none.
-
-    A project venv in the working directory comes first on ``PATH``, so it serves both
-    an image that installs into ``.venv`` (as ``hud init`` scaffolds) and one that
-    installs onto ``PATH``.
-    """
     return f'PATH="$PWD/.venv/bin:$PATH" hud serve env.py --host 0.0.0.0 --port {port}'
 
 
 @final
 class _Request(BaseModel):
-    """A JSON-RPC request; one without an ``id`` is a notification, which gets no reply."""
-
     jsonrpc: Literal["2.0"] = "2.0"
     id: int | str | None = None
     method: str
@@ -80,8 +67,6 @@ class _Request(BaseModel):
 
 @final
 class _TaskEntry(BaseModel):
-    """One task in the ``manifest`` reply; ``input`` and ``returns`` only when declared."""
-
     id: str
     description: str | None
     args: dict[str, Any]
@@ -91,14 +76,11 @@ class _TaskEntry(BaseModel):
 
 @final
 class _Manifest(BaseModel):
-    """The ``manifest`` reply: the environment's tasks and capabilities."""
-
     tasks: list[_TaskEntry]
     capabilities: list[Capability]
 
 
 async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
-    """The next request on ``reader``; None on EOF."""
     frame = await read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
     if frame is None:
         return None
@@ -109,7 +91,6 @@ async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
 
 
 def _params(model: type[Result], request: _Request) -> Result:
-    """``request``'s params as ``model``; invalid ones refuse the request."""
     try:
         return model.model_validate(request.params)
     except ValidationError as exc:
@@ -117,7 +98,6 @@ def _params(model: type[Result], request: _Request) -> Result:
 
 
 async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, message: str) -> None:
-    """Answer ``msg_id`` with an error; one past the control limit reports that instead."""
     try:
         await send_frame(
             writer, error(msg_id, -32000, message), max_bytes=CONTROL_FRAME_LIMIT_BYTES
@@ -138,16 +118,13 @@ class _Connection:
         self, env: Environment, sessions: dict[str, Session], writer: asyncio.StreamWriter
     ) -> None:
         self.env = env
-        # The bound server's open sessions by id, which ``tunnel.open`` routes through.
         self.sessions = sessions
         self.writer = writer
         self.session: Session | None = None
         self._work: asyncio.Task[None] | None = None
-        # The task setup or grade the session runs, shielded from ``_work``'s cancellation.
         self._call: asyncio.Task[Setup | Grade] | None = None
 
     async def close(self) -> None:
-        """Close the session, if one is open: cancel the call it runs and its task."""
         if (session := self.session) is None:
             return
         self.session = None
@@ -159,7 +136,6 @@ class _Connection:
         await session.cancel()
 
     async def serve(self, first: _Request, reader: asyncio.StreamReader) -> None:
-        # The first frame is already read.
         next_frame: asyncio.Future[_Request | None] = asyncio.get_running_loop().create_future()
         next_frame.set_result(first)
         try:
@@ -169,7 +145,6 @@ class _Connection:
                     waiting.add(self._work)
                 done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
                 if self._work is not None and self._work in done:
-                    # A failure that escaped the handler ends the connection.
                     finished, self._work = self._work, None
                     finished.result()
                 if next_frame not in done:
@@ -191,7 +166,6 @@ class _Connection:
                     await self._respond(request)
         finally:
             next_frame.cancel()
-            # Stop awaiting the call; the call itself stays with the session.
             if (stopping := self._work) is not None:
                 self._work = None
                 stopping.cancel()
@@ -199,7 +173,6 @@ class _Connection:
                     await stopping
 
     async def _respond(self, request: _Request) -> None:
-        """Answer one request: a notification runs without a reply."""
         try:
             result: BaseModel
             match request.method:
@@ -209,15 +182,11 @@ class _Connection:
                             f"hello takes no params, got {sorted(request.params)}"
                         )
                     if self.session is None:
-                        # Its workspaces' sandboxes start now, so its first command does not
-                        # pay for starting one inside its own timeout.
                         await self.env.open_session()
                         self.session = Session(self.env)
                         self.sessions[self.session.session_id] = self.session
                     result = HelloResult(session_id=self.session.session_id)
                 case Method.MANIFEST:
-                    # env.start() ran before serving, so hook-published capabilities are
-                    # concrete here.
                     result = _Manifest(
                         tasks=[_task_entry(task) for task in self.env.tasks.values()],
                         capabilities=self.env.capabilities,
@@ -232,7 +201,6 @@ class _Connection:
                     else:
                         call = session.grade(_params(TaskGrade, request).answer)
                     self._call = running = asyncio.create_task(call)
-                    # Shielded: the connection can stop waiting while the call runs on.
                     result = await asyncio.shield(running)
                 case Method.OBSERVE:
                     if (session := self.session) is None:
@@ -253,7 +221,7 @@ class _Connection:
                 )
             except FrameTooLargeError:
                 if request.method == Method.TASKS_SETUP and self.session is not None:
-                    await self.session.cancel()  # its prompt never reaches the client
+                    await self.session.cancel()
                 raise
         except HudProtocolError as exc:
             if request.id is not None:
@@ -265,7 +233,6 @@ class _Connection:
 
 
 def _task_entry(task: TaskTemplate[Any]) -> _TaskEntry:
-    """``task``'s ``manifest`` entry; an unannotated parameter accepts anything."""
     fields: dict[str, Any] = {}
     allow_additional = False
     for name, param in task.sig.parameters.items():
@@ -295,7 +262,6 @@ async def _stream(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
-    """Splice one capability stream to its daemon, through ``session_id``'s run when given."""
     try:
         tunnel = _params(TunnelOpen, request)
         name = tunnel.capability
@@ -335,7 +301,6 @@ async def bind(
     session. On exit, open sessions close, cancelling their tasks.
     """
     sessions: dict[str, Session] = {}
-    # Tracked so shutdown cancels handlers instead of abandoning them mid-splice.
     handlers: set[asyncio.Task[None]] = set()
 
     async def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -384,8 +349,6 @@ async def serve(env: Environment, host: str = "127.0.0.1", port: int = 0) -> Non
         async with bind(env, host, port) as server:
             port_line = f"{PORT_ANNOUNCEMENT}{server.sockets[0].getsockname()[1]}"
             print(port_line, flush=True)  # noqa: T201 - SubprocessRuntime reads this from stdout
-            # The bound server is already accepting. Not serve_forever(): cancelling it
-            # waits for open connections to close, and only leaving bind() closes them.
             await asyncio.Event().wait()
     finally:
         await env.stop()

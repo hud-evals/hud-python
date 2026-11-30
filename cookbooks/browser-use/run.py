@@ -1,6 +1,3 @@
-"""Run browser-use on a taskset whose environment publishes a browser as ``cdp``:
-``uv run run.py path/to/tasks.py``."""
-
 from __future__ import annotations
 
 import asyncio

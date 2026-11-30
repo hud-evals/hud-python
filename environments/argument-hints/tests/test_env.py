@@ -1,10 +1,3 @@
-"""What the example promises: hinted arguments, safe staging, weighted grading, the runtime key.
-
-Each test starts a fresh environment process against the stand-in platform in
-``conftest.py``, starts a task with the arguments a task row carries, and grades
-an answer: what a rollout does, without an agent.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,7 +31,6 @@ def row(attachments: list[dict] | None = None, criteria: list[dict] | None = Non
 
 @asynccontextmanager
 async def served(task: Task):
-    """A fresh environment process serving ``task``, and a client connected to it."""
     async with SubprocessRuntime(ENV_SOURCE)(task) as runtime, connect(runtime) as client:
         yield client
 
@@ -57,7 +49,6 @@ async def test_attachments_are_staged_with_the_runtime_key_and_declared(platform
     assert (workspace / "files/reading/notes.md").read_bytes() == b"three primes"
     assert (workspace / "files/report.pdf").read_bytes() == b"%PDF"
     assert {item.authorization for item in platform.requests("GET", "/v2/data")} == {"Bearer runtime-key"}
-    # The presigned URL carries its own credentials; the key never goes to storage.
     assert {item.authorization for item in platform.requests("GET", "/storage")} == {None}
 
 

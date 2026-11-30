@@ -1,5 +1,3 @@
-"""Agent implementations."""
-
 from __future__ import annotations
 
 from importlib import import_module

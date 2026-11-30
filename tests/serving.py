@@ -1,5 +1,3 @@
-"""Serve an environment's control channel from the test process, for tests of the wire."""
-
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
@@ -16,7 +14,6 @@ if TYPE_CHECKING:
 
 @asynccontextmanager
 async def serving(env: Environment) -> AsyncGenerator[Runtime]:
-    """Serve ``env``'s control channel on loopback and yield its runtime."""
     await env.start()
     try:
         async with bind(env) as server:

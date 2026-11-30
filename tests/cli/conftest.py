@@ -1,5 +1,3 @@
-"""The ``hud`` runner the CLI scenarios use, signed in to the fake HUD services."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -35,7 +33,6 @@ def hud(tmp_path: Path) -> Hud:
 
 @pytest.fixture
 def signed_in(services: FakeServices, hud_env: HudEnv) -> FakeServices:
-    """The HUD services, with a HUD key whose identity the API reports."""
     hud_env.set(HUD_API_KEY=API_KEY)
     services.route("api", "GET", "/v2/auth/me", json=IDENTITY)
     return services

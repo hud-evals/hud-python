@@ -1,5 +1,3 @@
-"""Batching span exporter for the HUD telemetry backend."""
-
 from __future__ import annotations
 
 import atexit
@@ -34,7 +32,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Upload threads, sized for image-heavy rollouts.
 _UPLOAD_WORKERS = 8
 
 _local_lock = threading.Lock()
@@ -92,7 +89,6 @@ class _TelemetrySettings(HudSettings):
 
     @property
     def is_reporting(self) -> bool:
-        """Whether runs and spans reach the HUD platform: telemetry is on and signed in."""
         return self.telemetry_enabled and PlatformClient.from_settings().api_key is not None
 
 
@@ -107,12 +103,7 @@ def trace_dir() -> Path | None:
 
 
 def export_span(span: Span) -> None:
-    """Write a built ``span`` to its local trace file and queue it for the HUD platform.
-
-    The upload needs telemetry on and an API key.
-    """
     telemetry = _TelemetrySettings()
-    # A local directory that can't be written is warned about once and doesn't fail the run.
     if (directory := telemetry.trace_dir) is not None:
         try:
             directory.mkdir(parents=True, exist_ok=True)
@@ -131,17 +122,11 @@ def export_span(span: Span) -> None:
 
 
 def flush(timeout: float = 10.0) -> bool:
-    """Drain queued spans and wait for their uploads to finish.
-
-    Returns ``False`` if it did not fully drain within ``timeout``.
-    """
     return _UPLOADER.flush(timeout)
 
 
 @final
 class _Uploader:
-    """Batches queued spans and uploads them per trace, on daemon threads."""
-
     def __init__(self) -> None:
         self.spans: queue.Queue[dict[str, Any] | threading.Event] = queue.Queue()
         # Each a trace's spans with where they go: (task run id, spans, telemetry URL, key).
@@ -183,8 +168,6 @@ class _Uploader:
                     keepalive_expiry=30.0,
                 ),
             )
-            # Plain daemon threads, not a ThreadPoolExecutor: executors shut down before
-            # atexit handlers run, which would leave the exit flush nothing to upload with.
             for i in range(_UPLOAD_WORKERS):
                 threading.Thread(
                     target=self._upload, name=f"hud-telemetry-upload-{i}", daemon=True
@@ -215,7 +198,6 @@ class _Uploader:
                 batch, nbytes = self._dispatch(batch)
 
     def _dispatch(self, batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        """Queue one upload per trace in the batch; return an empty batch."""
         platform = PlatformClient.from_settings()
         api_key = platform.api_key
         if not batch or not api_key:
@@ -230,7 +212,6 @@ class _Uploader:
         return [], 0
 
     def _upload(self) -> None:
-        """Post queued uploads, one trace's spans each, for the process's life."""
         while True:
             task_run_id, spans, telemetry_url, api_key = self.uploads.get()
             try:

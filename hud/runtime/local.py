@@ -1,5 +1,3 @@
-"""Local in-process and subprocess runtime providers."""
-
 from __future__ import annotations
 
 import asyncio
@@ -31,7 +29,6 @@ if TYPE_CHECKING:
     from hud.eval.task import Task
 
 
-# Acquisitions hold their locks; completed environments are not retained here.
 _ENVIRONMENT_LOCKS: WeakValueDictionary[Environment, asyncio.Lock] = WeakValueDictionary()
 
 
@@ -179,7 +176,6 @@ class SubprocessRuntime:
             )
 
             async def read_port() -> int | None:
-                """The port the child announces, or ``None`` once stdout ends without one."""
                 line_continues = False
                 while True:
                     eof = False
@@ -208,8 +204,6 @@ class SubprocessRuntime:
                 async with asyncio.timeout(self.ready_timeout):
                     await asyncio.wait((reading, exited), return_when=asyncio.FIRST_COMPLETED)
                     if not reading.done():
-                        # The child exited without announcing a port, and a process
-                        # it started may still hold stdout open: take what is there.
                         await asyncio.wait((reading,), timeout=OUTPUT_DRAIN_TIMEOUT)
             finally:
                 exited.cancel()
@@ -218,8 +212,6 @@ class SubprocessRuntime:
                 finish_stdout()
             port = None if reading.cancelled() else reading.result()
             if port is None:
-                # Stdout ends as the child exits; give it a moment to be reaped
-                # so the error reports its exit code rather than a closed pipe.
                 with contextlib.suppress(TimeoutError):
                     async with asyncio.timeout(1.0):
                         await proc.wait()

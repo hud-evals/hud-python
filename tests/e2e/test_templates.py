@@ -58,7 +58,6 @@ HOSTED_MODEL = "claude-sonnet-5-5"
 REAL_MODEL = ("--gateway",)
 
 
-# Every template; one serving an isolated workspace joins the sandbox lane.
 ROWS_BY_TEMPLATE = [
     pytest.param(
         name, marks=[pytest.mark.e2e, pytest.mark.sandbox] if name in SANDBOXED else [], id=name
@@ -69,7 +68,6 @@ ROWS_BY_TEMPLATE = [
 
 @pytest.fixture
 def environment(request: pytest.FixtureRequest) -> Iterator[Path | None]:
-    """Where the project's Python goes: under /usr for a sandboxed template, else ``.venv``."""
     if request.node.callspec.params["template"] not in SANDBOXED:
         yield None
         return
@@ -81,7 +79,6 @@ def environment(request: pytest.FixtureRequest) -> Iterator[Path | None]:
 def init_and_check(
     hud: Hud, template: str, directory: Path, *, environment: Path | None, uv: Uv, wheel: Path
 ) -> Project:
-    """Generate ``template``, list its tasks, and pass its own checks."""
     project = generate(hud, template, directory, wheel=wheel, uv=uv, environment=environment)
     listed = project.hud("eval", ".", "--all", "--dry-run", "--json")
     assert listed.exit_code == 0, listed
@@ -94,7 +91,6 @@ def init_and_check(
 async def evaluate(
     project: Project, *model_args: str, data_file: str | None, hud_env: HudEnv
 ) -> dict[str, Any]:
-    """Evaluate the project's first task."""
     project.write_rows(data_file)
     async with fake_screen() as screen:
         hud_env.set(VNC_PORT=str(screen.port))
@@ -173,14 +169,12 @@ def test_a_deployed_template_runs_on_hud_and_its_trace_reads_back(
     )
 
     assert_lifecycle(steps(run["trace_id"], traces), data_file)
-    # With local trace files off, `hud trace get` reads the trace from the platform.
     live.set(HUD_TRACE_DIR="")
     events = read_back(project.hud, run["trace_id"])
     (traces / "remote-events.json").write_text(json.dumps(events, indent=2))
 
 
 def read_back(hud: Hud, trace_id: str, attempts: int = 12, interval: float = 5.0) -> list[Any]:
-    """The platform's events for ``trace_id``, polled until they include the agent's messages."""
     for _ in range(attempts - 1):
         result = hud("trace", "get", trace_id, "--json")
         if agent_spoke(result):

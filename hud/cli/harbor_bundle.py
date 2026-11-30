@@ -1,5 +1,3 @@
-"""Packing Harbor folders into an import bundle and reading the import's report."""
-
 from __future__ import annotations
 
 import os
@@ -24,8 +22,7 @@ ItemStatus = Literal["imported", "unchanged", "skipped", "failed"]
 TaskStatus = Literal["imported", "updated", "unchanged", "skipped", "failed"]
 
 
-class BundleError(ValueError):
-    """The folders cannot be packed into a Harbor bundle."""
+class BundleError(ValueError): ...
 
 
 def pack_bundle(paths: Sequence[Path], destination: Path) -> int:
@@ -125,12 +122,9 @@ class ReportError(_Item):
 
 
 class ImportReport(_Item):
-    """The report a Harbor import publishes when it completes or stops."""
-
     schema_version: ReportSchema
     taskset_id: str
     tasks: list[ReportTask]
     jobs: list[ReportJob]
     warnings: list[ReportProblem]
-    # Set when the import stopped, with the step it stopped at.
     error: ReportError | None = None

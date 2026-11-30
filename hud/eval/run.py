@@ -1,5 +1,3 @@
-"""The live handle an agent drives, and the rollout that grades it into a trace."""
-
 from __future__ import annotations
 
 import asyncio
@@ -53,13 +51,6 @@ logger = logging.getLogger("hud.eval.run")
 
 
 class EnvironmentSession(Protocol):
-    """One live environment as the engine drives it; each format maps these onto its own calls.
-
-    ``setup`` yields the run's ``Setup``, capabilities routed here, and ends the agent's access
-    on exit, handing each record it makes of the run to ``observe``. ``grade`` returns one grade
-    per rollout and needs no setup first. Closing the session cancels its task.
-    """
-
     def setup(
         self,
         task_id: str,
@@ -99,7 +90,6 @@ def _check_limits(
     agent_timeout: float | None,
     rollout_timeout: float | None,
 ) -> None:
-    """Raise naming the first ``config`` limit past the agent's timeout or ``rollout_timeout``."""
     limits = config.limits if config is not None else None
     if limits is None:
         return
@@ -180,9 +170,7 @@ class Run:
 def _arguments(
     agent: Agent, prompt: list[PromptMessage], capabilities: Sequence[Capability]
 ) -> dict[str, Any]:
-    """What ``agent``'s ``__call__`` declares after ``run``; ``ValueError`` names a misfit."""
     name = type(agent).__name__
-    # An agent module may import ``Run`` for type checking only; its hints resolve it here.
     hints = get_type_hints(type(agent).__call__, localns={"Run": Run})
     published = ", ".join(f"{c.name} ({c.protocol})" for c in capabilities) or "nothing"
     arguments: dict[str, Any] = {}
@@ -233,14 +221,8 @@ async def rollout(
     trace_id: str | None = None,
     rollout_timeout: float | None = None,
 ) -> Trace:
-    """Run ``task`` with ``agent`` on ``runtime``, grade it, and return the trace.
-
-    A verifier, when the task has one, grades in place of the task. Failures land on the trace
-    as an error step naming their phase, not as exceptions. Past ``rollout_timeout`` the rollout
-    returns and the task is cancelled; teardown finishes in the background.
-    """
     agent_timeout = validate_rollout_timeouts(task, agent, rollout_timeout)
-    if job_id is None:  # every trace reports under a job; a lone rollout is a job of one
+    if job_id is None:
         job_id = uuid.uuid4().hex
         await job_enter(job_id, name=task.id, group=1)
     trace = Trace(
@@ -294,8 +276,6 @@ async def rollout(
                 async with session.setup(task.id, task.args, observe=observe) as setup:
                     recorded = setup.model_dump(mode="json")
                     for capability in recorded["capabilities"]:
-                        # Params carry connection credentials, such as a workspace's SSH
-                        # key or an MCP token; a trace never holds them.
                         del capability["params"]
                     call = TaskCall(
                         phase="setup", name=task.id, arguments=task.args, result=recorded
@@ -326,7 +306,6 @@ async def rollout(
                 phase = "grading"
                 await _grade(run, session, task.id, task.args, phase)
                 if verifier is not None:
-                    # The verifier's grade is the run's; no task grade survives its failure.
                     trace.grade = Grade.ungraded()
                 if shares:
                     phase = "verifying"
@@ -358,7 +337,6 @@ async def rollout(
                     await _grade(run, verifier_session, verifier.id, verifier.args, phase)
                     phase = "cleanup"
         finally:
-            # Closes the actor's placement when the body failed before it did.
             await _close_shielded(actor)
             await snapshot.aclose()
 
@@ -371,8 +349,6 @@ async def rollout(
             model=agent_model,
             parent_trace_id=parent_trace_id,
         )
-        # The body runs as its own task so the rollout returns at its deadline while
-        # teardown finishes in the background.
         driver = asyncio.create_task(body())
         try:
             # Unlike awaiting it, asyncio.wait leaves the driver running if this is cancelled.
@@ -397,7 +373,6 @@ async def rollout(
             abandoned = True
             detail = f"rollout timed out after {rollout_timeout:g}s during {phase}"
             logger.warning(detail)
-            # Set before the cancel lands, so the run reads as timed out rather than cancelled.
             trace.stop_reason = "timeout"
             if phase not in {"actor cleanup", "cleanup"}:
                 driver.cancel()
@@ -411,7 +386,6 @@ async def rollout(
 async def _grade(
     run: Run, session: EnvironmentSession, task_id: str, args: dict[str, Any], phase: str
 ) -> None:
-    """Grade and record ``run`` with ``task_id``; a failure records under ``phase``."""
     trace = run.trace
     started_at = now_iso()
     try:
@@ -440,15 +414,12 @@ async def _grade(
 
 
 def _record_failure(run: Run, phase: str, exc: BaseException) -> None:
-    """Error ``run`` with ``exc`` under ``phase``; the caller logs its traceback."""
-    # Unlike str(exc), this keeps the __notes__ providers attach (e.g. env output).
     detail = "".join(traceback.format_exception_only(exc)).strip()
     run.trace.status = "error"
     run.record(Step(source="system", error=f"[{phase}] {detail}"))
 
 
 async def _close_shielded(stack: contextlib.AsyncExitStack) -> None:
-    """Close ``stack`` even if the caller is cancelled meanwhile."""
     cleanup = asyncio.create_task(stack.aclose())
     try:
         await asyncio.shield(cleanup)

@@ -1,5 +1,3 @@
-"""``hud trace``: a rollout's turns, from local spans or the platform."""
-
 from __future__ import annotations
 
 import uuid
@@ -58,11 +56,6 @@ WRITE_CALL = {
 
 
 async def write_a_report(hud_env: HudEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
-    """Run a rollout whose agent writes REPORT.md through a tool; return its trace id.
-
-    Spans land in ``spans/`` under ``tmp_path``, the working directory of the
-    rollout and of ``hud``, so rendered paths stay short.
-    """
     monkeypatch.chdir(tmp_path)
     hud_env.set(HUD_TRACE_DIR="spans")
     workspace = tmp_path / "workspace"

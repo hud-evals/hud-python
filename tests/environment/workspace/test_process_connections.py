@@ -1,8 +1,3 @@
-"""Connections bound to one process: only that process reaches them, while it runs.
-
-Each guard backend (seccomp user notification, ptrace) is held to the same table.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -40,8 +35,6 @@ ECHO = Task(env="sessions", id="echo")
 
 
 class Recorded(BaseHTTPRequestHandler):
-    """Answers ``ok`` and records the Authorization header it was sent."""
-
     authorizations: list[str | None]
 
     def do_GET(self) -> None:
@@ -89,7 +82,6 @@ def threaded_fetch(url: str) -> str:
 
 
 def direct_fetch(host: str, port: int, source_address: str = "None") -> str:
-    """Fetch ``port`` on ``host`` directly, from ``source_address`` (Python source)."""
     return (
         "import http.client,socket;"
         f"c=http.client.HTTPConnection({host},{port},timeout=5,source_address={source_address});"
@@ -101,7 +93,6 @@ MSG_FASTOPEN = 0x20000000
 
 
 def fast_open_fetch(send: str, host: str, port: int) -> str:
-    """Fetch ``host:port`` over a socket that ``send`` opens with TCP Fast Open."""
     return (
         "import socket;"
         f"address=(socket.gethostbyname({host!r}),{port});"
@@ -112,7 +103,6 @@ def fast_open_fetch(send: str, host: str, port: int) -> str:
 
 
 def in_a_child(source: str) -> str:
-    """Run ``source`` in a child process; print the child's exit status."""
     return (
         f"import subprocess,sys;print(subprocess.run([sys.executable,'-c',{source!r}]).returncode)"
     )
@@ -120,7 +110,6 @@ def in_a_child(source: str) -> str:
 
 @contextmanager
 def guard_directory() -> Generator[Path]:
-    """Outside the pytest tmp dir: the guard's unix socket path caps near 104 bytes."""
     directory = Path(tempfile.mkdtemp(dir="/tmp"))
     try:
         yield directory / "guard"
@@ -200,7 +189,6 @@ async def test_only_the_guarded_process_reaches_its_protected_destination(
 
 
 def python(source: str) -> str:
-    """A session command running ``source`` on the image's interpreter."""
     return f"exec python3 -c {shlex.quote(source)}"
 
 
@@ -246,7 +234,6 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
             require_isolation=True,
             track_files=False,
         )
-        # Run while another process holds the connection.
         unbound = {
             "unbound": fetch(url),
             "unbound-ordinary-peer": fetch("http://ordinary.hud.invalid"),
@@ -266,7 +253,6 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
                 connection.port,
             ),
         }
-        # Each requests the connection, while another process holds the neighbour.
         bound = {
             "bound": fetch(url),
             "bound-thread": threaded_fetch(url),
@@ -333,7 +319,6 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
 
 @asynccontextmanager
 async def holding(ssh: SSHClient, connection: Connection) -> AsyncGenerator[None]:
-    """A process that holds ``connection`` for the block."""
     process = await ssh.create_process("echo ready; cat >/dev/null", connections=(connection,))
     assert await process.stdout.readline() == b"ready\n"
     try:

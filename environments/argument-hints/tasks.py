@@ -1,5 +1,3 @@
-"""Example tasks for the argument-hints environment."""
-
 from env import review_files
 
 tasks = [

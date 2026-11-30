@@ -1,6 +1,3 @@
-"""``hud eval``: real rollouts of a taskset, placed where each row says. Local rows run Pi
-in a workspace, where a stand-in plays the ``pi`` executable."""
-
 from __future__ import annotations
 
 import json
@@ -28,7 +25,6 @@ if TYPE_CHECKING:
     from tests.fixtures.models import Models
     from tests.fixtures.services import FakeServices
 
-# Gives the environment named ``{env}`` the workspace the ``pi`` fixture's stand-in runs in.
 WORKSPACE = """
 import json as _json, os as _os
 _workspace = _json.loads(_os.environ["TEST_WORKSPACE"])
@@ -53,7 +49,6 @@ def tasks_source(grade: str = '1.0 if answer == "ok" else 0.0') -> str:
 
 @pytest.fixture
 def pi(hud: Hud, hud_env: HudEnv, signed_in: FakeServices) -> clis.Stub:
-    """A signed-in user whose workspace's ``pi`` always answers "ok"."""
     root = hud.cwd / "ws"
     stub = clis.Stub(root / ".stub", "pi", stdout=clis.answer("pi", "ok"))
     stub.install()
@@ -69,7 +64,6 @@ def tasks(hud: Hud, pi: clis.Stub) -> Path:
 
 
 def run(hud: Hud, *argv: str) -> Any:
-    """``hud eval ... --yes --json``; the result document of a successful run."""
     result = hud("eval", *argv, "--yes", "--json")
     assert result.exit_code == 0, result
     return result.json
@@ -196,7 +190,6 @@ def test_the_agent_reaches_its_model_with_the_right_key_and_settings(
     signed_in.route("api", "GET", "/v2/models", json={"items": [GLM], "total": 1})
     models.script([Turn(text="ok")])
     replace(pi, model=True).install()
-    # The same scripted model under another host name, so it is not the HUD gateway.
     custom = models.url.replace("127.0.0.1", "localhost")
     hud_env.set(**{name: value.replace("URL", custom) for name, value in env.items()})
 
@@ -221,7 +214,6 @@ SOLVE = (
 
 
 def named(name: str, reward: str) -> str:
-    """An env ``name`` whose ``solve`` pays ``reward``."""
     return (
         f"from hud import Environment\nenv = Environment({name!r})\n"
         + workspace()

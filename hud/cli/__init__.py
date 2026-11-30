@@ -1,5 +1,3 @@
-"""CLI infrastructure: the JSON output contract, error mapping, and ``.hud/config.json`` links."""
-
 from __future__ import annotations
 
 import contextlib
@@ -146,8 +144,6 @@ class DirectoryState:
 
 @final
 class CLISettings(HudSettings):
-    """What the CLI itself reads: the default Project, analytics, and its environment."""
-
     default_project: str | None = Field(
         default=None,
         description="Default HUD Project name or ID for directories without a saved Project",
@@ -206,8 +202,6 @@ class Result(NamedTuple):
 
 
 class CliError(Exception):
-    """A CLI failure with a machine-readable type and an exit code."""
-
     def __init__(
         self,
         error: str,
@@ -322,7 +316,10 @@ def _json_option() -> Any:
 
 
 class CLIContext(typer.Context):
-    """Records the deepest command reached, for usage errors the root reports."""
+    """Records the deepest command reached, for usage errors the root reports.
+
+    Click shares ``meta`` across a command's nested contexts, so the deepest one writes last.
+    """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -347,7 +344,6 @@ class CLIGroup(TyperGroup):
         "serve",
         "deploy",
         "eval",
-        "task",
         "project",
         "sync",
         "harbor",

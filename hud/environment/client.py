@@ -1,5 +1,3 @@
-"""HudClient: the HUD format's session over the control channel, the client side of ``server``."""
-
 from __future__ import annotations
 
 import asyncio
@@ -68,12 +66,10 @@ class HudClient:
         self._session_id: str | None = None
         self._forwarders: list[asyncio.Server] = []
         self._tunnels: set[asyncio.Task[None]] = set()
-        # The task, with its args, this session holds suspended, which ``grade`` resumes.
         self._task: tuple[str, dict[str, Any]] | None = None
 
     @property
     def session_id(self) -> str:
-        """The environment's id for this session."""
         if self._session_id is None:
             raise RuntimeError("call hello() before accessing session_id")
         return self._session_id
@@ -114,10 +110,6 @@ class HudClient:
         *,
         observe: Callable[[Observation], None] | None = None,
     ) -> AsyncGenerator[Setup]:
-        """Set ``task_id`` up and yield its ``Setup``, capabilities routed here for the block.
-
-        With ``observe``, the run's observations report through it for the block.
-        """
         setup = await self._set_up(task_id, args)
         async with contextlib.AsyncExitStack() as scope:
             if observe is not None and any(c.observations for c in setup.capabilities):
@@ -138,7 +130,6 @@ class HudClient:
 
     @asynccontextmanager
     async def _observing(self, observe: Callable[[Observation], None]) -> AsyncGenerator[None]:
-        """Report the run's observations through ``observe`` for the block."""
 
         async def report(*, final: bool) -> bool:
             try:
@@ -176,7 +167,6 @@ class HudClient:
                 await report(final=True)
 
     async def _set_up(self, task_id: str, args: dict[str, Any]) -> Setup:
-        """Set ``task_id`` up and return its ``Setup`` at environment-native addresses."""
         # The environment drops its held task before this setup can fail.
         self._task = None
         setup = await self._call(Method.TASKS_SETUP, TaskSetup(id=task_id, args=args), Setup)
@@ -201,7 +191,6 @@ class HudClient:
             self._tunnels.discard(task)
 
     async def _tunnel(self, tunnel: TunnelOpen) -> Streams:
-        """A stream to what ``tunnel`` names, through this session (``tunnel.open``)."""
         reader, writer = await self._dial()
         try:
             await call(
@@ -229,7 +218,6 @@ class HudClient:
         return [await self._call(Method.TASKS_GRADE, TaskGrade(answer=rollouts[0].content), Grade)]
 
     async def ping(self, *, reply_timeout: float) -> None:
-        """Probe the connection by re-sending ``hello``."""
         await self._call(Method.HELLO, None, HelloResult, reply_timeout=reply_timeout)
 
     async def _call(
@@ -279,14 +267,10 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
                 client.abort()
                 raise
             except BaseException:
-                # A failed hello closes the socket, or the env's handler, and the session the
-                # hello opened, stay open waiting on it.
                 await client.close()
                 raise
             break
         except (EOFError, OSError):
-            # Nothing serving yet: a refused dial, EOF on the hello reply, or a reset racing
-            # the hello write.
             if loop.time() >= deadline:
                 raise
             await asyncio.sleep(0.5)

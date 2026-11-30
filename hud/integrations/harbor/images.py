@@ -1,5 +1,3 @@
-"""Resolve the authored images used by a Harbor environment."""
-
 from __future__ import annotations
 
 import json

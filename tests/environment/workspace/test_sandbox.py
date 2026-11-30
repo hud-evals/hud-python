@@ -1,11 +1,3 @@
-"""The sandbox a workspace's processes run in, observed from inside them.
-
-Sessions run as the identity the workspace was given, in one sandbox they all
-share, behind the network the task declared. Most rows here need Linux, root
-and bubblewrap (the sandbox lane); the probe that decides whether bubblewrap
-can sandbox at all runs anywhere, against stand-in ``bwrap`` executables.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -74,7 +66,6 @@ async def test_a_session_runs_as_the_identity_the_workspace_was_given(
         assert str(identity).split()[0] == str(0 if sandboxed else os.getuid())
     else:
         assert str(identity).strip() == expected
-        # A setuid binary must not let the dropped shell regain root.
         assert str(no_new_privs).split() == ["NoNewPrivs:", "1"]
 
 
@@ -90,9 +81,6 @@ async def test_a_dropped_session_has_a_world_writable_tmp(tmp_path: Path) -> Non
 @pytest.mark.e2e
 @pytest.mark.sandbox
 async def test_only_the_workspace_directory_is_handed_to_the_shell_uid(tmp_path: Path) -> None:
-    """The handoff is O(1): recursing over baked content (node_modules, a venv)
-    on the serving path would delay the control-port bind past the deploy
-    readiness probe, so pre-staged content stays its author's."""
     root = tmp_path / "root"
     (root / "pkg").mkdir(parents=True)
     (root / "pkg" / "mod.py").write_text("x = 1\n")
@@ -169,7 +157,6 @@ async def test_the_shell_user_reads_and_writes_the_guest_workspace(
 
 
 def sandboxes_over(root: Path) -> list[int]:
-    """Running bubblewrap processes whose command line binds ``root``."""
     pids = []
     for proc in Path("/proc").iterdir():
         if not proc.name.isdigit():
@@ -197,8 +184,6 @@ async def test_a_new_session_starts_the_sandbox_before_its_first_command(tmp_pat
 @pytest.mark.e2e
 @pytest.mark.sandbox
 async def test_concurrent_sessions_share_one_sandbox(tmp_path: Path) -> None:
-    """An agent issues parallel tool calls; if each started its own sandbox,
-    what one backgrounds would be invisible to the next."""
     async with shell(
         tmp_path / "root", guest_path="/app", network=True, require_isolation=True
     ) as (_, client):
@@ -450,7 +435,6 @@ asyncio.run(main())
 def test_a_workspace_publishes_bwrap_isolation_only_when_bubblewrap_works(
     tmp_path: Path, refused: str, isolation: str, staged: bool
 ) -> None:
-    """An installed bwrap that cannot create namespaces must not be used."""
     tools = tmp_path / "bin"
     tools.mkdir()
     for name, script in {

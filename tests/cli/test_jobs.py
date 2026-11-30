@@ -1,5 +1,3 @@
-"""``hud jobs cancel``: it takes exactly one target."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

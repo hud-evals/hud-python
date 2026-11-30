@@ -1,5 +1,3 @@
-"""OpenTelemetry-shaped spans, the SDK's single wire format for platform ingest."""
-
 from __future__ import annotations
 
 import uuid
@@ -12,19 +10,13 @@ from hud.utils.serialization import JsonObject
 SpanKind: TypeAlias = Literal["INTERNAL", "SERVER", "CLIENT", "PRODUCER", "CONSUMER"]
 SpanStatusCode: TypeAlias = Literal["UNSET", "OK", "ERROR"]
 
-# Attribute carrying the schema tag a backend serializer dispatches on.
 SCHEMA_ATTRIBUTE = "hud.schema"
-# Attribute carrying the schema-tagged domain object — one payload per span.
 PAYLOAD_ATTRIBUTE = "hud.payload"
-# Attribute carrying the task-run id the exporter groups uploads by.
 TASK_RUN_ID_ATTRIBUTE = "hud.task_run_id"
-# Schema of a trace's root span: who ran it and how it ended.
-TRACE_SCHEMA = "hud.trace.v1"
+TRACE_ROOT_SCHEMA = "hud.trace.v1"
 
 
 class SpanEvent(BaseModel):
-    """OpenTelemetry-style event attached to a span."""
-
     name: str
     timestamp: str
     attributes: JsonObject = Field(default_factory=dict)
@@ -52,12 +44,10 @@ class Span(BaseModel):
 
 
 def new_span_id() -> str:
-    """A fresh 16-hex span id."""
     return uuid.uuid4().hex[:16]
 
 
 def normalize_trace_id(trace_id: str) -> str:
-    """Map an arbitrary run identifier onto a 32-hex OTel trace id."""
     try:
         return uuid.UUID(trace_id).hex
     except ValueError:

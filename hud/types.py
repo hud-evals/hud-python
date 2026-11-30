@@ -1,5 +1,3 @@
-"""Universal SDK shapes, including the trajectory contract."""
-
 from __future__ import annotations
 
 import json
@@ -33,12 +31,6 @@ T = TypeVar("T")
 
 
 class AgentType(StrEnum):
-    """The agent types ``hud eval``, ``create_agent`` and ``HostedRuntime`` name.
-
-    ``claude`` and ``claude_cli`` run Claude Code, ``openai`` and ``codex_cli`` run Codex,
-    and ``openai_compatible`` and ``pi`` run Pi. ``gemini`` has no agent yet.
-    """
-
     CLAUDE = "claude"
     CLAUDE_CLI = "claude_cli"
     CODEX_CLI = "codex_cli"
@@ -99,10 +91,6 @@ _NO_GEMINI_AGENT = (
 )
 
 
-# The shapes traces record keep MCP's camelCase field names (mimeType, isError), the
-# wire format the platform stores; MCP clients and servers convert at their boundary.
-
-
 class TextContent(BaseModel):
     type: Literal["text"]
     text: str
@@ -158,8 +146,6 @@ class PromptMessage(BaseModel):
 
 
 class Tool(BaseModel):
-    """A tool an environment offers the agent."""
-
     name: str
     description: str | None = None
     inputSchema: dict[str, Any]
@@ -171,7 +157,6 @@ class ToolCall(BaseModel):
     arguments: dict[str, Any] | str | None = None
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     annotation: str | None = None
-    # The provider's own name for the tool, when it differs from ``name``.
     provider_name: str | None = None
     # Whether the call's text and PDF results go back to Claude as citable documents.
     citations_enabled: bool = False
@@ -228,7 +213,6 @@ class ToolResult(BaseModel):
             return f"✓ {content_summary}"
 
 
-# Schema tag of the core step stream (the tool-agent family shares it).
 STEP_SCHEMA = "hud.step.v1"
 
 StepSource: TypeAlias = Literal["user", "agent", "tool", "task", "subagent", "system"]
@@ -276,7 +260,6 @@ TraceStatus: TypeAlias = Literal["completed", "error", "cancelled"]
 # Why the rollout stopped; anything but "done" means a limit cut it off.
 StopReason: TypeAlias = Literal["done", "max_steps", "length", "timeout", "malformed_tool_call"]
 
-# The stop reasons a single model output can carry (``AgentStep.stop_reason``).
 StopCondition: TypeAlias = Literal["length", "malformed_tool_call"]
 
 
@@ -292,11 +275,6 @@ class Observation:
 
 
 class Trace(BaseModel):
-    """The record of one evaluation: its ordered steps, the agent's answer and the grade.
-
-    Summaries such as ``error`` derive from the steps through ``final`` and ``collect``.
-    """
-
     steps: list[SerializeAsAny[Step]] = Field(default_factory=list[Step])
 
     status: TraceStatus | None = None
@@ -304,14 +282,12 @@ class Trace(BaseModel):
     content: str | None = Field(default=None)
     grade: Grade = Field(default_factory=Grade.ungraded)
 
-    # Metadata with no structured home, such as provider session info.
     extra: JsonObject = Field(default_factory=dict)
 
     trace_id: str | None = Field(default=None)
     job_id: str | None = None
     group_id: str | None = None
     slug: str | None = None
-    # Where the evaluation ran: its control-channel url, or hud://trace/<id> when hosted.
     runtime: str | None = None
 
     model_config = ConfigDict(extra="forbid")
@@ -342,7 +318,6 @@ class Trace(BaseModel):
 
     @property
     def error(self) -> str | None:
-        """The most recent step error."""
         return self.final(lambda step: step.error)
 
     @model_validator(mode="after")

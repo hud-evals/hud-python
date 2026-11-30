@@ -1,5 +1,3 @@
-"""Linux process-bound network connection enforcement."""
-
 from __future__ import annotations
 
 import argparse
@@ -192,7 +190,6 @@ def _connect_filter(connect_action: int) -> tuple[_SockFprog, object]:
         _SockFilter(_BPF_JMP_JEQ_K, 4, 0, arch.sendmsg),
         _SockFilter(_BPF_JMP_JEQ_K, 1, 0, arch.sendto),
         _SockFilter(_BPF_JMP_JEQ_K, 0, 4, arch.sendmmsg),
-        # sendto and sendmmsg take their flags fourth, sendmsg third.
         _SockFilter(_BPF_LD_W_ABS, 0, 0, _SECCOMP_DATA_ARGS + 8 * 3),
         _SockFilter(_BPF_JMP_JSET_K, 4, 2, _MSG_FASTOPEN),
         _SockFilter(_BPF_LD_W_ABS, 0, 0, _SECCOMP_DATA_ARGS + 8 * 2),
@@ -237,7 +234,6 @@ def _install_connect_trace() -> None:
 
 @functools.cache
 def _detected_backend() -> GuardBackend | None:
-    """This host's guard backend, probed once per process."""
     if sys.platform != "linux":
         return None
     try:
@@ -317,7 +313,6 @@ def _refused(
     if target is None:
         return False
     host, port = target
-    # Linux delivers a connect to an unspecified address to a loopback listener on its port.
     if ipaddress.ip_address(host).is_unspecified:
         reached = [entry for entry in protected if entry[1] == port]
     else:
@@ -441,7 +436,6 @@ def _forward_signals(original: int) -> None:
 
 
 def _drop_to(identity: tuple[int, int] | None) -> None:
-    """Become ``identity``, with no supplementary groups; no-new-privs is already set."""
     if identity is None:
         return
     assert sys.platform == "linux"
@@ -471,7 +465,6 @@ def _trace_exec(
         raise RuntimeError("ptrace process connections currently require x86_64")
     original = os.fork()
     if original == 0:
-        # The child never returns into the parent's code: it execs, or exits 127.
         try:
             channel.close()
             _ptrace(_PTRACE_TRACEME, 0)
@@ -531,7 +524,6 @@ def _probe_ptrace() -> bool:
             except OSError as exc:
                 os._exit(0 if exc.errno == errno.EPERM else 1)
         finally:
-            # The child never returns into the parent's code.
             os._exit(1)
     try:
         _, status = os.waitpid(original, 0)

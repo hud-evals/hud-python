@@ -1,5 +1,3 @@
-"""The grading contract: ``SubScore``, ``Grade`` and ``Grader``."""
-
 from __future__ import annotations
 
 from typing import Any, cast
@@ -22,12 +20,6 @@ _SUMMARY_SERIALIZATION_CONTEXT = "hud_summary"
 
 
 class SubScore(BaseModel):
-    """One node in the grade breakdown tree.
-
-    A leaf subscore is a single measurement. A parent preserves the subscores
-    used to derive its value in ``children``.
-    """
-
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(..., description="Name of this subscore component")
@@ -41,7 +33,6 @@ class SubScore(BaseModel):
         default=None,
         description="Input subscores this node was combined from",
     )
-    # Environments built before ``info`` was named send it as ``metadata``.
     info: dict[str, Any] | None = Field(
         default=None,
         validation_alias=AliasChoices("info", "metadata"),
@@ -68,11 +59,6 @@ class SubScore(BaseModel):
 
 
 class Grade(BaseModel):
-    """A task's verdict, serialized as the ``tasks.grade`` frame, extra keys included.
-
-    Only an error grade (``is_error``) may leave out its ``reward`` (``score``).
-    """
-
     model_config = ConfigDict(
         extra="allow",
         validate_by_name=True,
@@ -121,7 +107,6 @@ class Grade(BaseModel):
 
     @classmethod
     def ungraded(cls) -> Grade:
-        """The grade of a trace that has not been graded."""
         return cls(is_error=True, content="not graded")
 
 
@@ -144,7 +129,6 @@ class Grader:
 
     @classmethod
     async def grade(cls, weight: float, name: str | None = None, **kwargs: Any) -> SubScore:
-        """Run the grader and package the result as a ``SubScore``."""
         score = await cls.compute_score(**kwargs)
         if not isinstance(score, SubScore):
             value, info = score if isinstance(score, tuple) else (score, None)
@@ -159,5 +143,4 @@ class Grader:
 
     @classmethod
     async def compute_score(cls, **kwargs: Any) -> SubScore | float | tuple[float, dict[str, Any]]:
-        """Score between ``0.0`` and ``1.0``; a bare float or ``(float, info)`` is also accepted."""
         raise NotImplementedError("Subclasses must implement compute_score")

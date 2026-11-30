@@ -1,18 +1,3 @@
-"""Minimal environment showing what argument hints do.
-
-Three of this template's arguments carry an ``x-hud-hint`` in their JSON
-Schema, which is all it takes for the console to edit them with purpose-built
-controls instead of JSON boxes:
-
-- ``prompt`` -> a text box
-- ``attachments`` -> a picker over the team's data files, with upload
-- ``criteria`` -> a table of grading rows
-
-The environment then does the ordinary work: it pulls the referenced data files
-into the solver's workspace, hands the agent the prompt, and passes the criteria
-straight to ``LLMJudgeGrader``, whose input shape they are.
-"""
-
 from __future__ import annotations
 
 import os
@@ -54,7 +39,7 @@ class StrictModel(BaseModel):
 
 
 class DataFileRef(StrictModel):
-    """One uploaded data file to stage into the workspace."""
+    model_config = ConfigDict(json_schema_extra={"description": "One uploaded data file to stage into the workspace."})
 
     file_id: str = Field(description="Id of the uploaded data file.")
     path: str | None = Field(
@@ -64,7 +49,9 @@ class DataFileRef(StrictModel):
 
 
 class Criterion(StrictModel):
-    """One criterion, exactly as ``LLMJudgeGrader`` takes it."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "One criterion, exactly as ``LLMJudgeGrader`` takes it."}
+    )
 
     requirement: str = Field(description="What the answer has to do.")
     weight: float = Field(
@@ -82,12 +69,10 @@ _ATTACHMENTS = TypeAdapter(list[DataFileRef])
 _CRITERIA = TypeAdapter(list[Criterion])
 
 
-class DataFileError(RuntimeError):
-    """A referenced data file could not be staged."""
+class DataFileError(RuntimeError): ...
 
 
 def _destination(root: Path, relative: str) -> Path:
-    """Resolve a files-directory-relative path, refusing anything that escapes it."""
     candidate = PurePosixPath(relative)
     if candidate.is_absolute() or ".." in candidate.parts or "\\" in relative:
         raise DataFileError(f"unsafe data file path: {relative!r}")
@@ -98,7 +83,6 @@ async def _stage(
     refs: list[DataFileRef],
     root: Path,
 ) -> list[str]:
-    """Pull each referenced file into ``root``; returns their paths under the workspace."""
     if not refs:
         return []
     platform = PlatformClient.from_settings()
@@ -129,7 +113,6 @@ async def _stage(
             url = (await read_json(f"/v2/data/{ref.file_id}/download")).get("url")
             if not isinstance(url, str) or not url:
                 raise DataFileError(f"data file {ref.file_id} has no download url")
-            # The presigned URL carries its own credentials; ours would be rejected.
             async with client.stream("GET", url) as response:
                 if response.is_error:
                     raise DataFileError(f"downloading data file {ref.file_id} failed: {response.status_code}")
@@ -142,7 +125,6 @@ async def _stage(
 
 
 async def _grade(answer: str, question: str, criteria: list[Criterion]) -> Grade:
-    """Judge the answer against the criteria, which are the grader's own input."""
     return await combine(
         LLMJudgeGrader.grade(
             weight=1.0,
@@ -162,18 +144,15 @@ async def review_files(
     attachments: Attachments,
     criteria: Criteria,
 ):
-    """Answer a prompt about uploaded files, graded by weighted criteria."""
     refs = _ATTACHMENTS.validate_python(attachments)
     rows = _CRITERIA.validate_python(criteria)
 
     files_dir = WORKSPACE_ROOT / FILES_DIRNAME
-    # Clear prior tasks' leftovers so staging never writes through a stale symlink.
     shutil.rmtree(files_dir, ignore_errors=True)
     files_dir.mkdir(parents=True)
     staged = await _stage(refs, files_dir)
 
     listing = "\n".join(f"- {path}" for path in staged) or "- (none)"
-    # A template that declares no `returns` is sent the agent's final text.
     answer = yield (
         f"You have a shell in {WORKSPACE_ROOT}. These files are staged for you:\n"
         f"{listing}\n\n"

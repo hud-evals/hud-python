@@ -1,5 +1,3 @@
-"""The ``hud`` command: the assembled tree and its entrypoint (``python -m hud.cli``)."""
-
 from __future__ import annotations
 
 import contextlib
@@ -18,15 +16,15 @@ from dotenv import dotenv_values
 from packaging.version import parse as parse_version
 
 from hud.cli import CLI, CliError, CLISettings, Identity, parse_key_value, set_env_values
-from hud.cli.deploy import deploy_command
-from hud.cli.eval import eval_command
+from hud.cli.deploy import DEPLOY_HELP, deploy_command
+from hud.cli.eval import EVAL_HELP, eval_command
 from hud.cli.harbor import harbor_app
-from hud.cli.init import init_command
+from hud.cli.init import INIT_HELP, init_command
 from hud.cli.jobs import jobs_app
 from hud.cli.models import models_app
 from hud.cli.project import project_app
 from hud.cli.qa import qa_app
-from hud.cli.serve import serve_command
+from hud.cli.serve import SERVE_HELP, serve_command
 from hud.cli.sync import sync_app
 from hud.cli.trace import trace_app
 from hud.utils.exceptions import HudDeprecationWarning
@@ -58,15 +56,6 @@ def set_command(
         ..., help="One or more KEY=VALUE pairs to persist in ~/.hud/.env"
     ),
 ) -> dict[str, object]:
-    """Persist API keys or other variables for HUD to use by default.
-
-    [not dim]Examples:
-        hud set ANTHROPIC_API_KEY=sk-... OPENAI_API_KEY=sk-...
-        hud set HUD_API_KEY=sk-... --json
-
-    Values are stored in ~/.hud/.env and have the lowest precedence: the
-    process environment and a project .env override them.[/not dim]
-    """
     hud_console = HUDConsole()
 
     updates: dict[str, str] = {}
@@ -90,12 +79,6 @@ def set_command(
 
 
 def whoami() -> dict[str, object]:
-    """Show the HUD API, user, and team the configured API key acts as.
-
-    [not dim]Examples:
-        hud whoami
-        hud whoami --json[/not dim]
-    """
     platform = PlatformClient.from_settings()
     identity = platform.get("/auth/me", Identity)
     HUDConsole().key_value_table(
@@ -111,12 +94,6 @@ def whoami() -> dict[str, object]:
 
 
 def version() -> dict[str, str]:
-    """Show HUD CLI version.
-
-    [not dim]Examples:
-        hud version
-        hud version --json[/not dim]
-    """
     result = {"name": "hud", "version": __version__}
     HUDConsole().print(f"HUD CLI version: [cyan]{result['version']}[/cyan]", stderr=False)
     return result
@@ -136,12 +113,6 @@ def root_command(
 
 
 def underlying_error(error: BaseException) -> BaseException | None:
-    """The exception a command failed with, beneath the exits that report it.
-
-    Typer turns every failure into ``sys.exit(code)``; the original exception
-    survives only on the chain: ``raise Exit(code) from exc`` sets the cause, and
-    exiting inside an ``except`` block sets the context.
-    """
     current: BaseException | None = error
     while isinstance(current, (SystemExit, typer.Exit)):
         current = current.__cause__ or current.__context__
@@ -150,10 +121,6 @@ def underlying_error(error: BaseException) -> BaseException | None:
 
 @contextlib.contextmanager
 def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
-    """Send one anonymous analytics event for the wrapped CLI invocation, unless disabled.
-
-    Exceptions propagate unchanged.
-    """
     started = time.monotonic()
     exit_code = 0
     error_class: str | None = None
@@ -227,7 +194,6 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
 
 
 def notify_if_outdated(argv: list[str]) -> None:
-    """Print an upgrade hint when the installed hud is behind PyPI."""
     cli = CLISettings()
     if cli.ci is not None or cli.skip_version_check:
         return
@@ -296,10 +262,10 @@ def main() -> None:
         app()
 
 
-app.command(name="init")(init_command)
-app.command(name="serve")(serve_command)
-app.command(name="deploy")(deploy_command)
-app.command(name="eval")(eval_command)
+app.command(name="init", help=INIT_HELP)(init_command)
+app.command(name="serve", help=SERVE_HELP)(serve_command)
+app.command(name="deploy", help=DEPLOY_HELP)(deploy_command)
+app.command(name="eval", help=EVAL_HELP)(eval_command)
 app.add_typer(project_app, name="project")
 app.add_typer(sync_app, name="sync")
 app.add_typer(harbor_app, name="harbor")
@@ -307,9 +273,31 @@ app.add_typer(qa_app, name="qa")
 app.add_typer(jobs_app, name="jobs")
 app.add_typer(trace_app, name="trace")
 app.add_typer(models_app, name="models")
-app.command(name="set")(set_command)
-app.command()(whoami)
-app.command()(version)
+app.command(
+    name="set",
+    help="""Persist API keys or other variables for HUD to use by default.
+
+    [not dim]Examples:
+        hud set ANTHROPIC_API_KEY=sk-... OPENAI_API_KEY=sk-...
+        hud set HUD_API_KEY=sk-... --json
+
+    Values are stored in ~/.hud/.env and have the lowest precedence: the
+    process environment and a project .env override them.[/not dim]""",
+)(set_command)
+app.command(
+    help="""Show the HUD API, user, and team the configured API key acts as.
+
+    [not dim]Examples:
+        hud whoami
+        hud whoami --json[/not dim]""",
+)(whoami)
+app.command(
+    help="""Show HUD CLI version.
+
+    [not dim]Examples:
+        hud version
+        hud version --json[/not dim]""",
+)(version)
 
 if __name__ == "__main__":
     main()

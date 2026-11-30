@@ -33,7 +33,6 @@ OUT_SVG = Path("ladder.svg")
 
 
 async def one_infra(provider, idx: int) -> dict:
-    """Acquire a sandbox, open a fresh control connection, handshake, tear down."""
     t0 = time.perf_counter()
     row = {"idx": idx, "spin_up_s": None, "connect_s": None, "ok": False, "error": ""}
     try:
@@ -100,7 +99,6 @@ async def run_level(n: int, mode: str) -> dict:
 
 
 def chart(rows: list[dict]) -> None:
-    """Minimal hand-rolled SVG: throughput bars + median spin-up line."""
     w, h, pad = 640, 320, 56
     plot_w, plot_h = w - 2 * pad, h - 2 * pad
     max_rate = max((r["per_min"] or 0) for r in rows) or 1

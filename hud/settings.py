@@ -1,10 +1,3 @@
-"""Where HUD's configuration comes from.
-
-Each concern declares its settings as a ``HudSettings`` model in the module that owns it.
-A value comes from the process environment, else the working directory's ``.env``, else
-``~/.hud/.env``.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -19,8 +12,6 @@ from pydantic_settings import (
 
 
 class HudSettings(BaseSettings):
-    """The base of every concern's settings: the environment over the two ``.env`` files."""
-
     model_config = SettingsConfigDict(extra="ignore")
 
     @classmethod
@@ -41,12 +32,10 @@ class HudSettings(BaseSettings):
         )
 
 
-# Each .env file's variables as last parsed, keyed by path, with the stat they were read at.
 _PARSED: dict[Path, tuple[tuple[int, int], dict[str, str]]] = {}
 
 
 def _dotenv(path: Path) -> dict[str, str]:
-    """``path``'s variables, parsed again only once the file changes; none when it is absent."""
     try:
         stat = path.stat()
     except FileNotFoundError:

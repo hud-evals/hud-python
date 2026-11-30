@@ -1,5 +1,3 @@
-"""Codex CLI harness over a workspace SSH capability."""
-
 from __future__ import annotations
 
 import json
@@ -36,13 +34,10 @@ _CODEX_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _toml_table(values: dict[str, str]) -> str:
-    """``values`` as a TOML inline table, the form ``-c`` takes for a header map."""
     return "{" + ",".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in values.items()) + "}"
 
 
 class CodexEvents:
-    """Translate ``codex exec --json`` events into canonical HUD steps."""
-
     def __init__(self, run: Run, *, model: str, started_at: str) -> None:
         self.run = run
         self.model = model
@@ -211,8 +206,6 @@ class CodexEvents:
 
 
 class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
-    """Runs ``codex exec`` over SSH inside the environment workspace."""
-
     config_cls = CodexCLIConfig
     provider = "openai"
     executable = "codex"
@@ -267,7 +260,6 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                     f"MCP server name {capability.name!r} cannot be a codex config key; "
                     "use letters, digits, '_' and '-'"
                 )
-            # Codex runs inside the environment, where the server lives.
             args.extend(
                 ["-c", f"mcp_servers.{capability.name}.url={json.dumps(capability.env_url)}"]
             )
@@ -279,7 +271,6 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                     ]
                 )
             if token := capability.params.get("auth_token"):
-                # Codex reads the bearer token from a variable, which keeps it out of argv.
                 env[f"HUD_MCP_TOKEN_{index}"] = token
                 args.extend(
                     [
@@ -304,7 +295,6 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                 args.extend(["-c", f"model_providers.inference.http_headers={headers}"])
 
         args.append("-")
-        # Injected credentials get a throwaway CODEX_HOME; otherwise an ambient login applies.
         if ssh.capability.params.get("shell", "bash") in WINDOWS_SHELLS:
             invocation = (
                 f"& {powershell_quote(executable)} "

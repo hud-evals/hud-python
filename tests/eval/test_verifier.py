@@ -23,7 +23,6 @@ if TYPE_CHECKING:
 
 
 def verified(actor: Environment, judge: Environment) -> Task:
-    """``actor``'s ``solve`` task, with ``judge``'s ``verify`` as its verifier."""
 
     @actor.template()
     async def solve():

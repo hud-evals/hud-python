@@ -1,6 +1,3 @@
-"""``hud deploy``: the build context it uploads, what rides the build trigger instead, and
-how the build's end decides the exit."""
-
 from __future__ import annotations
 
 import io
@@ -38,7 +35,6 @@ LOG = [
 
 
 def streaming(frames: list[dict[str, Any]]) -> Any:
-    """A build-log socket that sends ``frames`` and closes."""
 
     async def handler(websocket: WebSocket, params: dict[str, str]) -> None:
         await websocket.accept()
@@ -51,7 +47,6 @@ def streaming(frames: list[dict[str, Any]]) -> Any:
 
 @pytest.fixture
 def builds(signed_in: FakeServices, hud: Hud) -> FakeServices:
-    """A directory holding the ``example`` environment, and a platform that builds it."""
     write_files(hud.cwd, {"env.py": ENV_PY, "Dockerfile.hud": "FROM python:3.12\n"})
     upload = f"{signed_in.url('api')}/uploads/{BUILD_ID}"
     signed_in.route(
@@ -67,7 +62,6 @@ def builds(signed_in: FakeServices, hud: Hud) -> FakeServices:
 
 
 def uploaded(services: FakeServices) -> set[str]:
-    """Member names of the build context tarball the platform received."""
     (upload,) = services.requests("api", "PUT", "/uploads/{id}")
     with tarfile.open(fileobj=io.BytesIO(upload.body), mode="r:gz") as archive:
         return set(archive.getnames())
@@ -134,7 +128,7 @@ def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
             "src/build/out.o": "",
             "keep.pyc": "",
             "drop.pyc": "",
-            ".dockerignore": "*.pyc\n!keep.pyc\n/build\n",
+            ".dockerignore": "*.pyc\n!keep.pyc\n/build\n!nested/.env.prod\n!.git\n",
         },
     )
 

@@ -1,5 +1,3 @@
-"""A Bash grader that scores selected tests from a JUnit report."""
-
 from __future__ import annotations
 
 import shlex

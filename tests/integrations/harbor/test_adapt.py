@@ -41,7 +41,6 @@ SECRET = "sk-live-secret"
 
 
 def load_case(case: str, tmp_path: Path, hud_env: HudEnv) -> Path:
-    """Assemble ``case`` in ``tmp_path``, with a host secret its templates must never leak."""
     dataset = tmp_path / case
     assemble_case(CASES / case, dataset)
     hud_env.set(HARBOR_JUDGE_KEY=SECRET)
@@ -66,7 +65,6 @@ def file_tree(root: Path) -> dict[str, bytes | str]:
 
 
 def observed(row: Task) -> dict[str, Any]:
-    """The fields of an adapted row that ``expected.toml`` paths point into."""
     config = row.runtime_config
     assert config is not None and config.compose is not None
     root, document = config.compose.root, config.compose.document
@@ -93,7 +91,6 @@ def observed(row: Task) -> dict[str, Any]:
 
 
 def assert_stock_compose_complete(compose_path: Path) -> None:
-    """Every service has an image, and every path a build reads resolves inside the project."""
     project_root = compose_path.parent.resolve()
     services = json.loads(compose_path.read_text("utf-8"))["services"]
     for name, service in services.items():
@@ -187,7 +184,6 @@ def test_adapting_a_dataset_writes_the_projects_and_findings_its_case_expects(
 
 
 def main_image(dataset: Path, requirement: str) -> str:
-    """The image the adapted single task's ``main`` Compose service runs."""
     (row,) = harbor.adapt(dataset, hud_requirement=requirement).taskset
     assert row.runtime_config is not None and row.runtime_config.compose is not None
     assert isinstance(row.runtime_config.compose.document, Path)

@@ -1,4 +1,3 @@
-# Each task carries its own resources, limits and agent budget.
 [task.gpu]
 placement = { resources = { cpu = 4.0, memory_mb = 8192, storage_mb = 32768, gpu = { count = 2, type = ["H100"] } } }
 

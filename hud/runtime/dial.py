@@ -1,8 +1,3 @@
-"""Opening a connection to an environment's control channel by its address's scheme.
-
-``tcp://`` (or none), ``tls://``, ``ws://`` and ``wss://`` each yield an asyncio stream pair.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -26,7 +21,10 @@ _CARRIERS: set[asyncio.Task[None]] = set()
 
 
 def dialer(url: str, headers: Mapping[str, str]) -> Callable[[], Awaitable[Streams]]:
-    """The function that opens one connection to ``url``; a WebSocket 5xx means not serving yet."""
+    """Return a connector for ``url`` (``tcp``, ``tls``, ``ws`` or ``wss``).
+
+    A WebSocket 5xx raises ``ConnectionRefusedError``, so callers treat it as not serving yet.
+    """
     parts = urlsplit(url)
     host = parts.hostname or "127.0.0.1"
     port = parts.port
@@ -64,7 +62,6 @@ async def _websocket(url: str, headers: dict[str, str]) -> Streams:
 async def _carry(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter, websocket: Any
 ) -> None:
-    """Carry bytes between a stream pair and a WebSocket until one side closes, then close both."""
 
     async def tcp_to_ws() -> None:
         while data := await reader.read(65536):

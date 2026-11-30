@@ -1,12 +1,3 @@
-"""browser-use as a HUD agent, driving the browser an environment publishes as ``cdp``.
-
-``BrowserCDP`` opens the capability as a browser-use ``Browser``. The run records one agent
-step with browser-use's final answer.
-"""
-
-# No ``from __future__ import annotations``: the rollout reads ``__call__``'s parameters at
-# runtime to learn what the agent takes.
-
 import os
 from typing import ClassVar, Self
 from urllib.parse import urlsplit, urlunsplit

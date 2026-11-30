@@ -1,5 +1,3 @@
-"""``hud harbor`` — import Harbor tasks and job runs into HUD tasksets."""
-
 from __future__ import annotations
 
 import tempfile
@@ -57,13 +55,10 @@ _STATUS_STYLE: dict[TaskStatus, str] = {
 
 
 class _UnreadReport(BaseModel):
-    """A report in a schema this hud version does not read."""
-
     schema_version: str
 
 
 def _report_schema(report: Any) -> str:
-    """Route a report by its schema: one this hud version reads, or one it does not."""
     schema = report.get("schema_version") if isinstance(report, dict) else None
     return "read" if schema in REPORT_SCHEMAS else "unread"
 
@@ -81,15 +76,26 @@ class _Report(
 
 @dataclass(frozen=True)
 class _Target:
-    """The taskset an import writes to."""
-
     name: str
-    # None for a taskset the import creates, in ``placement``.
     id: str | None
     placement: Placement | None = None
 
 
-@harbor_app.command("import")
+@harbor_app.command(
+    "import",
+    help="""Import Harbor task folders and job runs into a taskset.
+
+    [not dim]Each task folder becomes an environment and a task of the taskset; each job
+    folder becomes a HUD job whose trials are traces of the tasks they ran. Runs of
+    tasks imported earlier link to them, so a job can be imported on its own.
+    Importing the same folders again resumes an import that stopped.
+
+    Examples:
+        hud harbor import ./tasks ./jobs/2026-10-01__12-00 --taskset tb2
+        hud harbor import ./jobs/2026-10-02__09-00          # into the directory's taskset
+        hud harbor import bundle.zip -t tb2 --no-wait --json
+        hud harbor import ./tasks --dry-run[/not dim]""",
+)
 def import_command(
     paths: list[Path] = typer.Argument(
         ...,
@@ -128,19 +134,6 @@ def import_command(
         False, "--dry-run", help="Print the planned action without making changes."
     ),
 ) -> Any:
-    """Import Harbor task folders and job runs into a taskset.
-
-    [not dim]Each task folder becomes an environment and a task of the taskset; each job
-    folder becomes a HUD job whose trials are traces of the tasks they ran. Runs of
-    tasks imported earlier link to them, so a job can be imported on its own.
-    Importing the same folders again resumes an import that stopped.
-
-    Examples:
-        hud harbor import ./tasks ./jobs/2026-10-01__12-00 --taskset tb2
-        hud harbor import ./jobs/2026-10-02__09-00          # into the directory's taskset
-        hud harbor import bundle.zip -t tb2 --no-wait --json
-        hud harbor import ./tasks --dry-run[/not dim]
-    """
     archive = _given_archive(paths)
     platform = PlatformClient.from_settings()
     state = DirectoryState(AuthScope.resolve(platform))
@@ -196,7 +189,15 @@ def import_command(
     return _conclude(platform, imported, plan)
 
 
-@harbor_app.command("imports")
+@harbor_app.command(
+    "imports",
+    help="""List recent Harbor imports, newest first.
+
+    [not dim]Examples:
+        hud harbor imports
+        hud harbor imports --taskset tb2
+        hud harbor imports --json[/not dim]""",
+)
 def imports_command(
     taskset: str | None = typer.Option(
         None, "--taskset", "-t", help="Only imports into this taskset (name or ID)"
@@ -206,13 +207,6 @@ def imports_command(
         False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
     ),
 ) -> Any:
-    """List recent Harbor imports, newest first.
-
-    [not dim]Examples:
-        hud harbor imports
-        hud harbor imports --taskset tb2
-        hud harbor imports --json[/not dim]
-    """
     platform = PlatformClient.from_settings()
     taskset_id = None
     if taskset is not None:
@@ -249,18 +243,19 @@ def imports_command(
     return payload
 
 
-@harbor_app.command("report")
-def report_command(
-    import_id: str = typer.Argument(..., help="Import ID (see hud harbor imports)"),
-    wait: bool = typer.Option(False, "--wait", help="Follow a running import until it ends"),
-) -> Any:
-    """Show what a Harbor import did with each task, job, and trial.
+@harbor_app.command(
+    "report",
+    help="""Show what a Harbor import did with each task, job, and trial.
 
     [not dim]Examples:
         hud harbor report <import-id>
         hud harbor report <import-id> --wait
-        hud harbor report <import-id> --json[/not dim]
-    """
+        hud harbor report <import-id> --json[/not dim]""",
+)
+def report_command(
+    import_id: str = typer.Argument(..., help="Import ID (see hud harbor imports)"),
+    wait: bool = typer.Option(False, "--wait", help="Follow a running import until it ends"),
+) -> Any:
     platform = PlatformClient.from_settings()
     imported = _get_import(platform, import_id)
     if not imported.ended and not wait:
@@ -270,7 +265,18 @@ def report_command(
     return _conclude(platform, imported, {})
 
 
-@harbor_app.command("cancel")
+@harbor_app.command(
+    "cancel",
+    help="""Cancel a Harbor import.
+
+    [not dim]What it imported before stopping stays in HUD; importing the same
+    folders again resumes it.
+
+    Examples:
+        hud harbor cancel <import-id>
+        hud harbor cancel <import-id> --yes --json
+        hud harbor cancel <import-id> --dry-run --json[/not dim]""",
+)
 def cancel_command(
     import_id: str = typer.Argument(..., help="Import ID (see hud harbor imports)"),
     yes: bool = typer.Option(
@@ -283,16 +289,6 @@ def cancel_command(
         False, "--dry-run", help="Print the planned action without making changes."
     ),
 ) -> Any:
-    """Cancel a Harbor import.
-
-    [not dim]What it imported before stopping stays in HUD; importing the same
-    folders again resumes it.
-
-    Examples:
-        hud harbor cancel <import-id>
-        hud harbor cancel <import-id> --yes --json
-        hud harbor cancel <import-id> --dry-run --json[/not dim]
-    """
     platform = PlatformClient.from_settings()
     imported = _get_import(platform, import_id)
     if imported.ended:
@@ -326,7 +322,6 @@ def _import_format(platform: PlatformClient) -> imports.ImportFormat:
 
 
 def _given_archive(paths: list[Path]) -> Path | None:
-    """The zip to import as it is, when the command was given one."""
     archives = [path for path in paths if path.suffix.lower() == ".zip" and not path.is_dir()]
     if not archives:
         return None
@@ -342,7 +337,6 @@ def _given_archive(paths: list[Path]) -> Path | None:
 
 
 def _taskset_ref(ref: str) -> uuid.UUID | str:
-    """``ref`` as a taskset ID, else as the taskset name HUD normalizes it to."""
     try:
         return uuid.UUID(ref)
     except ValueError:
@@ -366,10 +360,6 @@ def _resolve_target(
     project: str | None,
     name: str,
 ) -> _Target:
-    """The taskset named by ``--taskset``, the directory, or ``name``.
-
-    An ID has to name an existing taskset; a name with no taskset is created.
-    """
     given = taskset or (str(link.taskset_id) if link.taskset_id else name)
     ref = _taskset_ref(given)
     record = find_taskset(platform, str(ref))
@@ -458,7 +448,6 @@ def _get_import(platform: PlatformClient, import_id: str) -> imports.Import:
 
 
 def _conclude(platform: PlatformClient, imported: imports.Import, plan: dict[str, Any]) -> Any:
-    """Follow the import until it ends, then show its report; one that did not complete fails."""
     if not imported.ended:
         imported = _follow(platform, imported.id)
     report = _read_report(platform, imported)

@@ -1,5 +1,3 @@
-"""Generic HUD platform API client."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -16,8 +14,6 @@ T = TypeVar("T")
 
 
 class Page(BaseModel, Generic[T]):
-    """One page of a HUD API listing."""
-
     items: list[T]
     total: int
 
@@ -58,13 +54,6 @@ class _PlatformSettings(HudSettings):
 
 @dataclass(frozen=True)
 class PlatformClient:
-    """Sync/async client for the HUD platform API; HTTP errors raise ``HudRequestError``.
-
-    A call naming a reply type gets the body as that type (else ``HudReplyError``), any other the
-    decoded JSON. Paths are version-free; ``api_prefix`` is prepended. ``api_key`` is ``None``
-    when signed out, and ``require_key`` and every request then raise ``HudAuthenticationError``.
-    """
-
     api_url: str
     api_key: str | None
     api_prefix: str = "/v2"
@@ -75,7 +64,6 @@ class PlatformClient:
 
     @classmethod
     def from_settings(cls) -> PlatformClient:
-        """The platform HUD's settings name, signed in with ``HUD_API_KEY`` when it is set."""
         platform = _PlatformSettings()
         return cls(
             platform.api_url,
@@ -87,14 +75,12 @@ class PlatformClient:
         )
 
     def require_key(self) -> str:
-        """``api_key``, or ``HudAuthenticationError`` when signed out."""
         if self.api_key is None:
             raise HudAuthenticationError("HUD_API_KEY is required")
         return self.api_key
 
     @property
     def base_url(self) -> str:
-        """Origin + version prefix, e.g. ``https://api.hud.ai/v2``."""
         return f"{self.api_url.rstrip('/')}{self.api_prefix}"
 
     def url(self, path: str, params: dict[str, Any] | None = None) -> str:

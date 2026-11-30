@@ -105,9 +105,6 @@ GPU_DRIVER_MOUNTS = tuple(
 
 @dataclass(frozen=True, slots=True)
 class Account:
-    """A Docker ``USER`` spec resolved against an image's ``/etc/passwd`` and ``/etc/group``."""
-
-    # The uid and gid to drop to; ``None`` keeps root.
     identity: tuple[int, int] | None
     # ``HOME`` from the passwd entry of a non-root account; like Docker, it is only a
     # default beneath an explicit ``ENV HOME`` of the image.
@@ -346,10 +343,6 @@ def copy_artifact(source: Path, target: Path, exclude: list[str], *, name: str) 
 
 
 def task_path(guest: str) -> Path:
-    """Return the controller path behind ``guest`` as the agent sees it.
-
-    Authored volumes live under their task mount rather than the authored root.
-    """
     path = PurePosixPath("/", guest)
     mounts = [mount for mount in task_mounts if path.is_relative_to(mount.dst)]
     if not mounts:
@@ -473,9 +466,7 @@ async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
             except (RuntimeError, OSError) as error:
                 collected = Grade(is_error=True, content=str(error))
             else:
-                # A separate verifier's grade replaces the run's; this one only ends the task.
                 collected = Grade(reward=0.0, content="collected for the separate verifier")
-            # The verifier runs from this session's files, not this run, so its outcome goes too.
             (session / "actor-grade.json").write_text(collected.model_dump_json())
             yield collected
         else:

@@ -1,5 +1,3 @@
-"""``hud deploy``: upload an environment and build it on the HUD platform."""
-
 from __future__ import annotations
 
 import ast
@@ -45,10 +43,8 @@ from hud.utils.process import inherit_environment, run_until_terminated
 
 hud_console = HUDConsole()
 
-# Never uploaded. Applied last, so a ``.dockerignore`` negation cannot re-include them.
 SENSITIVE_EXCLUDES = [".git", ".env", ".env.*", "*.env"]
 
-# Local junk no image needs. Applied first, so ``.dockerignore`` can re-include any of it.
 DEFAULT_EXCLUDES = [
     "__pycache__",
     "*.pyc",
@@ -63,7 +59,6 @@ DEFAULT_EXCLUDES = [
     "Thumbs.db",
 ]
 
-# Directories skipped when looking for ``Environment(...)`` declarations.
 _UNSEARCHED_DIRS = {
     ".git",
     ".venv",
@@ -75,7 +70,6 @@ _UNSEARCHED_DIRS = {
     ".ruff_cache",
 }
 
-# The runtimes --runtime can save as a registry's default.
 _REGISTRY_RUNTIMES = ("hud", "modal")
 
 
@@ -189,8 +183,6 @@ class _BuildStatus(TypedDict):
 
 @dataclass(frozen=True)
 class _DeployResult:
-    """JSON document for one deploy; a dry run fills the plan fields, a build the build fields."""
-
     success: bool
     action: str = "deploy"
     build_id: str | None = None
@@ -203,6 +195,20 @@ class _DeployResult:
     build_arg_keys: list[str] = field(default_factory=list)
     dotenv_pending: bool = False
     details: dict[str, Any] = field(default_factory=dict)
+
+
+DEPLOY_HELP = """Build an environment on the HUD platform and stream the build logs.
+
+The directory argument is an environment directory or an env.py file. The name comes
+from the Environment(...) declaration; pass --name when the tree declares more than
+one. For a file, only its own declarations count and its parent directory is
+uploaded. Set Compose and other run settings with --runtime-config.
+
+[not dim]Examples:
+    hud deploy
+    hud deploy --name judge
+    hud deploy --yes --json
+    hud deploy --dry-run --json[/not dim]"""
 
 
 def deploy_command(
@@ -274,19 +280,6 @@ def deploy_command(
         help="Skip confirmation prompts (required in non-interactive terminals).",
     ),
 ) -> Any:
-    """Build an environment on the HUD platform and stream the build logs.
-
-    DIRECTORY is an environment directory or an env.py file. The name comes from
-    the Environment(...) declaration; pass --name when the tree declares more than
-    one. For a file, only its own declarations count and its parent directory is
-    uploaded. Set Compose and other run settings with --runtime-config.
-
-    [not dim]Examples:
-        hud deploy
-        hud deploy --name judge
-        hud deploy --yes --json
-        hud deploy --dry-run --json[/not dim]
-    """
     platform = PlatformClient.from_settings()
     source = Path(directory).expanduser().resolve()
     if source.is_file():
@@ -538,7 +531,6 @@ async def _upload_and_build(
     optional: dict[str, Any],
     link: DirectoryState | None,
 ) -> _DeployResult:
-    """Upload the build context, trigger the build, stream its logs, and wait for it."""
     hud_console.progress_message("Getting upload URL...")
     started = time.time()
     upload = await platform.apost("/builds/upload-url", _BuildUpload)

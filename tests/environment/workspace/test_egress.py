@@ -1,10 +1,3 @@
-"""A bounded workspace's ways out: the policy proxy, peer forwards and the bridge.
-
-The proxy and each peer forward serve on a unix socket, and the bridge offers
-them as ports inside the workspace's network. Scenarios speak to them over real
-sockets; the internet behind the proxy is ``internet``.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -55,15 +48,6 @@ def internet(
     servers: Mapping[str, int] | None = None,
     resolve: Mapping[str, str] | None = None,
 ) -> None:
-    """Stand in for the internet, as a process in the test reaches it by name, until the
-    test ends.
-
-    Each name in ``servers`` resolves to a public address of its own, and a connection
-    to that address reaches the local port the test serves the host on, so code that
-    refuses anything but the public internet still reaches a test server. A name in
-    ``resolve`` resolves to the address given. Every other name fails to resolve, as it
-    would offline; IP literals and ``localhost`` resolve as usual.
-    """
     public = {name: f"6.0.0.{index}" for index, name in enumerate(servers or {}, start=1)}
     ports = {public[name]: port for name, port in (servers or {}).items()}
     addresses = {**public, **(resolve or {})}
@@ -92,7 +76,6 @@ def internet(
 
 @contextmanager
 def sockets() -> Generator[Path]:
-    """A socket directory outside the pytest tmp dir: unix socket paths cap near 104 bytes."""
     directory = Path(tempfile.mkdtemp(dir="/tmp"))
     try:
         yield directory
@@ -112,7 +95,6 @@ def proxy(allowed: set[str], **options: Any) -> Generator[Egress]:
 
 
 def exchange(path: Path, request: bytes) -> bytes:
-    """One request to a unix-socket proxy, and its whole response."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(5)
         client.connect(str(path))
@@ -329,7 +311,6 @@ def serving(handler: type[BaseHTTPRequestHandler]) -> Generator[int]:
 
 @contextmanager
 def raw_upstream(answer: bytes) -> Generator[int]:
-    """A server that reads one request to its blank line and answers ``answer``."""
     server = socket.create_server(("127.0.0.1", 0))
     server.settimeout(5)
 
@@ -350,7 +331,6 @@ def raw_upstream(answer: bytes) -> Generator[int]:
 
 @contextmanager
 def half_close_upstream(listener: socket.socket) -> Generator[list[bytes]]:
-    """Reads a connection to its EOF, records it, then answers ``RESPONSE``."""
     requests: list[bytes] = []
     listener.settimeout(5)
 
@@ -372,7 +352,6 @@ def half_close_upstream(listener: socket.socket) -> Generator[list[bytes]]:
 def bridge(
     egress: Egress, cwd: Path, **options: Any
 ) -> Generator[tuple[int, subprocess.Popen[bytes]]]:
-    """The bridge process serving ``egress`` on a free loopback port."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as holder:
         holder.bind(("127.0.0.1", 0))
         port = holder.getsockname()[1]
@@ -532,7 +511,6 @@ def test_the_bridge_ignores_workspace_imports_and_closes_reset_connections(
                 closed = upstream.recv(1)
 
     assert not marker.exists()
-    # Where the sockets live is configuration, not something a process listing shows.
     assert str(directory) not in command_line
     assert closed == b""
 
@@ -569,8 +547,6 @@ print(" ".join(statuses))
 async def test_overlapping_verifier_runs_keep_their_own_policies_and_credentials(
     tmp_path: Path,
 ) -> None:
-    """Each verifier run is held to its own allowlist behind its own credential,
-    and a second run waits for the first to release the visitor route."""
     root = tmp_path / "root"
 
     def visitor(name: str, own: str, other: str) -> Any:
@@ -660,7 +636,6 @@ async def test_a_verifier_run_is_held_to_the_policy_it_runs_under(
 
 @contextmanager
 def relay_to(upstream: type[BaseHTTPRequestHandler], **connection: Any) -> Generator[int]:
-    """A connection relay in front of ``upstream``, holding the controller's credential."""
     with (
         serving(upstream) as port,
         ConnectionRelay(
@@ -771,3 +746,10 @@ def test_a_connection_relay_drops_process_credentials_the_connection_does_not_se
     assert received["authorization"] == "Bearer scoped-runtime-token"
     assert placeholder.casefold() not in received
     assert "model-visible" not in received.values()
+
+
+def test_a_peer_name_from_a_task_never_chooses_where_its_socket_lives() -> None:
+    with proxy(set()) as egress:
+        _, _, path = egress.add_peer(Peer("../../escaped", 8000))
+
+    assert Path(path).parent == egress.socket_dir

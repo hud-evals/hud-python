@@ -1,5 +1,3 @@
-"""Native graders for HUD evaluation."""
-
 from __future__ import annotations
 
 from .base import Grader, SubScore

@@ -1,5 +1,3 @@
-"""``hud jobs`` — list jobs, inspect traces, and cancel rollouts."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -60,21 +58,22 @@ jobs_app = CLI(
 )
 
 
-@jobs_app.command("list")
+@jobs_app.command(
+    "list",
+    help="""List recent jobs.
+
+    [not dim]Examples:
+        hud jobs list
+        hud jobs list --json
+        hud jobs list --quiet | xargs -n1 hud jobs get
+        hud jobs list -n 50[/not dim]""",
+)
 def list_command(
     quiet: bool = typer.Option(
         False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
     ),
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
-    """List recent jobs.
-
-    [not dim]Examples:
-        hud jobs list
-        hud jobs list --json
-        hud jobs list --quiet | xargs -n1 hud jobs get
-        hud jobs list -n 50[/not dim]
-    """
     items = PlatformClient.from_settings().get("/jobs", Page[_Row], params={"limit": limit}).items
     if quiet:
         for job in items:
@@ -106,7 +105,15 @@ def list_command(
     return items
 
 
-@jobs_app.command("get")
+@jobs_app.command(
+    "get",
+    help="""Show traces for a specific job.
+
+    [not dim]Examples:
+        hud jobs get <job-id>
+        hud jobs get <job-id> --json
+        hud jobs get <job-id> --quiet[/not dim]""",
+)
 def get_command(
     job_id: str = typer.Argument(..., help="Job ID"),
     quiet: bool = typer.Option(
@@ -114,13 +121,6 @@ def get_command(
     ),
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
-    """Show traces for a specific job.
-
-    [not dim]Examples:
-        hud jobs get <job-id>
-        hud jobs get <job-id> --json
-        hud jobs get <job-id> --quiet[/not dim]
-    """
     client = PlatformClient.from_settings()
     job_id = str(UUID(job_id))
     try:
@@ -164,7 +164,16 @@ def get_command(
     return items
 
 
-@jobs_app.command("cancel")
+@jobs_app.command(
+    "cancel",
+    help="""Cancel remote rollouts for a job, a trace, or every active job.
+
+    [not dim]Examples:
+        hud jobs cancel <job-id>
+        hud jobs cancel <job-id> --trace-id <trace-id> --yes --json
+        hud jobs cancel --all --yes
+        hud jobs cancel <job-id> --dry-run --json[/not dim]""",
+)
 def cancel_job_command(
     job_id: str | None = typer.Argument(
         None, help="Job ID to cancel. Omit to cancel all active jobs with --all."
@@ -185,14 +194,6 @@ def cancel_job_command(
         False, "--dry-run", help="Print the planned action without making changes."
     ),
 ) -> Any:
-    """Cancel remote rollouts for a job, a trace, or every active job.
-
-    [not dim]Examples:
-        hud jobs cancel <job-id>
-        hud jobs cancel <job-id> --trace-id <trace-id> --yes --json
-        hud jobs cancel --all --yes
-        hud jobs cancel <job-id> --dry-run --json[/not dim]
-    """
     if not job_id and not all_jobs:
         raise CliError(
             error="usage",

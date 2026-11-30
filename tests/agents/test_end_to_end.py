@@ -1,10 +1,3 @@
-"""Each CLI agent takes the workspace fixture environment to its reward on a real model
-through the HUD gateway. A reward of 1 proves the prompt reached the model, its tools
-edited the workspace, and the grade came from the right task.
-
-Each agent runs its default model, so this lane is what proves the defaults work.
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

@@ -1,5 +1,3 @@
-"""Environment: capabilities and task templates served over the HUD wire protocol."""
-
 from __future__ import annotations
 
 import contextlib
@@ -36,8 +34,6 @@ LOGGER = logging.getLogger("hud.environment")
 P = ParamSpec("P")
 T = TypeVar("T")
 
-# The control session whose task call is running; session-keyed state (per-session
-# state dirs, claims a capability's server ties to one session) keys on it.
 current_session_id: ContextVar[str | None] = ContextVar("hud_current_session_id", default=None)
 
 
@@ -49,14 +45,6 @@ class _TaskFunction(Protocol[P]):
 
 
 class Answer(BaseModel, Generic[T]):
-    """The maybe-parsed answer a ``returns=``-typed task receives for grading.
-
-    When a task specifies ``returns=SomeModel``, the answer received by the
-    task's evaluate phase is an ``Answer[SomeModel]``: ``content`` is the agent's
-    answer parsed into the declared type (or the original string when parsing
-    failed — grade it accordingly), ``raw`` is always the string as submitted.
-    """
-
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     content: T = Field(description="The parsed structured answer")
@@ -124,16 +112,12 @@ class TaskTemplate(Generic[P]):
         self.id = id
         self.description = description
         self.func: Callable[..., AsyncGenerator[Any, Any]] = func
-        # Type(s) the agent is given as input (a model or union; ``None`` = text).
         self.input_type = input
-        # Type the agent must produce (``None`` = plain text). Drives answer
-        # deserialization into ``Answer[T]``.
         self.return_type = returns
         self.sig = _parameter_signature(cast("types.FunctionType", func))
         functools.update_wrapper(self, func)
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> EvalTask:
-        # Avoid the environment -> eval import cycle.
         from hud.eval.task import Task
 
         bound = self.sig.bind(*args, **kwargs)
@@ -152,17 +136,12 @@ class Environment:
     ) -> None:
         self.name = name
         self.version = version
-        # Published capabilities; hooks publish the ones the env runs itself at serve time.
         self.capabilities: list[Capability] = []
         self._started = False
         self._hooks_done = False
         for entry in capabilities or []:
             self.add_capability(entry)
-        # Registered task templates by id (the ``@env.template`` registry).
-        # Each value mints concrete ``Task`` rows when called.
         self.tasks: dict[str, TaskTemplate[Any]] = {}
-        # Backing-daemon lifecycle hooks run once by the serving host
-        # around its lifetime.
         self._on_start: list[Callable[[], Awaitable[None]]] = []
         self._on_stop: list[Callable[[], Awaitable[None]]] = []
         self._on_task_teardown: list[Callable[[], Awaitable[None]]] = []
@@ -259,7 +238,6 @@ class Environment:
         self.capabilities = [c for c in self.capabilities if c.name != cap.name] + [cap]
 
     def capability(self, name: str) -> Capability:
-        """Look up a published capability by name."""
         cap = next((c for c in self.capabilities if c.name == name), None)
         if cap is None:
             raise KeyError(f"unknown capability: {name!r}")
@@ -282,10 +260,6 @@ class Environment:
         track_files: bool = True,
         **kwargs: Any,
     ) -> Workspace:
-        """Attach a ``Workspace`` serving ``name`` over ``ssh``; extra kwargs go to ``Workspace``.
-
-        With ``track_files`` its capability declares the ``filetracking`` observation.
-        """
         if name in self._workspaces:
             raise ValueError(f"workspace capability {name!r} is already attached")
         ws = Workspace(root, track_files=track_files, **kwargs)

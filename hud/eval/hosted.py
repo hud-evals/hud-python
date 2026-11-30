@@ -1,5 +1,3 @@
-"""Rollouts the HUD platform runs whole, agent included."""
-
 from __future__ import annotations
 
 import asyncio
@@ -45,12 +43,6 @@ async def hosted_rollout(
     trace_id: str | None = None,
     rollout_timeout: float | None = None,
 ) -> Trace:
-    """Run one rollout whole on the HUD platform and fold its trace into a ``Trace``.
-
-    The platform reports the trace. Failures, including a timeout, come back as
-    ``Trace.failed``; a timeout or a local cancel also requests remote
-    cancellation, and a cancel then propagates.
-    """
     trace_id = trace_id or uuid.uuid4().hex
     parent = parent_trace(trace_id)
     parent_trace_id = str(parent) if parent is not None else None
@@ -117,7 +109,6 @@ async def _submit_and_await(
     spec = {"type": agent_type.value, "config": {**agent.dump(), **(task.agent_config or {})}}
     platform = PlatformClient.from_settings()
     payload: dict[str, Any] = {
-        # The SDK's hex ids travel as canonical UUID strings.
         "trace_id": str(uuid.UUID(trace_id)),
         "job_id": str(uuid.UUID(job_id)),
         "env": task.env,
@@ -141,7 +132,6 @@ async def _submit_and_await(
 
 
 def _fold(state: _TraceState, trace_id: str) -> Trace:
-    """Build the local view of a remotely-executed rollout from its trace state."""
     trace = Trace()
     # The poll loop only returns terminal states.
     trace.status = cast("TraceStatus", state["status"])

@@ -1,10 +1,8 @@
-"""The control channel as a peer speaks it: a task's typed start and answer, how a
-session's template is torn down, a request at the frame limit, sessions that drop and
-resume, capability streams tunneled through its port, and malformed frames."""
-
 from __future__ import annotations
 
 import asyncio
+import socket
+import struct
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -193,8 +191,25 @@ async def test_a_grade_still_running_ends_with_its_session() -> None:
     assert closed == ["closed"]
 
 
+async def test_a_template_whose_cleanup_fails_still_returns_its_grade() -> None:
+    env = Environment("messy")
+
+    @env.template()
+    async def messy():
+        try:
+            yield "go"
+            yield 1.0
+        finally:
+            raise RuntimeError("cleanup failed")
+
+    async with serving(env) as runtime, session(runtime.url) as peer:
+        await peer.call("tasks.setup", {"id": "messy"})
+        graded = await peer.call("tasks.grade", {"answer": "x"})
+
+    assert graded["result"]["score"] == 1.0
+
+
 def start_of_size(size: int) -> dict[str, Any]:
-    """A ``tasks.setup`` frame for ``echo`` of exactly ``size`` bytes, without its newline."""
     frame: dict[str, Any] = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -226,6 +241,25 @@ async def test_a_request_at_the_frame_limit_reaches_its_task() -> None:
         f"{len(data)} {data[-8:]}",
         1.0,
     )
+
+
+async def test_a_setup_whose_prompt_is_past_the_frame_limit_closes_its_template() -> None:
+    events: list[str] = []
+    env = Environment("oversized")
+
+    @env.template()
+    async def flood():
+        try:
+            yield "x" * FRAME_LIMIT
+            yield 1.0
+        finally:
+            events.append("closed")
+
+    async with serving(env) as runtime, session(runtime.url) as peer:
+        refused = await peer.call("tasks.setup", {"id": "flood"})
+        closed = list(events)
+
+    assert ("error" in refused, closed) == (True, ["closed"])
 
 
 def tagged() -> Environment:
@@ -292,7 +326,6 @@ async def test_a_connection_cannot_name_another_connections_session() -> None:
 
 @pytest.fixture
 async def echo_port() -> AsyncIterator[int]:
-    """A daemon on the environment's network that echoes every byte back."""
 
     async def echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -373,6 +406,31 @@ async def test_raw_bytes_sent_with_the_preface_reach_the_daemon(
 
     assert opened == {"jsonrpc": "2.0", "id": 1, "result": {}}
     assert echoed == b"raw bytes"
+
+
+async def test_a_tunneled_stream_its_client_resets_ends_at_the_daemon() -> None:
+    ended = asyncio.Event()
+
+    async def daemon(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()
+        ended.set()
+        writer.close()
+
+    server = await asyncio.start_server(daemon, "127.0.0.1", 0)
+    try:
+        async with serving(echo_env(server.sockets[0].getsockname()[1])) as runtime:
+            async with wire(runtime.url) as stream:
+                opened = await stream.call("tunnel.open", {"capability": "echo"})
+                linger = struct.pack("ii", 1, 0)
+                stream.writer.get_extra_info("socket").setsockopt(
+                    socket.SOL_SOCKET, socket.SO_LINGER, linger
+                )
+                stream.writer.transport.abort()
+            await asyncio.wait_for(ended.wait(), timeout=5)
+    finally:
+        server.close()
+
+    assert opened["result"] == {}
 
 
 @pytest.mark.parametrize("frame", [b"\n", b"\xff\n", b"[]\n"], ids=["json", "encoding", "shape"])

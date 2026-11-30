@@ -1,5 +1,3 @@
-"""Byte plumbing: splicing two streams, and forwarding command output."""
-
 from __future__ import annotations
 
 import asyncio
@@ -11,8 +9,6 @@ if TYPE_CHECKING:
 
 
 async def _pump(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    # Resets are a normal end for tunneled streams (an SSH client hanging up, a container
-    # dying). A reset carries no EOF, so close the far side or it waits forever.
     try:
         while data := await reader.read(65536):
             writer.write(data)
@@ -58,7 +54,6 @@ async def forward_output(
     reader: asyncio.StreamReader | asyncssh.SSHReader[bytes],
     writer: asyncssh.SSHWriter[bytes],
 ) -> None:
-    """Forward command output with SSH backpressure."""
     while chunk := await reader.read(65536):
         writer.write(chunk)
         await writer.drain()

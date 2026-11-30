@@ -1,6 +1,3 @@
-"""``hud project use``: choosing the Project a directory places new work in, and the
-directory link (``.hud/config.json``) that remembers the choice."""
-
 from __future__ import annotations
 
 import json
@@ -27,7 +24,6 @@ PROJECTS = [
 
 @pytest.fixture
 def projects(signed_in: FakeServices) -> FakeServices:
-    """The platform listing ``PROJECTS`` and answering each by id."""
     signed_in.route("api", "GET", "/v2/projects", json={"items": PROJECTS, "total": 3})
     for project in PROJECTS:
         signed_in.route("api", "GET", f"/v2/projects/{project['id']}", json=project)

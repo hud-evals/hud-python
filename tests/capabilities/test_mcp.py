@@ -1,11 +1,3 @@
-"""``MCPClient`` against FastMCP servers and scripted gateway faults.
-
-Tool calls go to a FastMCP server over each HTTP transport, or to a scripted
-streamable-HTTP server on the fake services that answers ``tools/call`` with a fault:
-a gateway status, a body that is not JSON, a dropped connection, or a response that
-never comes. Every faulted call fails with an error, once, instead of hanging.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -40,9 +32,8 @@ def tools() -> FastMCP:
     def add(a: int, b: int) -> int:
         return a + b
 
-    @server.tool
+    @server.tool(description="Always fail.")
     def refuse() -> str:
-        """Always fail."""
         raise ToolError("not today")
 
     return server
@@ -74,7 +65,6 @@ async def test_tool_calls_return_canonical_results_over_each_transport(
 
 
 def bearer_only(app: ASGIApp, token: str, seen: list[str]) -> ASGIApp:
-    """``app`` behind a gate that answers 401 to any HTTP request without ``token``."""
 
     async def gated(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
@@ -120,8 +110,6 @@ def result(request: Request, body: dict[str, Any]) -> Reply:
 
 
 class ScriptedMCPServer:
-    """A streamable-HTTP MCP server that answers ``tools/call`` with a scripted reply."""
-
     def __init__(self, services: FakeServices, answer: Callable[[Request], Reply]) -> None:
         self.answer = answer
         self.url = f"{services.url('runtime')}/mcp"
@@ -245,9 +233,8 @@ async def test_a_cancelled_and_a_timed_out_tool_call_end_and_the_next_one_runs()
     started: list[str] = []
     server = tools()
 
-    @server.tool
+    @server.tool(description="Never answer.")
     async def wait() -> str:
-        """Never answer."""
         started.append("wait")
         await asyncio.Event().wait()
         return "unreachable"
@@ -275,9 +262,8 @@ async def test_a_cancelled_and_a_timed_out_tool_call_end_and_the_next_one_runs()
 async def test_a_tool_call_carries_the_callers_trace_id_to_the_server() -> None:
     server = FastMCP("probe")
 
-    @server.tool
+    @server.tool(description="The trace id the call arrived with.")
     def whoami() -> str:
-        """The trace id the call arrived with."""
         return get_mcp_trace_id() or ""
 
     async with mcp_server(server) as capability:
