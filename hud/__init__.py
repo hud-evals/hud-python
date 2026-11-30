@@ -41,7 +41,9 @@ _RETIRED = {
         ),
     ),
     **moved_to("hud.capabilities", "Connection"),
-    **moved_to("hud.clients", "connect"),
+    **served_from(
+        "hud.clients.client", "connect", instead="import it from `hud.environment.client` there"
+    ),
     **moved_to("hud.cli.tasksets", "SyncPlan"),
     **moved_to("hud.telemetry", "instrument"),
     **served_from("hud.train.client", "TrainingClient", instead=TRAINING_REPLACEMENT),

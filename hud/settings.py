@@ -1,13 +1,22 @@
+"""The SDK's configuration, read from ``HUD_*`` and provider environment variables.
+
+hud v0.7.0 removes ``settings`` and ``Settings`` from this module; both warn when code
+outside ``hud`` reads them.
+"""
+
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.sources import DotEnvSettingsSource, PydanticBaseSettingsSource
 
+from hud.utils.deprecation import Retired, resolve_retired
 
-class Settings(BaseSettings):
+
+class _Settings(BaseSettings):
     """Global settings for the HUD SDK."""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="allow")
@@ -165,4 +174,21 @@ class Settings(BaseSettings):
         return bool(self.telemetry_enabled and self.api_key)
 
 
-settings = Settings()
+_settings = _Settings()
+
+if TYPE_CHECKING:
+    Settings = _Settings
+    settings: _Settings
+
+_INSTEAD = (
+    "read the `HUD_*` environment variables, or use `PlatformClient.from_settings()` "
+    "(`api_key`, `api_url`, `gateway_url`) from `hud.utils.platform` there"
+)
+_RETIRED = {
+    "settings": Retired(lambda: _settings, _INSTEAD),
+    "Settings": Retired(lambda: _Settings, _INSTEAD),
+}
+
+
+def __getattr__(name: str) -> Any:
+    return resolve_retired(__name__, name, _RETIRED, outside_hud=True)

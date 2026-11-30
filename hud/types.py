@@ -21,7 +21,7 @@ from typing_extensions import TypeVar
 
 from hud.graders.base import Grade
 from hud.telemetry.context import get_current_trace_id
-from hud.utils.deprecation import moved_to, resolve_retired, warn_deprecated
+from hud.utils.deprecation import moved_to, resolve_retired, warn_deprecated, warn_outside_hud
 from hud.utils.serialization import JsonObject
 from hud.utils.time import now_iso
 
@@ -45,6 +45,9 @@ class AgentType(StrEnum):
 
     @property
     def is_cli(self) -> bool:
+        warn_outside_hud(
+            "`AgentType.is_cli`", "it has no replacement; every agent type is a CLI agent there"
+        )
         from hud.agents.cli import CLIAgent
 
         return issubclass(self.cls, CLIAgent)
@@ -392,6 +395,7 @@ class Trace(BaseModel):
     def prompt_text(self) -> str | None:
         """The prompt's text turns joined by blank lines (images and resources dropped), or
         ``None`` when no prompt was recorded."""
+        warn_outside_hud("`Trace.prompt_text`", "read the first user step in `trace.steps` there")
         user = next((step for step in self.steps if step.source == "user"), None)
         if user is None:
             return None
