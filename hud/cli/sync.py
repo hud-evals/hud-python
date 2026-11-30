@@ -23,7 +23,6 @@ from hud.cli.deploy import RegistryEnvironment
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.cli.tasksets import diff, find_taskset, upload_taskset
 from hud.eval.taskset import Taskset
-from hud.settings import settings
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import Page, PlatformClient
@@ -243,7 +242,9 @@ def sync_tasks_command(
     if link_target or (link.taskset_id is None and project is None):
         if state.update(DirectoryLink(taskset_id=UUID(result["taskset_id"]))):
             hud_console.dim_info("Taskset ID saved to:", str(CONFIG_PATH))
-        hud_console.info(f"  {settings.hud_web_url}/tasksets/{result['taskset_id']}")
+        hud_console.info(
+            f"  {PlatformClient.from_settings().web_url}/tasksets/{result['taskset_id']}"
+        )
 
     hud_console.success("Sync complete")
     hud_console.info(f"  + {result['tasks_created']} created, ~ {result['tasks_updated']} updated")

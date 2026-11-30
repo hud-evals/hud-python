@@ -26,7 +26,7 @@ from pydantic import (
 )
 
 from hud.capabilities.base import Capability
-from hud.settings import settings
+from hud.settings import HudSettings
 from hud.types import PromptMessage, TextContent
 
 from .workspace import Workspace
@@ -47,6 +47,15 @@ T = TypeVar("T")
 # The control session whose task call is running; session-keyed state (per-session
 # state dirs, claims a capability's server ties to one session) keys on it.
 current_session_id: ContextVar[str | None] = ContextVar("hud_current_session_id", default=None)
+
+
+class _FileTrackingSettings(HudSettings):
+    file_tracking_enabled: bool = Field(
+        default=True,
+        description="Track a workspace's files and stream setup changes, "
+        "agent file-change diffs, and final artifacts to telemetry.",
+        validation_alias="HUD_FILE_TRACKING_ENABLED",
+    )
 
 
 class _TaskFunction(Protocol[P]):
@@ -354,7 +363,7 @@ class Environment:
         setup and agent file diffs.
         """
         if track_files is None:
-            track_files = settings.file_tracking_enabled
+            track_files = _FileTrackingSettings().file_tracking_enabled
         if name in self._workspaces:
             raise ValueError(f"workspace capability {name!r} is already attached")
         ws = Workspace(root, track_files=track_files, **kwargs)

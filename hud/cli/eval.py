@@ -22,7 +22,7 @@ from hud.runtime.hosted import HostedRuntime
 from hud.runtime.hud import HUDRuntime
 from hud.runtime.local import SubprocessRuntime
 from hud.runtime.modal import ModalRuntime
-from hud.settings import settings
+from hud.telemetry.exporter import trace_dir
 from hud.types import AgentType, TextContent
 from hud.utils.gateway import list_gateway_models, resolve_gateway_model
 from hud.utils.hud_console import HUDConsole
@@ -265,7 +265,7 @@ def eval_command(
             )
         )
         picked: dict[str, Any] = {"agent_type": picked_type}
-        if settings.api_key:
+        if PlatformClient.from_settings().api_key:
             models = sorted(
                 (
                     catalog_model
@@ -460,8 +460,8 @@ def eval_command(
             hud_console.print(
                 f"  [dim]Failed mid-run, graded:[/dim] [yellow]{failed_mid_run}[/yellow]"
             )
-        if not isinstance(placement, HostedRuntime) and settings.trace_dir is not None:
-            hud_console.print(f"  [dim]Local traces:[/dim] {settings.trace_dir}")
+        if not isinstance(placement, HostedRuntime) and (local := trace_dir()) is not None:
+            hud_console.print(f"  [dim]Local traces:[/dim] {local}")
         if len(job.traces) <= 50:
             details = Table(title="Details", show_header=True, header_style="bold")
             details.add_column("#", style="dim", justify="right", width=4)

@@ -5,12 +5,13 @@ from __future__ import annotations
 import difflib
 from datetime import UTC, datetime
 from functools import cache
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypeAlias
 
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticUseDefault
 
-from hud.settings import settings
+from hud.settings import HudSettings
 from hud.telemetry.context import get_trace_headers
 from hud.utils.exceptions import HudAuthenticationError, HudRequestError
 from hud.utils.platform import Page, PlatformClient
@@ -49,19 +50,64 @@ async def _inject_trace_id(request: httpx2.Request) -> None:
     request.headers.update(get_trace_headers())
 
 
-def provider_api_key(provider: ModelProvider) -> str | None:
-    keys = {
-        "anthropic": settings.anthropic_api_key,
-        "openai": settings.openai_api_key,
-    }
-    return keys[provider]
+class _ProviderSettings(HudSettings):
+    anthropic_api_key: str | None = Field(
+        default=None,
+        description="API key for Anthropic models",
+        validation_alias="ANTHROPIC_API_KEY",
+    )
+    openai_api_key: str | None = Field(
+        default=None,
+        description="API key for OpenAI models",
+        validation_alias="OPENAI_API_KEY",
+    )
+    anthropic_base_url: str = Field(
+        default="https://api.anthropic.com",
+        description="Anthropic API endpoint for calls made with ANTHROPIC_API_KEY",
+        validation_alias="ANTHROPIC_BASE_URL",
+    )
+    openai_base_url: str = Field(
+        default="https://api.openai.com/v1",
+        description="OpenAI-compatible API endpoint for calls made with OPENAI_API_KEY",
+        validation_alias="OPENAI_BASE_URL",
+    )
+
+    @field_validator("anthropic_base_url", "openai_base_url", mode="before")
+    @classmethod
+    def _empty_is_the_default(cls, value: object) -> object:
+        if value == "":
+            raise PydanticUseDefault
+        return value
 
 
-def routes_to_gateway(provider: ModelProvider, *, gateway: bool) -> bool:
-    """Whether ``provider`` traffic goes through the HUD gateway: when ``gateway`` forces it,
-    or when the provider has no key of its own and ``HUD_API_KEY`` is set.
-    """
-    return gateway or (not provider_api_key(provider) and bool(settings.api_key))
+class ModelRoute(NamedTuple):
+    """Where a model call goes and the key it carries; ``gateway`` when that is HUD's."""
+
+    url: str
+    key: str
+    gateway: bool
+
+
+def model_route(provider: ModelProvider, *, gateway: bool) -> ModelRoute | None:
+    """Where ``provider``'s model calls go: the HUD gateway when ``gateway`` forces it, or
+    when the provider has no key of its own and ``HUD_API_KEY`` is set; else the provider's
+    own API with its key, or ``None`` when it has none."""
+    providers = _ProviderSettings()
+    own = {"anthropic": providers.anthropic_api_key, "openai": providers.openai_api_key}[provider]
+    platform = PlatformClient.from_settings()
+    if gateway or (not own and platform.api_key):
+        return ModelRoute(platform.gateway_url, gateway_key(platform), gateway=True)
+    if not own:
+        return None
+    url = {"anthropic": providers.anthropic_base_url, "openai": providers.openai_base_url}
+    return ModelRoute(url[provider], own, gateway=False)
+
+
+def gateway_key(platform: PlatformClient) -> str:
+    """The ``HUD_API_KEY`` ``platform``'s gateway takes; raises when it is not set."""
+    if not platform.api_key:
+        raise HudAuthenticationError("HUD_API_KEY is required for the HUD gateway")
+    return platform.api_key
 
 
 # The gateway answers 503 + Retry-After when a pod is at capacity; the OpenAI and
@@ -71,11 +117,10 @@ GATEWAY_MAX_RETRIES = 6
 
 def build_gateway_client() -> AsyncOpenAI:
     """An OpenAI SDK client pointed at the HUD gateway, with trace headers attached."""
-    if not settings.api_key:
-        raise HudAuthenticationError("HUD_API_KEY is required for HUD gateway clients")
+    platform = PlatformClient.from_settings()
     return AsyncOpenAI(
-        api_key=settings.api_key,
-        base_url=settings.hud_gateway_url,
+        api_key=gateway_key(platform),
+        base_url=platform.gateway_url,
         max_retries=GATEWAY_MAX_RETRIES,
         http_client=DefaultAsyncHttpxClient(
             event_hooks={"request": [_inject_trace_id]},

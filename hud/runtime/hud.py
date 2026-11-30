@@ -11,8 +11,10 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx2
 
-from hud.settings import settings
 from hud.telemetry.context import get_current_trace_id
+from hud.telemetry.exporter import reporting
+from hud.utils.exceptions import HudAuthenticationError
+from hud.utils.platform import PlatformClient
 
 from .core import Runtime
 
@@ -73,10 +75,10 @@ class HUDRuntime:
                     "defaults",
                     sorted(softly_ignored),
                 )
-        api_key = settings.api_key
-        if not api_key:
-            raise RuntimeError("HUD runtime tunnel requires HUD_API_KEY")
-        runtime_url = settings.hud_runtime_url.rstrip("/")
+        platform = PlatformClient.from_settings()
+        api_key, runtime_url = platform.api_key, platform.runtime_url
+        if api_key is None:
+            raise HudAuthenticationError("HUD_API_KEY is required to lease a HUD runtime")
         session_id = await self._create_runtime_session(runtime_url, api_key, task)
         try:
             yield Runtime(
@@ -91,7 +93,7 @@ class HUDRuntime:
         payload: dict[str, Any] = {"environment": task.env}
         trace_id = get_current_trace_id()
         # Only a trace the platform has registered can own the session.
-        if trace_id is not None and settings.reporting_enabled:
+        if trace_id is not None and reporting():
             with contextlib.suppress(ValueError):
                 payload["trace_id"] = str(uuid.UUID(trace_id))
         async with httpx2.AsyncClient(timeout=30.0) as client:

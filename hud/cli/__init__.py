@@ -15,10 +15,11 @@ from uuid import UUID
 
 import typer
 from dotenv import set_key
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from typer._click.exceptions import UsageError
 from typer.core import TyperCommand, TyperGroup
 
+from hud.settings import HudSettings
 from hud.utils.exceptions import HudAuthenticationError, HudRequestError, HudTimeoutError
 from hud.utils.hud_console import HUDConsole
 
@@ -141,6 +142,37 @@ class DirectoryState:
                 suggestion="Switch credentials, or delete the file and run the command again.",
             )
         return stored
+
+
+class CLISettings(HudSettings):
+    """What the CLI itself reads: the default Project, analytics, and its environment."""
+
+    default_project: str | None = Field(
+        default=None,
+        description="Default HUD Project name or ID for directories without a saved Project",
+        validation_alias="HUD_DEFAULT_PROJECT",
+    )
+    cli_analytics_enabled: bool = Field(
+        default=True,
+        description="Send anonymous HUD CLI usage analytics",
+        validation_alias="HUD_CLI_ANALYTICS_ENABLED",
+    )
+    skip_version_check: bool = Field(
+        default=False,
+        description="Skip the check for a newer hud release",
+        validation_alias="HUD_SKIP_VERSION_CHECK",
+    )
+    ci: str | None = Field(
+        default=None, description="Set by CI systems; any value means CI", validation_alias="CI"
+    )
+    virtual_env: str | None = Field(
+        default=None, description="The active virtualenv, if any", validation_alias="VIRTUAL_ENV"
+    )
+    github_token: str | None = Field(
+        default=None,
+        description="Token for fetching examples from GitHub",
+        validation_alias="GITHUB_TOKEN",
+    )
 
 
 def parse_key_value(item: str) -> tuple[str, str] | None:

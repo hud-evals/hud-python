@@ -24,7 +24,7 @@ from typing import Annotated, Any
 import httpx
 from hud import Environment, Grade
 from hud.graders import LLMJudgeGrader, combine
-from hud.settings import settings
+from hud.utils.platform import PlatformClient
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 env = Environment(name="argument-hints")
@@ -101,11 +101,12 @@ async def _stage(
     """Pull each referenced file into ``root``; returns their paths under the workspace."""
     if not refs:
         return []
-    api_key = (settings.api_key or "").strip()
+    platform = PlatformClient.from_settings()
+    api_key = (platform.api_key or "").strip()
     if not api_key:
         raise DataFileError("HUD_API_KEY is unset; the environment cannot read data files")
 
-    base = settings.hud_api_url.rstrip("/")
+    base = platform.api_url.rstrip("/")
     headers = {"Authorization": f"Bearer {api_key}"}
     staged: list[str] = []
 

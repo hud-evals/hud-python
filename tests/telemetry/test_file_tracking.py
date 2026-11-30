@@ -26,12 +26,8 @@ SCHEMA = "hud.filetracking.v1"
 
 
 @pytest.fixture(autouse=True)
-def tracking_often(hud_env: HudEnv, tmp_path: Path) -> None:
-    hud_env.set(
-        HUD_TELEMETRY_ENABLED="1",
-        HUD_TRACE_DIR=str(tmp_path / "spans"),
-        HUD_FILE_TRACKING_INTERVAL="0.05",
-    )
+def local_traces(hud_env: HudEnv, tmp_path: Path) -> None:
+    hud_env.set(HUD_TELEMETRY_ENABLED="1", HUD_TRACE_DIR=str(tmp_path / "spans"))
 
 
 class Writer(Agent):

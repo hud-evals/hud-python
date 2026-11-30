@@ -9,9 +9,9 @@ from rich.panel import Panel
 from rich.table import Table
 
 from hud.cli import CLI
-from hud.settings import settings
 from hud.utils.gateway import list_gateway_models
 from hud.utils.hud_console import HUDConsole
+from hud.utils.platform import PlatformClient
 
 hud_console = HUDConsole()
 
@@ -70,7 +70,7 @@ def list_models(
             "✓" if model.is_trainable else "",
         )
     hud_console.stdout.print(table)
-    hud_console.stdout.print(f"\n[dim]Gateway: {settings.hud_gateway_url}[/dim]")
-    web = settings.hud_web_url.rstrip("/")
+    hud_console.stdout.print(f"\n[dim]Gateway: {PlatformClient.from_settings().gateway_url}[/dim]")
+    web = PlatformClient.from_settings().web_url
     hud_console.stdout.print(f"[dim]View a model in the browser: {web}/models/<id>[/dim]")
     return rows

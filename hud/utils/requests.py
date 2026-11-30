@@ -192,7 +192,7 @@ async def make_request(
     ``HudRequestError`` for any other failure.
     """
     if not api_key:
-        raise HudAuthenticationError("API key is required but not provided")
+        raise HudAuthenticationError("HUD_API_KEY is required")
 
     headers = {"Authorization": f"Bearer {api_key}"}
     attempt = 0
@@ -228,8 +228,6 @@ async def make_request(
                 await asyncio.sleep(
                     _retry_delay(attempt, max_retries, retry_delay, url, f"{kind}: {e}")
                 )
-            except Exception as e:
-                raise HudRequestError(f"Unexpected error: {e!s}") from None
             else:
                 return _parse_reply(response, reply)
         raise HudRequestError(f"Request failed after {max_retries} retries with unknown error")
@@ -275,7 +273,7 @@ def make_request_sync(
 ) -> Any:
     """The blocking form of ``make_request``."""
     if not api_key:
-        raise HudAuthenticationError("API key is required but not provided")
+        raise HudAuthenticationError("HUD_API_KEY is required")
 
     headers = {"Authorization": f"Bearer {api_key}"}
     attempt = 0
@@ -309,8 +307,6 @@ def make_request_sync(
                 if attempt > max_retries:
                     raise HudNetworkError(f"{kind}: {e}") from None
                 time.sleep(_retry_delay(attempt, max_retries, retry_delay, url, f"{kind}: {e}"))
-            except Exception as e:
-                raise HudRequestError(f"Unexpected error: {e!s}") from None
             else:
                 return _parse_reply(response, reply)
         raise HudRequestError(f"Request failed after {max_retries} retries with unknown error")

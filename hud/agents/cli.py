@@ -7,7 +7,6 @@ import asyncio
 import base64
 import contextlib
 import logging
-import os
 import shlex
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
@@ -19,18 +18,13 @@ import asyncssh
 from hud.agents.base import Agent, ConfigT_co
 from hud.capabilities import Capability, Connection, MCPClient, RFBClient, SSHClient
 from hud.eval.run import Run
-from hud.settings import settings
 from hud.telemetry.context import get_trace_headers
-from hud.utils.gateway import provider_api_key, routes_to_gateway
+from hud.utils.gateway import model_route
 
 logger = logging.getLogger(__name__)
 
 WINDOWS_SHELLS = ("cmd", "powershell")
 PROCESS_CLOSE_TIMEOUT_S = 5.0
-_PROVIDER_URLS = {
-    "anthropic": ("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
-    "openai": ("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-}
 
 
 class ModelEndpoint(NamedTuple):
@@ -129,25 +123,19 @@ def model_endpoint(
     the sandbox. Otherwise the CLI holds a key, which only a
     workspace declared unsandboxed (isolation ``none``) is given.
     """
-    routed = routes_to_gateway(provider, gateway=gateway)
-    key = settings.api_key
-    if routed and key and shell.params.get("process_connections"):
+    route = model_route(provider, gateway=gateway)
+    if route is None:
+        return None
+    if route.gateway and shell.params.get("process_connections"):
         connection = Connection(
             name="inference",
             capability=shell.name,
-            url=settings.hud_gateway_url,
-            headers={"Authorization": f"Bearer {key}", **get_trace_headers()},
+            url=route.url,
+            headers={"Authorization": f"Bearer {route.key}", **get_trace_headers()},
         )
         return ModelEndpoint(connection.client_url, "hud-process-bound", {}, True, connection)
-    if routed:
-        if not key:
-            raise ValueError("HUD_API_KEY is required for HUD gateway routing")
-        endpoint = ModelEndpoint(settings.hud_gateway_url, key, get_trace_headers(), True, None)
-    elif key := provider_api_key(provider):
-        variable, default = _PROVIDER_URLS[provider]
-        endpoint = ModelEndpoint(os.environ.get(variable) or default, key, {}, False, None)
-    else:
-        return None
+    headers = get_trace_headers() if route.gateway else {}
+    endpoint = ModelEndpoint(route.url, route.key, headers, route.gateway, None)
     if shell.params.get("isolation") != "none":
         raise RuntimeError(
             f"the {shell.name!r} workspace is sandboxed, so it isn't given the agent's model "

@@ -599,6 +599,7 @@ class _NamespaceHost:
             else:
                 process.exit(await self._spawn(request, process))
         except Exception as exc:
+            LOGGER.warning("namespace request failed", exc_info=True)
             if not process.channel.is_closing():
                 notes = getattr(exc, "__notes__", ())
                 process.stderr.write("\n".join([f"{type(exc).__name__}: {exc}", *notes]).encode())
@@ -696,7 +697,7 @@ class _NamespaceHost:
                 if process is not None:
                     try:
                         await process.terminate()
-                    except Exception as cleanup_exc:
+                    except OSError as cleanup_exc:
                         exc.add_note(f"failed to terminate spawned process: {cleanup_exc}")
                 raise
             finally:
@@ -744,7 +745,7 @@ class _NamespaceHost:
                 if process is not None:
                     try:
                         await process.terminate()
-                    except Exception as cleanup_exc:
+                    except OSError as cleanup_exc:
                         exc.add_note(f"failed to terminate spawned process: {cleanup_exc}")
                 raise
             finally:
@@ -788,7 +789,7 @@ class _NamespaceHost:
         except BaseException as exc:
             try:
                 await process.terminate()
-            except Exception as cleanup_exc:
+            except OSError as cleanup_exc:
                 exc.add_note(f"failed to terminate spawned process: {cleanup_exc}")
             raise
         finally:

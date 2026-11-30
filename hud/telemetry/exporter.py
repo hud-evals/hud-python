@@ -9,11 +9,13 @@ import queue
 import threading
 import time
 from collections import defaultdict
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx2
+from pydantic import AliasChoices, Field, field_validator
 
-from hud.settings import settings
+from hud.settings import HudSettings
 from hud.telemetry.span import (
     PAYLOAD_ATTRIBUTE,
     SCHEMA_ATTRIBUTE,
@@ -22,12 +24,12 @@ from hud.telemetry.span import (
     new_span_id,
     normalize_trace_id,
 )
+from hud.utils.exceptions import HudException
+from hud.utils.platform import PlatformClient
 from hud.utils.requests import make_request_sync
 from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from hud.utils.serialization import JsonObject
 
 logger = logging.getLogger(__name__)
@@ -43,18 +45,6 @@ _HTTP_TIMEOUT = httpx2.Timeout(connect=10.0, read=60.0, write=60.0, pool=10.0)
 
 
 _Upload = tuple[str, list[dict[str, Any]], str, str]
-
-# The intake worker owns all batching state; it and the upload workers are
-# daemons that run for the process's life. ``_lock`` guards the thread/client
-# handles and ``_pending``, the count of uploads queued but not yet finished.
-_queue: queue.Queue[dict[str, Any] | threading.Event] = queue.Queue()
-_uploads: queue.Queue[_Upload] = queue.Queue()
-_pending = 0
-_worker: threading.Thread | None = None
-_uploaders: list[threading.Thread] = []
-_client: httpx2.Client | None = None
-_lock = threading.Lock()
-_idle = threading.Condition(_lock)
 
 _local_lock = threading.Lock()
 # Local directories already reported unwritable, so each is warned about once.
@@ -91,24 +81,54 @@ def export(
     )
 
 
+class _TelemetrySettings(HudSettings):
+    telemetry_enabled: bool = Field(
+        default=True,
+        description="Upload runs and their traces to the HUD platform",
+        validation_alias="HUD_TELEMETRY_ENABLED",
+    )
+    trace_dir: Path | None = Field(
+        default_factory=lambda: Path.home() / ".hud" / "traces",
+        description="Directory for local trace files; empty writes none.",
+        validation_alias=AliasChoices("HUD_TRACE_DIR", "HUD_TELEMETRY_LOCAL_DIR"),
+    )
+
+    @field_validator("trace_dir", mode="before")
+    @classmethod
+    def _empty_is_off(cls, value: object) -> object:
+        return None if value == "" else value
+
+
+def reporting() -> bool:
+    """Whether runs and spans reach the HUD platform: telemetry is on and an API key is set."""
+    return _reports(_TelemetrySettings())
+
+
+def _reports(telemetry: _TelemetrySettings) -> bool:
+    return telemetry.telemetry_enabled and PlatformClient.from_settings().api_key is not None
+
+
+def trace_dir() -> Path | None:
+    """Where local trace files go, one ``<trace id>.jsonl`` each; ``None`` writes none."""
+    return _TelemetrySettings().trace_dir
+
+
 def export_span(span: Span) -> None:
     """Write a built ``span`` to its local trace file and queue it for the HUD platform.
 
     The upload needs telemetry on and an API key.
     """
-    _write_local(span)
-    if not settings.reporting_enabled:
-        return
-    _ensure_worker()
-    _queue.put(span.model_dump(mode="json"))
+    telemetry = _TelemetrySettings()
+    _write_local(span, telemetry.trace_dir)
+    if _reports(telemetry):
+        _UPLOADER.put(span.model_dump(mode="json"))
 
 
-def _write_local(span: Span) -> None:
-    """Append ``span`` to its trace's local file, when local trace files are on.
+def _write_local(span: Span, directory: Path | None) -> None:
+    """Append ``span`` to its trace's file in ``directory``, when local trace files are on.
 
     A directory that can't be written is warned about once and doesn't fail the run.
     """
-    directory = settings.trace_dir
     if directory is None:
         return
     try:
@@ -129,113 +149,129 @@ def flush(timeout: float = 10.0) -> bool:
 
     Returns ``False`` if it did not fully drain within ``timeout``.
     """
-    with _lock:
-        worker = _worker
-    if worker is None or not worker.is_alive():
-        return True
-
-    deadline = time.monotonic() + timeout
-    marker = threading.Event()
-    _queue.put(marker)
-    if not marker.wait(max(0.0, deadline - time.monotonic())):
-        return False
-    with _idle:
-        return _idle.wait_for(lambda: _pending == 0, max(0.0, deadline - time.monotonic()))
+    return _UPLOADER.flush(timeout)
 
 
-def _ensure_worker() -> None:
-    global _worker, _client
-    with _lock:
-        if _worker is not None and _worker.is_alive():
-            return
-        _client = httpx2.Client(
-            timeout=_HTTP_TIMEOUT,
-            limits=httpx2.Limits(
-                max_connections=_UPLOAD_WORKERS * 2,
-                max_keepalive_connections=_UPLOAD_WORKERS * 2,
-                keepalive_expiry=30.0,
-            ),
-        )
-        # Plain daemon threads, not a ThreadPoolExecutor: executors shut down before
-        # atexit handlers run, which would leave the exit flush nothing to upload with.
-        _uploaders[:] = [
-            threading.Thread(target=_upload_loop, name=f"hud-telemetry-upload-{i}", daemon=True)
-            for i in range(_UPLOAD_WORKERS)
-        ]
-        for uploader in _uploaders:
-            uploader.start()
-        _worker = threading.Thread(target=_run, name="hud-telemetry-export", daemon=True)
-        _worker.start()
+class _Uploader:
+    """Batches queued spans and uploads them per trace, on daemon threads that run for the
+    process's life. The intake thread owns the batching state; ``lock`` guards the threads,
+    the HTTP client and ``pending``, the count of uploads queued but not yet finished."""
 
+    def __init__(self) -> None:
+        self.spans: queue.Queue[dict[str, Any] | threading.Event] = queue.Queue()
+        self.uploads: queue.Queue[_Upload] = queue.Queue()
+        self.pending = 0
+        self.intake: threading.Thread | None = None
+        self.client: httpx2.Client | None = None
+        self.lock = threading.Lock()
+        self.idle = threading.Condition(self.lock)
 
-def _run() -> None:
-    batch: list[dict[str, Any]] = []
-    nbytes = 0
-    while True:
-        try:
-            item = _queue.get(timeout=_FLUSH_INTERVAL)
-        except queue.Empty:
-            batch, nbytes = _dispatch(batch)
-            continue
-        if isinstance(item, threading.Event):
-            batch, nbytes = _dispatch(batch)
-            item.set()
-            continue
-        batch.append(item)
-        nbytes += _span_bytes(item)
-        if len(batch) >= _MAX_BATCH_SPANS or nbytes >= _MAX_BATCH_BYTES:
-            batch, nbytes = _dispatch(batch)
+    def put(self, span: dict[str, Any]) -> None:
+        self._start()
+        self.spans.put(span)
 
+    def flush(self, timeout: float) -> bool:
+        with self.lock:
+            intake = self.intake
+        if intake is None or not intake.is_alive():
+            return True
+        deadline = time.monotonic() + timeout
+        marker = threading.Event()
+        self.spans.put(marker)
+        if not marker.wait(max(0.0, deadline - time.monotonic())):
+            return False
+        with self.idle:
+            return self.idle.wait_for(
+                lambda: self.pending == 0, max(0.0, deadline - time.monotonic())
+            )
 
-def _dispatch(batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """Queue one upload per trace in the batch; return an empty batch."""
-    global _pending
-    api_key = settings.api_key
-    if not batch or not api_key:
+    def _start(self) -> None:
+        with self.lock:
+            if self.intake is not None and self.intake.is_alive():
+                return
+            self.client = httpx2.Client(
+                timeout=_HTTP_TIMEOUT,
+                limits=httpx2.Limits(
+                    max_connections=_UPLOAD_WORKERS * 2,
+                    max_keepalive_connections=_UPLOAD_WORKERS * 2,
+                    keepalive_expiry=30.0,
+                ),
+            )
+            # Plain daemon threads, not a ThreadPoolExecutor: executors shut down before
+            # atexit handlers run, which would leave the exit flush nothing to upload with.
+            for i in range(_UPLOAD_WORKERS):
+                threading.Thread(
+                    target=self._upload_loop, name=f"hud-telemetry-upload-{i}", daemon=True
+                ).start()
+            self.intake = threading.Thread(
+                target=self._intake, name="hud-telemetry-export", daemon=True
+            )
+            self.intake.start()
+
+    def _intake(self) -> None:
+        batch: list[dict[str, Any]] = []
+        nbytes = 0
+        while True:
+            try:
+                item = self.spans.get(timeout=_FLUSH_INTERVAL)
+            except queue.Empty:
+                batch, nbytes = self._dispatch(batch)
+                continue
+            if isinstance(item, threading.Event):
+                batch, nbytes = self._dispatch(batch)
+                item.set()
+                continue
+            batch.append(item)
+            nbytes += _span_bytes(item)
+            if len(batch) >= _MAX_BATCH_SPANS or nbytes >= _MAX_BATCH_BYTES:
+                batch, nbytes = self._dispatch(batch)
+
+    def _dispatch(self, batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+        """Queue one upload per trace in the batch; return an empty batch."""
+        platform = PlatformClient.from_settings()
+        api_key = platform.api_key
+        if not batch or not api_key:
+            return [], 0
+        grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for span in batch:
+            grouped[span["attributes"][TASK_RUN_ID_ATTRIBUTE]].append(span)
+        for task_run_id, spans in grouped.items():
+            with self.lock:
+                self.pending += 1
+            self.uploads.put((task_run_id, spans, platform.telemetry_url, api_key))
         return [], 0
-    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for span in batch:
-        grouped[span["attributes"][TASK_RUN_ID_ATTRIBUTE]].append(span)
-    for task_run_id, spans in grouped.items():
-        with _lock:
-            _pending += 1
-        _uploads.put((task_run_id, spans, settings.hud_telemetry_url, api_key))
-    return [], 0
 
+    def _upload_loop(self) -> None:
+        while True:
+            upload = self.uploads.get()
+            try:
+                self._upload(*upload)
+            finally:
+                with self.idle:
+                    self.pending -= 1
+                    self.idle.notify_all()
 
-def _upload_loop() -> None:
-    global _pending
-    while True:
-        upload = _uploads.get()
+    def _upload(
+        self, task_run_id: str, spans: list[dict[str, Any]], telemetry_url: str, api_key: str
+    ) -> None:
+        url = f"{telemetry_url}/trace/{task_run_id}/telemetry-upload"
         try:
-            _do_upload(*upload)
-        finally:
-            with _idle:
-                _pending -= 1
-                _idle.notify_all()
+            make_request_sync(
+                method="POST",
+                url=url,
+                json={"telemetry": spans},
+                api_key=api_key,
+                max_retries=_UPLOAD_RETRIES,
+                retry_delay=_UPLOAD_RETRY_DELAY,
+                client=self.client,
+            )
+        except HudException as exc:
+            logger.warning(
+                "telemetry upload failed for trace %s (%d spans): %s", task_run_id, len(spans), exc
+            )
 
 
-def _do_upload(
-    task_run_id: str,
-    spans: list[dict[str, Any]],
-    telemetry_url: str,
-    api_key: str,
-) -> None:
-    url = f"{telemetry_url}/trace/{task_run_id}/telemetry-upload"
-    try:
-        make_request_sync(
-            method="POST",
-            url=url,
-            json={"telemetry": spans},
-            api_key=api_key,
-            max_retries=_UPLOAD_RETRIES,
-            retry_delay=_UPLOAD_RETRY_DELAY,
-            client=_client,
-        )
-    except Exception as exc:
-        logger.warning(
-            "telemetry upload failed for trace %s (%d spans): %s", task_run_id, len(spans), exc
-        )
+_UPLOADER = _Uploader()
 
 
 def _span_bytes(span: dict[str, Any]) -> int:

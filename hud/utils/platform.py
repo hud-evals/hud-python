@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Generic, TypeVar, overload
 from urllib.parse import urlencode
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from hud.settings import settings
-from hud.utils.exceptions import HudAuthenticationError
+from hud.settings import HudSettings
 from hud.utils.requests import make_request, make_request_sync
 
 T = TypeVar("T")
@@ -22,6 +21,39 @@ class Page(BaseModel, Generic[T]):
     total: int
 
 
+class _PlatformSettings(HudSettings):
+    api_key: str | None = Field(
+        default=None,
+        description="API key for authentication with the HUD API",
+        validation_alias="HUD_API_KEY",
+    )
+    api_url: str = Field(
+        default="https://api.hud.ai",
+        description="Base URL (origin) for the HUD API server",
+        validation_alias="HUD_API_URL",
+    )
+    web_url: str = Field(
+        default="https://hud.ai",
+        description="Base URL of the HUD web app, used for the links the CLI and job logs print",
+        validation_alias="HUD_WEB_URL",
+    )
+    gateway_url: str = Field(
+        default="https://inference.hud.ai",
+        description="Base URL for the HUD inference gateway",
+        validation_alias="HUD_GATEWAY_URL",
+    )
+    runtime_url: str = Field(
+        default="https://mcp.hud.ai",
+        description="Base URL for the HUD runtime tunnel gateway",
+        validation_alias="HUD_RUNTIME_URL",
+    )
+    telemetry_url: str = Field(
+        default="https://telemetry.hud.ai/v3/api",
+        description="Base URL for HUD telemetry ingestion",
+        validation_alias="HUD_TELEMETRY_URL",
+    )
+
+
 @dataclass(frozen=True)
 class PlatformClient:
     """Sync/async client for the HUD platform API; HTTP errors raise ``HudRequestError``.
@@ -29,19 +61,32 @@ class PlatformClient:
     A call that names a reply type gets the body as that type, and a body that is not one
     raises ``HudReplyError``; a call that names none gets the decoded JSON. ``api_url`` is
     the bare origin; ``api_prefix`` is prepended to every path, so callers pass
-    version-free paths such as ``/tasks/upload``.
+    version-free paths such as ``/tasks/upload``. The other URLs locate the platform's
+    services: the web app people view its records in, the inference gateway, the runtime
+    service that leases deployed environments, and telemetry ingestion. ``api_key`` is
+    ``None`` when signed out; a request then raises ``HudAuthenticationError``.
     """
 
     api_url: str
-    api_key: str
+    api_key: str | None
     api_prefix: str = "/v2"
+    web_url: str = field(kw_only=True)
+    gateway_url: str = field(kw_only=True)
+    runtime_url: str = field(kw_only=True)
+    telemetry_url: str = field(kw_only=True)
 
     @classmethod
     def from_settings(cls) -> PlatformClient:
-        api_key = settings.api_key
-        if not api_key:
-            raise HudAuthenticationError("HUD_API_KEY is required")
-        return cls(settings.hud_api_url, api_key)
+        """The platform HUD's settings name, signed in with ``HUD_API_KEY`` when it is set."""
+        platform = _PlatformSettings()
+        return cls(
+            platform.api_url,
+            platform.api_key or None,
+            web_url=platform.web_url.rstrip("/"),
+            gateway_url=platform.gateway_url,
+            runtime_url=platform.runtime_url.rstrip("/"),
+            telemetry_url=platform.telemetry_url,
+        )
 
     @property
     def base_url(self) -> str:

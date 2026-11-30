@@ -22,7 +22,12 @@ from hud.environment.session import session_state_dir
 from hud.environment.workspace import Mount, Workspace
 from hud.graders.base import Grade
 from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
-from hud.utils.process import ProcessResult, create_process_group_exec
+from hud.utils.process import (
+    ProcessResult,
+    create_process_group_exec,
+    export_environment,
+    inherited_environment,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
@@ -53,7 +58,7 @@ def resolve_env_templates(env: dict[str, str]) -> dict[str, str]:
             resolved[key] = value
             continue
         name, default = match.group(1), match.group(2)
-        runtime_value = os.environ.get(name)
+        runtime_value = inherited_environment().get(name)
         if runtime_value is not None and (runtime_value or default is None):
             resolved[key] = runtime_value
         elif default is not None:
@@ -68,7 +73,7 @@ def resolve_env_templates(env: dict[str, str]) -> dict[str, str]:
 
 for policy in (CONFIG.environment, CONFIG.agent):
     policy.env = resolve_env_templates(policy.env)
-os.environ.update(CONFIG.environment.env)
+export_environment(CONFIG.environment.env)
 TASK_ENV = {**CONFIG.image_env, **CONFIG.environment.env}
 WORKDIR = Path(CONFIG.workdir)
 if not WORKDIR.is_absolute():

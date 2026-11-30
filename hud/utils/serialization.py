@@ -20,7 +20,7 @@ def json_safe_value(value: Any) -> Any:
 
     try:
         return json.loads(pydantic_core.to_json(value, fallback=_unserializable_placeholder))
-    except Exception:
+    except ValueError:
         return _unserializable_placeholder(value)
 
 

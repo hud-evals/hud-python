@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import secrets
 import shlex
 import sys
@@ -24,9 +23,11 @@ from hud.agents.computer.claude import ACTIONS, ClaudeComputer
 from hud.agents.computer.screen import Screen
 from hud.capabilities.base import Capability
 from hud.capabilities.rfb import RFBClient, ScreenshotEncoding
+from hud.settings import HudSettings
+from hud.utils.process import inherited_environment
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Mapping
+    from collections.abc import AsyncGenerator
 
     from hud.capabilities.ssh import SSHClient
 
@@ -84,12 +85,20 @@ def create_computer_mcp(rfb: RFBClient, screenshot_encoding: ScreenshotEncoding)
     return mcp
 
 
-async def run_computer_mcp(environ: Mapping[str, str] = os.environ) -> None:
+class _BridgeSettings(HudSettings):
+    """What ``bridge_computer_mcp`` hands its child process. The environment, not argv,
+    carries it: a capability's params can hold credentials, and argv is visible to every
+    user of the host."""
+
+    capability: str = Field(validation_alias=RFB_CAPABILITY_ENV)
+    screenshot_encoding: str = Field(validation_alias=SCREENSHOT_ENCODING_ENV)
+
+
+async def run_computer_mcp() -> None:
     """Run computer-use over stdio in a controller-side child process."""
-    capability = Capability.from_manifest(json.loads(environ[RFB_CAPABILITY_ENV]))
-    screenshot_encoding = TypeAdapter(ScreenshotEncoding).validate_json(
-        environ[SCREENSHOT_ENCODING_ENV]
-    )
+    bridge = _BridgeSettings()
+    capability = Capability.from_manifest(json.loads(bridge.capability))
+    screenshot_encoding = TypeAdapter(ScreenshotEncoding).validate_json(bridge.screenshot_encoding)
 
     rfb = await RFBClient.connect(capability)
     try:
@@ -132,11 +141,12 @@ async def bridge_computer_mcp(
             detail = ready.decode("utf-8", "replace").strip()
             raise RuntimeError(detail or "computer MCP SSH bridge did not become ready")
 
-        environ = {
-            **os.environ,
-            RFB_CAPABILITY_ENV: json.dumps(capability.to_manifest(), separators=(",", ":")),
-            SCREENSHOT_ENCODING_ENV: screenshot_encoding.model_dump_json(),
-        }
+        environ = inherited_environment(
+            {
+                RFB_CAPABILITY_ENV: json.dumps(capability.to_manifest(), separators=(",", ":")),
+                SCREENSHOT_ENCODING_ENV: screenshot_encoding.model_dump_json(),
+            }
+        )
         local = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",

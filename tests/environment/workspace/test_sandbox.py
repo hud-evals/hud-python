@@ -26,6 +26,7 @@ from hud.environment.client import connect
 from hud.environment.egress import Peer
 from hud.environment.workspace import usable_bwrap
 from hud.runtime import LocalRuntime
+from hud.utils.process import inherited_environment
 from tests.conftest import SANDBOX
 
 from .conftest import shell
@@ -466,7 +467,7 @@ def test_a_workspace_publishes_bwrap_isolation_only_when_bubblewrap_works(
 
     probe = subprocess.run(
         [sys.executable, "-c", PUBLISHED_ISOLATION, str(tmp_path / "root")],
-        env={**os.environ, "PATH": str(tools)},
+        env=inherited_environment({"PATH": str(tools)}),
         capture_output=True,
         text=True,
         check=True,

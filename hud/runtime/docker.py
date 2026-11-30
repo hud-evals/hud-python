@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import sys
 import tarfile
 import tempfile
@@ -217,16 +216,11 @@ class DockerRuntime:
             if compose_project.service_access:
                 service_socket = self.compose_service_socket
                 if service_socket is None:
-                    endpoint = os.environ.get("DOCKER_HOST")
-                    if not endpoint:
-                        endpoint, _ = await _docker(
-                            "context",
-                            "inspect",
-                            "--format",
-                            "{{.Endpoints.docker.Host}}",
-                        )
-                        endpoint = endpoint.strip()
-                    parsed = urlsplit(endpoint)
+                    # Docker resolves DOCKER_HOST and the current context into this endpoint.
+                    endpoint, _ = await _docker(
+                        "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
+                    )
+                    parsed = urlsplit(endpoint.strip())
                     if parsed.scheme != "unix" or not parsed.path:
                         raise ValueError(
                             "DockerRuntime Compose service access through a remote daemon "

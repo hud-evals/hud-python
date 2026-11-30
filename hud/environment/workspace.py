@@ -46,7 +46,13 @@ from hud.environment.namespace import (
 )
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
 from hud.environment.utils import forward_output
-from hud.utils.process import ProcessGroup, ProcessOutput, ProcessResult, create_process_group_exec
+from hud.utils.process import (
+    ProcessGroup,
+    ProcessOutput,
+    ProcessResult,
+    create_process_group_exec,
+    inherited_environment,
+)
 
 if sys.platform != "win32":  # the pty a session runs on has no Windows analogue
     import fcntl
@@ -1049,7 +1055,7 @@ class Workspace:
                     privileges=self._privileges(identity, no_new_privs=no_new_privs),
                 ),
                 cwd=self.root,
-                env={**os.environ, **process_env},
+                env=inherited_environment(process_env),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 pass_fds=view_fds,
@@ -1083,7 +1089,7 @@ class Workspace:
                 self._command_env(process_env, inherit_workspace_env=inherit_workspace_env),
             ),
             cwd=self.root,
-            env={**os.environ, **process_env},
+            env=inherited_environment(process_env),
             mount_view=self._view_argv(
                 cwd=cwd,
                 network=True,
@@ -1186,7 +1192,7 @@ class Workspace:
         unless ``inherit_workspace_env`` is false, then ``env``.
         """
         workspace_env = self.env if inherit_workspace_env else {}
-        return {**_without_harness_config(os.environ), **workspace_env, **(env or {})}
+        return {**_without_harness_config(inherited_environment()), **workspace_env, **(env or {})}
 
     def _full_env(self, env: Mapping[str, str] | None = None) -> dict[str, str]:
         """The environment a session starts from, however it is placed.
@@ -1198,11 +1204,11 @@ class Workspace:
         proxy = self._egress.environment() if self._egress is not None else {}
         if self._shell_identity() is not None:
             base = {
-                "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+                "PATH": inherited_environment().get("PATH", "/usr/local/bin:/usr/bin:/bin"),
                 # The server's HOME (/root) is unreadable by the dropped uid;
                 # the workspace is the one directory guaranteed writable.
                 "HOME": self._guest_path,
-                "TERM": os.environ.get("TERM", "xterm"),
+                "TERM": inherited_environment().get("TERM", "xterm"),
             }
             return {**base, **self.env, **proxy, **(env or {})}
         return self._command_env({**proxy, **(env or {})})
@@ -1344,7 +1350,7 @@ class Workspace:
                 self._bridge = await self._namespace.spawn(
                     argv,
                     cwd=self.root,
-                    env=dict(os.environ),
+                    env=inherited_environment(),
                     mount_view="host",
                     scope="environment",
                 )
@@ -1736,7 +1742,7 @@ class Workspace:
                 # loader variables or server secrets. The inner payload injects
                 # the session's actual environment after those wrappers.
                 proc_env: dict[str, str] | None = {
-                    "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+                    "PATH": inherited_environment().get("PATH", "/usr/local/bin:/usr/bin:/bin"),
                 }
             else:
                 proc_env = self._full_env(session_env)

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import websockets
-from websockets.exceptions import ConnectionClosedOK, InvalidStatus
+from websockets.exceptions import ConnectionClosedOK, InvalidStatus, WebSocketException
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
@@ -73,7 +73,7 @@ async def _carry(
 ) -> None:
     try:
         await _splice_websocket(reader, writer, websocket)
-    except Exception as exc:
+    except (OSError, EOFError, WebSocketException) as exc:
         LOGGER.warning("control WebSocket ended: %s", exc)
     finally:
         await websocket.close()

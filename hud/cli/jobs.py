@@ -16,7 +16,6 @@ from hud.cli import (
     CliError,
     map_exception,
 )
-from hud.settings import settings
 from hud.utils.exceptions import HudException, HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import Page, PlatformClient
@@ -101,7 +100,7 @@ def list_command(
             str(job.get("created_at") or ""),
         )
     hud_console.stdout.print(table)
-    web = settings.hud_web_url.rstrip("/")
+    web = PlatformClient.from_settings().web_url
     hud_console.stdout.print(f"\n[dim]View: {web}/jobs[/dim]")
     hud_console.stdout.print("[dim]Tip: hud jobs get <id> to see traces for a specific job[/dim]")
     return items
@@ -133,7 +132,7 @@ def get_command(
             typer.echo(trace["id"])
         return items
 
-    view = f"{settings.hud_web_url.rstrip('/')}/jobs/{job_id}"
+    view = f"{PlatformClient.from_settings().web_url}/jobs/{job_id}"
     if not items:
         hud_console.stdout.print("[yellow]No traces found for this job.[/yellow]")
         hud_console.stdout.print(f"[dim]View: {view}[/dim]")

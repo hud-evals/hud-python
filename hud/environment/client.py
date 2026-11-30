@@ -17,7 +17,6 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from hud.capabilities.base import Capability
 from hud.graders.base import Grade, grade_problems
 from hud.runtime.dial import dialer
-from hud.settings import settings
 from hud.types import Observation
 from hud.utils.time import now_iso
 
@@ -42,6 +41,8 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("hud.environment.client")
 _CONNECT_RETRY_SECONDS = 0.5
+# How often a run's observations are polled while the agent works.
+_OBSERVATION_POLL_SECONDS = 2.0
 _HEARTBEAT_INTERVAL_SECONDS = 120.0
 _HEARTBEAT_TIMEOUT_SECONDS = 5.0
 
@@ -494,7 +495,7 @@ async def _observing(
     async def poll() -> None:
         while live and not stop.is_set():
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=settings.file_tracking_interval)
+                await asyncio.wait_for(stop.wait(), timeout=_OBSERVATION_POLL_SECONDS)
             if stop.is_set():
                 return
             live[:] = [

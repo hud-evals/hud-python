@@ -14,10 +14,10 @@ from hud.cli import (
     CONFIG_PATH,
     AuthScope,
     CliError,
+    CLISettings,
     DirectoryLink,
     DirectoryState,
 )
-from hud.settings import settings
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
@@ -101,7 +101,7 @@ class Placement:
         for ref, source in (
             (flag, "--project"),
             (str(link.project_id) if link.project_id else None, str(CONFIG_PATH)),
-            (settings.default_project, "HUD_DEFAULT_PROJECT"),
+            (CLISettings().default_project, "HUD_DEFAULT_PROJECT"),
         ):
             if ref:
                 return cls(Project.resolve(platform, ref), source)

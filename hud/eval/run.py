@@ -26,7 +26,6 @@ from hud.agents.types import AgentConfig
 from hud.capabilities.base import Capability
 from hud.environment.client import connect
 from hud.graders.base import Grade
-from hud.settings import settings
 from hud.telemetry.context import (
     get_current_trace_id,
     get_mcp_trace_id,
@@ -156,11 +155,6 @@ def export_step(trace_id: str, step: Step[Any]) -> None:
     )
 
 
-def _traced() -> bool:
-    """Whether a trace is recorded anywhere: a local file or the platform."""
-    return settings.trace_dir is not None or settings.reporting_enabled
-
-
 def _export_observation(trace_id: str, observation: Observation) -> None:
     export(
         trace_id,
@@ -273,7 +267,7 @@ async def rollout(
     )
     assert trace.trace_id is not None
     # Where the session's records of the run go: its trace, when that is recorded anywhere.
-    observe = functools.partial(_export_observation, trace.trace_id) if _traced() else None
+    observe = functools.partial(_export_observation, trace.trace_id)
     parent = parent_trace(trace.trace_id)
     parent_trace_id = parent.hex if parent is not None else None
     config = getattr(agent, "config", None)
