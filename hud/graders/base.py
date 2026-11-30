@@ -89,8 +89,9 @@ class Grade(BaseModel):
 
     @model_validator(mode="after")
     def _states_its_reward(self) -> Grade:
-        # Extra keys count as set, and a frame's "reward" key is one of them.
-        if "reward" in self.model_fields_set - (self.model_extra or {}).keys() or self.is_error:
+        if self.model_extra and "reward" in self.model_extra:
+            raise ValueError("a grade's reward is 'score'; 'reward' is not a grade key")
+        if "reward" in self.model_fields_set or self.is_error:
             return self
         keys = sorted(self.model_fields_set)
         raise ValueError(
