@@ -16,6 +16,7 @@ from hud.capabilities import Capability
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
 from hud.runtime import LocalRuntime
+from hud.types import Trace
 from tests.environment.conftest import FRAME_LIMIT, encode, session, wire
 from tests.serving import serving
 
@@ -236,6 +237,27 @@ def tagged() -> Environment:
         yield {"score": 1.0, "tag": tag}
 
     return env
+
+
+async def test_grading_other_args_than_the_held_run_grades_a_run_of_those_args() -> None:
+    async with serving(tagged()) as runtime, connect(runtime) as client:
+        async with client.setup("echo", {"tag": "a"}):
+            pass
+        (grade,) = await client.grade("echo", {"tag": "b"}, [Trace(content="x")])
+
+    assert grade.model_extra == {"tag": "b"}
+
+
+async def test_grading_the_held_run_after_a_failed_setup_sets_it_up_again() -> None:
+    async with serving(tagged()) as runtime, connect(runtime) as client:
+        async with client.setup("echo", {"tag": "a"}):
+            pass
+        with pytest.raises(HudProtocolError, match="bad args"):
+            async with client.setup("echo", {"label": "a"}):
+                pass
+        (grade,) = await client.grade("echo", {"tag": "a"}, [Trace(content="x")])
+
+    assert grade.model_extra == {"tag": "a"}
 
 
 async def test_concurrent_sessions_each_grade_their_own_task() -> None:

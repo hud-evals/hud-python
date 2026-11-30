@@ -72,8 +72,8 @@ class HudClient:
         self._session_id: str | None = None
         self._forwarders: list[asyncio.Server] = []
         self._tunnels: set[asyncio.Task[None]] = set()
-        # The task this session holds suspended, which ``grade`` resumes.
-        self._task: str | None = None
+        # The task, with its args, this session holds suspended, which ``grade`` resumes.
+        self._task: tuple[str, dict[str, Any]] | None = None
 
     @property
     def session_id(self) -> str:
@@ -192,7 +192,7 @@ class HudClient:
         # The environment drops its held task before this setup can fail.
         self._task = None
         setup = await self._call(Method.TASKS_SETUP, TaskSetup(id=task_id, args=args), Setup)
-        self._task = task_id
+        self._task = (task_id, args)
         return setup
 
     async def _forward(
@@ -234,12 +234,12 @@ class HudClient:
     ) -> list[Grade]:
         """Grade ``rollouts`` with ``task_id`` (``tasks.grade``) on its answer.
 
-        A HUD task grades one rollout. When this session does not hold ``task_id``, it starts
-        the task first: a HUD task is graded through the run it started.
+        A HUD task grades one rollout. When this session does not hold ``task_id`` with ``args``,
+        it sets the task up first: a HUD task is graded through the run it started.
         """
         if len(rollouts) != 1:
             raise ValueError(f"a HUD task grades one rollout at a time, got {len(rollouts)}")
-        if self._task != task_id:
+        if self._task != (task_id, args):
             await self._set_up(task_id, args)
         self._task = None
         return [await self._call(Method.TASKS_GRADE, TaskGrade(answer=rollouts[0].content), Grade)]
