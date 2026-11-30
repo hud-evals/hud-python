@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 from urllib.parse import urlsplit
 
 import asyncssh
+from pydantic_core import to_jsonable_python
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -36,7 +37,7 @@ class SSHClient(CapabilityClient):
     command: relative paths resolve against the session cwd.
     """
 
-    protocol: ClassVar[str] = "ssh/2"
+    protocol: ClassVar[str] = "ssh"
 
     def __init__(self, capability: Capability, conn: asyncssh.SSHClientConnection) -> None:
         self.capability = capability
@@ -86,16 +87,12 @@ class SSHClient(CapabilityClient):
     ) -> asyncssh.SSHClientProcess[bytes]:
         """Open a binary exec channel, reconnecting a dropped transport first.
 
-        ``connections`` are exposed to this process only. The capability must set
-        ``process_connections``, and each connection's ``capability`` must name this one.
+        ``connections`` reach this process alone while it runs; the capability must set
+        ``process_connections`` and each connection must name it.
         """
         if connections and self.capability.params.get("process_connections") is not True:
             raise ValueError("SSH capability does not support process-bound connections")
-        capability_refs = {
-            self.capability.name,
-            self.capability.protocol,
-            self.capability.protocol.split("/", 1)[0],
-        }
+        capability_refs = {self.capability.name, self.capability.protocol}
         if mismatched := [
             connection.name
             for connection in connections
@@ -105,13 +102,15 @@ class SSHClient(CapabilityClient):
                 f"connections do not belong to SSH capability {self.capability.name!r}: "
                 f"{', '.join(mismatched)}"
             )
-        requested = list(dict.fromkeys(connection.name for connection in connections))
         try:
             conn = await self._connection()
             kwargs: dict[str, Any] = {"encoding": None}
-            if requested:
+            if connections:
                 kwargs["env"] = {
-                    PROCESS_CONNECTIONS_REQUEST: json.dumps(requested, separators=(",", ":"))
+                    PROCESS_CONNECTIONS_REQUEST: json.dumps(
+                        to_jsonable_python(connections),
+                        separators=(",", ":"),
+                    )
                 }
             return await conn.create_process(command, **kwargs)
         except asyncssh.ChannelOpenError as exc:

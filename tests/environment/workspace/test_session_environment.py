@@ -10,16 +10,18 @@ and tools the task installed) reaches every process.
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Environment, Task
+from hud import Environment
 from hud.capabilities import Connection, SSHClient
-from hud.clients import connect
+from hud.environment.client import connect
 from hud.environment.process_guard import process_connections_supported
 from hud.runtime import LocalRuntime
+from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX
+from tests.fixtures.environments import scenario
 
 from .conftest import shell
 
@@ -77,12 +79,13 @@ async def bound_connection_session(root: Path) -> dict[str, str]:
     env.workspace(
         root, env=TASK_ENV, allowed_hosts={"pypi.org"}, require_isolation=True, track_files=False
     )
+    task = scenario(env)
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="bound")) as runtime,
+        LocalRuntime(env)(task) as runtime,
         connect(runtime) as client,
+        client.setup(task.id, task.args) as setup,
+        SSHClient.open(next(cap for cap in setup.capabilities if cap.name == "shell")) as ssh,
     ):
-        await client.bind((connection,))
-        ssh = cast("SSHClient", await client.open("shell"))
         process = await ssh.create_process(SHELL_ENV, connections=(connection,))
         return parsed((await process.wait(check=True)).stdout or b"")
 
@@ -164,7 +167,7 @@ async def test_hud_configuration_never_reaches_a_process_but_the_task_env_and_pa
     hud_env.set(
         HUD_API_KEY="super-secret",
         ORDINARY="kept",
-        PATH=f"/task/bin{os.pathsep}{os.environ['PATH']}",
+        PATH=f"/task/bin{os.pathsep}{inherit_environment()['PATH']}",
     )
 
     seen = await entry(tmp_path / "root")

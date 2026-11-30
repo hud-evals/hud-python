@@ -33,7 +33,7 @@ Every command that changes platform state takes `--dry-run`, which previews the 
 
 If the HUD API deprecates a route that `hud` calls, `hud` prints a warning to stderr with the route's sunset date and replacement. Upgrade `hud` when you see one. SDK code receives it as `hud.utils.exceptions.HudDeprecationWarning`, a `FutureWarning`.
 
-Resource commands use noun-verb grammar (`hud jobs list`, `hud models list`, `hud task start`).
+Resource commands use noun-verb grammar (`hud jobs list`, `hud models list`).
 
 ## Build & iterate
 
@@ -152,6 +152,9 @@ Platform tasksets run remotely by default: `hud eval "My Tasks" claude`. To run
 them locally, pass `--runtime local`; each task and any verifier running in its
 own environment must include an image or Compose configuration.
 
+To see what a source defines without running it, `hud eval tasks.py --all --dry-run` prints each
+row's slug, task id, and args.
+
 **Single-task runs** show step-by-step progress (step number + tool calls). Multi-task batches are silent unless `--verbose` is passed.
 
 `hud eval` exits `1` when no run ended with a valid grade (each hit a grading
@@ -175,23 +178,7 @@ timeout, is still graded when it can be; its `trace_error` says what failed.
 | `--runtime` | `local`: a Python process or Docker container per rollout. `hud`: local agent, deployed environment. `hosted`: agent and environment on HUD. `docker`, `modal`: run using the task's container configuration. `tcp://host:port`: connect to a running environment. Defaults to `local` for files and `hosted` for platform tasksets. |
 | `--yes`, `-y` | Skip confirmation prompt (required when stdin is not a TTY). |
 | `--json` | Structured results on stdout. |
-| `--dry-run` | Print the resolved eval plan without running. |
-
-## Run a packaged image
-
-`hud task start` / `hud task grade` resolve authored task slugs and arguments from `--source` (default `.`). Without `--url`, HUD serves the bound environment's template file in a subprocess. With both `--source` and `--url`, it runs the resolved task against the already-served environment. Pass `--url` without `--source` to call a raw template id with explicit `--args`. `hud task list` always reads from source.
-
-```bash
-hud task list
-hud task start fix_bug --source tasks.py --url tcp://127.0.0.1:8765
-hud task grade fix_bug --source tasks.py --url tcp://127.0.0.1:8765 --answer "..."
-```
-
-| Command | Key options |
-|---------|-------------|
-| `hud task start <task>` | `--source`/`-s`, `--args` (JSON), `--url`/`-u`, `--json` |
-| `hud task grade <task>` | `--answer`, `--answer-file` (`-` reads stdin), `--source`, `--args`, `--url`, `--json` |
-| `hud task list` | `--source`/`-s`, `--json`, `--quiet` |
+| `--dry-run` | Print the rows the eval would run (one line each: slug, task id, args) and its plan, without running. An agent is optional; add `--all` to list every row. |
 
 ## Platform
 

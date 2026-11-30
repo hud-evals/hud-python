@@ -18,7 +18,12 @@ from hud.environment.server import DEFAULT_PORT, default_serve_command
 from hud.utils.process import finish_output, stream_output
 
 from .compose import SECCOMP_PROFILE, ComposeConfig
-from .core import Runtime, RuntimeConfig, validate_session_id
+from .core import (
+    READY_TIMEOUT_SECONDS,
+    Runtime,
+    RuntimeConfig,
+)
+from .sessions import SESSION_STATE_ROOT, session_dir
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
@@ -31,7 +36,6 @@ logger = logging.getLogger("hud.runtime")
 
 _MODAL_COMPOSE_CPU = 4.0
 _MODAL_COMPOSE_MEMORY_MB = 8192
-_SESSION_ROOT = "/runtime/sessions"
 _SESSION_ARCHIVE = "/runtime/session.tar.gz"
 
 
@@ -65,10 +69,9 @@ class ModalEndpoint(Runtime):
 
     @asynccontextmanager
     async def snapshot_session(self, session_id: str) -> AsyncGenerator[Path | None]:
-        validate_session_id(session_id)
+        session = str(session_dir(session_id))
         with tempfile.TemporaryDirectory(prefix="hud-session-") as directory:
             destination = Path(directory) / "session.tar.gz"
-            session = f"{_SESSION_ROOT}/{session_id}"
             if self.compose is None:
                 root = session
                 command = ""
@@ -97,8 +100,7 @@ class ModalEndpoint(Runtime):
             yield destination
 
     async def restore_session(self, session_id: str, source: Path) -> None:
-        validate_session_id(session_id)
-        session = f"{_SESSION_ROOT}/{session_id}"
+        session = str(session_dir(session_id))
         await self.sandbox.filesystem.copy_from_local.aio(source, _SESSION_ARCHIVE)
         if self.compose is None:
             command = (
@@ -255,7 +257,7 @@ class ModalRuntime:
         # default allowance for startup, grading, and teardown.
         agent_timeout = (task.agent_config or {}).get("timeout_seconds")
         run_timeout = 3600 + (math.ceil(agent_timeout) if agent_timeout is not None else 0)
-        ready_timeout = 600
+        ready_timeout = READY_TIMEOUT_SECONDS
         if config.limits is not None:
             run_timeout = config.limits.run_timeout_s or run_timeout
             ready_timeout = config.limits.startup_timeout_s or ready_timeout
@@ -266,10 +268,7 @@ class ModalRuntime:
             else (
                 "sh",
                 "-c",
-                "mkdir -p /runtime/sessions /media/hud && "
-                "rm -rf /media/hud/sessions && "
-                "ln -s /runtime/sessions /media/hud/sessions && "
-                'exec "$@"',
+                f'mkdir -p {SESSION_STATE_ROOT} && exec "$@"',
                 "hud-runtime",
                 *self.command,
             )
@@ -377,11 +376,7 @@ class ModalRuntime:
             host, port = (await sb.tunnels.aio())[self.port].tcp_socket
             yield ModalEndpoint(
                 url=f"tcp://{host}:{port}",
-                params={
-                    "provider": "modal",
-                    "instance_id": sb.object_id,
-                    **({"ready_timeout": ready_timeout} if compose is not None else {}),
-                },
+                ready_timeout=ready_timeout,
                 config=config if config.model_dump(exclude_none=True) else None,
                 sandbox=sb,
                 compose=compose_path,

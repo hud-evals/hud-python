@@ -28,6 +28,8 @@ from pydantic import (
 )
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
+from .sessions import SESSION_STATE_ROOT
+
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
 
@@ -593,12 +595,7 @@ class ComposeProject(BaseModel):
             raise ValueError("Compose project is not available on the local filesystem")
         compose = self.document.resolve()
         volumes: list[dict[str, str | bool]] = [
-            {
-                "type": "volume",
-                "source": "hud-runtime-sessions",
-                "target": target,
-            }
-            for target in ("/runtime/sessions", "/media/hud/sessions")
+            {"type": "volume", "source": "hud-runtime-sessions", "target": str(SESSION_STATE_ROOT)}
         ]
         volumes.extend(mount.compose_volume() for mount in bind_mounts)
         if service_socket is not None:

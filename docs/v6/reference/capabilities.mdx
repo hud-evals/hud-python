@@ -6,12 +6,14 @@ icon: "plug"
 
 A **capability** is a connection the environment exposes; a harness attaches its own tools to it. The same environment serves a one-shot Q&A or a full computer-use rollout, depending on which capabilities a harness opens.
 
-| Protocol | Wire id | What it exposes | Spun up with |
-|----------|---------|-----------------|--------------|
-| `ssh`  | `ssh/2` | Shell commands and file operations in a sandboxed workspace | `Workspace` (built in) |
-| `mcp`  | `mcp/2025-11-25` | Your own tools over the Model Context Protocol | `fastmcp` |
-| `cdp`  | `cdp/1.3` | Browser control over the Chrome DevTools Protocol | Chromium (`playwright`) |
-| `rfb`  | `rfb/3.8` | Full computer-use over VNC: screen + keyboard/mouse | `Xvfb` + TigerVNC |
+| Protocol | What it exposes | Spun up with | SDK client |
+|----------|-----------------|--------------|------------|
+| `ssh` | Shell commands and file operations in a sandboxed workspace | `Workspace` (built in) | `SSHClient` |
+| `mcp` | Your own tools over the Model Context Protocol | `fastmcp` | `MCPClient` |
+| `rfb` | Full computer-use over VNC: screen + keyboard/mouse | `Xvfb` + TigerVNC | `RFBClient` |
+| `cdp` | Browser control over the Chrome DevTools Protocol | Chromium (`playwright`) | none: hand `url` to a CDP library |
+
+A protocol id is a bare name; each protocol settles its version in its own handshake.
 
 ```python
 from hud.capabilities import Capability
@@ -24,11 +26,12 @@ A capability is `(name, protocol, url, params)` - concrete wire data carrying th
 | Field | Type | Description |
 |-------|------|-------------|
 | `name` | `str` | Capability name (e.g. `"shell"`, `"browser"`). |
-| `protocol` | `str` | Wire protocol id (e.g. `"ssh/2"`). |
+| `protocol` | `str` | Protocol name (e.g. `"ssh"`). |
 | `url` | `str` | Connection URL. |
 | `params` | `dict` | Protocol-specific connection params. |
+| `observations` | `dict[str, str]` | What the capability can report of a run, each observation's name mapped to the schema of its spans, such as `{"filetracking": "hud.filetracking.v1"}` on a tracked workspace. The session reads them with `observe`; the agent cannot. |
 
-`Capability.ssh`, `Capability.mcp` and `Capability.rfb` build a capability for their protocol: they set the `protocol` id, fill in the URL's default scheme and port, and pack the params. Other protocols, `cdp` among them, use the constructor. `cap.to_manifest()` and `Capability.from_manifest(data)` convert to and from the wire format.
+`Capability.ssh`, `Capability.mcp` and `Capability.rfb` build a capability for their protocol: they set the `protocol`, fill in the URL's default scheme and port, and pack the params. Other protocols, `cdp` among them, use the constructor. A capability is a pydantic dataclass: it validates its fields, loads from its wire form with `Capability(**data)`, and serializes at the address the environment publishes it on.
 
 ## Spinning up a capability
 
@@ -117,8 +120,11 @@ async def _down():
 
 ### `cdp` - a browser
 
+A harness reaches `cdp` through a client of its own, as the
+[browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use) does.
+
 ```python
-Capability(name="browser", protocol="cdp/1.3", url="ws://127.0.0.1:9222")
+Capability(name="browser", protocol="cdp", url="ws://127.0.0.1:9222")
 ```
 
 `url` is the DevTools URL. To pin a target, pass `params={"target_id": ...}`.
@@ -152,7 +158,7 @@ async def _up():
             "--user-data-dir=" + tempfile.mkdtemp(prefix="cdp_"),
         )
         await asyncio.sleep(1.0)
-    env.add_capability(Capability(name="browser", protocol="cdp/1.3", url="http://127.0.0.1:9222"))
+    env.add_capability(Capability(name="browser", protocol="cdp", url="http://127.0.0.1:9222"))
 
 @env.shutdown
 async def _down():
@@ -225,7 +231,7 @@ For a complete desktop image with Xvfb, XFCE, Chromium, TigerVNC, supervisor, ta
 
 ## Workspace file tracking
 
-Workspace file tracking records what changed in a [`Workspace`](#workspace) over a run, so HUD can show file diffs in the trace. It runs with the workspace lifecycle and is not a tool the agent calls. `env.workspace(...)` enables it by default (the `HUD_FILE_TRACKING_ENABLED` setting); set `HUD_FILE_TRACKING_ENABLED=false` or pass `track_files=False` to opt out:
+Workspace file tracking records what changed in a [`Workspace`](#workspace) over a run, so HUD can show file diffs in the trace. A tracked workspace's capability declares the `filetracking` observation, which the session reads with `observe`; the agent cannot. `env.workspace(...)` enables it for every workspace; pass `track_files=False` to opt out:
 
 ```python env.py
 env.workspace("workspace")                     # ssh plus file tracking
@@ -234,17 +240,17 @@ env.workspace("workspace", track_files=False)  # ssh only
 
 ## Harness clients
 
-Spinning up a capability is the environment side. The harness side is the mirror: it **opens** a capability to get a live client it can drive. The capability clients live in `hud.capabilities`:
+Spinning up a capability is the environment side. The harness side is the mirror: its `__call__` takes the capabilities it needs as parameters typed by their client (`shell: Capability[SSHClient]`, `tools: list[Capability[MCPClient]]`), and it **opens** each with that client. `async with SSHClient.open(cap) as ssh:` connects and closes it on exit. The capability clients live in `hud.capabilities`:
 
 | Client | Protocol |
 |--------|----------|
-| `SSHClient` | `ssh/2` (`.conn` for commands/forwarding; `.read_bytes()`, `.read_text()`, `.write_text()`, and `.listdir()` for files) |
-| `MCPClient` | `mcp/2025-11-25` |
-| `RFBClient` | `rfb/3.8` |
+| `SSHClient` | `ssh` (`.conn` for commands/forwarding; `.read_bytes()`, `.read_text()`, `.write_text()`, and `.listdir()` for files) |
+| `MCPClient` | `mcp` |
+| `RFBClient` | `rfb` |
 
 The built-in CLI agents reach these through their own CLI (see [Agents](/v6/reference/agents)). To write your own harness, attach to the capability you need and define your tool spec.
 
-To open a protocol the SDK has no client for, register your own; see [a client for a new protocol](/v6/advanced/extending#a-client-for-a-new-protocol).
+For any other protocol, see [a client for your own protocol](/v6/advanced/extending#a-client-for-your-own-protocol).
 
 ## Workspace
 
@@ -295,15 +301,14 @@ For a complete repository workspace with hidden-test grading, run `hud init my-c
 | `require_isolation` | `bool` | Refuse to start unless `bwrap` can sandbox sessions, instead of running them unisolated. Default `False`. |
 | `credentials_dir` | `Path \| str \| None` | Where the session's SSH keys are written. Defaults to a fresh temporary directory; point it inside anything you mask from sessions. |
 | `hosts_path` | `Path \| str \| None` | Where the workspace's own `/etc/hosts` is written. Defaults to `credentials_dir`. |
-| `track_files` | `bool` | Serve file-tracking telemetry over the workspace lifecycle. Constructor default `False`; `env.workspace(...)` defaults it to `HUD_FILE_TRACKING_ENABLED` (on). |
+| `track_files` | `bool` | Track file changes under `root` for the rollout to stream. Constructor default `False`; `env.workspace(...)` defaults it to `True`. |
 
 | Member | Description |
 |--------|-------------|
 | `await ws.start()` | Start the SSH accept loop (idempotent). |
 | `await ws.stop()` | Stop accepting sessions and release the socket. |
 | `ws.capability(name="shell")` | The resolved `ssh` `Capability` (materializes keys, binds the socket). |
-| `ws.file_tracking_capability(name="filetracking")` | The `filetracking/1` `Capability` (requires `track_files=True`). |
-| `ws.tracks_files` | Whether this workspace serves a `filetracking/1` capability. |
+| `ws.tracks_files` | Whether this workspace tracks file changes. |
 | `ws.ssh_url` / `ws.ssh_host_pubkey` / `ws.ssh_client_key_path` / `ws.ssh_user` | Connection address, host key, client key path, and username. |
 | `ws.bwrap_available` | Whether `bwrap` isolation is active. |
 

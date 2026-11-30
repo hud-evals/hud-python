@@ -55,6 +55,10 @@ HUD_TRACE_DIR=           # write none
 
 `HUD_TELEMETRY_LOCAL_DIR`, the setting's earlier name, still works.
 
+In code, `hud.telemetry.is_reporting()` says whether runs and spans reach the platform (telemetry
+on and an API key set), and `hud.telemetry.trace_dir()` returns the local trace directory, or
+`None` when local files are off.
+
 ## Anonymous CLI usage events
 
 Disable CLI usage events with:

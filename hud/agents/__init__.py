@@ -6,10 +6,9 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
 from hud.agents.base import Agent
-from hud.settings import settings
 from hud.types import AgentType
-from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.gateway import resolve_gateway_model
+from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
     from typing import TypeAlias
@@ -27,8 +26,7 @@ def create_agent(model: str, **kwargs: Any) -> GatewayAgent:
     The agent stays serializable, so ``HostedRuntime`` can rebuild it remotely. For your own
     provider keys, instantiate the agent class directly.
     """
-    if not settings.api_key:
-        raise HudAuthenticationError("HUD_API_KEY is required to create a gateway agent")
+    PlatformClient.from_settings().require_key()
 
     if model in {member.value for member in AgentType}:
         agent_type = AgentType(model)

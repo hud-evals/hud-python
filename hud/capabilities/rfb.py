@@ -125,7 +125,7 @@ async def _open(capability: Capability) -> _Session:
 class RFBClient(CapabilityClient):
     """Live VNC/RFB connection: screenshots, and the pointer and keyboard it drives."""
 
-    protocol: ClassVar[str] = "rfb/3.8"
+    protocol: ClassVar[str] = "rfb"
 
     def __init__(self, capability: Capability, session: _Session) -> None:
         self.capability = capability

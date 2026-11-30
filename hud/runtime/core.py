@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self
 
 from pydantic import (
     BaseModel,
@@ -19,12 +20,16 @@ from pydantic import (
 )
 
 from .compose import ComposeProject
+from .sessions import session_dir
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Mapping
     from pathlib import Path
 
     from hud.eval.task import Task
+
+# How long a connect waits for a freshly provisioned env to serve when nothing sets a limit.
+READY_TIMEOUT_SECONDS = 300
 
 
 class RuntimeGPU(BaseModel):
@@ -136,31 +141,27 @@ class Provider(Protocol):
     def __call__(self, task: Task, /) -> AbstractAsyncContextManager[Runtime]: ...
 
 
-@runtime_checkable
-class _ConfiguredProvider(Protocol):
-    runtime_config: RuntimeConfig | None
-
-
-def validate_session_id(session_id: str) -> None:
-    if not session_id or session_id in {".", ".."} or "/" in session_id or "\\" in session_id:
-        raise ValueError("runtime session id must be a single path component")
-
-
 @dataclass(frozen=True)
 class Runtime:
-    """A provisioned host's control-channel ``url`` plus connection-time ``params``.
+    """An acquired host: its environment's control address, and how to move a session's files.
 
-    Constructed directly, it is also a provider that yields itself and leaves teardown
-    to whoever provisioned the host.
+    Opening a session on ``url`` waits up to ``ready_timeout`` seconds for the environment; a
+    WebSocket ``url`` sends ``headers`` with its handshake. ``config`` is what its provider
+    applied. Constructed directly, it is a provider that yields itself.
     """
 
     url: str
-    params: dict[str, Any] = field(default_factory=dict)
     config: RuntimeConfig | None = None
+    ready_timeout: float = field(default=READY_TIMEOUT_SECONDS, kw_only=True)
+    headers: Mapping[str, str] = field(default_factory=dict, kw_only=True)
 
-    # Whether ``snapshot_session`` can export a control session for another
-    # runtime to restore. Without it, a verifier must run beside the actor.
+    # Whether ``snapshot_session`` can export a control session for another runtime to
+    # restore. Without it, a verifier must run beside the actor.
     transports_sessions: ClassVar[bool] = False
+
+    def __post_init__(self) -> None:
+        if not 0 < self.ready_timeout < math.inf:
+            raise ValueError("Runtime ready_timeout must be a positive, finite number of seconds")
 
     def __call__(self, task: Task) -> AbstractAsyncContextManager[Runtime]:
         return nullcontext(self)
@@ -171,12 +172,12 @@ class Runtime:
 
         ``None`` means this runtime cannot export the session.
         """
-        validate_session_id(session_id)
+        session_dir(session_id)
         yield None
 
     async def restore_session(self, session_id: str, source: Path) -> None:
         """Restore a portable archive into one control session."""
-        validate_session_id(session_id)
+        session_dir(session_id)
 
 
 class Shared:
@@ -244,30 +245,14 @@ class Shared:
                 if key not in self._addresses:
                     # A failed boot retains nothing: it fails only its own rollout,
                     # and the next lease retries.
-                    config = resolve_runtime_config(self.inner, task)
-                    run_timeout = (
-                        config.limits.run_timeout_s
-                        if config is not None and config.limits is not None
-                        else None
-                    )
                     context = contextlib.AsyncExitStack()
                     address = await context.enter_async_context(self.inner(task))
                     self._contexts[key] = context
                     self._addresses[key] = address
-                    if run_timeout is not None:
-                        self._deadlines[key] = asyncio.get_running_loop().time() + run_timeout
+                    limits = address.config.limits if address.config is not None else None
+                    if limits is not None and limits.run_timeout_s is not None:
+                        self._deadlines[key] = (
+                            asyncio.get_running_loop().time() + limits.run_timeout_s
+                        )
                 addr = self._addresses[key]
             yield addr
-
-
-def resolve_runtime_config(provider: Provider, task: Task) -> RuntimeConfig | None:
-    """Return the runtime configuration a provider will apply to a task."""
-    if isinstance(provider, Shared):
-        return resolve_runtime_config(provider.inner, task)
-    if isinstance(provider, Runtime):
-        return provider.config if provider.config is not None else task.runtime_config
-    if isinstance(provider, _ConfiguredProvider) and provider.runtime_config is not None:
-        base = provider.runtime_config
-        config = base.with_overrides(task.runtime_config)
-        return config if config.model_dump(exclude_none=True) else None
-    return task.runtime_config

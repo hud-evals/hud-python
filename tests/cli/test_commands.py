@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from dirty_equals import IsInt, IsStr, IsUUID
 
-from hud import Task, __version__
+from hud import __version__
 from tests.conftest import write_files
 from tests.fixtures.services import Reply
 
@@ -47,7 +47,7 @@ ENVIRONMENT = {
 FAILING: dict[str, tuple[list[str], dict[str, str]]] = {
     "version": (["version", "--no-such-option"], {}),  # rejected while parsing
     "set": (["set", "NOT_A_PAIR"], {}),  # the command raises a usage error
-    "task list": (["task", "list", "--source", "missing.json"], {}),  # a missing file
+    "eval": (["eval", "missing.json", "--dry-run"], {}),  # a missing taskset
     "jobs list": (["jobs", "list"], {}),  # a platform read
     "deploy": (["deploy", "--no-env", "--yes"], ENVIRONMENT),  # an async command
 }
@@ -89,12 +89,6 @@ MUTATING: dict[str, tuple[list[str], dict[str, str], dict[str, Any]]] = {
 }
 # name -> (invocation, files, platform replies, the ids it prints under ``--quiet``)
 LISTS: dict[str, tuple[list[str], dict[str, str], dict[str, Any], list[str]]] = {
-    "task list": (
-        ["task", "list", "--source", "tasks.py"],
-        {"tasks.py": TASKS_PY.replace("[solve(n=1)]", "[solve(n=1), solve(n=2)]")},
-        {},
-        [Task(env="example", id="solve", args={"n": n}).slug for n in (1, 2)],
-    ),
     "jobs list": (
         ["jobs", "list"],
         {},

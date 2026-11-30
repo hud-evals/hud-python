@@ -1,17 +1,9 @@
 """The user's machine as the SDK under test meets it, and the fixtures that wire it in.
 
-Every test runs against an isolated SDK configuration: a temporary home, no
-developer credentials, telemetry uploads off, and every HUD service URL pointed
-at a closed local port. ``HudEnv`` is the only place tests touch
-``hud.settings``: the SDK reads its configuration from environment variables
-once, when ``hud.settings`` is imported, so ``HudEnv`` sets them for this
-process and every subprocess it starts and rebuilds the settings object from
-them. A test that talks to HUD services asks for the
-``services`` fixture, which points the SDK at the fake backend instead.
-
-Tests marked ``e2e`` need something outside the process (a Docker daemon, a
-Linux sandbox, a real HUD account) and only run when selected with ``-m``;
-they skip themselves when what they need is missing.
+Every test runs with a temporary home, no developer credentials, telemetry uploads off,
+and every HUD service URL pointed at a closed local port; ``services`` points the SDK at
+the fake backend instead. Tests marked ``e2e`` need a Docker daemon, a Linux sandbox or a
+real HUD account, run only when selected with ``-m``, and skip when it is missing.
 """
 
 from __future__ import annotations
@@ -32,10 +24,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from dotenv import dotenv_values
-from pydantic import AliasChoices
 
-from hud.settings import Settings, settings
 from hud.telemetry import flush
+from hud.telemetry.exporter import trace_dir
+from hud.utils.process import inherit_environment
 from tests.fixtures.models import Models
 from tests.fixtures.services import SERVICE_ENV, FakeServices
 
@@ -53,7 +45,7 @@ SANDBOX = (pytest.mark.e2e, pytest.mark.sandbox)
 
 # The developer's or CI's own environment, captured before any test isolates it.
 # Only tests that opt into a real account (``live``, ``modal``) read credentials from it.
-REAL_ENVIRONMENT = dict(os.environ)
+REAL_ENVIRONMENT = inherit_environment()
 
 SERVICE_URL_VARIABLES = (
     "HUD_API_URL",
@@ -76,8 +68,10 @@ ISOLATED = {
     **{var: f"{CLOSED_PORT}/{service}" for service, var in SERVICE_ENV.items() if service != "web"},
 }
 
-# Provider SDKs read these directly, bypassing hud.settings.
+# The provider credentials and endpoints the SDK and the provider SDKs read.
 PROVIDER_ENV = (
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
     "ANTHROPIC_BASE_URL",
     "GOOGLE_API_KEY",
@@ -95,39 +89,25 @@ class HudEnv:
         # The Docker CLI finds its plugins (compose) and current context under its
         # config directory; keep the real one so a real daemon stays reachable.
         monkeypatch.setenv(
-            "DOCKER_CONFIG", os.environ.get("DOCKER_CONFIG") or str(Path.home() / ".docker")
+            "DOCKER_CONFIG", REAL_ENVIRONMENT.get("DOCKER_CONFIG") or str(Path.home() / ".docker")
         )
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.setenv("USERPROFILE", str(home))
-        settings_read = [
-            name
-            for field in Settings.model_fields.values()
-            for name in (
-                field.validation_alias.choices
-                if isinstance(field.validation_alias, AliasChoices)
-                else [field.validation_alias]
-            )
-            if isinstance(name, str)
-        ]
-        for name in (*settings_read, *PROVIDER_ENV):
-            monkeypatch.delenv(name, raising=False)
+        # The working directory's .env configures the SDK too; tests run with none.
+        monkeypatch.chdir(home)
+        for name in REAL_ENVIRONMENT:
+            if name.startswith("HUD_") or name in PROVIDER_ENV:
+                monkeypatch.delenv(name, raising=False)
         for name, value in ISOLATED.items():
             monkeypatch.setenv(name, value)
-        self._apply()
 
     def set(self, **values: str | None) -> None:
-        """Set variables (``None`` unsets one) and re-read the SDK settings from them."""
+        """Set variables (``None`` unsets one), as a user exports them."""
         for name, value in values.items():
             if value is None:
                 self._monkeypatch.delenv(name, raising=False)
             else:
                 self._monkeypatch.setenv(name, value)
-        self._apply()
-
-    def _apply(self) -> None:
-        fresh = Settings(_env_file=None)
-        for name in Settings.model_fields:
-            self._monkeypatch.setattr(settings, name, getattr(fresh, name))
 
 
 @dataclass(frozen=True)
@@ -200,7 +180,7 @@ class Hud:
 
     def _env(self, extra: dict[str, str] | None) -> dict[str, str]:
         terminal = {"COLUMNS": str(self.columns), "NO_COLOR": "1", "TERM": "dumb"}
-        return {**os.environ, **terminal, **(extra or {})}
+        return inherit_environment({**terminal, **(extra or {})})
 
 
 class Uv:
@@ -225,7 +205,7 @@ class Uv:
         completed = subprocess.run(
             [self.executable, *args],
             cwd=cwd,
-            env={**os.environ, **self.env, **(env or {})},
+            env=inherit_environment({**self.env, **(env or {})}),
             capture_output=True,
             text=True,
             check=False,
@@ -259,7 +239,7 @@ def spans(trace_id: str | None, span_dir: Path | None = None) -> list[dict[str, 
     """
     if trace_id is None:
         raise ValueError("the run has no trace id, so it exported no spans")
-    directory = span_dir or settings.trace_dir
+    directory = span_dir or trace_dir()
     if directory is None:
         return []
     path = directory / f"{uuid.UUID(trace_id).hex}.jsonl"

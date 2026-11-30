@@ -6,27 +6,39 @@ import json
 import logging
 import re
 import shlex
-from contextlib import AsyncExitStack
-from typing import TYPE_CHECKING, Any, cast
+from contextlib import AsyncExitStack, asynccontextmanager
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from hud.agents.cli import WINDOWS_SHELLS, CLIAgent, model_endpoint, resolve_executable, run_jsonl
+from typing_extensions import override
+
+from hud.agents.cli import (
+    WINDOWS_SHELLS,
+    CLIAgent,
+    CLILaunch,
+    ModelEndpoint,
+)
 from hud.agents.computer import mcp as computer_mcp
 from hud.agents.types import AgentStep, PiConfig, ToolStep, Usage
 from hud.telemetry.context import get_trace_headers
-from hud.types import ContentBlock, ImageContent, Step, TextContent, ToolCall, ToolResult
+from hud.types import (
+    ContentBlock,
+    ImageContent,
+    Step,
+    TextContent,
+    ToolCall,
+    ToolResult,
+)
 from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
-    from hud.capabilities.ssh import SSHClient
+    from collections.abc import AsyncGenerator
+
+    from hud.capabilities import Capability, MCPClient, RFBClient, SSHClient
     from hud.eval.run import Run
 
 logger = logging.getLogger(__name__)
 
 _PI_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
-
-_MANAGED_PI_PATHS = {
-    "linux-x64": "/usr/local/lib/agents/pi/pi",
-}
 
 
 class PiEvents:
@@ -136,7 +148,7 @@ class PiEvents:
         else:
             self.error = None
 
-    def finish(self, *, returncode: int, stderr: str) -> None:
+    def finish(self, returncode: int, stderr: str) -> None:
         trace = self.run.trace
         error = self.error
         if self.aborted and error is None:
@@ -164,21 +176,29 @@ class PiAgent(CLIAgent[PiConfig]):
 
     config_cls = PiConfig
     provider = "openai"
+    executable = "pi"
+    managed_paths: ClassVar[dict[str, str]] = {"linux-x64": "/usr/local/lib/agents/pi/pi"}
 
-    async def __call__(self, run: Run) -> None:
-        endpoint = model_endpoint(run, self.provider, gateway=self.config.gateway)
+    @override
+    @asynccontextmanager
+    async def launch(
+        self,
+        run: Run,
+        *,
+        ssh: SSHClient,
+        executable: str,
+        endpoint: ModelEndpoint | None,
+        prompt: str,
+        tools: list[Capability[MCPClient]],
+        screens: list[Capability[RFBClient]],
+    ) -> AsyncGenerator[CLILaunch]:
         if endpoint is None:
             raise RuntimeError(
                 "pi needs a model endpoint: set HUD_API_KEY to use the HUD gateway, or "
                 "OPENAI_API_KEY (with OPENAI_BASE_URL) for an OpenAI-compatible endpoint"
             )
-        ssh = cast("SSHClient", await run.client.open("ssh"))
         if (shell := ssh.capability.params.get("shell", "bash")) in WINDOWS_SHELLS:
             raise RuntimeError(f"pi runs only in POSIX workspaces, not a {shell} shell")
-        executable = await resolve_executable(ssh, "pi", _MANAGED_PI_PATHS, run.runtime_config)
-        manifest = run.client.manifest
-        assert manifest is not None
-
         env = {"INFERENCE_API_KEY": endpoint.key}
         model: dict[str, Any] = {**self.config.model_info, "id": self.config.model}
         if body := self.config.request_body:
@@ -193,7 +213,6 @@ class PiAgent(CLIAgent[PiConfig]):
             provider["headers"] = endpoint.headers
         files = {"models.json": json.dumps({"providers": {"inference": provider}})}
 
-        screens = sum(cap.protocol.partition("/")[0] == "rfb" for cap in manifest.bindings)
         if screens and "image" not in model.get("input", ["text"]):
             raise ValueError(
                 f"the environment has a screen, but pi takes model {self.config.model!r} as "
@@ -225,34 +244,35 @@ class PiAgent(CLIAgent[PiConfig]):
 
         async with AsyncExitStack() as bridges:
             mcp_servers: dict[str, dict[str, Any]] = {}
-            for cap in manifest.bindings:
-                family = cap.protocol.partition("/")[0]
-                if family == "mcp":
-                    name = cap.name
-                    if cap.params.get("transport") != "streamable-http":
+            for capability in (*tools, *screens):
+                if capability.protocol == "mcp":
+                    name = capability.name
+                    if capability.params.get("transport") != "streamable-http":
                         raise ValueError(
-                            f"MCP server {name!r} uses transport {cap.params.get('transport')!r}; "
+                            f"MCP server {name!r} uses transport "
+                            f"{capability.params.get('transport')!r}; "
                             "pi reaches only streamable-HTTP MCP servers"
                         )
                     headers = get_trace_headers()
-                    if token := cap.params.get("auth_token"):
+                    if token := capability.params.get("auth_token"):
                         # Pi expands the variable, so the token stays out of the config file.
                         variable = f"HUD_MCP_TOKEN_{len(mcp_servers)}"
                         env[variable] = token
                         headers["Authorization"] = f"Bearer ${{{variable}}}"
-                    server: dict[str, Any] = {"url": cap.url, "headers": headers}
-                elif family == "rfb":
-                    name = "computer-use" if screens == 1 else f"computer-use-{cap.name}"
+                    # Pi runs inside the environment, where the server lives.
+                    server: dict[str, Any] = {"url": capability.env_url, "headers": headers}
+                else:
+                    name = (
+                        "computer-use" if len(screens) == 1 else f"computer-use-{capability.name}"
+                    )
                     server = await bridges.enter_async_context(
                         computer_mcp.bridge_computer_mcp(
                             ssh,
-                            run.client.binding(cap.name),
+                            capability,
                             self.config.screenshot_encoding,
                             shell=shell,
                         )
                     )
-                else:
-                    continue
                 if not _PI_SERVER_NAME.fullmatch(name):
                     raise ValueError(
                         f"MCP server name {name!r} is not a pi server name; "
@@ -278,14 +298,5 @@ class PiAgent(CLIAgent[PiConfig]):
             statements.append(f"{exec_}{env_prefix} {cli}")
             command = "; ".join(statements)
 
-            logger.info("SSH exec pi CLI (%d chars)", len(command))
             events = PiEvents(run, started_at=now_iso())
-            returncode, stderr = await run_jsonl(
-                ssh,
-                command,
-                events.consume,
-                input_text=run.prompt_text,
-                connections=(connection,) if connection is not None else (),
-            )
-        logger.info("exit=%s stderr=%d", returncode, len(stderr))
-        events.finish(returncode=returncode, stderr=stderr)
+            yield CLILaunch(command, prompt, events.consume, events.finish)

@@ -5,14 +5,13 @@ from __future__ import annotations
 import difflib
 from datetime import UTC, datetime
 from functools import cache
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING
 
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from pydantic import BaseModel, Field
 
-from hud.settings import settings
 from hud.telemetry.context import get_trace_headers
-from hud.utils.exceptions import HudAuthenticationError, HudRequestError
+from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import Page, PlatformClient
 
 if TYPE_CHECKING:
@@ -40,28 +39,9 @@ class GatewayModelInfo(BaseModel):
         return self.released_at or self.created_at or datetime.min.replace(tzinfo=UTC)
 
 
-# The provider APIs the CLI agents reach their models through.
-ModelProvider: TypeAlias = Literal["anthropic", "openai"]
-
-
 async def _inject_trace_id(request: httpx2.Request) -> None:
     """Attach the current trace headers to an outgoing request."""
     request.headers.update(get_trace_headers())
-
-
-def provider_api_key(provider: ModelProvider) -> str | None:
-    keys = {
-        "anthropic": settings.anthropic_api_key,
-        "openai": settings.openai_api_key,
-    }
-    return keys[provider]
-
-
-def routes_to_gateway(provider: ModelProvider, *, gateway: bool) -> bool:
-    """Whether ``provider`` traffic goes through the HUD gateway: when ``gateway`` forces it,
-    or when the provider has no key of its own and ``HUD_API_KEY`` is set.
-    """
-    return gateway or (not provider_api_key(provider) and bool(settings.api_key))
 
 
 # The gateway answers 503 + Retry-After when a pod is at capacity; the OpenAI and
@@ -71,11 +51,10 @@ GATEWAY_MAX_RETRIES = 6
 
 def build_gateway_client() -> AsyncOpenAI:
     """An OpenAI SDK client pointed at the HUD gateway, with trace headers attached."""
-    if not settings.api_key:
-        raise HudAuthenticationError("HUD_API_KEY is required for HUD gateway clients")
+    platform = PlatformClient.from_settings()
     return AsyncOpenAI(
-        api_key=settings.api_key,
-        base_url=settings.hud_gateway_url,
+        api_key=platform.require_key(),
+        base_url=platform.gateway_url,
         max_retries=GATEWAY_MAX_RETRIES,
         http_client=DefaultAsyncHttpxClient(
             event_hooks={"request": [_inject_trace_id]},

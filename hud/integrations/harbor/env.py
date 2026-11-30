@@ -17,11 +17,17 @@ from typing import TYPE_CHECKING, Any
 
 from hud.capabilities.base import Capability
 from hud.environment.egress import ANY_HOST
-from hud.environment.env import Environment, current_session_id
+from hud.environment.env import Environment
+from hud.environment.session import session_state_dir
 from hud.environment.workspace import Mount, Workspace
 from hud.graders.base import Grade
 from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
-from hud.utils.process import ProcessResult, create_process_group_exec
+from hud.utils.process import (
+    ProcessResult,
+    create_process_group_exec,
+    export_environment,
+    inherit_environment,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
@@ -38,7 +44,6 @@ DOCKER = CONTROLLER_ROOT / "bin" / "docker"
 CONFIG = ControllerConfig.model_validate_json((CONTROLLER_ROOT / "config.json").read_text("utf-8"))
 TASK_ROOT = Path("/rootfs")
 RUNTIME_ROOT = Path("/runtime")
-SESSIONS = RUNTIME_ROOT / "sessions"
 DOCKER_SOCKET = Path("/var/run/docker.sock")
 MANAGED_AGENTS = Path("/usr/local/lib/agents")
 
@@ -53,7 +58,7 @@ def resolve_env_templates(env: dict[str, str]) -> dict[str, str]:
             resolved[key] = value
             continue
         name, default = match.group(1), match.group(2)
-        runtime_value = os.environ.get(name)
+        runtime_value = inherit_environment().get(name)
         if runtime_value is not None and (runtime_value or default is None):
             resolved[key] = runtime_value
         elif default is not None:
@@ -68,7 +73,7 @@ def resolve_env_templates(env: dict[str, str]) -> dict[str, str]:
 
 for policy in (CONFIG.environment, CONFIG.agent):
     policy.env = resolve_env_templates(policy.env)
-os.environ.update(CONFIG.environment.env)
+export_environment(CONFIG.environment.env)
 TASK_ENV = {**CONFIG.image_env, **CONFIG.environment.env}
 WORKDIR = Path(CONFIG.workdir)
 if not WORKDIR.is_absolute():
@@ -169,7 +174,7 @@ verifier_mounts = (
 env = Environment(CONFIG.name)
 verifier_lock = asyncio.Lock()
 for capability in CONFIG.capabilities:
-    env.add_capability(Capability.from_manifest(capability))
+    env.add_capability(Capability(**capability))
 workspace = env.workspace(
     TASK_WORKDIR,
     guest_path=WORKDIR.as_posix(),
@@ -186,7 +191,7 @@ workspace = env.workspace(
     shell_uid=agent_account.identity[0] if agent_account.identity else None,
     shell_gid=agent_account.identity[1] if agent_account.identity else None,
     hand_over_root=False,
-    track_files=False if rooted_at_filesystem else None,
+    track_files=not rooted_at_filesystem,
     env={**agent_account.env, **TASK_ENV, **agent.env},
     network=agent.network.enabled,
     allowed_hosts=agent_hosts,
@@ -461,16 +466,18 @@ async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
                 f"Harbor environment entrypoint exited with status {entrypoint.returncode}"
             )
         if task.separate_verifier:
-            session_id = current_session_id.get()
-            if session_id is None:
-                raise RuntimeError("Harbor actor is not running in an environment session")
             await workspace.terminate_sessions()
+            session = Path(session_state_dir())
             try:
-                await collect(task, SESSIONS / session_id)
-            except Exception as error:
-                yield Grade(is_error=True, content=str(error))
+                await collect(task, session)
+            except (RuntimeError, OSError) as error:
+                collected = Grade(is_error=True, content=str(error))
             else:
-                yield Grade(info={"answer": "" if answer is None else str(answer)})
+                # A separate verifier's grade replaces the run's; this one only ends the task.
+                collected = Grade(reward=0.0, content="collected for the separate verifier")
+            # The verifier runs from this session's files, not this run, so its outcome goes too.
+            (session / "actor-grade.json").write_text(collected.model_dump_json())
+            yield collected
         else:
             await run_collect_hooks(task, compose_services())
             yield await grade(task.id, task.verifier_timeout, answer)
@@ -486,17 +493,18 @@ if CONFIG.verifier_root is not None:
 
     @env.template(id="verify", description="Verify a Harbor task")
     async def verify(task: TaskSpec) -> AsyncGenerator[Any, Any]:
-        actor = Grade.model_validate((yield ""), by_name=False)
-        if actor.is_error:
-            raise RuntimeError(actor.content)
-        session_id = current_session_id.get()
-        if session_id is None:
-            raise RuntimeError("Harbor verifier is not running in an environment session")
-        session = SESSIONS / session_id
-        if not session.is_dir():
+        answer = yield ""
+        session = Path(session_state_dir())
+        if not await asyncio.to_thread(session.is_dir):
             raise ValueError("Harbor actor session files are unavailable in this runtime")
         try:
-            yield await grade_separate(task, session, actor.info["answer"])
+            actor = session / "actor-grade.json"
+            if not await asyncio.to_thread(actor.is_file):
+                raise RuntimeError("the Harbor actor's run ended before collecting its files")
+            collected = Grade.model_validate_json(await asyncio.to_thread(actor.read_text))
+            if collected.is_error:
+                raise RuntimeError(collected.content)
+            yield await grade_separate(task, session, "" if answer is None else str(answer))
         finally:
             clear_grading_files()
             shutil.rmtree(session, ignore_errors=True)

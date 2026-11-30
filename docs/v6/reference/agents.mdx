@@ -81,12 +81,12 @@ sent.
 - **The CLI.** `claude`, `codex` or `pi` must be installed in the workspace, unless the runtime
   provides a managed copy. Pi ships a native binary per platform on its GitHub releases, and the npm
   package `@earendil-works/pi-coding-agent`, which needs Node 22.18 or later.
-- **A model route.** In a sandboxed workspace the CLI never holds a model key. It reaches its model
-  through the rollout's `inference` connection, which you can pass in `rollout(connections=...)`;
-  otherwise `rollout` binds it to the gateway with `HUD_API_KEY` when the agent routes to the gateway
-  and the workspace has a network of its own. An agent on its provider key is refused there rather
-  than rerouted. Only an unsandboxed workspace (its `ssh` capability declares `isolation="none"`, as
-  one without `bwrap` does) gives the CLI its key directly.
+- **A model route.** In a sandboxed workspace the CLI never holds a model key. When the agent routes
+  to the gateway and the workspace has a network of its own, the agent hands the CLI's process a
+  relay that adds `HUD_API_KEY` outside the sandbox.
+  An agent on its provider key is refused there rather than rerouted. Only an unsandboxed workspace
+  (its `ssh` capability declares `isolation="none"`, as one without `bwrap` does) gives the CLI its
+  key directly.
 
 ## Create agent
 
@@ -104,7 +104,8 @@ directly with `gateway=True` on its config.
 
 Extra `kwargs` go to the agent's config, with `model` filled in and `gateway=True` set, so the config
 stays serializable for [`HostedRuntime`](/v6/reference/runtime#hostedruntime).
-A key the agent's config does not define, such as `api_key`, is rejected.
+A key the agent's config does not define, such as `api_key`, is rejected: credentials are not
+config.
 
 To call a provider with your own key, construct the agent directly:
 

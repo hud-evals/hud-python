@@ -15,15 +15,15 @@ from rich import box
 from rich.table import Table
 
 from hud.cli import CLI, CliError, Result, parse_key_value
-from hud.eval.taskset import Taskset
+from hud.eval.taskset import Taskset, containers_or, is_container_row
 from hud.runtime.core import Runtime
 from hud.runtime.docker import DockerRuntime
 from hud.runtime.hosted import HostedRuntime
 from hud.runtime.hud import HUDRuntime
 from hud.runtime.local import SubprocessRuntime
 from hud.runtime.modal import ModalRuntime
-from hud.settings import settings
-from hud.types import AgentType
+from hud.telemetry import trace_dir
+from hud.types import AgentType, TextContent
 from hud.utils.gateway import list_gateway_models, resolve_gateway_model
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     from hud.eval.task import Task
     from hud.runtime.core import Provider
+    from hud.types import Trace
     from hud.utils.gateway import GatewayModelInfo
 
 hud_console = HUDConsole()
@@ -54,6 +55,19 @@ class Placement(StrEnum):
 
 
 TcpUrl = Annotated[AnyUrl, UrlConstraints(allowed_schemes=["tcp"])]
+
+
+def _prompt_cell(trace: Trace) -> str:
+    """The trace's prompt for the results table: its first user step, non-text parts named."""
+    user = next((step for step in trace.steps if step.source == "user"), None)
+    if user is None:
+        return ""
+    return " ".join(
+        message.content.text
+        if isinstance(message.content, TextContent)
+        else f"[{message.content.type}]"
+        for message in user.messages
+    )
 
 
 class EvalConfig(BaseModel):
@@ -82,6 +96,41 @@ class EvalConfig(BaseModel):
         return self.model_validate(
             {**data, **{k: v for k, v in overrides.items() if k != "agent_config"}}
         )
+
+
+def _taskset(source: str, config: EvalConfig) -> Taskset:
+    """The rows an eval of ``source`` runs: ``config.task_ids``, every row, or the first."""
+    if Path(source).exists():
+        hud_console.info(f"Loading tasks from: {source}")
+        taskset = Taskset.from_file(source)
+    else:
+        hud_console.info(f"Loading platform taskset: {source}")
+        taskset = Taskset.from_api(source)
+    if not taskset:
+        raise ValueError(
+            f"No runnable Tasks found in {source}. Define a `hud.Environment` with "
+            "`@env.template` and expose Tasks (for example, `t = my_task(arg=...)`)."
+        )
+    if config.task_ids:
+        wanted = set(config.task_ids)
+        taskset = taskset.filter(
+            slug
+            for index, (slug, task) in enumerate(taskset.items())
+            if slug in wanted or task.id in wanted or str(index) in wanted
+        )
+        if not taskset:
+            raise ValueError(f"No tasks matching: {', '.join(config.task_ids)}")
+        hud_console.info(f"Filtered to {len(taskset)} task(s)")
+    elif not config.all:
+        total = len(taskset)
+        taskset = taskset.filter([next(iter(taskset.tasks))])
+        if total > 1:
+            hud_console.warning(
+                f"Running only 1 of {total} tasks (the first). "
+                f"Add --all to run all {total}, or --task-ids to pick specific ones."
+            )
+    hud_console.info(f"Loaded {len(taskset)} task(s)")
+    return taskset
 
 
 def eval_command(
@@ -144,6 +193,7 @@ def eval_command(
         hud eval tasks.json claude-sonnet-4-6 --runtime hud  # Use the HUD runtime tunnel
         hud eval tasks.json claude-sonnet-4-6 --runtime hosted  # Execute the rollout remotely
         hud eval tasks.py claude --yes --json
+        hud eval tasks.py --all --dry-run             # The rows it would run, nothing more
         hud eval tasks.py claude --dry-run --json
     """
     hud_console.info("Initializing evaluation...")
@@ -206,21 +256,29 @@ def eval_command(
 
     if dry_run:
         agent_type = cfg.agent_type
-        if cfg.source is None or agent_type is None:
+        if cfg.source is None:
             raise CliError(
-                "usage",
-                "Dry-run requires an explicit task source and agent (or configured defaults).",
+                "usage", "Dry-run requires an explicit task source (or a configured default)."
             )
         planned = cfg.runtime or (
             Placement.LOCAL if Path(cfg.source).exists() else Placement.HOSTED
         )
+        rows = [
+            {"slug": slug, "id": task.id, "args": task.args}
+            for slug, task in _taskset(cfg.source, cfg).items()
+        ]
+        for row in rows:
+            args = f" {json.dumps(row['args'])}" if row["args"] else ""
+            typer.echo(f"{row['slug']}\t{row['id']}{args}")
         hud_console.info("--dry-run: no evaluation started")
         return {
             "dry_run": True,
             "action": "eval",
             "source": cfg.source,
-            "agent": agent_type.value,
-            "model": cfg.model or cfg.agent_config.get(agent_type.value, {}).get("model"),
+            "tasks": rows,
+            "agent": agent_type.value if agent_type is not None else None,
+            "model": cfg.model
+            or (cfg.agent_config.get(agent_type.value, {}).get("model") if agent_type else None),
             "runtime": planned,
             "remote": planned is Placement.HOSTED,
             "all": cfg.all,
@@ -251,7 +309,7 @@ def eval_command(
             )
         )
         picked: dict[str, Any] = {"agent_type": picked_type}
-        if settings.api_key:
+        if PlatformClient.from_settings().api_key:
             models = sorted(
                 (
                     catalog_model
@@ -296,72 +354,30 @@ def eval_command(
     if cfg.gateway or cfg.runtime in (Placement.HUD, Placement.HOSTED):
         PlatformClient.from_settings()
 
-    if Path(source).exists():
-        hud_console.info(f"Loading tasks from: {source}")
-        taskset = Taskset.from_file(source)
-    else:
-        hud_console.info(f"Loading platform taskset: {source}")
-        taskset = Taskset.from_api(source)
-    if not taskset:
-        raise ValueError(
-            f"No runnable Tasks found in {source}. Define a `hud.Environment` with "
-            "`@env.template` and expose Tasks (for example, `t = my_task(arg=...)`)."
-        )
-    if cfg.task_ids:
-        wanted = set(cfg.task_ids)
-        taskset = taskset.filter(
-            slug
-            for index, (slug, task) in enumerate(taskset.items())
-            if slug in wanted or task.id in wanted or str(index) in wanted
-        )
-        if not taskset:
-            raise ValueError(f"No tasks matching: {', '.join(cfg.task_ids)}")
-        hud_console.info(f"Filtered to {len(taskset)} task(s)")
-    elif not cfg.all:
-        total = len(taskset)
-        taskset = taskset.filter([next(iter(taskset.tasks))])
-        if total > 1:
-            hud_console.warning(
-                f"Running only 1 of {total} tasks (the first). "
-                f"Add --all to run all {total}, or --task-ids to pick specific ones."
-            )
-    hud_console.info(f"Loaded {len(taskset)} task(s)")
+    taskset = _taskset(source, cfg)
 
     placement: Provider | HostedRuntime
     match cfg.runtime:
         case AnyUrl():
             placement = Runtime(str(cfg.runtime))
         case Placement.LOCAL:
-            rows = list(taskset)
-            rows.extend(
-                task.verifier
-                for task in taskset
-                if task.verifier is not None and not task.shares_verifier_runtime
-            )
             if not Path(source).exists() and any(
-                not (
-                    task.runtime_config
-                    and (task.runtime_config.image or task.runtime_config.compose)
-                )
-                for task in rows
+                not is_container_row(task) for task in taskset.placed_rows()
             ):
                 raise ValueError(
                     f"{source} is a platform taskset, so there is no env source to spawn "
                     "locally. Run it with --remote, --runtime hud, or --runtime tcp://host:port."
                 )
-            docker = DockerRuntime()
             source_path = Path(source).resolve()
             beside = SubprocessRuntime(source_path if source_path.is_dir() else source_path.parent)
 
             def spawn(task: Task) -> AbstractAsyncContextManager[Runtime]:
-                config = task.runtime_config
-                if config and (config.image or config.compose):
-                    return docker(task)
-                if task.environment is not None:
-                    return SubprocessRuntime(source_path)(task)
-                return beside(task)
+                # A row its source defines runs that source; a data row, the env beside it.
+                return (SubprocessRuntime(source_path) if task.environment is not None else beside)(
+                    task
+                )
 
-            placement = spawn
+            placement = containers_or(spawn)
         case Placement.HUD:
             placement = HUDRuntime()
         case Placement.HOSTED:
@@ -459,8 +475,8 @@ def eval_command(
             hud_console.print(
                 f"  [dim]Failed mid-run, graded:[/dim] [yellow]{failed_mid_run}[/yellow]"
             )
-        if not isinstance(placement, HostedRuntime) and settings.trace_dir is not None:
-            hud_console.print(f"  [dim]Local traces:[/dim] {settings.trace_dir}")
+        if not isinstance(placement, HostedRuntime) and (local := trace_dir()) is not None:
+            hud_console.print(f"  [dim]Local traces:[/dim] {local}")
         if len(job.traces) <= 50:
             details = Table(title="Details", show_header=True, header_style="bold")
             details.add_column("#", style="dim", justify="right", width=4)
@@ -469,7 +485,7 @@ def eval_command(
             details.add_column("Reward", justify="right", style="green", width=8)
             for index, trace in enumerate(job.traces):
                 cells = []
-                for text in (trace.prompt_text, trace.content):
+                for text in (_prompt_cell(trace), trace.content):
                     flat = str(text).replace("\n", " ").strip() if text else ""
                     cells.append((flat[:33] + ".." if len(flat) > 35 else flat) or "—")
                 details.add_row(

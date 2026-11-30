@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias, final
 
 from pydantic import (
     AnyUrl,
@@ -235,11 +236,7 @@ SourceT_co = TypeVar("SourceT_co", covariant=True, default=StepSource)
 
 
 class TaskCall(BaseModel):
-    """The task-lifecycle RPC a ``task`` step records.
-
-    ``setup`` is ``tasks.start`` (result carries the opening prompt payload);
-    ``evaluate`` is ``tasks.grade`` (result carries the evaluation dict).
-    """
+    """The task call a ``task`` step records: ``setup`` or ``evaluate`` (``tasks.grade``)."""
 
     phase: Literal["setup", "evaluate"]
     name: str
@@ -283,6 +280,17 @@ StopReason: TypeAlias = Literal["done", "max_steps", "length", "timeout", "malfo
 StopCondition: TypeAlias = Literal["length", "malformed_tool_call"]
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class Observation:
+    """One schema-tagged record a session makes of a run; exported as a span named ``name``."""
+
+    name: str
+    schema: str
+    payload: JsonObject
+    started_at: str
+
+
 class Trace(BaseModel):
     """The record of one evaluation: its ordered steps, the agent's answer and the grade.
 
@@ -303,7 +311,7 @@ class Trace(BaseModel):
     job_id: str | None = None
     group_id: str | None = None
     slug: str | None = None
-    # The control-channel url the evaluation ran over, or hud://trace/<id> when hosted.
+    # Where the evaluation ran: its control-channel url, or hud://trace/<id> when hosted.
     runtime: str | None = None
 
     model_config = ConfigDict(extra="forbid")
@@ -336,19 +344,6 @@ class Trace(BaseModel):
     def error(self) -> str | None:
         """The most recent step error."""
         return self.final(lambda step: step.error)
-
-    @property
-    def prompt_text(self) -> str | None:
-        """The prompt's text turns joined by blank lines (images and resources dropped), or
-        ``None`` when no prompt was recorded."""
-        user = next((step for step in self.steps if step.source == "user"), None)
-        if user is None:
-            return None
-        return "\n\n".join(
-            message.content.text
-            for message in user.messages
-            if isinstance(message.content, TextContent) and message.content.text
-        )
 
     @model_validator(mode="after")
     def _number_steps(self) -> Trace:

@@ -68,7 +68,10 @@ class SubScore(BaseModel):
 
 
 class Grade(BaseModel):
-    """A task's verdict; it serializes as the ``tasks.grade`` frame, extra keys included."""
+    """A task's verdict, serialized as the ``tasks.grade`` frame, extra keys included.
+
+    Only an error grade (``is_error``) may leave out its ``reward`` (``score``).
+    """
 
     model_config = ConfigDict(
         extra="allow",
@@ -83,6 +86,17 @@ class Grade(BaseModel):
     info: dict[str, Any] = Field(default_factory=dict)
     is_error: bool = Field(default=False, alias="isError")
     subscores: list[SubScore] | None = None
+
+    @model_validator(mode="after")
+    def _states_its_reward(self) -> Grade:
+        # Extra keys count as set, and a frame's "reward" key is one of them.
+        if "reward" in self.model_fields_set - (self.model_extra or {}).keys() or self.is_error:
+            return self
+        keys = sorted(self.model_fields_set)
+        raise ValueError(
+            f"a grade needs a reward ('score'); got keys {keys}. A run that could not "
+            "be graded is Grade(is_error=True, content=...)"
+        )
 
     @model_validator(mode="after")
     def _subscores_explain_reward(self) -> Grade:
@@ -111,7 +125,7 @@ class Grade(BaseModel):
 
 
 def grade_problems(error: ValidationError) -> str:
-    """One line per invalid ``Grade`` field: its frame key, the problem and the input."""
+    """One line per invalid field of a frame: its key, the problem and the input."""
     return "; ".join(
         f"{'.'.join(map(str, item['loc']))!r}: {item['msg']}, got {item['input']!r}"
         for item in error.errors()

@@ -1,138 +1,140 @@
 """One rollout: what the agent is handed, and how what the agent, the grader or a
 deadline did decides the run's reward, status and error."""
 
-from __future__ import annotations
+# No ``from __future__ import annotations``: the rollout reads the test agents' ``__call__``
+# parameters at runtime.
 
 import asyncio
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from dataclasses import replace
+from typing import Any, ClassVar, Self
 
-import mcp.types as mcp_types
 import pytest
 
-from hud import Environment, Task
+from hud import Environment, Run, Setup, Task
 from hud.agents import Agent
 from hud.agents.types import AgentConfig
-from hud.capabilities import Connection
-from hud.eval.run import rollout
-from hud.runtime import LocalRuntime, Runtime
+from hud.capabilities import Capability, CapabilityClient
+from hud.runtime import LocalRuntime, Runtime, RuntimeConfig, RuntimeLimits
+from hud.types import ImageContent, PromptMessage, TextContent
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked
+from tests.serving import serving
 
-if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
-    from pathlib import Path
 
-    from hud import Run
+async def test_the_agent_is_handed_the_prompt_as_turns() -> None:
+    env = Environment("prompts")
+
+    @env.template()
+    async def ask():
+        yield [
+            PromptMessage(role="assistant", content=TextContent(type="text", text="hi")),
+            PromptMessage(
+                role="user", content=ImageContent(type="image", data="aW1n", mimeType="image/png")
+            ),
+        ]
+        yield 1.0
+
+    handed = []
+
+    class Reader(Agent):
+        async def __call__(self, run: Run, prompt: list[PromptMessage]) -> None:
+            handed.append([(m.role, getattr(m.content, "text", None)) for m in prompt])
+
+    await ask().run(Reader())
+
+    assert handed == [[("assistant", "hi"), ("user", None)]]
+
+
+class OpenpiClient(CapabilityClient):
+    """A client for an ``openpi`` protocol."""
+
+    protocol: ClassVar[str] = "openpi"
+
+    @classmethod
+    async def connect(cls, cap: Capability) -> Self:
+        del cap
+        return cls()
+
+    async def close(self) -> None:
+        pass
+
+
+async def test_a_run_capability_replaces_the_environments_for_that_run() -> None:
+    robot = Capability(name="robot", protocol="openpi", url="ws://127.0.0.1:9091")
+    env = Environment("slots")
+    env.add_capability(robot)
+
+    @env.template()
+    async def claim():
+        slot = replace(robot, params={"token": "slot-7"})
+        yield Setup("pick up the cube", capabilities=[slot])
+        yield 1.0
+
+    read = []
+
+    class Robot(Agent):
+        async def __call__(self, run: Run, prompt: str, robot: Capability[OpenpiClient]) -> None:
+            read.append((prompt, robot.params))
+
+    async with serving(env) as served:
+        job = await claim().run(Robot(), runtime=Runtime(served.url))
+
+    (trace,) = job.traces
+    (recorded,) = [
+        Setup.model_validate(step.task_call.result)
+        for step in trace.steps
+        if step.task_call is not None and step.task_call.phase == "setup"
+    ]
+    assert read == [("pick up the cube", {"token": "slot-7"})]
+    # The trace records where the environment serves the capability, not this process's route,
+    # and none of its params.
+    assert recorded.capabilities == [robot]
 
 
 @pytest.mark.parametrize(
-    ("prompt", "turns", "text"),
+    ("prompt", "robots", "refusal"),
     [
+        pytest.param("go", 0, "needs exactly one openpi capability for 'robot'", id="no-robot"),
+        pytest.param("go", 2, "needs exactly one openpi capability for 'robot'", id="two-robots"),
         pytest.param(
-            [
-                {"role": "system", "content": "be brief"},
-                {"role": "assistant", "content": {"type": "text", "text": "hi"}},
-                {"role": "user", "content": "add 2 3"},
-            ],
-            [("user", "be brief"), ("assistant", "hi"), ("user", "add 2 3")],
-            "be brief\n\nhi\n\nadd 2 3",
-            id="chat-turns-keep-their-roles-and-system-becomes-user",
-        ),
-        pytest.param(
-            [
-                {"role": "user", "content": "first"},
-                {"role": "user", "content": {"type": "image", "data": "aW1n", "mimeType": "x"}},
-                {"role": "user", "content": ""},
-                "second",
-            ],
-            [("user", "first"), ("user", None), ("user", ""), ("user", "second")],
-            "first\n\nsecond",
-            id="non-text-and-empty-turns-are-left-out-of-the-text",
-        ),
-        pytest.param(
-            [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": "what is this?"},
-                        {"type": "image", "data": "aW1n", "mimeType": "image/png"},
-                    ],
-                }
-            ],
-            [("user", "what is this?"), ("user", None)],
-            "what is this?",
-            id="a-turn-of-several-blocks-is-one-message-per-block",
-        ),
-        pytest.param(
-            [
-                mcp_types.PromptMessage(
-                    role="assistant", content=mcp_types.TextContent(type="text", text="hi")
-                ),
-                mcp_types.PromptMessage(
-                    role="user",
-                    content=mcp_types.ImageContent(
-                        type="image", data="aW1n", mime_type="image/png"
-                    ),
-                ),
-            ],
-            [("assistant", "hi"), ("user", None)],
-            "hi",
-            id="mcp-prompt-messages-keep-their-roles-and-content",
+            [{"role": "user", "content": {"type": "image", "data": "aW1n", "mimeType": "x"}}],
+            1,
+            "takes one user text turn; the task's prompt is user image",
+            id="an-image-prompt",
         ),
     ],
 )
-async def test_the_agent_is_handed_the_prompt_as_turns_and_as_text(
-    prompt: Any, turns: list[tuple[str, str | None]], text: str
+async def test_a_task_that_cannot_supply_what_the_agent_declares_never_runs_it(
+    prompt: Any, robots: int, refusal: str
 ) -> None:
-    env = Environment("prompts")
+    env = Environment("bare")
+    for index in range(robots):
+        env.add_capability(
+            Capability(
+                name=f"robot-{index}", protocol="openpi", url=f"ws://127.0.0.1:{9091 + index}"
+            )
+        )
 
     @env.template()
     async def ask():
         yield prompt
         yield 1.0
 
-    handed = []
+    ran = []
 
-    class Reader(Agent):
-        async def __call__(self, run: Run) -> None:
-            roles = [(m.role, getattr(m.content, "text", None)) for m in run.prompt_messages]
-            handed.append((roles, run.prompt_text))
+    class Robot(Agent):
+        async def __call__(self, run: Run, prompt: str, robot: Capability[OpenpiClient]) -> None:
+            ran.append(run)
 
-    await ask().run(Reader())
+    job = await ask().run(Robot(), runtime=LocalRuntime(env))
 
-    assert handed == [(turns, text)]
-
-
-@pytest.mark.e2e
-@pytest.mark.sandbox
-async def test_the_agent_holds_its_connections_only_while_it_runs(tmp_path: Path) -> None:
-    env = Environment("searching")
-    env.workspace(tmp_path / "ws")
-
-    @env.template()
-    async def look():
-        yield "go"
-        yield 1.0
-
-    search = Connection(
-        name="search",
-        capability="shell",
-        url="https://search.example/v1",
-        headers={"Authorization": "Bearer secret"},
-    )
-    held = []
-    runs: list[Run] = []
-
-    class Reader(Agent):
-        async def __call__(self, run: Run) -> None:
-            held.append(sorted(run.connections))
-            runs.append(run)
-
-    trace = await rollout(look(), Reader(), runtime=LocalRuntime(env), connections=[search])
-
-    assert (held, runs[0].connections, trace.reward) == ([["search"]], {}, 1.0)
+    (trace,) = job.traces
+    assert (trace.status, ran) == ("error", [])
+    assert trace.error is not None
+    assert f"Robot {refusal}" in trace.error
 
 
 @pytest.mark.parametrize(
@@ -161,6 +163,14 @@ async def test_the_agent_holds_its_connections_only_while_it_runs(tmp_path: Path
             "error",
             "'score'",
             id="a-frame-without-a-score",
+        ),
+        pytest.param(
+            {"reward": 1.0},
+            0.0,
+            "not graded",
+            "error",
+            "'score'",
+            id="a-frame-naming-the-reward-by-its-field",
         ),
         pytest.param(
             {"score": 1.0, "content": {"detail": 1}},
@@ -195,6 +205,34 @@ async def test_what_the_task_grades_with_is_the_runs_reward_or_its_error(
     assert (trace.error or "").startswith("[grading] ") is (status == "error")
 
 
+async def test_a_task_that_ends_without_a_reward_is_an_error_grade() -> None:
+    env = Environment("unrewarded")
+
+    @env.template()
+    async def forgets():
+        yield "go"
+
+    job = await forgets().run(ScriptedAgent("x"))
+
+    (trace,) = job.traces
+    assert trace in job.errors
+    assert trace.grade.content == "task 'forgets' ended without yielding a reward"
+
+
+async def test_the_recorded_setup_holds_no_capability_credentials() -> None:
+    env = Environment("credentialed")
+    env.add_capability(Capability.mcp(url="http://127.0.0.1:9/mcp", auth_token="secret-token"))
+
+    @env.template()
+    async def solve():
+        yield "go"
+        yield 1.0
+
+    (trace,) = (await solve().run(ScriptedAgent("x"))).traces
+
+    assert "secret-token" not in trace.model_dump_json()
+
+
 async def test_an_agent_that_raises_before_answering_is_graded_on_no_answer() -> None:
     class Raises(Agent):
         async def __call__(self, run: Run) -> None:
@@ -209,11 +247,16 @@ async def test_an_agent_that_raises_before_answering_is_graded_on_no_answer() ->
     assert "agent exploded" in trace.error
 
 
-async def test_an_agent_that_raises_after_answering_keeps_its_grade() -> None:
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("agent exploded"), TimeoutError("agent exploded")],
+    ids=["an-error", "its-own-timeout"],
+)
+async def test_an_agent_that_raises_after_answering_keeps_its_grade(error: Exception) -> None:
     class RaisesAfter(Agent):
         async def __call__(self, run: Run) -> None:
             run.trace.content = "yes"
-            raise RuntimeError("agent exploded")
+            raise error
 
     job = await Task(env="checked", id="check").run(RaisesAfter(), runtime=LocalRuntime(checked()))
 
@@ -303,9 +346,9 @@ async def test_the_rollout_timeout_ends_the_run_naming_its_phase_and_stops_the_e
         yield 1.0
 
     class WaitsWhenAsked(Agent):
-        async def __call__(self, run: Run) -> None:
+        async def __call__(self, run: Run, prompt: str) -> None:
             run.trace.content = "done"
-            if run.prompt_text == "take your time":
+            if prompt == "take your time":
                 await asyncio.sleep(30)
 
     job = await Task(env="slow", id=template).run(
@@ -340,7 +383,7 @@ async def test_a_rollout_cancelled_on_an_env_served_elsewhere_closes_its_task_th
             events.append("prompted")
             await asyncio.sleep(30)
 
-    async with LocalRuntime(env)(wait()) as served:
+    async with serving(env) as served:
         pending = asyncio.create_task(wait().run(Waits(), runtime=Runtime(served.url)))
         await eventually(lambda: events == ["prompted"])
         pending.cancel()
@@ -350,9 +393,9 @@ async def test_a_rollout_cancelled_on_an_env_served_elsewhere_closes_its_task_th
         await eventually(lambda: events == ["prompted", "task closed"])
 
 
-@pytest.mark.parametrize(("template", "placed"), [("wait", True), ("slow_start", False)])
+@pytest.mark.parametrize("template", ["wait", "slow_start"])
 async def test_a_rollout_timed_out_on_an_env_served_elsewhere_closes_its_task_there(
-    template: str, placed: bool
+    template: str,
 ) -> None:
     events = []
     env = Environment("served")
@@ -379,12 +422,12 @@ async def test_a_rollout_timed_out_on_an_env_served_elsewhere_closes_its_task_th
             await asyncio.sleep(30)
 
     task = Task(env="served", id=template)
-    async with LocalRuntime(env)(task) as served:
+    async with serving(env) as served:
         job = await task.run(Waits(), runtime=Runtime(served.url), rollout_timeout=0.3)
 
         await eventually(lambda: events == ["task closed"])
     (trace,) = job.traces
-    assert (trace.stop_reason, trace.runtime) == ("timeout", served.url if placed else None)
+    assert (trace.stop_reason, trace.runtime) == ("timeout", served.url)
 
 
 async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
@@ -400,6 +443,22 @@ async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
     assert (trace.status, trace.stop_reason, trace.runtime) == ("error", "timeout", None)
     assert trace.error is not None
     assert "during provisioning" in trace.error
+
+
+async def test_a_limit_the_placed_runtime_applied_that_does_not_fit_errors_the_run() -> None:
+    applied = RuntimeConfig(limits=RuntimeLimits(run_timeout_s=600))
+    placed = Runtime("tcp://127.0.0.1:1", config=applied)
+
+    job = await Task(env="checked", id="check").run(
+        ScriptedAgent("yes"), runtime=placed, rollout_timeout=60
+    )
+
+    (trace,) = job.traces
+    assert trace.status == "error"
+    assert trace.error is not None
+    assert "runtime_config.limits.run_timeout_s (600s) must be less than rollout_timeout" in (
+        trace.error
+    )
 
 
 async def test_a_rollout_timeout_in_teardown_keeps_the_grade_and_lets_teardown_finish() -> None:

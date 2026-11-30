@@ -1,6 +1,6 @@
 """A raw control-channel client, for speaking to a served environment byte for byte.
 
-The control channel, like ``filetracking/1``, is newline-delimited JSON-RPC over TCP.
+The control channel is newline-delimited JSON-RPC over TCP.
 """
 
 from __future__ import annotations
@@ -80,3 +80,12 @@ async def wire(url: str) -> AsyncGenerator[Wire]:
         yield connection
     finally:
         await connection.close()
+
+
+@asynccontextmanager
+async def session(url: str) -> AsyncGenerator[Wire]:
+    """A raw connection whose ``hello`` opened a session."""
+    async with wire(url) as connection:
+        opened = await connection.call("hello", {})
+        assert "result" in opened, opened
+        yield connection

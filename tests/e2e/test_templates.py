@@ -83,9 +83,9 @@ def init_and_check(
 ) -> Project:
     """Generate ``template``, list its tasks, and pass its own checks."""
     project = generate(hud, template, directory, wheel=wheel, uv=uv, environment=environment)
-    listed = project.hud("task", "list", "--json")
+    listed = project.hud("eval", ".", "--all", "--dry-run", "--json")
     assert listed.exit_code == 0, listed
-    assert listed.json, "the template lists no tasks"
+    assert listed.json["tasks"], "the template lists no tasks"
     if (project.root / "tests").is_dir():
         project.check()
     return project

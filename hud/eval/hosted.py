@@ -10,9 +10,10 @@ from typing import TYPE_CHECKING, Any, NotRequired, cast
 from typing_extensions import TypedDict
 
 from hud.types import AgentType, Grade, Step, Trace
+from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 
-from .run import parent_trace, parse_grade, validate_rollout_timeouts
+from .run import parent_trace, validate_rollout_timeouts
 
 if TYPE_CHECKING:
     from hud.agents.base import Agent
@@ -53,15 +54,7 @@ async def hosted_rollout(
     trace_id = trace_id or uuid.uuid4().hex
     parent = parent_trace(trace_id)
     parent_trace_id = str(parent) if parent is not None else None
-    validate_rollout_timeouts(
-        task,
-        agent,
-        rollout_timeout,
-        actor_runtime_config=task.runtime_config,
-        verifier_runtime_config=(
-            task.verifier.runtime_config if task.verifier is not None else None
-        ),
-    )
+    validate_rollout_timeouts(task, agent, rollout_timeout)
     try:
         if rollout_timeout is None:
             state = await _submit_and_await(
@@ -95,7 +88,7 @@ async def hosted_rollout(
         logger.warning(detail)
         trace = Trace.failed(detail)
         trace.stop_reason = "timeout"
-    except Exception as exc:
+    except (HudException, ValueError) as exc:
         logger.warning("hosted rollout failed: %s", exc)
         trace = Trace.failed(str(exc))
     trace.trace_id = trace_id
@@ -164,7 +157,7 @@ def _fold(state: _TraceState, trace_id: str) -> Trace:
         }.get(trace.status, "rollout finished without a grade")
     evaluation_result = state.get("evaluation_result")
     trace.grade = (
-        parse_grade(evaluation_result)
+        Grade.model_validate(evaluation_result, by_name=False)
         if evaluation_result is not None
         else Grade(
             reward=reward if reward is not None else 0.0,
@@ -199,5 +192,5 @@ async def _cancel(trace_id: str) -> None:
             await PlatformClient.from_settings().apost(
                 "/rollouts/cancel", json={"trace_id": str(uuid.UUID(trace_id))}
             )
-    except Exception as exc:
+    except (HudException, TimeoutError) as exc:
         logger.warning("hosted rollout %s cancel failed: %s", trace_id, exc)

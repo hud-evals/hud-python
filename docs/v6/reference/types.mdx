@@ -15,15 +15,13 @@ from hud.environment import Answer
 
 ## `Run`
 
-The live handle for one task while its agent runs - what an agent's `__call__` receives. It is not a
-result: the outcome is the graded [`Trace`](#trace) the rollout returns. Construct one over a connected
-client for manual driving; after the block, `run.trace` holds the graded trace.
+What an agent sees of one task while it runs, besides the prompt and capabilities its `__call__`
+parameters take (see [Extending](/v6/advanced/extending#the-agent-seam)). Capabilities carry
+per-task data (such as a robot slot token) in `params`. A run is not a result: the outcome is the
+graded [`Trace`](#trace) the rollout returns.
 
 | Member | Type | Description |
 |--------|------|-------------|
-| `run.prompt` | `str \| list \| None` | The task's opening prompt as `tasks.start` returned it (text, or chat-style message list). |
-| `run.prompt_messages` | `list[PromptMessage]` | The prompt as normalized user/assistant turns - what agents consume. |
-| `run.prompt_text` | `str` | The prompt flattened to plain text, for string-only backends. |
 | `run.trace` | `Trace` | The trajectory the agent fills. **The answer is `run.trace.content`.** |
 
 ## `Grade`
@@ -33,8 +31,7 @@ subscores), and the trace records the one the environment sent (`trace.grade`). 
 `grade.model_dump(mode="json")`, is the grade frame that travels on the wire
 (`{"score": ..., "done": ..., "isError": ..., "subscores": ..., ...}`), and
 `Grade.model_validate(frame)` reads one back. Python code uses the field names; the frame uses
-`score` and `isError`. Any other keyword, such as the fields a
-[verifier](/v6/experimental/verifier-environments) reads, travels at the top level of the frame
+`score` and `isError`. Any other keyword travels at the top level of the frame
 (`Grade(reward=1.0, answer=...)`), and the platform records it with the grade; read them back from
 `grade.model_extra`.
 
@@ -95,14 +92,14 @@ streams to the platform as one schema-tagged span.
 | `content` | `str \| None` | The final answer (graded). |
 | `grade` | `Grade` | The environment's verdict; an error ("not graded") until graded. |
 | `reward` | `float` | Property: the graded reward (`grade.reward`). |
-| `prompt_text` | `str \| None` | Property: the prompt the agent was given; `None` when no task started. |
 | `trace_id` | `str \| None` | Keys the trajectory for training. |
 | `slug` | `str \| None` | The task slug it came from; how [`Job.results`](#job) keys traces back to their task without positional zip. |
 | `job_id` / `group_id` | `str \| None` | Batch and GRPO group. |
 | `runtime` | `str \| None` | Where it ran: the control-channel url, or `hud://trace/<id>` when hosted. |
 
-A rollout that fails before its session is live returns `Trace.failed(...)` (no prompt, no runtime); a
-mid-run failure keeps the real trace - prompt, runtime, partial steps - marked as errored.
+A rollout has one trace from its first moment. A failure records an error step naming the phase it
+hit and marks the trace errored, keeping whatever it recorded before - the runtime once placed, the
+setup and prompt once started, partial steps mid-run.
 
 `hud.types.Step` is the shared skeleton (source, timing, error, plus the harness payloads: prompt
 `messages` and `task_call` lifecycle RPCs). The tool-agent family subclasses it in `hud.agents.types`,

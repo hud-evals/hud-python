@@ -11,11 +11,12 @@ its executable name.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+
+from hud.utils.process import inherit_environment
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -321,7 +322,7 @@ class Stub:
         home.mkdir(parents=True, exist_ok=True)
         search = path or f"{self.bin}:/usr/local/bin:/usr/bin:/bin"
         (home / ".bash_profile").write_text(f"export PATH={search}\n")
-        blanked = {key: "" for key in os.environ if key.startswith(AGENT_VARIABLES)}
+        blanked = {key: "" for key in inherit_environment() if key.startswith(AGENT_VARIABLES)}
         return {**blanked, "HOME": str(home)}
 
 

@@ -17,7 +17,7 @@ from hud.cli import (
     CLI,
     CliError,
 )
-from hud.settings import settings
+from hud.telemetry import trace_dir
 from hud.telemetry.span import (
     PAYLOAD_ATTRIBUTE,
     SCHEMA_ATTRIBUTE,
@@ -64,7 +64,7 @@ def get_command(
         hud trace get <trace-id> --json[/not dim]
     """
     otel_id = normalize_trace_id(trace_id)
-    local = settings.trace_dir / f"{otel_id}.jsonl" if settings.trace_dir else None
+    local = directory / f"{otel_id}.jsonl" if (directory := trace_dir()) else None
 
     events: list[dict[str, Any]]
     if local is not None and local.exists():
@@ -124,7 +124,7 @@ def get_command(
             if event.get("error"):
                 hud_console.stdout.print(Text(f"  error: {event['error']}", style="red"))
 
-    web = settings.hud_web_url.rstrip("/")
+    web = PlatformClient.from_settings().web_url
     hud_console.stdout.print(f"\n[dim]View: {web}/trace/{UUID(otel_id)}[/dim]")
     return events
 

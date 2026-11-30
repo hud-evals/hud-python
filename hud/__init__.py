@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .environment.env import Environment
+from .environment.env import Environment, Setup
 from .eval.job import Job
 from .eval.run import Run
 from .eval.task import Task
@@ -16,6 +16,7 @@ __all__ = [
     "Grade",
     "Job",
     "Run",
+    "Setup",
     "Task",
     "Taskset",
     "Trace",

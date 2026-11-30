@@ -4,7 +4,7 @@ A minimal HUD environment with an exact-match task and no capabilities.
 
 ```bash
 uv sync
-hud task list
+hud eval tasks.py --all --dry-run
 ```
 
 No built-in agent runs this environment yet: the built-in agents run a coding CLI in an `ssh`

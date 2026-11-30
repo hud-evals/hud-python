@@ -33,7 +33,6 @@ from hud.cli.harbor_bundle import (
 )
 from hud.cli.project import Placement, Project
 from hud.cli.tasksets import TasksetRecord, find_taskset
-from hud.settings import settings
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
@@ -580,5 +579,5 @@ def _print_outcome(imported: imports.Import) -> None:
     else:
         hud_console.warning(f"The import failed: {imported.error or 'no error was reported'}")
     hud_console.info(
-        f"Imports: {settings.hud_web_url.rstrip('/')}/tasksets/{imported.taskset_id}/imports"
+        f"Imports: {PlatformClient.from_settings().web_url}/tasksets/{imported.taskset_id}/imports"
     )

@@ -1,9 +1,6 @@
 """Opening a connection to an environment's control channel by its address's scheme.
 
-``tcp://`` (or no scheme) is a plain socket, ``tls://`` the same stream inside TLS,
-and ``ws://`` / ``wss://`` a WebSocket whose binary messages carry the stream.
-Every scheme yields an asyncio stream pair, so the control protocol above it is
-the same everywhere.
+``tcp://`` (or none), ``tls://``, ``ws://`` and ``wss://`` each yield an asyncio stream pair.
 """
 
 from __future__ import annotations
@@ -16,24 +13,20 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import websockets
-from websockets.exceptions import ConnectionClosedOK, InvalidStatus
+from websockets.exceptions import ConnectionClosedOK, InvalidStatus, WebSocketException
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
 
-LOGGER = logging.getLogger("hud.clients")
+LOGGER = logging.getLogger("hud.runtime")
 
 Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 
 _CARRIERS: set[asyncio.Task[None]] = set()
 
 
-def dialer(url: str, params: Mapping[str, Any]) -> Callable[[], Awaitable[Streams]]:
-    """The function that opens one connection to ``url``.
-
-    A WebSocket address sends ``params["headers"]`` with its handshake; its
-    server answering 5xx is not serving yet, like a refused TCP connect.
-    """
+def dialer(url: str, headers: Mapping[str, str]) -> Callable[[], Awaitable[Streams]]:
+    """The function that opens one connection to ``url``; a WebSocket 5xx means not serving yet."""
     parts = urlsplit(url)
     host = parts.hostname or "127.0.0.1"
     port = parts.port
@@ -46,8 +39,8 @@ def dialer(url: str, params: Mapping[str, Any]) -> Callable[[], Awaitable[Stream
                 host, port or 443, ssl=context, server_hostname=host
             )
         case "ws" | "wss":
-            headers = dict(params.get("headers") or {})
-            return lambda: _websocket(url, headers)
+            sent = dict(headers)
+            return lambda: _websocket(url, sent)
         case scheme:
             raise NotImplementedError(f"control transport {scheme!r} is not supported")
 
@@ -71,21 +64,7 @@ async def _websocket(url: str, headers: dict[str, str]) -> Streams:
 async def _carry(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter, websocket: Any
 ) -> None:
-    try:
-        await _splice_websocket(reader, writer, websocket)
-    except Exception as exc:
-        LOGGER.warning("control WebSocket ended: %s", exc)
-    finally:
-        await websocket.close()
-        writer.close()
-
-
-async def _splice_websocket(
-    reader: asyncio.StreamReader,
-    writer: asyncio.StreamWriter,
-    websocket: Any,
-) -> None:
-    """Carry bytes both ways between a stream pair and a WebSocket until one side closes."""
+    """Carry bytes between a stream pair and a WebSocket until one side closes, then close both."""
 
     async def tcp_to_ws() -> None:
         while data := await reader.read(65536):
@@ -104,11 +83,15 @@ async def _splice_websocket(
             task.cancel()
         done_results = await asyncio.gather(*done, return_exceptions=True)
         await asyncio.gather(*pending, return_exceptions=True)
+        for result in done_results:
+            if isinstance(result, BaseException) and not isinstance(result, ConnectionClosedOK):
+                raise result
+    except (OSError, EOFError, WebSocketException) as exc:
+        LOGGER.warning("control WebSocket ended: %s", exc)
     finally:
         for task in tasks:
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-    for result in done_results:
-        if isinstance(result, BaseException) and not isinstance(result, ConnectionClosedOK):
-            raise result
+        await websocket.close()
+        writer.close()

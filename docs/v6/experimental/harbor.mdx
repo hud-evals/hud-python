@@ -1,6 +1,6 @@
 ---
 title: "Harbor interoperability"
-description: "Adapt Harbor tasks into runnable HUD tasksets and Compose artifacts, import Harbor tasks and job runs into HUD, or export HUD tasks to Harbor folders."
+description: "Adapt Harbor tasks into runnable HUD tasksets and Compose artifacts, or import Harbor tasks and job runs into HUD."
 icon: "ship"
 tag: "Experimental"
 ---
@@ -11,7 +11,7 @@ change without a major version.
 The **Harbor adapter** (`hud/integrations/harbor/`) translates between Harbor
 task directories and HUD's native `Environment`, `Task`, and `Taskset`
 contracts. `adapt()` packages Harbor tasks without publishing
-images. `export()` materializes HUD tasks as self-contained Harbor folders.
+images.
 `hud harbor import` brings Harbor tasks and the runs Harbor recorded into a HUD
 taskset, to browse and compare them on the platform without running them again.
 
@@ -186,39 +186,6 @@ same zip, and the taskset's **Imports** tab lists the same imports.
 Imported tasks are for browsing and comparing runs; HUD cannot run them. To run Harbor
 tasks on HUD, [adapt](#adapt-harbor-tasks) and deploy them.
 
-## Export HUD tasks to Harbor
-
-`export(source, out_dir)` accepts a Python task source or a JSON/JSONL taskset
-beside its environment source and Dockerfile:
-
-```python
-from hud.integrations.harbor import export
-
-created = await export("tasks.py", "harbor_tasks")
-```
-
-```text
-harbor_tasks/
-└── <slug>/
-    ├── task.toml
-    ├── instruction.md
-    ├── environment/
-    │   ├── Dockerfile
-    │   └── hud_entrypoint.sh
-    └── tests/test.sh
-```
-
-The exported image serves the HUD control channel and parks the task after
-setup. Harbor runs the agent in that container, then `tests/test.sh` reconnects
-to grade the parked task and writes the reward. This mapping requires Harbor's
-same-container verifier; exported `task.toml` files do not declare
-`[verifier.environment]`.
-
-Only environments exposing `ssh` or `mcp` capabilities are exportable. The
-task's setup executes once while exporting `instruction.md` and once when the
-container starts the graded task, so setup must be deterministic for its
-arguments. Randomized state belongs in task arguments.
-
 ## Validate the mapping
 
 Run each Harbor task's `solution/solve.sh` against the adapted artifact before
@@ -233,7 +200,6 @@ covers that review.
 | Function | Contract |
 | --- | --- |
 | `harbor.adapt(path, *, hud_requirement=f"hud=={hud.__version__}", name=None) -> AdaptResult` | Package valid tasks as generated Compose environments and native task rows, and return structured failures for the rest. `hud_requirement` installs the controller each image serves (`hud.integrations.harbor.env`); pass a wheel path when adapting from an unreleased checkout. `name` names the generated environment instead of `<dataset>-<digest>`, and then `path` must be one task folder. Raises `ValueError` when no task directories exist. |
-| `await harbor.export(source, out_dir, *, answer_file=..., timeout_sec=600) -> list[Path]` | Write HUD task rows as Harbor task directories. |
 
 <CardGroup cols={2}>
 <Card title="Compose environments" icon="cubes" href="/v6/experimental/compose" />

@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
 import sys
 import time
 import uuid
@@ -18,7 +17,7 @@ import typer
 from dotenv import dotenv_values
 from packaging.version import parse as parse_version
 
-from hud.cli import CLI, CliError, Identity, parse_key_value, set_env_values
+from hud.cli import CLI, CliError, CLISettings, Identity, parse_key_value, set_env_values
 from hud.cli.deploy import deploy_command
 from hud.cli.eval import eval_command
 from hud.cli.harbor import harbor_app
@@ -29,9 +28,7 @@ from hud.cli.project import project_app
 from hud.cli.qa import qa_app
 from hud.cli.serve import serve_command
 from hud.cli.sync import sync_app
-from hud.cli.task import task_app
 from hud.cli.trace import trace_app
-from hud.settings import Settings
 from hud.utils.exceptions import HudDeprecationWarning
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
@@ -172,8 +169,7 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
         raise
     finally:
         with contextlib.suppress(Exception):
-            settings = Settings()
-            if settings.cli_analytics_enabled:
+            if CLISettings().cli_analytics_enabled:
                 words = [arg for arg in argv[1:] if not arg.startswith("-")]
                 if not words:
                     tokens: tuple[str, str | None] = ("help", None)
@@ -218,13 +214,13 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
                                 if sys.platform in ("linux", "darwin", "win32")
                                 else "other"
                             ),
-                            "is_ci": "CI" in os.environ,
+                            "is_ci": CLISettings().ci is not None,
                             "install_id": install_id,
                         }
                     ]
                 }
                 httpx2.post(
-                    f"{settings.hud_telemetry_url.rstrip('/')}/sdk-events/cli",
+                    f"{PlatformClient.from_settings().telemetry_url.rstrip('/')}/sdk-events/cli",
                     json=payload,
                     timeout=httpx2.Timeout(1.0, connect=0.5),
                 )
@@ -232,7 +228,8 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
 
 def notify_if_outdated(argv: list[str]) -> None:
     """Print an upgrade hint when the installed hud is behind PyPI."""
-    if "CI" in os.environ or os.environ.get("HUD_SKIP_VERSION_CHECK"):
+    cli = CLISettings()
+    if cli.ci is not None or cli.skip_version_check:
         return
     if not any(not arg.startswith("-") for arg in argv[1:]):
         return
@@ -250,7 +247,7 @@ def notify_if_outdated(argv: list[str]) -> None:
         if parse_version(latest) > parse_version(__version__):
             tool_install = "uv/tools/" in sys.prefix.replace("\\", "/")
             in_project_venv = not tool_install and (
-                sys.prefix != sys.base_prefix or "VIRTUAL_ENV" in os.environ
+                sys.prefix != sys.base_prefix or cli.virtual_env is not None
             )
             upgrade = "uv sync --upgrade-package hud" if in_project_venv else "uv tool upgrade hud"
             sys.stderr.write(
@@ -303,7 +300,6 @@ app.command(name="init")(init_command)
 app.command(name="serve")(serve_command)
 app.command(name="deploy")(deploy_command)
 app.command(name="eval")(eval_command)
-app.add_typer(task_app, name="task")
 app.add_typer(project_app, name="project")
 app.add_typer(sync_app, name="sync")
 app.add_typer(harbor_app, name="harbor")

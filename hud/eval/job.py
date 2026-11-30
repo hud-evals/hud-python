@@ -9,9 +9,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from hud.graders.base import Grade
-from hud.settings import settings
+from hud.telemetry import is_reporting
 from hud.telemetry.exporter import export
 from hud.telemetry.span import TRACE_SCHEMA
+from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
@@ -64,13 +65,13 @@ class Job:
 
 
 async def job_enter(job_id: str, *, name: str, group: int, taskset_id: str | None = None) -> None:
-    if not settings.reporting_enabled:
+    if not is_reporting():
         return
     await _report(
         f"/trace/job/{job_id}/enter",
         {"name": name, "group": group, "taskset_id": taskset_id},
     )
-    logger.info("job: %s/jobs/%s", settings.hud_web_url, str(uuid.UUID(job_id)))
+    logger.info("job: %s/jobs/%s", PlatformClient.from_settings().web_url, uuid.UUID(job_id))
 
 
 async def trace_enter(
@@ -82,7 +83,7 @@ async def trace_enter(
     model: str | None = None,
     parent_trace_id: str | None = None,
 ) -> None:
-    if not settings.reporting_enabled:
+    if not is_reporting():
         return
     await _report(
         f"/trace/{trace_id}/enter",
@@ -129,7 +130,7 @@ async def trace_exit(
         started_at=started_at,
         error=error,
     )
-    if settings.reporting_enabled:
+    if is_reporting():
         await _report(f"/trace/{trace.trace_id}/exit", outcome)
 
 
@@ -141,7 +142,7 @@ async def _report(path: str, payload: dict[str, Any]) -> None:
         try:
             await PlatformClient.from_settings().apost(path, json=body)
             return
-        except Exception as exc:
+        except HudException as exc:
             if attempt == 2:
                 logger.warning("platform report %s failed: %s", path, exc)
             else:

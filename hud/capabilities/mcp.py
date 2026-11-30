@@ -17,9 +17,9 @@ from .base import Capability, CapabilityClient
 
 
 class MCPClient(CapabilityClient):
-    """Live MCP session opened over the URL in a ``mcp/2025-11-25`` capability."""
+    """Live MCP session opened over the URL in an ``mcp`` capability."""
 
-    protocol: ClassVar[str] = "mcp/2025-11-25"
+    protocol: ClassVar[str] = "mcp"
 
     def __init__(
         self,

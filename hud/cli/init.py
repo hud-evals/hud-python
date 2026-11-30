@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import os
 import shutil
 import sys
 import tarfile
@@ -14,7 +13,7 @@ import httpx2
 import typer
 from packaging.version import Version
 
-from hud.cli import CliError
+from hud.cli import CliError, CLISettings
 from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
@@ -116,7 +115,7 @@ def init_command(
             # An installed SDK: fetch the example from this version's release tag.
             version = Version(__version__)
             headers = {}
-            if token := os.environ.get("GITHUB_TOKEN"):
+            if token := CLISettings().github_token:
                 headers["Authorization"] = f"Bearer {token}"
             response = httpx2.get(
                 f"https://codeload.github.com/hud-evals/hud-python/tar.gz/refs/tags/v{version.public}",

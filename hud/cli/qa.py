@@ -23,7 +23,6 @@ from hud.cli import (
     Result,
     map_exception,
 )
-from hud.settings import settings
 from hud.utils.exceptions import HudException, HudTimeoutError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
@@ -491,7 +490,7 @@ def list_results(
         hud_console.stdout.print("[yellow]No QA results found.[/yellow]")
         return results
 
-    web_url = settings.hud_web_url.rstrip("/")
+    web_url = PlatformClient.from_settings().web_url
     for index, result in enumerate(results):
         if index:
             hud_console.stdout.print()

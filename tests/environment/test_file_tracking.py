@@ -1,20 +1,24 @@
-"""``filetracking/1``: what a served workspace with ``track_files=True`` reports about its
-files: what it tracks, the deliverables it captures, and what never leaves the workspace."""
+"""A served workspace's ``filetracking`` observation, read with ``observe`` on a session:
+what a workspace with ``track_files=True`` reports about its files, what it tracks, the
+deliverables it captures, and what never leaves the workspace."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
-from typing import TYPE_CHECKING
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any
 
-from hud import Environment, Task
-from hud.clients import connect
-from hud.runtime import LocalRuntime
+from hud import Environment
 from tests.conftest import write_files
 from tests.environment.conftest import wire
+from tests.serving import serving
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
     from pathlib import Path
+
+    from tests.environment.conftest import Wire
 
 # Larger than the per-file capture limit (5 MiB).
 BIG_PDF = 5 * 1024 * 1024 + 1
@@ -24,6 +28,25 @@ def tracked(root: Path) -> Environment:
     env = Environment("tracked")
     env.workspace(root, track_files=True)
     return env
+
+
+@asynccontextmanager
+async def tracking(url: str) -> AsyncGenerator[Wire]:
+    """A session on the served workspace, whose ``observe`` reports its file tracking."""
+    async with wire(url) as peer:
+        hello = await peer.call("hello")
+        assert "result" in hello, hello
+        yield peer
+
+
+async def observe(files: Wire, *, final: bool = False) -> dict[str, Any]:
+    """The ``filetracking`` records one ``observe`` returns, by record name: the first
+    call's baseline, later calls' changes, and the ``final`` call's changes and capture."""
+    reply = await files.call("observe", {"final": final})
+    return {
+        record["name"].removeprefix("filetracking."): record["payload"]
+        for record in reply["result"]["records"]
+    }
 
 
 async def test_a_snapshot_lists_the_files_it_tracks_leaving_out_what_is_not_the_work(
@@ -48,13 +71,12 @@ async def test_a_snapshot_lists_the_files_it_tracks_leaving_out_what_is_not_the_
 
     env = tracked(root)
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="scenario")) as runtime,
-        connect(runtime) as client,
-        wire(client.binding("filetracking").url) as peer,
+        serving(env) as runtime,
+        tracking(runtime.url) as files,
     ):
-        snapshot = await peer.call("snapshot")
+        snapshot = (await observe(files))["snapshot"]
 
-    files = {entry["path"]: entry["content_hash"] for entry in snapshot["result"]["files"]}
+    files = {entry["path"]: entry["content_hash"] for entry in snapshot["files"]}
     assert sorted(files) == [".gitignore", "a.txt", "pkg/.gitignore", "pkg/data.txt"]
     assert files["a.txt"] == hashlib.sha256(b"line1\n").hexdigest()
 
@@ -68,11 +90,10 @@ async def test_secrets_never_leave_in_a_diff(tmp_path: Path) -> None:
 
     env = tracked(root)
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="scenario")) as runtime,
-        connect(runtime) as client,
-        wire(client.binding("filetracking").url) as peer,
+        serving(env) as runtime,
+        tracking(runtime.url) as files,
     ):
-        await peer.call("snapshot")
+        await observe(files)
         write_files(
             root,
             {
@@ -81,9 +102,9 @@ async def test_secrets_never_leave_in_a_diff(tmp_path: Path) -> None:
                 ".git/config": "url = https://new-token@x/repo.git\n",
             },
         )
-        edited = await peer.call("diff")
+        edited = (await observe(files))["diff"]
 
-    assert {patch["path"] for patch in edited["result"]["patches"]} == {".env", ".gitmodules"}
+    assert {patch["path"] for patch in edited["patches"]} == {".env", ".gitmodules"}
     for secret in ("supersecretvalue", "hunter2", "new-token"):
         assert secret not in str(edited)
 
@@ -96,11 +117,10 @@ async def test_a_flush_diffs_the_deliverables_and_captures_the_documents_under_t
 
     env = tracked(root)
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="scenario")) as runtime,
-        connect(runtime) as client,
-        wire(client.binding("filetracking").url) as peer,
+        serving(env) as runtime,
+        tracking(runtime.url) as files,
     ):
-        await peer.call("snapshot")
+        await observe(files)
         write_files(
             root,
             {
@@ -111,7 +131,7 @@ async def test_a_flush_diffs_the_deliverables_and_captures_the_documents_under_t
                 "large.pdf": "%" * BIG_PDF,
             },
         )
-        flushed = (await peer.call("flush"))["result"]
+        flushed = await observe(files, final=True)
 
     assert {p["path"]: p["status"] for p in flushed["diff"]["patches"]} == {
         "analysis.py": "added",

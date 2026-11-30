@@ -19,12 +19,24 @@ if sys.platform != "win32":
     import termios
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterable, Callable, Coroutine
+    from collections.abc import AsyncIterable, Callable, Coroutine, Mapping
     from typing import TextIO
 
 T = TypeVar("T")
 
 _PROCESS_EXIT_POLL_INTERVAL = 0.05
+
+
+def inherit_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment a spawned process starts from: this process's, with ``extra`` over it."""
+    return {**os.environ, **(extra or {})}
+
+
+def export_environment(values: Mapping[str, str]) -> None:
+    """Add ``values`` to the environment every process this one spawns afterwards inherits."""
+    os.environ.update(values)
+
+
 OUTPUT_DRAIN_TIMEOUT = 1.0
 TRUNCATION_MARKER = "[truncated]"
 
@@ -52,7 +64,7 @@ def output_writer(
             elif text:
                 output.write(text)
                 output.flush()
-        except Exception:
+        except (OSError, ValueError):
             sink_failed = True
 
     def finish() -> None:
@@ -65,7 +77,7 @@ def output_writer(
         try:
             output.write(text)
             output.flush()
-        except Exception:
+        except (OSError, ValueError):
             sink_failed = True
 
     return write, finish

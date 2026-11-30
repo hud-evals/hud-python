@@ -18,42 +18,60 @@ protocol work: you get a [`Run`](/v6/reference/types#run), drive the environment
 
 ### The Agent seam
 
-Subclass `Agent` and implement `__call__`. Open the capabilities you need off `run.client`, do your
-work, and write the answer to `run.trace.content` (graded on exit):
+Subclass `Agent` and implement `__call__`. Its parameters after `run` are what the agent takes:
+the prompt and the capabilities it needs. Do your work and write the answer to `run.trace.content`
+(graded on exit):
 
 ```python harness.py
+# No `from __future__ import annotations`: the rollout reads these parameters at runtime.
 from hud import Run
 from hud.agents import Agent
+from hud.capabilities import Capability, MCPClient, SSHClient
 
 class MyHarness(Agent):
-    async def __call__(self, run: Run) -> None:
-        prompt = run.prompt_text          # or run.prompt_messages for structured turns
-        # ... drive your framework against a capability ...
-        run.record(...)                   # stream steps to the platform live (optional)
+    async def __call__(
+        self,
+        run: Run,
+        prompt: str,                               # the task's one user text turn
+        shell: Capability[SSHClient],              # exactly one ssh capability
+        tools: list[Capability[MCPClient]],        # every MCP server, possibly none
+    ) -> None:
+        async with SSHClient.open(shell) as ssh:
+            ...                                    # drive your framework with prompt and ssh
+        run.record(...)                            # stream steps to the platform live (optional)
         run.trace.content = "the final answer"
 ```
 
-That is the whole seam. An agent keeps no per-run state - everything comes from the `run` - so one
-instance drives many concurrent rollouts. Every agent carries an `AgentConfig` (`agent.config`, e.g.
-`timeout_seconds`); if you override `__init__`, call `super().__init__()` (or pass your own config).
+The rollout supplies those arguments before `__call__`. A task that cannot - no `ssh`
+capability, two of them, or a prompt the agent cannot take - ends as an error naming the agent and
+what it was missing, and the agent never runs. An agent keeps no per-run
+state - everything comes from its arguments - so one instance drives many concurrent rollouts.
+Every agent carries an `AgentConfig` (`agent.config`, e.g. `timeout_seconds`); if you override
+`__init__`, call `super().__init__()` (or pass your own config).
 
 ### The Run you drive
 
-The `run` is the one object you work with for the whole task. Three things you do with it:
+The prompt and capabilities arrive as arguments; the `run` holds the rest.
 
-**Read the prompt** - what the task is asking.
+**Take the prompt** - what the task is asking, typed by the parameter.
 
-| Member | Description |
-|--------|-------------|
-| `run.prompt_messages` | The prompt as normalized user/assistant turns - what most agents consume. |
-| `run.prompt_text` | The same flattened to plain text, for string-only backends. |
+| Parameter type | Receives | A task it refuses |
+|----------------|----------|-------------------|
+| `str` | the text of the task's one user text turn | one with an image, a resource, an assistant turn, or several turns |
+| `list[PromptMessage]` (`hud.types`) | the turns; a string task is one user text turn | none |
 
-**Drive the environment** - `run.client` is the live connection to the served environment.
+**Take capabilities** - a parameter typed `Capability[Client]` receives the capability that client's
+protocol names: `Capability[SSHClient]` exactly one, `Capability[SSHClient] | None` at most one,
+`list[Capability[SSHClient]]` every one the environment publishes. The SDK ships `SSHClient`,
+`MCPClient` and `RFBClient`. Each capability's `url` is where your process reaches it; `env_url`
+is where code running inside the environment does.
 
 | Call | Description |
 |------|-------------|
-| `run.client.open(protocol)` | Open a managed [capability](/v6/reference/capabilities) client (shell, browser, ...) to act through. |
-| `run.client.binding(protocol)` | Get a capability's raw wire address, to hand to an external SDK. |
+| `async with SSHClient.open(cap) as ssh:` | A connected client for the capability, closed on exit. |
+| `cap.url` | The wire address to hand to an external SDK that connects itself. |
+
+When `__call__` returns, your access ends: the routes to the environment are cut before grading.
 
 **Record the result** - `run.trace` is the [`Trace`](/v6/reference/types#trace) you fill.
 
@@ -65,37 +83,32 @@ The `run` is the one object you work with for the whole task. Three things you d
 Record the step family that matches what happened - `AgentStep` (a model turn), `ToolStep` (a tool
 round-trip), or `SubagentStep` (a nested rollout); see [Types](/v6/reference/types).
 
-### Wrap an existing framework: browser-use on `cdp`
+### A client for your own protocol
 
-The [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use)
-is exactly this adapter - `browser-use` driving the `cdp` (browser) capability. Use it as a
-template for wrapping other frameworks over whichever capability they need (`ssh`, `mcp`,
-`rfb`).
-
-### A client for a new protocol
-
-`run.client.open(ref)` constructs the client registered for the binding's protocol: `ssh`, `mcp` and
-`rfb` come with the SDK. For any other protocol, subclass `CapabilityClient` with that `protocol` and
-register it with `register_client` from `hud.clients`, which also works as a class decorator:
+The SDK has clients for `ssh`, `mcp` and `rfb`. Any other protocol is published the same way - a
+plain `Capability(name="sim", protocol="sim", url=...)` - and has a client of its own, which is how
+an agent names it: subclass `CapabilityClient` with that `protocol`, then take
+`sim: Capability[SimClient]` and open it with `SimClient.open(sim)`.
 
 ```python
-from hud.capabilities import Capability, CapabilityClient
-from hud.clients import register_client
+from typing import ClassVar, Self
 
-@register_client
+from hud.capabilities import Capability, CapabilityClient
+
 class SimClient(CapabilityClient):
-    protocol = "sim/1"
+    protocol: ClassVar[str] = "sim"
 
     @classmethod
-    async def connect(cls, cap: Capability) -> "SimClient": ...
+    async def connect(cls, cap: Capability) -> Self: ...
 
     async def close(self) -> None: ...
 ```
 
-The environment publishes the binding as a plain `Capability(name="sim", protocol="sim/1", url=...)`,
-and the harness opens it with `await run.client.open("sim")`. Registering a second class for a protocol
-that already has one raises `ValueError`. Without a registered client, `open` raises `ValueError`; read
-the binding's address with `run.client.binding(ref)` and connect yourself.
+The [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use)
+does this for `cdp`: its client opens the capability as a browser-use `Browser`, which drives the
+browser over its own CDP client.
+
+A protocol id is a bare name. Version the protocol in its own handshake, not in the id.
 
 ### Any OpenAI-compatible endpoint
 
@@ -132,7 +145,7 @@ env = Environment(
     name="full-stack",
     capabilities=[
         # cdp: a browser you run
-        Capability(name="browser", protocol="cdp/1.3", url="ws://127.0.0.1:9222"),
+        Capability(name="browser", protocol="cdp", url="ws://127.0.0.1:9222"),
     ],
 )
 env.workspace("/workspace")  # ssh: shell + files, served by the env
@@ -321,9 +334,9 @@ async def assistant(messages: list[PromptMessage]):
     yield 1.0 if answer else 0.0     # grade the final turn however you like
 ```
 
-`run.prompt` becomes the message list, and agents consume it as normalized turns through
-`run.prompt_messages`. CLI agents such as `ClaudeCLIAgent` read one text prompt, so for them yield the
-conversation as a transcript of labelled turns.
+An agent that takes `list[PromptMessage]` receives the conversation as turns. CLI agents such as
+`ClaudeCLIAgent` take one text turn and refuse a conversation, so for them yield it as a
+transcript of labelled turns.
 
 ## See also
 

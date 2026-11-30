@@ -1,0 +1,41 @@
+"""Opening a capability with the client for its protocol, as a harness package does."""
+
+from __future__ import annotations
+
+from typing import ClassVar, Self
+
+import pytest
+
+from hud.capabilities import Capability, CapabilityClient
+
+
+class EchoClient(CapabilityClient):
+    """A client for an ``echo`` protocol."""
+
+    protocol: ClassVar[str] = "echo"
+
+    def __init__(self, capability: Capability) -> None:
+        self.capability = capability
+        self.closed = False
+
+    @classmethod
+    async def connect(cls, cap: Capability) -> Self:
+        return cls(cap)
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+async def test_a_client_opens_a_capability_of_its_protocol_and_closes_it() -> None:
+    echo = Capability(name="echo", protocol="echo", url="tcp://environment:7100")
+    async with EchoClient.open(echo) as opened:
+        assert not opened.closed
+
+    assert (opened.capability.name, opened.closed) == ("echo", True)
+
+
+async def test_a_client_refuses_a_capability_of_another_protocol() -> None:
+    shell = Capability(name="shell", protocol="ssh", url="ssh://environment:22")
+    with pytest.raises(ValueError, match="EchoClient speaks 'echo'; capability 'shell' is 'ssh'"):
+        async with EchoClient.open(shell):
+            pass
