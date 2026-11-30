@@ -8,6 +8,8 @@ one agent; what each provider does differently is ``test_provider_agents``."""
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import os
 import sys
 from contextlib import AsyncExitStack
@@ -15,8 +17,10 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+import mcp.types as mcp_types
 import pytest
 from fastmcp import FastMCP
+from PIL import Image
 
 from hud.agents import ClaudeAgent, OpenAIChatAgent
 from hud.agents.types import ClaudeConfig, OpenAIChatConfig, ToolStep
@@ -229,3 +233,48 @@ async def test_two_mcp_tools_qualified_to_one_name_fail_the_run(
         "[agent loop] ValueError: MCP tool name collision after qualification: 'a__b__c'"
     )
     assert models.requests() == []
+
+
+def png(colour: str) -> mcp_types.ImageContent:
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), colour).save(buffer, format="PNG")
+    return mcp_types.ImageContent(
+        type="image", data=base64.b64encode(buffer.getvalue()).decode(), mimeType="image/png"
+    )
+
+
+async def test_every_image_of_a_tool_result_reaches_the_model_in_order(
+    models: Models, tmp_path: Path
+) -> None:
+    server = FastMCP("cameras")
+
+    @server.tool
+    def look() -> list[mcp_types.ContentBlock]:
+        """Show three frames."""
+        return [png("red"), png("lime"), png("blue")]
+
+    models.script([call("look"), Turn(text="done")])
+
+    async with mcp_server(server, name="cameras") as cameras:
+        task = workspace_task(tmp_path / "ws", capabilities=(cameras,))
+        (trace,) = (
+            await task().run(OpenAIChatAgent(OpenAIChatConfig(model="qwen3.6-plus")))
+        ).traces
+
+    assert trace.status == "completed"
+    _, followup = models.requests()
+    (shown,) = [
+        message["content"]
+        for message in followup.body["messages"]
+        if message["role"] == "user"
+        and isinstance(message["content"], list)
+        and any(part["type"] == "image_url" for part in message["content"])
+    ]
+    frames = [part for part in shown if part["type"] == "image_url"]
+    colours = [
+        Image.open(
+            io.BytesIO(base64.b64decode(part["image_url"]["url"].split(",", 1)[1]))
+        ).getpixel((0, 0))
+        for part in frames
+    ]
+    assert colours == [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
