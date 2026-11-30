@@ -103,9 +103,10 @@ startup, grading, and teardown.
 The optional `rollout_timeout` passed to `Task.run` or `Taskset.run` is the execution deadline
 through grading, including submission, queueing, and provisioning. It is not an upper bound on
 method-return latency: cancellation and trace reporting still run after expiry, and `Taskset.run`
-then flushes telemetry. When both are set, `run_timeout_s` and other known phase limits must be less
-than `rollout_timeout`; an agent timeout must also be less than the actor environment's
-`run_timeout_s`. Contradictory values fail before execution. When `rollout_timeout` is omitted, the
+then flushes telemetry. Once a runtime is placed, the limits it applied are checked: `startup_timeout_s` and
+`run_timeout_s` must be less than `rollout_timeout`, and the agent timeout less than the actor's
+`run_timeout_s`. A limit that does not fit ends the rollout as an error trace naming it. Only
+the agent timeout against `rollout_timeout` is checked before anything starts. When `rollout_timeout` is omitted, the
 SDK adds no overall deadline; configured phase limits and limits imposed by the selected runtime
 still apply.
 

@@ -54,15 +54,7 @@ async def hosted_rollout(
     trace_id = trace_id or uuid.uuid4().hex
     parent = parent_trace(trace_id)
     parent_trace_id = str(parent) if parent is not None else None
-    validate_rollout_timeouts(
-        task,
-        agent,
-        rollout_timeout,
-        actor_runtime_config=task.runtime_config,
-        verifier_runtime_config=(
-            task.verifier.runtime_config if task.verifier is not None else None
-        ),
-    )
+    validate_rollout_timeouts(task, agent, rollout_timeout)
     try:
         if rollout_timeout is None:
             state = await _submit_and_await(

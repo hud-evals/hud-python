@@ -26,7 +26,6 @@ from .core import (
     SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
-    resolve_runtime_config,
     session_dir,
 )
 
@@ -191,7 +190,7 @@ class DockerRuntime:
 
     @asynccontextmanager
     async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
-        config = resolve_runtime_config(self, task) or RuntimeConfig()
+        config = (self.runtime_config or RuntimeConfig()).with_overrides(task.runtime_config)
         startup_timeout = config.limits.startup_timeout_s if config.limits is not None else None
         run_timeout = config.limits.run_timeout_s if config.limits is not None else None
         ready_timeout = startup_timeout or READY_TIMEOUT_SECONDS

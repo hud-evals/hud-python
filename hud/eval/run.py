@@ -26,7 +26,6 @@ from hud.agents.types import AgentConfig
 from hud.capabilities.base import Capability
 from hud.environment.client import connect
 from hud.graders.base import Grade
-from hud.runtime.core import resolve_runtime_config
 from hud.settings import settings
 from hud.telemetry.context import (
     get_current_trace_id,
@@ -79,53 +78,54 @@ class EnvironmentSession(Protocol):
 
 
 def validate_rollout_timeouts(
-    task: Task,
-    agent: Agent,
-    rollout_timeout: float | None,
-    *,
-    actor_runtime_config: RuntimeConfig | None,
-    verifier_runtime_config: RuntimeConfig | None,
+    task: Task, agent: Agent, rollout_timeout: float | None
 ) -> float | None:
-    """Validate configured phase limits and return the effective agent timeout."""
+    """Check the agent's timeout against ``rollout_timeout`` and return the agent's timeout.
+
+    Runtime limits are checked once placement reports the config it applied.
+    """
     agent_timeout = agent.config.timeout_seconds
     if task.agent_config is not None:
         agent_timeout = task.agent_config.get("timeout_seconds", agent_timeout)
-
-    actor_limits = actor_runtime_config.limits if actor_runtime_config is not None else None
-    actor_run_timeout = actor_limits.run_timeout_s if actor_limits is not None else None
-    if (
-        agent_timeout is not None
-        and actor_run_timeout is not None
-        and agent_timeout >= actor_run_timeout
-    ):
-        raise ValueError(
-            f"agent timeout ({agent_timeout:g}s) must be less than "
-            f"runtime_config.limits.run_timeout_s ({actor_run_timeout}s)"
-        )
-
     if rollout_timeout is None:
         return agent_timeout
     if rollout_timeout <= 0:
         raise ValueError("rollout_timeout must be greater than 0")
-
     if agent_timeout is not None and agent_timeout >= rollout_timeout:
         raise ValueError(
             f"agent timeout ({agent_timeout:g}s) must be less than "
             f"rollout_timeout ({rollout_timeout:g}s)"
         )
-
-    configs = (("actor", actor_runtime_config), ("verifier", verifier_runtime_config))
-    for phase, config in configs:
-        if config is None or config.limits is None:
-            continue
-        for limit_name in ("startup_timeout_s", "run_timeout_s"):
-            value = getattr(config.limits, limit_name)
-            if value is not None and value >= rollout_timeout:
-                raise ValueError(
-                    f"{phase} runtime_config.limits.{limit_name} ({value}s) must be less than "
-                    f"rollout_timeout ({rollout_timeout:g}s)"
-                )
     return agent_timeout
+
+
+def _check_limits(
+    role: str,
+    config: RuntimeConfig | None,
+    *,
+    agent_timeout: float | None,
+    rollout_timeout: float | None,
+) -> None:
+    """Raise naming the first limit of the ``role`` runtime's applied ``config`` that does
+    not fit the agent's timeout or ``rollout_timeout``."""
+    limits = config.limits if config is not None else None
+    if limits is None:
+        return
+    run_timeout = limits.run_timeout_s
+    if agent_timeout is not None and run_timeout is not None and agent_timeout >= run_timeout:
+        raise ValueError(
+            f"agent timeout ({agent_timeout:g}s) must be less than the {role} runtime's "
+            f"runtime_config.limits.run_timeout_s ({run_timeout}s)"
+        )
+    if rollout_timeout is None:
+        return
+    for name in ("startup_timeout_s", "run_timeout_s"):
+        value = getattr(limits, name)
+        if value is not None and value >= rollout_timeout:
+            raise ValueError(
+                f"{role} runtime_config.limits.{name} ({value}s) must be less than "
+                f"rollout_timeout ({rollout_timeout:g}s)"
+            )
 
 
 def parent_trace(trace_id: str) -> uuid.UUID | None:
@@ -264,15 +264,7 @@ async def rollout(
     ``rollout_timeout`` bounds everything through grading: on expiry the rollout returns
     and the env's task is cancelled, while teardown finishes in the background.
     """
-    agent_timeout = validate_rollout_timeouts(
-        task,
-        agent,
-        rollout_timeout,
-        actor_runtime_config=resolve_runtime_config(runtime, task),
-        verifier_runtime_config=(
-            resolve_runtime_config(runtime, task.verifier) if task.verifier is not None else None
-        ),
-    )
+    agent_timeout = validate_rollout_timeouts(task, agent, rollout_timeout)
     if job_id is None:  # every trace reports under a job; a lone rollout is a job of one
         job_id = uuid.uuid4().hex
         await job_enter(job_id, name=task.id, group=1)
@@ -306,6 +298,12 @@ async def rollout(
         try:
             addr = await actor.enter_async_context(runtime(task))
             trace.runtime = addr.url
+            _check_limits(
+                "actor",
+                addr.config,
+                agent_timeout=agent_timeout,
+                rollout_timeout=rollout_timeout,
+            )
             shares = verifier is not None and (
                 task.shares_verifier_runtime
                 or (verifier.env == task.env and not addr.transports_sessions)
@@ -370,15 +368,19 @@ async def rollout(
             if abandoned:
                 return
             phase = "provisioning verifier"
-            async with (
-                runtime(verifier) as verifier_addr,
-                connect(verifier_addr) as verifier_session,
-            ):
-                if archive is not None:
-                    await verifier_addr.restore_session(verifier_session.session_id, archive)
-                phase = "verifying"
-                await _grade(trace, verifier_session, verifier.id, verifier.args, phase)
-                phase = "cleanup"
+            async with runtime(verifier) as verifier_addr:
+                _check_limits(
+                    "verifier",
+                    verifier_addr.config,
+                    agent_timeout=None,
+                    rollout_timeout=rollout_timeout,
+                )
+                async with connect(verifier_addr) as verifier_session:
+                    if archive is not None:
+                        await verifier_addr.restore_session(verifier_session.session_id, archive)
+                    phase = "verifying"
+                    await _grade(trace, verifier_session, verifier.id, verifier.args, phase)
+                    phase = "cleanup"
         finally:
             # Closes the actor's placement when the body failed before it did.
             await _close_shielded(actor)

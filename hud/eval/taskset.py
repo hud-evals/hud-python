@@ -10,7 +10,6 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hud.runtime.core import resolve_runtime_config
 from hud.runtime.docker import DockerRuntime
 from hud.runtime.hosted import HostedRuntime
 from hud.runtime.hud import HUDRuntime
@@ -30,7 +29,7 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
     from hud.agents.base import Agent
-    from hud.runtime.core import Provider, Runtime, RuntimeConfig
+    from hud.runtime.core import Provider, Runtime
     from hud.types import Trace
 
 logger = logging.getLogger("hud.eval.taskset")
@@ -285,22 +284,8 @@ class Taskset:
         if group < 1:
             raise ValueError("group must be >= 1")
 
-        def runtime_config(row: Task) -> RuntimeConfig | None:
-            if isinstance(placement, HostedRuntime):
-                return row.runtime_config
-            assert placement is not None
-            return resolve_runtime_config(placement, row)
-
         for task in task_list:
-            validate_rollout_timeouts(
-                task,
-                agent,
-                rollout_timeout,
-                actor_runtime_config=runtime_config(task),
-                verifier_runtime_config=(
-                    runtime_config(task.verifier) if task.verifier is not None else None
-                ),
-            )
+            validate_rollout_timeouts(task, agent, rollout_timeout)
 
         # A task's repeats share a group_id (the GRPO group).
         expanded: list[tuple[Task, str]] = []

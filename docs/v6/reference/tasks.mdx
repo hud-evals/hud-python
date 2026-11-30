@@ -190,9 +190,10 @@ run is marked as timed out but grading still runs against any completed work.
 It is not a wall-clock bound on `Task.run` or `Taskset.run` returning: after expiry, local execution
 may wait up to two seconds for cancellation and still reports the trace, and `Taskset.run` can spend
 up to 120 seconds flushing telemetry. Runtime cleanup may finish in the background. When both are
-set, the agent timeout must be less than the rollout timeout and any explicit actor
-`run_timeout_s`. Limits imposed by the selected runtime still apply when `rollout_timeout` is
-omitted. Grader-specific limits, such as `BashGrader.timeout_seconds`, remain local to that grader.
+set, the agent timeout must be less than the rollout timeout; a run that breaks this fails
+before it starts. Once the runtime is placed, the limits it applied are checked too (see
+[Runtime](/v6/reference/runtime)). Limits imposed by the selected runtime still apply when
+`rollout_timeout` is omitted. Grader-specific limits, such as `BashGrader.timeout_seconds`, remain local to that grader.
 
 A crashed rollout comes back as a failed [`Trace`](/v6/reference/types#trace) inside the job rather than
 raising, so one bad rollout never collapses a batch. For the end-to-end workflow see

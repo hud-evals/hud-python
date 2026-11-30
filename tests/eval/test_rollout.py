@@ -16,7 +16,7 @@ from hud import Environment, Run, Setup, Task
 from hud.agents import Agent
 from hud.agents.types import AgentConfig
 from hud.capabilities import Capability, CapabilityClient
-from hud.runtime import LocalRuntime, Runtime
+from hud.runtime import LocalRuntime, Runtime, RuntimeConfig, RuntimeLimits
 from hud.types import ImageContent, PromptMessage, TextContent
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
@@ -435,6 +435,22 @@ async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
     assert (trace.status, trace.stop_reason, trace.runtime) == ("error", "timeout", None)
     assert trace.error is not None
     assert "during provisioning" in trace.error
+
+
+async def test_a_limit_the_placed_runtime_applied_that_does_not_fit_errors_the_run() -> None:
+    applied = RuntimeConfig(limits=RuntimeLimits(run_timeout_s=600))
+    placed = Runtime("tcp://127.0.0.1:1", config=applied)
+
+    job = await Task(env="checked", id="check").run(
+        ScriptedAgent("yes"), runtime=placed, rollout_timeout=60
+    )
+
+    (trace,) = job.traces
+    assert trace.status == "error"
+    assert trace.error is not None
+    assert "runtime_config.limits.run_timeout_s (600s) must be less than rollout_timeout" in (
+        trace.error
+    )
 
 
 async def test_a_rollout_timeout_in_teardown_keeps_the_grade_and_lets_teardown_finish() -> None:

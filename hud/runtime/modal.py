@@ -22,7 +22,6 @@ from .core import (
     SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
-    resolve_runtime_config,
     session_dir,
 )
 
@@ -170,7 +169,7 @@ class ModalRuntime:
     async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
         import modal
 
-        config = resolve_runtime_config(self, task) or RuntimeConfig()
+        config = (self.runtime_config or RuntimeConfig()).with_overrides(task.runtime_config)
         resources = config.resources
         if resources is not None:
             resources.require_support("ModalRuntime", {"cpu", "memory_mb", "gpu"})

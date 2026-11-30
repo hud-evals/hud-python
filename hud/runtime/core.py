@@ -9,7 +9,7 @@ import math
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self
 
 from pydantic import (
     BaseModel,
@@ -156,11 +156,6 @@ class Provider(Protocol):
     def __call__(self, task: Task, /) -> AbstractAsyncContextManager[Runtime]: ...
 
 
-@runtime_checkable
-class _ConfiguredProvider(Protocol):
-    runtime_config: RuntimeConfig | None
-
-
 @dataclass(frozen=True)
 class Runtime:
     """An acquired host: where its environment is, and how to move a session's files
@@ -279,15 +274,3 @@ class Shared:
                         )
                 addr = self._addresses[key]
             yield addr
-
-
-def resolve_runtime_config(provider: Provider, task: Task) -> RuntimeConfig | None:
-    """The runtime configuration ``provider`` applies to ``task``; a provider that
-    cannot say is taken to apply the task's own."""
-    if isinstance(provider, Shared):
-        return resolve_runtime_config(provider.inner, task)
-    if isinstance(provider, Runtime):
-        return provider.config if provider.config is not None else task.runtime_config
-    if isinstance(provider, _ConfiguredProvider):
-        return (provider.runtime_config or RuntimeConfig()).with_overrides(task.runtime_config)
-    return task.runtime_config
