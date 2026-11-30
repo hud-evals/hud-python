@@ -14,6 +14,7 @@ from pydantic import BaseModel, TypeAdapter, create_model
 from pydantic_core import to_jsonable_python
 
 from hud.environment import load_environment
+from hud.utils.futures import settle
 from hud.utils.process import run_until_terminated
 
 from .session import Session
@@ -377,7 +378,7 @@ async def _stream(
     finally:
         if isinstance(target, tuple):
             target[1].close()
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(OSError):
                 await target[1].wait_closed()
 
 
@@ -444,8 +445,8 @@ async def bind(
         except FrameTooLargeError as exc:
             await _send_control_error(writer, None, -32000, str(exc))
         finally:
-            with contextlib.suppress(Exception):
-                writer.close()
+            writer.close()
+            with contextlib.suppress(OSError):
                 await writer.wait_closed()
 
     server = await asyncio.start_server(accept, host=host, port=port)
@@ -457,7 +458,7 @@ async def bind(
         server.close()
         for task in list(handlers):
             task.cancel()
-        await asyncio.gather(*handlers, return_exceptions=True)
+        await settle(handlers)
         await channel.close()
         await server.wait_closed()
 

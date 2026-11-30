@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import logging
 import os
 import re
 import sys
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from .rfb import RFBClient
     from .ssh import SSHClient
 
+LOGGER = logging.getLogger("hud.capabilities")
 _CONNECT_ATTEMPTS = 3
 _CONNECT_BASE_DELAY_SECONDS = 0.25
 ClientT_co = TypeVar(
@@ -232,5 +233,8 @@ class CapabilityClient(ABC):
         try:
             yield client
         finally:
-            with contextlib.suppress(Exception):
+            try:
                 await client.close()
+            except Exception:
+                # Logged, not raised over whatever ended the block.
+                LOGGER.exception("closing %s for capability %r failed", cls.__name__, cap.name)

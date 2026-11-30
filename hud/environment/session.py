@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import inspect
+import logging
 import secrets
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +26,9 @@ if TYPE_CHECKING:
     from hud.capabilities.base import Capability
 
     from .env import Environment, TaskTemplate
+
+
+LOGGER = logging.getLogger("hud.environment.session")
 
 
 def session_state_dir(session_id: str | None = None) -> PurePosixPath:
@@ -181,6 +185,10 @@ class Session:
 
     async def _teardown(self, gen: AsyncGenerator[Any, Any] | None) -> None:
         if gen is not None:
-            with contextlib.suppress(Exception):
+            try:
                 await gen.aclose()
+            except Exception:
+                # The run is over either way; its template's cleanup failing is logged, not
+                # raised over the grade or the error that ended it.
+                LOGGER.exception("task teardown failed in session %s", self.session_id)
         await self.env.end_task()

@@ -18,6 +18,7 @@ from hud.capabilities.base import Capability
 from hud.graders.base import Grade, grade_problems
 from hud.runtime.dial import dialer
 from hud.types import Observation
+from hud.utils.futures import settle
 from hud.utils.time import now_iso
 
 from .env import Setup
@@ -89,10 +90,9 @@ class HudClient:
         self._closed = True
         tunnels = list(self._tunnels)
         self.abort()
-        if tunnels:
-            await asyncio.gather(*tunnels, return_exceptions=True)
+        await settle(tunnels)
         self._writer.close()
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(OSError):
             await self._writer.wait_closed()
 
     def abort(self) -> None:
@@ -417,6 +417,6 @@ async def _observing(
         yield
     finally:
         stop.set()
-        await asyncio.gather(poller, return_exceptions=True)
+        await settle([poller])
         for observation in live:
             await report(observation, observation.close)

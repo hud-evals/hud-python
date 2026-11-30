@@ -34,6 +34,7 @@ from hud.telemetry.context import (
 from hud.telemetry.exporter import export
 from hud.telemetry.span import normalize_trace_id
 from hud.types import Observation, PromptMessage, Step, TaskCall, TextContent, Trace
+from hud.utils.futures import report_failure
 from hud.utils.time import now_iso
 
 from .job import job_enter, trace_enter, trace_exit
@@ -396,7 +397,7 @@ async def rollout(
             abandoned = True
             if phase not in {"actor cleanup", "cleanup"}:
                 driver.cancel()
-            driver.add_done_callback(_consume_task_result)
+            driver.add_done_callback(report_failure)
             if not live:
                 run.record(Step(source="system", error=f"[{phase}] cancelled"))
             trace.status = "cancelled"
@@ -416,7 +417,7 @@ async def rollout(
             trace.stop_reason = "timeout"
             if phase not in {"actor cleanup", "cleanup"}:
                 driver.cancel()
-            driver.add_done_callback(_consume_task_result)
+            driver.add_done_callback(report_failure)
             trace.status = "error"
             run.record(Step(source="system", error=detail))
         await report()
@@ -466,12 +467,11 @@ def _record_failure(run: Run, phase: str, exc: BaseException) -> None:
 
 
 async def _close_shielded(stack: contextlib.AsyncExitStack) -> None:
-    """Close ``stack`` to the end even if the caller is cancelled while it closes."""
+    """Close ``stack`` to the end even if the caller is cancelled while it closes; a close
+    that outlives its caller logs what it raises."""
     cleanup = asyncio.create_task(stack.aclose())
-    cleanup.add_done_callback(_consume_task_result)
-    await asyncio.shield(cleanup)
-
-
-def _consume_task_result(task: asyncio.Future[Any]) -> None:
-    with contextlib.suppress(asyncio.CancelledError, Exception):
-        task.result()
+    try:
+        await asyncio.shield(cleanup)
+    except asyncio.CancelledError:
+        cleanup.add_done_callback(report_failure)
+        raise
