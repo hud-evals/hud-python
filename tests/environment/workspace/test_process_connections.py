@@ -212,7 +212,7 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
     ):
         connection = Connection(
             name="inference",
-            capability="ssh",
+            capability="shell",
             url=f"http://127.0.0.1:{protected}",
             headers={"Authorization": "Bearer scoped-runtime-token"},
         )
@@ -220,7 +220,7 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
         # address, and a process holding a different connection must not reach it.
         neighbour = Connection(
             name="neighbour",
-            capability="ssh",
+            capability="shell",
             url=f"http://127.0.0.1:{neighbouring}",
             headers={"Authorization": "Bearer neighbour-runtime-token"},
         )
@@ -336,7 +336,7 @@ async def test_a_connection_on_a_process_in_a_running_sandbox_reaches_its_upstre
     with upstream() as (port, seen):
         connection = Connection(
             name="inference",
-            capability="ssh",
+            capability="shell",
             url=f"http://127.0.0.1:{port}",
             headers={"Authorization": "Bearer late-token"},
         )
@@ -363,13 +363,39 @@ async def test_a_connection_on_a_process_in_a_running_sandbox_reaches_its_upstre
 
 @pytest.mark.e2e
 @pytest.mark.sandbox
+async def test_a_connection_naming_the_protocol_instead_of_the_capability_is_refused(
+    tmp_path: Path,
+) -> None:
+    connection = Connection(
+        name="inference",
+        capability="ssh",
+        url="http://127.0.0.1:9",
+        headers={"Authorization": "Bearer unrouted-token"},
+    )
+    env = Environment("process-connection")
+    env.workspace(
+        tmp_path / "root", allowed_hosts={ANY_HOST}, require_isolation=True, track_files=False
+    )
+    task = scenario(env)
+    async with (
+        LocalRuntime(env)(task) as runtime,
+        connect(runtime) as client,
+        client.setup(task.id, task.args) as setup,
+        SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
+    ):
+        with pytest.raises(ValueError, match="do not belong to SSH capability 'shell': inference"):
+            await ssh.create_process("true", connections=(connection,))
+
+
+@pytest.mark.e2e
+@pytest.mark.sandbox
 async def test_a_process_with_a_connection_runs_as_the_shell_uid_and_still_reaches_it(
     tmp_path: Path,
 ) -> None:
     with upstream() as (port, seen):
         connection = Connection(
             name="inference",
-            capability="ssh",
+            capability="shell",
             url=f"http://127.0.0.1:{port}",
             headers={"Authorization": "Bearer dropped-token"},
         )
@@ -408,7 +434,7 @@ async def test_a_connection_is_held_by_one_process_and_ends_with_it(tmp_path: Pa
     with upstream() as (port, seen):
         connection = Connection(
             name="inference",
-            capability="ssh",
+            capability="shell",
             url=f"http://127.0.0.1:{port}",
             headers={"Authorization": "Bearer scoped-runtime-token"},
         )

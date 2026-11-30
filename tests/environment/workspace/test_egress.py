@@ -445,7 +445,7 @@ def through_a_connection_relay(
     with serving(Upstream) as port:
         connection = Connection(
             name="inference",
-            capability="ssh",
+            capability="shell",
             url=f"http://127.0.0.1:{port}/v1",
             headers={"Authorization": "Bearer scoped-runtime-token"},
         )
@@ -641,7 +641,7 @@ def relay_to(upstream: type[BaseHTTPRequestHandler], **connection: Any) -> Gener
         ConnectionRelay(
             Connection(
                 name="inference",
-                capability="ssh",
+                capability="shell",
                 url=f"http://127.0.0.1:{port}{connection.get('prefix', '')}",
                 headers=connection.get("headers", {"Authorization": "Bearer scoped-runtime-token"}),
             )
