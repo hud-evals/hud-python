@@ -322,6 +322,26 @@ def test_a_mistyped_option_names_its_command(argv: list[str], command: str, hud:
         assert "Possible options: --template" in result.json["message"], result
 
 
+# a command hud v0.7.0 removes -> its invocation
+REMOVED: dict[str, list[str]] = {
+    "hud task list": ["task", "list", "--source", "tasks.py"],
+    "hud eval --auto-respond": [*EVAL, "--auto-respond"],
+}
+
+
+@pytest.mark.parametrize("command", sorted(REMOVED))
+def test_a_command_hud_v0_7_removes_warns_and_still_runs(
+    command: str, signed_in: FakeServices, hud: Hud
+) -> None:
+    write_files(hud.cwd, {"tasks.py": TASKS_PY})
+
+    result = hud(*REMOVED[command], "--json")
+
+    warned = " ".join(result.stderr.split())
+    assert result.exit_code == 0, result
+    assert f"`{command}` is deprecated and will be removed in hud v0.7.0" in warned, result
+
+
 @pytest.mark.parametrize("spelling", sorted(DEPRECATED))
 def test_a_deprecated_spelling_warns_and_does_what_the_kept_one_does(
     spelling: str, signed_in: FakeServices, hud: Hud
