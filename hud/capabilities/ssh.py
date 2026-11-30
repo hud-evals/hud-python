@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 from urllib.parse import urlsplit
 
 import asyncssh
+from pydantic_core import to_jsonable_python
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -108,7 +109,7 @@ class SSHClient(CapabilityClient):
             if connections:
                 kwargs["env"] = {
                     PROCESS_CONNECTIONS_REQUEST: json.dumps(
-                        [connection.to_wire() for connection in connections],
+                        to_jsonable_python(connections),
                         separators=(",", ":"),
                     )
                 }

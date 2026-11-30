@@ -168,6 +168,7 @@ extend-immutable-calls = ["typer.Argument", "typer.Option"]
 
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = ["pydantic.BaseModel", "fastmcp.tools.Tool"]
+runtime-evaluated-decorators = ["pydantic.dataclasses.dataclass"]
 
 [tool.ty.src]
 include = ["hud", "tests"]

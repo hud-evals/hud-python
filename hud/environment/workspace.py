@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import asyncssh
+from pydantic import TypeAdapter
 
 from hud.capabilities.base import Capability
 from hud.capabilities.connection import Connection
@@ -64,6 +65,8 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("hud.environment.workspace")
 
+# What an exec request names in its connection request: the process's own connections.
+_CONNECTION_REQUEST = TypeAdapter(list[Connection])
 _PROCESS_CLOSE_TIMEOUT_S = 5.0
 _SANDBOX_TMP = "/tmp"  # noqa: S108
 _CREATE_SUSPENDED = 0x00000004
@@ -1526,9 +1529,7 @@ class Workspace:
             requested = json.loads(raw)
         except json.JSONDecodeError as exc:
             raise ValueError("invalid process connection request") from exc
-        if not isinstance(requested, list):
-            raise ValueError("process connection request must be a list of connections")
-        connections = tuple(Connection.from_wire(item) for item in requested)
+        connections = tuple(_CONNECTION_REQUEST.validate_python(requested))
         if len({connection.name for connection in connections}) != len(connections):
             raise ValueError("process connection request names a connection twice")
         return connections
