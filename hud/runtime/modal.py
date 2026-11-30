@@ -153,7 +153,6 @@ class ModalRuntime:
         if runtime_config is not None:
             config = RuntimeConfig.model_validate(runtime_config)
         self.runtime_config = config
-        # The lock makes concurrent first acquisitions build image exactly once.
         self._image = image
         self._resolved: modal.Image | None = None
         self._image_lock = asyncio.Lock()
@@ -246,8 +245,6 @@ class ModalRuntime:
             gpu = gpu_type if resources.gpu.count == 1 else f"{gpu_type}:{resources.gpu.count}"
             sandbox_kwargs["gpu"] = gpu
 
-        # Without a declared run limit, the sandbox outlives the task's agent budget by the
-        # default allowance for startup, grading, and teardown.
         agent_timeout = (task.agent_config or {}).get("timeout_seconds")
         run_timeout = 3600 + (math.ceil(agent_timeout) if agent_timeout is not None else 0)
         ready_timeout = READY_TIMEOUT_SECONDS

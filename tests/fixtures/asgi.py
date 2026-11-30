@@ -23,7 +23,6 @@ AppStatus.disable_automatic_graceful_drain()
 
 @asynccontextmanager
 async def serve_asgi(app: ASGIApp) -> AsyncGenerator[int]:
-    """Serve ``app`` on ``127.0.0.1`` and yield its port; stop it when the block ends."""
     server = uvicorn.Server(
         uvicorn.Config(
             app, host="127.0.0.1", port=0, log_level="error", lifespan="on", ws="websockets-sansio"

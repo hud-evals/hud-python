@@ -25,8 +25,6 @@ class Received:
 
 
 class Platform:
-    """HUD API, storage and a judge grading a perfect answer; ``rejected_answers`` get a 400."""
-
     def __init__(self) -> None:
         self.files: dict[str, DataFile] = {}
         self.rejected_answers: set[str] = set()
@@ -80,7 +78,6 @@ class Platform:
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
     def upload(self, file_id: str, filename: str, content: bytes = b"", *, downloadable: bool = True) -> None:
-        """Make ``file_id`` known to the data-file API; ``downloadable=False`` withholds its URL."""
         self.files[file_id] = DataFile(filename, content, downloadable)
 
     def requests(self, method: str, prefix: str) -> list[Received]:

@@ -14,7 +14,6 @@ def _unserializable_placeholder(value: Any) -> str:
 
 
 def json_safe_value(value: Any) -> Any:
-    """Serialize a value into JSON-compatible data when possible."""
     if isinstance(value, str | int | float | bool | type(None)):
         return value
 

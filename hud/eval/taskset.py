@@ -261,12 +261,6 @@ class Taskset:
         job: Job | None = None,
         rollout_timeout: float | None = None,
     ) -> Job:
-        """Run each task ``group`` times and return the job holding their traces.
-
-        Without ``runtime``, a platform taskset runs on HUD, image or Compose rows
-        run under Docker, and rows made by a live environment run against it.
-        ``job.traces`` is in task order with each task's repeats together.
-        """
         if max_concurrent is not None and max_concurrent < 1:
             raise ValueError("max_concurrent must be >= 1")
 
@@ -327,18 +321,12 @@ class Taskset:
                 await stack.enter_async_context(placement)
             traces = await asyncio.gather(*(_one(t, gid) for t, gid in expanded))
         job.traces.extend(traces)
-        # flush waits for in-flight uploads; the timeout only caps a wedged network.
         if not await asyncio.to_thread(flush, timeout=120.0):
             logger.warning("telemetry flush did not fully drain within 120s; some spans may lag")
         return job
 
 
 def module_tasks(module: Any) -> list[Task]:
-    """The tasks a module declares, ordered by attribute name.
-
-    They are its public ``Task`` globals, ``Taskset`` members, and ``Task`` items of public
-    lists and tuples.
-    """
     tasks: list[Task] = []
     for name in dir(module):
         if name.startswith("_"):

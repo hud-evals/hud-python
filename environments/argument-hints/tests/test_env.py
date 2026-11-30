@@ -49,7 +49,6 @@ async def test_attachments_are_staged_with_the_runtime_key_and_declared(platform
     assert (workspace / "files/reading/notes.md").read_bytes() == b"three primes"
     assert (workspace / "files/report.pdf").read_bytes() == b"%PDF"
     assert {item.authorization for item in platform.requests("GET", "/v2/data")} == {"Bearer runtime-key"}
-    # The presigned URL carries its own credentials; the key never goes to storage.
     assert {item.authorization for item in platform.requests("GET", "/storage")} == {None}
 
 

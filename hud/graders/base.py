@@ -33,7 +33,6 @@ class SubScore(BaseModel):
         default=None,
         description="Input subscores this node was combined from",
     )
-    # Environments built before ``info`` was named send it as ``metadata``.
     info: dict[str, Any] | None = Field(
         default=None,
         validation_alias=AliasChoices("info", "metadata"),
@@ -60,11 +59,6 @@ class SubScore(BaseModel):
 
 
 class Grade(BaseModel):
-    """A task's verdict, serialized as the ``tasks.grade`` frame, extra keys included.
-
-    Only an error grade (``is_error``) may leave out its ``reward`` (``score``).
-    """
-
     model_config = ConfigDict(
         extra="allow",
         validate_by_name=True,

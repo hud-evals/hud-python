@@ -127,7 +127,6 @@ def get_command(
 
 
 def _local_events(path: Path) -> list[dict[str, Any]]:
-    """A local trace file as the platform's ``/trace/{id}/events`` events, then its outcome."""
     spans: list[dict[str, Any]] = []
     incomplete = 0
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -136,7 +135,7 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
         try:
             spans.append(json.loads(line))
         except json.JSONDecodeError:
-            incomplete += 1  # the exporter appends; an interrupted write leaves a partial line
+            incomplete += 1
     if incomplete:
         hud_console.warning(f"Skipped {incomplete} incomplete span record(s) in {path}")
 

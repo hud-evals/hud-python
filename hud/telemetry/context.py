@@ -28,10 +28,6 @@ def get_trace_headers() -> dict[str, str]:
 
 
 def get_mcp_trace_id() -> str | None:
-    """The trace id on the active inbound MCP request, or ``None``.
-
-    The ``hud/trace-id`` request meta key wins over the ``trace-id`` HTTP header.
-    """
     try:
         context = get_context()
     except RuntimeError:

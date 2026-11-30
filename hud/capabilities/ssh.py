@@ -29,12 +29,6 @@ class SSHConnectionError(ConnectionError):
 
 
 class SSHClient(CapabilityClient):
-    """asyncssh session that reconnects a dropped transport; ``conn`` is the raw connection.
-
-    File helpers pass paths verbatim, so a path names what it would in a shell
-    command: relative paths resolve against the session cwd.
-    """
-
     protocol: ClassVar[str] = "ssh"
 
     def __init__(self, capability: Capability, conn: asyncssh.SSHClientConnection) -> None:
@@ -74,7 +68,6 @@ class SSHClient(CapabilityClient):
 
     @property
     def conn(self) -> asyncssh.SSHClientConnection:
-        """Raw asyncssh connection for commands and port forwarding."""
         return self._conn
 
     async def create_process(
@@ -252,7 +245,6 @@ class SSHClient(CapabilityClient):
         await self.run(f"cat > {shlex.quote(path)}", check=True, timeout=timeout_s, **run_kwargs)
 
     async def listdir(self, path: str, *, timeout_s: float | None = None) -> list[str]:
-        """List direct children through the exec channel."""
         if self._is_windows:
             script = f"Get-ChildItem -Force -Name -LiteralPath {_powershell_quote(path)}"
             result = await self.run(_powershell(script), check=True, timeout=timeout_s)

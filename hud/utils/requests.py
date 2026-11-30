@@ -40,7 +40,6 @@ _MAX_RETRY_AFTER_SECONDS = 30.0
 def _retry_delay(
     attempt: int, max_retries: int, retry_delay: float, url: str, error_msg: str
 ) -> float:
-    """Calculate and log the shared retry backoff."""
     retry_time = retry_delay * (2 ** (attempt - 1))
     logger.debug(
         "%s from %s, retrying in %.2f seconds (attempt %d/%d)",

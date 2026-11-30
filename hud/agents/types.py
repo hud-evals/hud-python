@@ -28,7 +28,6 @@ from hud.utils.serialization import json_safe_value
 
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
 CodexReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
-# A name a shell assignment accepts.
 ShellVariableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
 
@@ -47,7 +46,6 @@ class ClaudeCLIConfig(AgentConfig):
     model_name: str = "Claude CLI"
     model: str = "claude-haiku-5-5"
     permission_mode: str = "bypassPermissions"
-    # Maps to the CLI's ``--effort``; unset leaves the CLI's own default.
     reasoning_effort: ClaudeEffort | None = None
     # Extra variables for the CLI's environment, such as its model tiers. They reach
     # the CLI as given, inside the workspace, and travel with the serialized config.
@@ -79,7 +77,6 @@ class CodexCLIConfig(AgentConfig):
     model_name: str = "Codex CLI"
     model: str = "gpt-6-luna"
     sandbox: Literal["read-only", "workspace-write", "danger-full-access"] = "workspace-write"
-    # Maps to ``model_reasoning_effort``; unset leaves the CLI's own default.
     reasoning_effort: CodexReasoningEffort | None = None
 
 

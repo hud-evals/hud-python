@@ -37,7 +37,6 @@ class Wire:
         await self.writer.drain()
 
     async def read(self) -> dict[str, Any] | None:
-        """The next reply frame, or ``None`` when the server hung up."""
         line = await asyncio.wait_for(self.reader.readline(), timeout=30)
         return json.loads(line) if line else None
 
@@ -48,7 +47,6 @@ class Wire:
         return reply
 
     async def hang_up(self) -> None:
-        """Close the sending side and wait until the server has ended the connection."""
         self.writer.write_eof()
         while await asyncio.wait_for(self.reader.read(65536), timeout=30):
             pass
@@ -75,7 +73,6 @@ async def wire(url: str) -> AsyncGenerator[Wire]:
 
 @asynccontextmanager
 async def session(url: str) -> AsyncGenerator[Wire]:
-    """A raw connection whose ``hello`` opened a session."""
     async with wire(url) as connection:
         opened = await connection.call("hello", {})
         assert "result" in opened, opened

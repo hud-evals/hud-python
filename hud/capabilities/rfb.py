@@ -81,9 +81,9 @@ async def _open(capability: Capability) -> _Session:
             raise ConnectionError(
                 f"the VNC server refused the connection: {await _read_text(reader)}"
             )
-        if 1 in offered:  # None
+        if 1 in offered:
             writer.write(b"\x01")
-        elif 2 in offered:  # VNC password
+        elif 2 in offered:
             if password is None:
                 raise PermissionError("the VNC server requires a password")
             writer.write(b"\x02")
@@ -173,14 +173,14 @@ class RFBClient(CapabilityClient):
         reader = self._session.reader
         (kind,) = await reader.readexactly(1)
         match kind:
-            case 0:  # FramebufferUpdate
+            case 0:
                 _, rectangles = struct.unpack(">BH", await reader.readexactly(3))
                 for _ in range(rectangles):
                     x, y, w, h, encoding = struct.unpack(">HHHHi", await reader.readexactly(12))
                     match encoding:
                         case 0:  # Raw
                             pixels = await reader.readexactly(w * h * 4)
-                        case 6:  # ZLib
+                        case 6:
                             (length,) = struct.unpack(">I", await reader.readexactly(4))
                             pixels = self._session.inflate(await reader.readexactly(length))
                         case _:
@@ -232,7 +232,6 @@ class RFBClient(CapabilityClient):
         self._pointer()
 
     def button_down(self, button: int) -> None:
-        """Press pointer button ``button`` (0 left, 1 middle, 2 right) and keep it down."""
         self._buttons |= 1 << button
         self._pointer()
 
@@ -253,11 +252,6 @@ class RFBClient(CapabilityClient):
             pass
 
     def scroll(self, clicks: int, *, horizontal: bool = False) -> None:
-        """Turn the wheel ``clicks`` notches; positive scrolls down, or right when ``horizontal``.
-
-        The vertical wheel is mask bits 3 (up) and 4 (down), the horizontal one bits 5 (left)
-        and 6 (right): X buttons 4 to 7.
-        """
         back, forward = (5, 6) if horizontal else (3, 4)
         for _ in range(abs(clicks)):
             self.click(forward if clicks > 0 else back)

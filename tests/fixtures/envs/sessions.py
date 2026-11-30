@@ -1,5 +1,3 @@
-"""An actor leaving its answer in its session's directory, and a verifier reading it there."""
-
 from __future__ import annotations
 
 from pathlib import Path

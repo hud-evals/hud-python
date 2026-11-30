@@ -34,15 +34,13 @@ ENVIRONMENT = {
     "env.py": 'from hud import Environment\nenv = Environment("example")\n',
     "Dockerfile.hud": "FROM python:3.12\n",
 }
-# name -> (an invocation that fails when signed out, the files it needs)
 FAILING: dict[str, tuple[list[str], dict[str, str]]] = {
-    "version": (["version", "--no-such-option"], {}),  # rejected while parsing
-    "set": (["set", "NOT_A_PAIR"], {}),  # the command raises a usage error
-    "eval": (["eval", "missing.json", "--dry-run"], {}),  # a missing taskset
-    "jobs list": (["jobs", "list"], {}),  # a platform read
-    "deploy": (["deploy", "--no-env", "--yes"], ENVIRONMENT),  # an async command
+    "version": (["version", "--no-such-option"], {}),
+    "set": (["set", "NOT_A_PAIR"], {}),
+    "eval": (["eval", "missing.json", "--dry-run"], {}),
+    "jobs list": (["jobs", "list"], {}),
+    "deploy": (["deploy", "--no-env", "--yes"], ENVIRONMENT),
 }
-# name -> (invocation, files, platform replies read before any change)
 MUTATING: dict[str, tuple[list[str], dict[str, str], dict[str, Any]]] = {
     "deploy": (["deploy", "--no-env"], ENVIRONMENT, {}),
     "eval": (
@@ -64,7 +62,6 @@ MUTATING: dict[str, tuple[list[str], dict[str, str], dict[str, Any]]] = {
             f"GET /v2/tasksets/{TASKSET_ID}/export": {"name": "demo", "tasks": []},
         },
     ),
-    # Packs the bundle before it asks.
     "harbor import": (
         ["harbor", "import", "tasks", "run-1", "--taskset", "tb2"],
         {"tasks/hello/task.toml": "version = '1.0'\n", "run-1/config.json": "{}"},
@@ -75,10 +72,8 @@ MUTATING: dict[str, tuple[list[str], dict[str, str], dict[str, Any]]] = {
             "GET /v2/tasksets": {"items": [], "total": 0},
         },
     ),
-    # Answers --dry-run before it reaches the platform.
     "jobs cancel": (["jobs", "cancel", JOB_ID], {}, {}),
 }
-# name -> (invocation, files, platform replies, the ids it prints under ``--quiet``)
 LISTS: dict[str, tuple[list[str], dict[str, str], dict[str, Any], list[str]]] = {
     "jobs list": (
         ["jobs", "list"],
@@ -90,7 +85,6 @@ LISTS: dict[str, tuple[list[str], dict[str, str], dict[str, Any], list[str]]] = 
 
 
 def serve(services: FakeServices, replies: dict[str, Any]) -> None:
-    """Answer each ``"METHOD /path"`` with its body, or with ``(status, body)``."""
     for route, reply in replies.items():
         method, path = route.split(" ", 1)
         status, body = reply if isinstance(reply, tuple) else (200, reply)

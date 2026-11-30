@@ -41,7 +41,6 @@ SECRET = "sk-live-secret"
 
 
 def load_case(case: str, tmp_path: Path, hud_env: HudEnv) -> Path:
-    """Assemble ``case`` in ``tmp_path``, with a host secret its templates must never leak."""
     dataset = tmp_path / case
     assemble_case(CASES / case, dataset)
     hud_env.set(HARBOR_JUDGE_KEY=SECRET)
@@ -66,7 +65,6 @@ def file_tree(root: Path) -> dict[str, bytes | str]:
 
 
 def observed(row: Task) -> dict[str, Any]:
-    """The fields of an adapted row that ``expected.toml`` paths point into."""
     config = row.runtime_config
     assert config is not None and config.compose is not None
     root, document = config.compose.root, config.compose.document

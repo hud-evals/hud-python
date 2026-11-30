@@ -29,7 +29,6 @@ BACKINGS = [
 
 
 async def alive(client: SSHClient, pid: int) -> bool:
-    """Whether ``pid`` in the session's pid namespace is live; an unreaped zombie is gone."""
     status = (await client.run(f"ps -o stat= -p {pid}")).stdout
     assert isinstance(status, str)
     return bool(status.strip()) and not status.strip().startswith("Z")
@@ -204,11 +203,6 @@ async def output_split_mid_character_is_replaced(
 async def a_channel_closed_while_a_trapped_child_runs(
     workspace: Workspace, client: SSHClient, root: Path
 ) -> None:
-    # The pid file doubles as the child's readiness signal: it is written after
-    # the TERM trap is installed, and the foreground command exits only after it.
-    # Unsandboxed, teardown's TERM fires once the foreground command exits, so
-    # the close lands mid-teardown; a sandboxed session tears down when its
-    # channel closes.
     remote = await client.conn.create_process(
         "sh -c 'trap \"echo started > teardown-started; "
         'while :; do sleep 1; done" TERM; '

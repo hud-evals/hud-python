@@ -98,7 +98,6 @@ jobs:
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # The live template rollout runs Claude Code; a sandboxed workspace shows only /usr.
       - name: Run sandbox scenarios in a container
         run: >-
           docker run --rm

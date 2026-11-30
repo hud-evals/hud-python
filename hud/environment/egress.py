@@ -45,8 +45,6 @@ _HOP_BY_HOP = frozenset(
     }
 )
 
-# Dropped from relayed requests: the connection relay injects the real credential, so a
-# process-side value is a placeholder that must not reach the upstream.
 _CLIENT_CREDENTIALS = frozenset({"authorization", "x-api-key", "api-key", "x-goog-api-key"})
 
 
@@ -57,16 +55,10 @@ _FIELD_VALUE = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
 class _Unrelayable(ValueError): ...
 
 
-class _BlockedAddress(OSError):
-    """A destination outside the public internet."""
+class _BlockedAddress(OSError): ...
 
 
 def _field(name: str, value: str) -> tuple[str, str]:
-    """``(name, value)`` as a header, or raise ``_Unrelayable``.
-
-    ``http.client`` keeps a folded value's CRLF, so a verbatim header could smuggle
-    others into the response. It is refused rather than silently repaired.
-    """
     if not _FIELD_NAME.fullmatch(name) or not _FIELD_VALUE.fullmatch(value):
         raise _Unrelayable(f"header {name[:32]!r} is not relayable")
     return name, value
@@ -74,8 +66,6 @@ def _field(name: str, value: str) -> tuple[str, str]:
 
 BRIDGE_PORT = 3128
 
-# The proxy for a visitor, which joins the workspace network without being a session and
-# keeps its own policy. It exists only while the visitor does, or the agent could use it.
 VISITOR_PORT = 3129
 
 # Runs in the workspace's network namespace, one listener per route out. Each stdin line
@@ -130,12 +120,6 @@ asyncio.run(main())
 
 @dataclass(frozen=True, slots=True)
 class Peer:
-    """A host service a bounded workspace may reach.
-
-    ``name`` and ``port`` are what the workspace calls it; ``target`` is where it
-    answers on the host (its own port on loopback by default).
-    """
-
     name: str
     port: int
     target: tuple[str, int] | None = None
@@ -197,11 +181,6 @@ def hosts_text(
     *,
     local_aliases: Collection[str] = (),
 ) -> str:
-    """``base`` (the host's ``/etc/hosts``) plus a line per local alias and peer.
-
-    Only the workspace's mount namespace sees these names; a process joining just its
-    network (such as the Harbor verifier) reaches peers by address only.
-    """
     lines = "".join(
         [
             *(f"127.0.0.1\t{name}\n" for name in local_aliases),
@@ -218,11 +197,6 @@ def proxy_environment(
     local_aliases: Collection[str] = (),
     token: str | None = None,
 ) -> dict[str, str]:
-    """Proxy variables for a process on a workspace's loopback.
-
-    Peers bypass the proxy, which would resolve them on the host. ``no_proxy`` names
-    each one because most clients, curl among them, match 127.0.0.0/8 literally.
-    """
     credentials = f"hud:{urllib.parse.quote(token, safe='')}@" if token else ""
     url = f"http://{credentials}127.0.0.1:{port}"
     bypass = ",".join(
@@ -410,7 +384,6 @@ class _Proxy(BaseHTTPRequestHandler):
             for k, v in self.headers.items()
             if k.lower() not in _HOP_BY_HOP and k.lower() != "host"
         }
-        # Rebuilt from the parsed URL, so the request sent is the one the policy checked.
         path = urllib.parse.urlunsplit(("", "", parts.path or "/", parts.query, ""))
         host = parts.hostname or ""
         connection = http.client.HTTPConnection(host, port, timeout=60)
@@ -419,7 +392,6 @@ class _Proxy(BaseHTTPRequestHandler):
             connection.sock = _connect_public(host, port, timeout=60)
             connection.request(self.command, path, body=body, headers=headers)
             response = connection.getresponse()
-            # Validate every field before writing any: the status line commits the response.
             relayed = [
                 _field(key, value)
                 for key, value in response.getheaders()
@@ -524,7 +496,6 @@ if sys.platform != "win32":
 
 
 def _is_canonical_path(path: str) -> bool:
-    """No dot segments or encoded separators an upstream could resolve out of the prefix."""
     lowered = path.lower()
     if "\\" in path or any(encoded in lowered for encoded in ("%2e", "%2f", "%5c")):
         return False
@@ -532,8 +503,6 @@ def _is_canonical_path(path: str) -> bool:
 
 
 class _ConnectionProxy(BaseHTTPRequestHandler):
-    """Fixed-upstream reverse proxy which replaces controller-owned headers."""
-
     protocol_version = "HTTP/1.1"
     target: Connection
 
@@ -738,8 +707,6 @@ class Egress:
         return self.socket_dir / "egress.sock"
 
     def _peer_socket(self, peer: Peer) -> Path:
-        # Named for its address, not the peer: a peer's name comes from the task, which must
-        # not choose paths here. A later peer given the same address shares the listener.
         return self.socket_dir / f"peer-{self._addresses[peer.name]}-{peer.port}.sock"
 
     def start(self) -> None:
@@ -775,11 +742,6 @@ class Egress:
         return path
 
     def remove_peer(self, peer: Peer) -> None:
-        """Stop serving ``peer`` and end its open connections.
-
-        Its bridge listener stays bound and closes whatever connects to it until
-        another peer is given its address.
-        """
         server, path = self._peer_servers.pop(peer)
         self._servers.remove((server, path))
         _close(server, path)

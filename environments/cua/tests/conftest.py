@@ -10,8 +10,6 @@ import pytest
 
 
 class Judge:
-    """The inference gateway, judging every criterion MET. ``requests`` records what it was sent."""
-
     def __init__(self) -> None:
         self.requests: list[tuple[str, dict]] = []
         judge = self

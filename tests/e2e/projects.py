@@ -61,7 +61,6 @@ class Project:
             )
 
     def bundle_sdk_into_image(self) -> None:
-        """Copy the bundled SDK into the image ahead of its ``uv sync``, for a deploy to build."""
         dockerfile = self.root / "Dockerfile.hud"
         lines = dockerfile.read_text().splitlines(keepends=True)
         sync = next(
@@ -95,7 +94,6 @@ def generate(
     uv: Uv,
     environment: Path | None = None,
 ) -> Project:
-    """``hud init`` a project from ``template``, then install this checkout's SDK into it."""
     created = hud("init", directory.name, "--dir", str(directory.parent), "--template", template)
     assert created.exit_code == 0, created
     bundled = directory / ".hud-sdk" / wheel.name
@@ -111,7 +109,6 @@ def generate(
 
 
 def assert_lifecycle(recorded: list[dict[str, Any]], data_file: str | None) -> dict[str, Any]:
-    """A clean single-run lifecycle; an attached data file is staged into the prompt."""
     setup, grade = assert_clean_lifecycle(recorded)
     if data_file is not None:
         assert "- files/notes.txt" in setup["prompt"][0]["content"]["text"]

@@ -1,5 +1,3 @@
-"""Trusted namespace host for Workspace processes."""
-
 from __future__ import annotations
 
 import argparse
@@ -67,7 +65,6 @@ def _child_pids(pid: int) -> list[int]:
         return sorted(children)
 
 
-# What a process can enter of a view, and the view's /proc entry that names it.
 _ENTRIES = {"user": "ns/user", "mnt": "ns/mnt", "net": "ns/net", "cwd": "cwd"}
 
 
@@ -80,7 +77,6 @@ def unshare() -> str:
 
 
 def _scope_proc_argv() -> list[str]:
-    """A private mount namespace whose /proc is the pid namespace it is entered from."""
     return [unshare(), "--mount", "--propagation", "private", "--mount-proc", "--"]
 
 
@@ -128,12 +124,7 @@ async def start_holder(
     map_identities: bool = False,
     launcher_depth: int = 0,
 ) -> tuple[ProcessGroup, int]:
-    """Start a bwrap holder whose payload prints ``ready``; the holder and its child's pid.
-
-    ``launcher_depth`` counts the processes from the one ``argv`` starts down to
-    bwrap's child, for a bwrap in a pid namespace of its own whose reported
-    pid means nothing out here; 0 trusts the reported pid.
-    """
+    """Start a bwrap holder whose payload prints ``ready``; the holder and its child's pid."""
     read_fd, write_fd = os.pipe()
     block_read = block_write = -1
     holder: ProcessGroup | None = None

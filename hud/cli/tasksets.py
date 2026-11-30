@@ -59,7 +59,6 @@ def diff(local: Taskset, remote: Taskset) -> SyncPlan:
         if existing is None:
             to_create.append(task)
             continue
-        # Compared as JSON text: dict equality treats an argument of 1 and true as the same.
         local_row, remote_row = (
             json.dumps(row.model_dump(mode="json"), sort_keys=True) for row in (task, existing)
         )

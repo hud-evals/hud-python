@@ -1,5 +1,3 @@
-"""Minimal exact-match environment."""
-
 from collections.abc import AsyncGenerator
 
 from hud import Environment

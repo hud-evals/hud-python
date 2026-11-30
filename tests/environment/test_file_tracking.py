@@ -16,7 +16,6 @@ if TYPE_CHECKING:
 
     from tests.environment.conftest import Wire
 
-# Larger than the per-file capture limit (5 MiB).
 BIG_PDF = 5 * 1024 * 1024 + 1
 
 
@@ -35,7 +34,6 @@ async def tracking(url: str) -> AsyncGenerator[Wire]:
 
 
 async def observe(files: Wire, *, final: bool = False) -> dict[str, Any]:
-    """``filetracking`` records by name: the first call's baseline, later changes and capture."""
     reply = await files.call("observe", {"final": final})
     return {
         record["name"].removeprefix("filetracking."): record["payload"]

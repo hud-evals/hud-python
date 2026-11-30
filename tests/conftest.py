@@ -69,8 +69,6 @@ PROVIDER_ENV = (
 
 
 class HudEnv:
-    """Isolated SDK configuration for one test: a fresh home and no developer credentials."""
-
     def __init__(self, monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
         self._monkeypatch = monkeypatch
         self.home = home
@@ -91,7 +89,6 @@ class HudEnv:
             monkeypatch.setenv(name, value)
 
     def set(self, **values: str | None) -> None:
-        """Set variables (``None`` unsets one), as a user exports them."""
         for name, value in values.items():
             if value is None:
                 self._monkeypatch.delenv(name, raising=False)
@@ -107,7 +104,6 @@ class Result:
 
     @property
     def json(self) -> Any:
-        """The single JSON document a ``--json`` command prints on stdout."""
         return json.loads(self.stdout)
 
     def __str__(self) -> str:
@@ -146,7 +142,6 @@ class Hud:
     def start(
         self, *args: str, cwd: Path | None = None, env: dict[str, str] | None = None
     ) -> subprocess.Popen[str]:
-        """Start ``hud`` with piped output, without waiting; the caller stops it and reads it."""
         return subprocess.Popen(
             [self.python, "-m", "hud.cli", *args],
             cwd=cwd or self.cwd,
@@ -163,8 +158,6 @@ class Hud:
 
 
 class Uv:
-    """``uv`` with the developer's cache and Python installs, whatever ``HOME`` a test set."""
-
     def __init__(self, real_environment: dict[str, str]) -> None:
         executable = shutil.which("uv", path=real_environment.get("PATH"))
         if executable is None:
@@ -193,7 +186,6 @@ class Uv:
 
 
 def write_files(root: Path, files: Mapping[str, bytes | str]) -> None:
-    """Write ``files`` under ``root``; a name ending in ``/`` is an empty directory."""
     root.mkdir(parents=True, exist_ok=True)
     for relative, content in files.items():
         path = root / relative
@@ -211,7 +203,6 @@ STEP_SCHEMA = "hud.step.v1"
 
 
 def spans(trace_id: str | None, span_dir: Path | None = None) -> list[dict[str, Any]]:
-    """Spans of run ``trace_id`` in start order, from ``span_dir`` or the SDK's trace directory."""
     if trace_id is None:
         raise ValueError("the run has no trace id, so it exported no spans")
     directory = span_dir or trace_dir()
@@ -237,7 +228,6 @@ def steps(
 async def eventually(
     condition: Callable[[], bool | Awaitable[bool]], *, within: float = 10.0
 ) -> None:
-    """Poll until ``condition()`` holds; raise ``TimeoutError`` after ``within`` seconds."""
     async with asyncio.timeout(within):
         while True:
             held = condition()
@@ -247,7 +237,6 @@ async def eventually(
 
 
 def real_hud_api_key() -> str | None:
-    """``HUD_API_KEY`` from the real environment or the real ``~/.hud/.env``."""
     if key := REAL_ENVIRONMENT.get("HUD_API_KEY"):
         return key
     home = REAL_ENVIRONMENT.get("HOME")
@@ -258,7 +247,6 @@ def real_hud_api_key() -> str | None:
 
 @functools.cache
 def real_modal_token() -> tuple[str, str] | None:
-    """The token Modal resolves from the real environment and config, asked in another process."""
     if importlib.util.find_spec("modal") is None:
         return None
     reads = (
@@ -278,7 +266,6 @@ def real_modal_token() -> tuple[str, str] | None:
 
 @pytest.fixture(autouse=True)
 def hud_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> HudEnv:
-    """The SDK's configuration for this test; change it with ``hud_env.set(...)``."""
     return HudEnv(monkeypatch, tmp_path)
 
 
@@ -292,7 +279,6 @@ def services_server() -> Iterator[FakeServices]:
 
 @pytest.fixture
 def services(services_server: FakeServices, hud_env: HudEnv) -> FakeServices:
-    """The fake HUD backend, with the SDK configured to reach it and no routes declared."""
     services_server.reset()
     hud_env.set(**services_server.env())
     return services_server
@@ -300,7 +286,6 @@ def services(services_server: FakeServices, hud_env: HudEnv) -> FakeServices:
 
 @pytest.fixture
 def reporting(services: FakeServices, hud_env: HudEnv) -> Iterator[FakeServices]:
-    """The HUD services taking reports and span uploads; uploads drain before the test ends."""
     hud_env.set(HUD_API_KEY="k", HUD_TELEMETRY_ENABLED="1")
     for path in ("/v2/trace/job/{id}/enter", "/v2/trace/{id}/enter", "/v2/trace/{id}/exit"):
         services.route("api", "POST", path, json={})
@@ -316,7 +301,6 @@ def models(services: FakeServices) -> Models:
 
 @pytest.fixture
 def hud(tmp_path: Path) -> Hud:
-    """The real ``hud`` CLI, run in a subprocess from ``tmp_path / "work"``."""
     return Hud(tmp_path / "work")
 
 
@@ -327,7 +311,6 @@ def uv() -> Uv:
 
 @pytest.fixture(scope="session")
 def sdk_wheel(uv: Uv, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """This checkout's SDK as a wheel, built once per test worker."""
     out = tmp_path_factory.mktemp("sdk-wheel")
     uv("build", "--wheel", "--no-create-gitignore", "--out-dir", str(out), str(ROOT), cwd=out)
     (wheel,) = out.glob("hud-*.whl")
@@ -338,7 +321,6 @@ def sdk_wheel(uv: Uv, tmp_path_factory: pytest.TempPathFactory) -> Path:
 def fixture_image(
     sdk_wheel: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> Callable[[str], str]:
-    """The image serving fixture environment ``name``, built on first use; returns its tag."""
     context = tmp_path_factory.mktemp("fixture-image")
     shutil.copy(sdk_wheel, context)
     shutil.copy(FIXTURES / "Dockerfile", context)
@@ -365,7 +347,6 @@ def fixture_image(
 
 @pytest.fixture(scope="session")
 def modal_image(sdk_wheel: Path) -> Callable[[str], Any]:
-    """A Modal image serving fixture env ``name`` as ``/hud/env.py``, built once and cached."""
     import modal
 
     def image(name: str) -> Any:
@@ -381,7 +362,6 @@ def modal_image(sdk_wheel: Path) -> Callable[[str], Any]:
 
 @pytest.fixture
 def modal_account(hud_env: HudEnv) -> HudEnv:
-    """Hand Modal the real account the developer or CI configured, as variables."""
     token = real_modal_token()
     assert token is not None
     hud_env.set(MODAL_TOKEN_ID=token[0], MODAL_TOKEN_SECRET=token[1])
@@ -390,7 +370,6 @@ def modal_account(hud_env: HudEnv) -> HudEnv:
 
 @pytest.fixture
 def live(hud_env: HudEnv) -> HudEnv:
-    """Configure the SDK for a real HUD account: the real key and the real services."""
     key = real_hud_api_key()
     assert key is not None
     hud_env.set(

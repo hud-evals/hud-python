@@ -31,12 +31,6 @@ T = TypeVar("T")
 
 
 class AgentType(StrEnum):
-    """The agent types ``hud eval``, ``create_agent`` and ``HostedRuntime`` name.
-
-    ``claude`` and ``claude_cli`` run Claude Code, ``openai`` and ``codex_cli`` run Codex,
-    and ``openai_compatible`` and ``pi`` run Pi. ``gemini`` has no agent yet.
-    """
-
     CLAUDE = "claude"
     CLAUDE_CLI = "claude_cli"
     CODEX_CLI = "codex_cli"
@@ -95,10 +89,6 @@ _NO_GEMINI_AGENT = (
     "agent type 'gemini' has no agent in this hud release; the Gemini CLI agent it will run "
     "is not available yet"
 )
-
-
-# The shapes traces record keep MCP's camelCase field names (mimeType, isError), the
-# wire format the platform stores; MCP clients and servers convert at their boundary.
 
 
 class TextContent(BaseModel):
@@ -167,7 +157,6 @@ class ToolCall(BaseModel):
     arguments: dict[str, Any] | str | None = None
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     annotation: str | None = None
-    # The provider's own name for the tool, when it differs from ``name``.
     provider_name: str | None = None
     # Whether the call's text and PDF results go back to Claude as citable documents.
     citations_enabled: bool = False
@@ -286,11 +275,6 @@ class Observation:
 
 
 class Trace(BaseModel):
-    """The record of one evaluation: its ordered steps, the agent's answer and the grade.
-
-    Summaries such as ``error`` derive from the steps through ``final`` and ``collect``.
-    """
-
     steps: list[SerializeAsAny[Step]] = Field(default_factory=list[Step])
 
     status: TraceStatus | None = None
@@ -298,14 +282,12 @@ class Trace(BaseModel):
     content: str | None = Field(default=None)
     grade: Grade = Field(default_factory=Grade.ungraded)
 
-    # Metadata with no structured home, such as provider session info.
     extra: JsonObject = Field(default_factory=dict)
 
     trace_id: str | None = Field(default=None)
     job_id: str | None = None
     group_id: str | None = None
     slug: str | None = None
-    # Where the evaluation ran: its control-channel url, or hud://trace/<id> when hosted.
     runtime: str | None = None
 
     model_config = ConfigDict(extra="forbid")

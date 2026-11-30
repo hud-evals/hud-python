@@ -222,8 +222,6 @@ sys.exit(behavior.get("exit", 0))
 
 @dataclass
 class Stub:
-    """A stub CLI installed in ``bin``; ``captures()`` reads what each invocation recorded."""
-
     root: Path
     name: str
     stdout: str = ""
@@ -247,7 +245,6 @@ class Stub:
         return self.root / "captures"
 
     def install(self) -> None:
-        """Write the stub and its behavior, discarding what earlier invocations recorded."""
         self.bin.mkdir(parents=True, exist_ok=True)
         self.captures_dir.mkdir(parents=True, exist_ok=True)
         for capture in self.captures_dir.glob("*.json"):
@@ -306,7 +303,6 @@ class Stub:
 
 
 def process_exited(pid: int, *, within: float = 10.0) -> bool:
-    """Whether ``pid`` has exited (gone or a zombie), polling for up to ``within`` seconds."""
     deadline = time.monotonic() + within
     while time.monotonic() < deadline:
         state = subprocess.run(

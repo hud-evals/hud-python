@@ -68,7 +68,6 @@ ROWS_BY_TEMPLATE = [
 
 @pytest.fixture
 def environment(request: pytest.FixtureRequest) -> Iterator[Path | None]:
-    """Where the project's Python goes: under /usr for a sandboxed template, else ``.venv``."""
     if request.node.callspec.params["template"] not in SANDBOXED:
         yield None
         return
@@ -170,14 +169,12 @@ def test_a_deployed_template_runs_on_hud_and_its_trace_reads_back(
     )
 
     assert_lifecycle(steps(run["trace_id"], traces), data_file)
-    # With local trace files off, `hud trace get` reads the trace from the platform.
     live.set(HUD_TRACE_DIR="")
     events = read_back(project.hud, run["trace_id"])
     (traces / "remote-events.json").write_text(json.dumps(events, indent=2))
 
 
 def read_back(hud: Hud, trace_id: str, attempts: int = 12, interval: float = 5.0) -> list[Any]:
-    """The platform's events for ``trace_id``, polled until they include the agent's messages."""
     for _ in range(attempts - 1):
         result = hud("trace", "get", trace_id, "--json")
         if agent_spoke(result):

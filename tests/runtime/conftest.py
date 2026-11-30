@@ -53,7 +53,6 @@ def host_on_runtime(services: FakeServices, url: str) -> None:
 
 
 def gone(pid: int) -> bool:
-    """Whether process ``pid`` has exited (an unreaped zombie counts as exited)."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

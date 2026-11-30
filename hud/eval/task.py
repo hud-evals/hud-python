@@ -50,10 +50,7 @@ class Task(BaseModel):
     # Filter columns and leaderboard facets on the platform.
     columns: dict[str, Any] | None = None
     runtime_config: RuntimeConfig | None = None
-    # An agent-less task graded after this one, with the same answer; its grade is the record.
     verifier: Task | None = None
-    # The live Environment whose template minted this row; rows read from files or the
-    # platform have none, and it is never serialized.
     environment: Environment | None = Field(default=None, exclude=True, repr=False)
 
     @field_validator("verifier")
@@ -98,7 +95,7 @@ class Task(BaseModel):
         rollout_timeout: float | None = None,
     ) -> Job:
         """Run this task as a taskset of one (see ``Taskset.run``)."""
-        from .taskset import Taskset  # circular: taskset -> sync -> task
+        from .taskset import Taskset
 
         taskset = Taskset(self.slug, [self])
         return await taskset.run(

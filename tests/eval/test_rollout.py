@@ -84,8 +84,6 @@ async def test_a_run_capability_replaces_the_environments_for_that_run() -> None
         if step.task_call is not None and step.task_call.phase == "setup"
     ]
     assert read == [("pick up the cube", {"token": "slot-7"})]
-    # The trace records where the environment serves the capability, not this process's route,
-    # and none of its params.
     assert recorded.capabilities == [robot]
 
 

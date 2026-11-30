@@ -25,7 +25,6 @@ if TYPE_CHECKING:
     from tests.fixtures.models import Models
     from tests.fixtures.services import FakeServices
 
-# Gives the environment named ``{env}`` the workspace the ``pi`` fixture's stand-in runs in.
 WORKSPACE = """
 import json as _json, os as _os
 _workspace = _json.loads(_os.environ["TEST_WORKSPACE"])
@@ -191,7 +190,6 @@ def test_the_agent_reaches_its_model_with_the_right_key_and_settings(
     signed_in.route("api", "GET", "/v2/models", json={"items": [GLM], "total": 1})
     models.script([Turn(text="ok")])
     replace(pi, model=True).install()
-    # The same scripted model under another host name, so it is not the HUD gateway.
     custom = models.url.replace("127.0.0.1", "localhost")
     hud_env.set(**{name: value.replace("URL", custom) for name, value in env.items()})
 

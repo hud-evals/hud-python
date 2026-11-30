@@ -29,7 +29,6 @@ def _state(sandbox) -> str:
 
 
 async def _live_ids(snapshot: str, *, include_warm: bool) -> set[str]:
-    """Live sandbox ids on ``snapshot``, paginated (``limit`` caps at 200)."""
     ids: set[str] = set()
     cursor = None
     async with _api() as api:

@@ -113,12 +113,6 @@ def root_command(
 
 
 def underlying_error(error: BaseException) -> BaseException | None:
-    """The exception a command failed with, beneath the exits that report it.
-
-    Typer turns every failure into ``sys.exit(code)``; the original exception
-    survives only on the chain: ``raise Exit(code) from exc`` sets the cause, and
-    exiting inside an ``except`` block sets the context.
-    """
     current: BaseException | None = error
     while isinstance(current, (SystemExit, typer.Exit)):
         current = current.__cause__ or current.__context__
@@ -127,10 +121,6 @@ def underlying_error(error: BaseException) -> BaseException | None:
 
 @contextlib.contextmanager
 def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
-    """Send one anonymous analytics event for the wrapped CLI invocation, unless disabled.
-
-    Exceptions propagate unchanged.
-    """
     started = time.monotonic()
     exit_code = 0
     error_class: str | None = None

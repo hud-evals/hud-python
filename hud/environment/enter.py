@@ -73,8 +73,6 @@ def main() -> None:
     separator = sys.argv.index("--")
     options, argv = sys.argv[1:separator], sys.argv[separator + 1 :]
     libc = ctypes.CDLL(None, use_errno=True)
-    # Every path is opened before anything is joined: /proc/self/fd and
-    # /proc/<pid> name things in the namespaces this process starts in.
     descriptors: dict[str, int] = {}
     drop_capabilities = no_new_privs = False
     identity: tuple[int, int] | None = None

@@ -27,7 +27,6 @@ HERE = Path(__file__).resolve().parent
 SERVERLESS_URL = "https://api.fireworks.ai/training/v1/serverless"
 DEFAULT_BASE_MODEL = "accounts/fireworks/models/qwen3p8-27b"
 DEFAULT_TOKENIZER_MODEL = "Qwen/Qwen3.8-27B"
-# Reserve the generation budget for the answer rather than hidden reasoning.
 DEFAULT_RENDERER = "qwen3_8_disable_thinking"
 
 

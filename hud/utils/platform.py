@@ -54,13 +54,6 @@ class _PlatformSettings(HudSettings):
 
 @dataclass(frozen=True)
 class PlatformClient:
-    """Sync/async client for the HUD platform API; HTTP errors raise ``HudRequestError``.
-
-    A call naming a reply type gets the body as that type (else ``HudReplyError``), any other the
-    decoded JSON. Paths are version-free; ``api_prefix`` is prepended. ``api_key`` is ``None``
-    when signed out, and ``require_key`` and every request then raise ``HudAuthenticationError``.
-    """
-
     api_url: str
     api_key: str | None
     api_prefix: str = "/v2"

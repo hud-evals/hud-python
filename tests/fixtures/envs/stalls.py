@@ -1,5 +1,3 @@
-"""An environment that never finishes starting: its initialize hook waits forever."""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +13,6 @@ env = Environment("stalls")
 
 
 class _Fixture(HudSettings):
-    # The lifecycle log a test names, if any.
     lifecycle: str | None = Field(default=None, validation_alias="HUD_FIXTURE_LIFECYCLE")
 
 

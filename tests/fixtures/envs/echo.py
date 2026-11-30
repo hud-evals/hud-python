@@ -15,7 +15,6 @@ env = Environment("echo")
 
 
 class _Fixture(HudSettings):
-    # The lifecycle log a test names, if any.
     lifecycle: str | None = Field(default=None, validation_alias="HUD_FIXTURE_LIFECYCLE")
 
 

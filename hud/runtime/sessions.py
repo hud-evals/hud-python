@@ -1,5 +1,3 @@
-"""Where a session keeps, in its host, the state a verifier placed elsewhere receives."""
-
 from __future__ import annotations
 
 from pathlib import PurePosixPath

@@ -210,7 +210,6 @@ async def test_a_template_whose_cleanup_fails_still_returns_its_grade() -> None:
 
 
 def start_of_size(size: int) -> dict[str, Any]:
-    """A ``tasks.setup`` frame for ``echo`` of exactly ``size`` bytes, without its newline."""
     frame: dict[str, Any] = {
         "jsonrpc": "2.0",
         "id": 1,

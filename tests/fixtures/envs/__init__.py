@@ -1,5 +1,3 @@
-"""Fixture environments: each reward is 1 only when the path it names worked."""
-
 from __future__ import annotations
 
 from pathlib import Path

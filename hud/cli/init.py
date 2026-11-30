@@ -98,7 +98,6 @@ def init_command(
             raise ValueError(f"cannot copy an example environment over symlink {target}")
         local_source = Path(__file__).resolve().parents[2] / "environments" / preset
         if local_source.is_dir():
-            # A source checkout: copy the example straight from the repository.
             if any(path.is_symlink() for path in target.rglob("*")):
                 raise ValueError(f"cannot copy an example environment over symlinks in {target}")
             shutil.copytree(

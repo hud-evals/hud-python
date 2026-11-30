@@ -56,7 +56,6 @@ def written(path: Path) -> bool:
 
 
 async def drop(client: SSHClient, flaky: FlakyRelay) -> None:
-    """Sever the relayed connection and wait until the client has seen it close."""
     flaky.sever()
     await eventually(client.conn.is_closed)
 
@@ -149,7 +148,6 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
 
 
 async def ended(client: SSHClient, pid_file: str) -> bool:
-    """Whether the process whose pid ``pid_file`` holds is gone (a zombie counts as gone)."""
     stat = await client.run(f"cat /proc/$(cat {pid_file})/stat", check=False)
     return stat.exit_status != 0 or str(stat.stdout).split(") ", 1)[1][0] == "Z"
 

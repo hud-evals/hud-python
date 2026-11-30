@@ -103,10 +103,6 @@ def trace_dir() -> Path | None:
 
 
 def export_span(span: Span) -> None:
-    """Write a built ``span`` to its local trace file and queue it for the HUD platform.
-
-    The upload needs telemetry on and an API key.
-    """
     telemetry = _TelemetrySettings()
     if (directory := telemetry.trace_dir) is not None:
         try:
@@ -126,10 +122,6 @@ def export_span(span: Span) -> None:
 
 
 def flush(timeout: float = 10.0) -> bool:
-    """Drain queued spans and wait for their uploads to finish.
-
-    Returns ``False`` if it did not fully drain within ``timeout``.
-    """
     return _UPLOADER.flush(timeout)
 
 
@@ -176,8 +168,6 @@ class _Uploader:
                     keepalive_expiry=30.0,
                 ),
             )
-            # Plain daemon threads, not a ThreadPoolExecutor: executors shut down before
-            # atexit handlers run, which would leave the exit flush nothing to upload with.
             for i in range(_UPLOAD_WORKERS):
                 threading.Thread(
                     target=self._upload, name=f"hud-telemetry-upload-{i}", daemon=True
@@ -208,7 +198,6 @@ class _Uploader:
                 batch, nbytes = self._dispatch(batch)
 
     def _dispatch(self, batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        """Queue one upload per trace in the batch; return an empty batch."""
         platform = PlatformClient.from_settings()
         api_key = platform.api_key
         if not batch or not api_key:

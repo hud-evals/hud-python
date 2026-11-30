@@ -49,9 +49,6 @@ SERVE_PORT = 8765
 # a Daytona session starts in ~, not the image's WORKDIR. ``uv run`` puts the project venv on
 # PATH, which the agent's shells inherit, so the task's ``pytest`` resolves.
 SERVE_COMMAND = f"cd /app && uv run hud serve env:env --host 0.0.0.0 --port {SERVE_PORT}"
-# A sandbox stops, and being ephemeral is deleted, after this long without a refresh. An open SSH
-# forward does not count as activity, so the runtime refreshes it while the rollout runs; once
-# this process is gone, a forgotten sandbox stops billing within the interval.
 AUTO_STOP_MINUTES = 10
 REFRESH_EVERY_S = 60
 
@@ -119,7 +116,6 @@ class DaytonaRuntime:
             teardown.push_async_callback(daytona.delete, sandbox)
             teardown.callback(asyncio.create_task(keep_alive(sandbox)).cancel)
 
-            # 3. The server, in a session; HUD retries its handshake until it is up.
             await sandbox.process.create_session(SERVE_SESSION)
             command = await sandbox.process.execute_session_command(
                 SERVE_SESSION, SessionExecuteRequest(command=SERVE_COMMAND, run_async=True)

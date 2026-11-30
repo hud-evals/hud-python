@@ -82,7 +82,6 @@ def threaded_fetch(url: str) -> str:
 
 
 def direct_fetch(host: str, port: int, source_address: str = "None") -> str:
-    """Fetch ``port`` on ``host`` directly, from ``source_address`` (Python source)."""
     return (
         "import http.client,socket;"
         f"c=http.client.HTTPConnection({host},{port},timeout=5,source_address={source_address});"
@@ -104,7 +103,6 @@ def fast_open_fetch(send: str, host: str, port: int) -> str:
 
 
 def in_a_child(source: str) -> str:
-    """Run ``source`` in a child process; print the child's exit status."""
     return (
         f"import subprocess,sys;print(subprocess.run([sys.executable,'-c',{source!r}]).returncode)"
     )
@@ -112,7 +110,6 @@ def in_a_child(source: str) -> str:
 
 @contextmanager
 def guard_directory() -> Generator[Path]:
-    """Outside the pytest tmp dir: the guard's unix socket path caps near 104 bytes."""
     directory = Path(tempfile.mkdtemp(dir="/tmp"))
     try:
         yield directory / "guard"
@@ -237,7 +234,6 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
             require_isolation=True,
             track_files=False,
         )
-        # Run while another process holds the connection.
         unbound = {
             "unbound": fetch(url),
             "unbound-ordinary-peer": fetch("http://ordinary.hud.invalid"),
@@ -257,7 +253,6 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
                 connection.port,
             ),
         }
-        # Each requests the connection, while another process holds the neighbour.
         bound = {
             "bound": fetch(url),
             "bound-thread": threaded_fetch(url),

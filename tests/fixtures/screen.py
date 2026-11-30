@@ -41,7 +41,6 @@ class PointerEvent:
 
 
 def _vnc_response(password: str, challenge: bytes) -> bytes:
-    """The DES answer RFB's VNC authentication expects: each key byte's bits mirrored."""
     key = password.encode("latin-1")[:8].ljust(8, b"\x00")
     mirrored = bytes(sum(((byte >> bit) & 1) << (7 - bit) for bit in range(8)) for byte in key)
     encryptor = Cipher(TripleDES(mirrored * 3), modes.ECB()).encryptor()
@@ -50,15 +49,12 @@ def _vnc_response(password: str, challenge: bytes) -> bytes:
 
 @dataclass
 class FakeScreen:
-    """The server side of a VNC session. ``events`` holds every key and pointer event received."""
-
     width: int = 64
     height: int = 48
     color: tuple[int, int, int] = (40, 120, 200)
     events: list[KeyEvent | PointerEvent] = field(default_factory=list)
     connections: int = 0
     port: int = 0
-    # Require this VNC password (security type 2); None offers no authentication.
     password: str | None = None
     sessions: set[asyncio.Task[None]] = field(default_factory=set)
 

@@ -16,8 +16,6 @@ from typing import Any, Literal, TypeAlias
 LOGGER = logging.getLogger("hud.environment.file_tracker")
 
 
-# The observation a tracking workspace's capability declares, and the persisted schema the
-# platform reads its ``filetracking.*`` spans under.
 ObservationCall: TypeAlias = Literal["open", "poll", "close"]
 
 
@@ -68,8 +66,6 @@ DEFAULT_EXCLUDE_PATTERNS: tuple[str, ...] = (
     "*.exe",
 )
 
-# Credential-shaped paths: tracked for change detection, but their content is never
-# read, diffed or captured.
 SECRET_DENY_PATTERNS: tuple[str, ...] = (
     ".env",
     ".env.*",
@@ -125,10 +121,7 @@ class FileEntry:
     size: int
     mtime_ns: int
     content_hash: str
-    # Text for diffing, shared across snapshots while the file is unchanged. None when
-    # binary, unreadable, too large, over budget or redacted.
     lines: tuple[str, ...] | None = None
-    # A credential-shaped path: tracked for change detection, never for content.
     redacted: bool = False
 
 
@@ -151,7 +144,7 @@ ChangeStatus: TypeAlias = Literal["added", "modified", "deleted"]
 class PatchEntry:
     path: str
     status: ChangeStatus
-    patch: str  # unified diff text (placeholder for binary/redacted/over-limit)
+    patch: str
     size_before: int = 0
     size_after: int = 0
     content_hash_before: str | None = None
@@ -203,7 +196,6 @@ class FileTracker:
 
         self._previous_snapshot: Snapshot | None = None
         self._baseline_snapshot: Snapshot | None = None
-        # Every session of the environment shares this tracker.
         self._lock = threading.Lock()
 
         self._gitignore_patterns: list[str] = []
@@ -217,7 +209,6 @@ class FileTracker:
         )
 
     def take_baseline(self) -> Snapshot:
-        """Take the initial baseline snapshot. Call once at session start."""
         snapshot = self._scan()
         self._baseline_snapshot = snapshot
         self._previous_snapshot = snapshot
@@ -253,11 +244,6 @@ class FileTracker:
         return diff
 
     def observe(self, call: ObservationCall) -> list[ObservationRecord]:
-        """Answer one ``filetracking`` call, one at a time.
-
-        ``open`` reports setup's changes and makes the baseline, ``poll`` the changes since, and
-        ``close`` the final changes and the changed artifacts.
-        """
         with self._lock:
             previous = self._previous_snapshot
             if previous is None:
@@ -559,7 +545,6 @@ class FileTracker:
             with root_gitignore.open("r", encoding="utf-8", errors="replace") as f:
                 for raw in f:
                     line = raw.strip()
-                    # Negation patterns are not supported.
                     if not line or line.startswith(("#", "!")):
                         continue
                     patterns.append(line.lstrip("/"))

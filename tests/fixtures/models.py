@@ -68,7 +68,6 @@ class ModelRequest:
 
     @property
     def credential(self) -> str:
-        """The credential the request carries, in its protocol's header."""
         header = {"anthropic": "x-api-key", "gemini": "x-goog-api-key"}.get(
             self.protocol, "authorization"
         )
@@ -76,7 +75,6 @@ class ModelRequest:
 
     @property
     def tool_results(self) -> list[str]:
-        """Texts of the tool results this request returns to the model, oldest first."""
         if self.protocol == "chat":
             return [
                 _text(message.get("content"))
@@ -122,8 +120,6 @@ class ModelRequest:
 
 
 class Models:
-    """The scripted providers on a ``FakeServices`` gateway. Use the ``models`` fixture."""
-
     def __init__(self, services: FakeServices) -> None:
         self._services = services
         self._turns: list[Turn] = []
@@ -150,7 +146,6 @@ class Models:
         return self._services.url("gateway")
 
     def script(self, turns: Sequence[Turn]) -> None:
-        """Answer the n-th assistant turn of every conversation with ``turns[n]``."""
         self._turns, self._policy = list(turns), None
 
     def respond(self, policy: Callable[[ModelRequest], Turn]) -> None:
@@ -162,7 +157,6 @@ class Models:
         self.respond(lambda _request: next(remaining))
 
     def requests(self) -> list[ModelRequest]:
-        """Every model request so far, decoded, in arrival order."""
         return [self._decode(request) for request in self._services.requests("gateway", "POST")]
 
     def _next(self, request: ModelRequest) -> Turn:

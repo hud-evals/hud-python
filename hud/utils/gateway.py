@@ -37,7 +37,6 @@ class GatewayModelInfo(BaseModel):
 
 
 async def _inject_trace_id(request: httpx2.Request) -> None:
-    """Attach the current trace headers to an outgoing request."""
     request.headers.update(get_trace_headers())
 
 
@@ -84,10 +83,6 @@ def _model_catalog(platform: PlatformClient) -> list[GatewayModelInfo]:
 
 
 def resolve_gateway_model(model: str, platform: PlatformClient | None = None) -> GatewayModelInfo:
-    """The catalog entry for a model id, display name, or slug, matched case-insensitively.
-
-    A slug's provider prefix is optional.
-    """
     names = [
         (name, entry)
         for entry in list_gateway_models(platform)

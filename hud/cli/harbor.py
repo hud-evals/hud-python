@@ -55,8 +55,6 @@ _STATUS_STYLE: dict[TaskStatus, str] = {
 
 
 class _UnreadReport(BaseModel):
-    """A report in a schema this hud version does not read."""
-
     schema_version: str
 
 
@@ -78,10 +76,7 @@ class _Report(
 
 @dataclass(frozen=True)
 class _Target:
-    """The taskset an import writes to."""
-
     name: str
-    # None for a taskset the import creates, in ``placement``.
     id: str | None
     placement: Placement | None = None
 

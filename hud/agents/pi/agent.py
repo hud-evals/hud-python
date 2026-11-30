@@ -252,7 +252,6 @@ class PiAgent(CLIAgent[PiConfig]):
                         )
                     headers = get_trace_headers()
                     if token := capability.params.get("auth_token"):
-                        # Pi expands the variable, so the token stays out of the config file.
                         variable = f"HUD_MCP_TOKEN_{len(mcp_servers)}"
                         env[variable] = token
                         headers["Authorization"] = f"Bearer ${{{variable}}}"

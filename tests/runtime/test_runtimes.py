@@ -72,7 +72,6 @@ def serves(url: str) -> bool:
 async def placed(
     runtime: str, fixture: str, request: pytest.FixtureRequest, startup: int = 120
 ) -> AsyncGenerator[tuple[Provider, Callable[[], Awaitable[bool]]]]:
-    """Place fixture env ``fixture`` on ``runtime``; yield it and its cleanliness check."""
     path = source(fixture)
     log = request.getfixturevalue("tmp_path") / "lifecycle.log"
     request.getfixturevalue("hud_env").set(HUD_FIXTURE_LIFECYCLE=str(log))

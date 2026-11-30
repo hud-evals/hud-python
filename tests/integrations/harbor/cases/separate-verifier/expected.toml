@@ -4,7 +4,6 @@ placement = { resources = { cpu = 2.0, memory_mb = 2048 }, limits = { startup_ti
 service_access = true
 "task.collect" = [{ service = "redis", command = "redis-cli save", timeout_sec = 10.0 }]
 
-# A verifier placed like its actor, or not placed at all, carries no placement of its own.
 [task.plain]
 "verifier.runtime_config" = false
 

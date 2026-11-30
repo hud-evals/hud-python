@@ -66,7 +66,6 @@ async def test_a_session_runs_as_the_identity_the_workspace_was_given(
         assert str(identity).split()[0] == str(0 if sandboxed else os.getuid())
     else:
         assert str(identity).strip() == expected
-        # A setuid binary must not let the dropped shell regain root.
         assert str(no_new_privs).split() == ["NoNewPrivs:", "1"]
 
 

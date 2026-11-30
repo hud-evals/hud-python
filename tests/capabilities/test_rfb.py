@@ -42,6 +42,5 @@ async def test_each_scroll_direction_turns_the_wheel_an_x_server_reads_for_it() 
         finally:
             await client.close()
 
-    # Mask bit n is X button n + 1: 4 and 5 are the vertical wheel, 6 and 7 the horizontal.
     presses = [event.buttons for event in screen.pointer_events() if event.buttons]
     assert presses == [1 << 4, 1 << 4, 1 << 3, 1 << 6, 1 << 5]

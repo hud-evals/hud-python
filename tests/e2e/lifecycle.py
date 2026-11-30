@@ -18,7 +18,6 @@ def task_calls(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def assert_clean_lifecycle(steps: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Assert the run set up its task, graded it, and errored nowhere; return both results."""
     errors = [
         step["error"] for step in steps if step["source"] in LIFECYCLE_SOURCES and step.get("error")
     ]
@@ -34,7 +33,6 @@ def assert_clean_lifecycle(steps: list[dict[str, Any]]) -> tuple[dict[str, Any],
 
 
 def scripted(request: ModelRequest) -> Turn:
-    """The agent answers at once; the LLM judge finds every criterion met."""
     if request.protocol == "chat":
         return Turn(text=json.dumps({"criterion_status": "MET", "explanation": "scripted judge"}))
     return Turn(text="done")

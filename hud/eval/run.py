@@ -51,13 +51,6 @@ logger = logging.getLogger("hud.eval.run")
 
 
 class EnvironmentSession(Protocol):
-    """One live environment as the engine drives it; each format maps these onto its own calls.
-
-    ``setup`` yields the run's ``Setup``, capabilities routed here, and ends the agent's access
-    on exit, handing each record it makes of the run to ``observe``. ``grade`` returns one grade
-    per rollout and needs no setup first. Closing the session cancels its task.
-    """
-
     def setup(
         self,
         task_id: str,
@@ -178,7 +171,6 @@ def _arguments(
     agent: Agent, prompt: list[PromptMessage], capabilities: Sequence[Capability]
 ) -> dict[str, Any]:
     name = type(agent).__name__
-    # An agent module may import ``Run`` for type checking only; its hints resolve it here.
     hints = get_type_hints(type(agent).__call__, localns={"Run": Run})
     published = ", ".join(f"{c.name} ({c.protocol})" for c in capabilities) or "nothing"
     arguments: dict[str, Any] = {}
@@ -229,12 +221,6 @@ async def rollout(
     trace_id: str | None = None,
     rollout_timeout: float | None = None,
 ) -> Trace:
-    """Run ``task`` with ``agent`` on ``runtime``, grade it, and return the trace.
-
-    A verifier, when the task has one, grades in place of the task. Failures land on the trace
-    as an error step naming their phase, not as exceptions. Past ``rollout_timeout`` the rollout
-    returns and the task is cancelled; teardown finishes in the background.
-    """
     agent_timeout = validate_rollout_timeouts(task, agent, rollout_timeout)
     if job_id is None:
         job_id = uuid.uuid4().hex
@@ -290,8 +276,6 @@ async def rollout(
                 async with session.setup(task.id, task.args, observe=observe) as setup:
                     recorded = setup.model_dump(mode="json")
                     for capability in recorded["capabilities"]:
-                        # Params carry connection credentials, such as a workspace's SSH
-                        # key or an MCP token; a trace never holds them.
                         del capability["params"]
                     call = TaskCall(
                         phase="setup", name=task.id, arguments=task.args, result=recorded
@@ -430,8 +414,6 @@ async def _grade(
 
 
 def _record_failure(run: Run, phase: str, exc: BaseException) -> None:
-    """Error ``run`` with ``exc`` under ``phase``; the caller logs its traceback."""
-    # Unlike str(exc), this keeps the __notes__ providers attach (e.g. env output).
     detail = "".join(traceback.format_exception_only(exc)).strip()
     run.trace.status = "error"
     run.record(Step(source="system", error=f"[{phase}] {detail}"))

@@ -1,9 +1,3 @@
-"""The control channel's wire: JSON-RPC 2.0 frames, one per line, and each method's params.
-
-``read_frame``, ``send_frame``, ``reply`` and ``error`` are the framing alone, for any JSON-RPC
-link over a stream.
-"""
-
 from __future__ import annotations
 
 import asyncio

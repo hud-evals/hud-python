@@ -22,12 +22,6 @@ logger = logging.getLogger("hud.eval.job")
 
 @dataclass(slots=True, kw_only=True)
 class Job:
-    """The graded traces reported under one platform job id.
-
-    Pass one as ``job=`` to several ``run`` calls, in one process or many, and each run
-    registers it and reports under it.
-    """
-
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     name: str
     traces: list[Trace] = field(default_factory=list)
@@ -133,8 +127,6 @@ async def trace_exit(
 
 async def _report(path: str, payload: dict[str, Any]) -> None:
     body = {k: v for k, v in payload.items() if v is not None}
-    # Retried once on any rejection, a plain 500 included; a report still lost is only
-    # logged, since telemetry never fails the run.
     for attempt in (1, 2):
         try:
             await PlatformClient.from_settings().apost(path, json=body)

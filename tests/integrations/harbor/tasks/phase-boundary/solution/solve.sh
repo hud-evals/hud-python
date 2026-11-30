@@ -39,7 +39,6 @@ fi
   fi
 } > /app/probe.txt
 
-# Continue probing verifier-only routes after this command returns.
 (
   while :; do
     mkdir -p /logs/verifier

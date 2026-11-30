@@ -13,7 +13,6 @@ SpanStatusCode: TypeAlias = Literal["UNSET", "OK", "ERROR"]
 SCHEMA_ATTRIBUTE = "hud.schema"
 PAYLOAD_ATTRIBUTE = "hud.payload"
 TASK_RUN_ID_ATTRIBUTE = "hud.task_run_id"
-# Schema of a trace's root span: who ran it and how it ended.
 TRACE_ROOT_SCHEMA = "hud.trace.v1"
 
 
@@ -49,7 +48,6 @@ def new_span_id() -> str:
 
 
 def normalize_trace_id(trace_id: str) -> str:
-    """Map an arbitrary run identifier onto a 32-hex OTel trace id."""
     try:
         return uuid.UUID(trace_id).hex
     except ValueError:

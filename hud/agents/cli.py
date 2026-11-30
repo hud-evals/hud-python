@@ -87,7 +87,6 @@ class CLIAgent(Agent[ConfigT_co]):
 
     provider: ClassVar[Literal["anthropic", "openai"]]
     executable: ClassVar[str]
-    # Where the runtime bundle installs the CLI, by platform.
     managed_paths: ClassVar[dict[str, str]] = {}
 
     async def __call__(
@@ -177,7 +176,6 @@ def resolve_model_endpoint(
             )
             return ModelEndpoint(
                 url=connection.client_url,
-                # A placeholder the CLIs require; the relay adds the real key on the way out.
                 key="hud-process-bound",
                 headers={},
                 gateway=True,
@@ -280,7 +278,6 @@ async def run_jsonl(
     input_text: str | None = None,
     connections: Sequence[Connection] = (),
 ) -> tuple[int, str]:
-    """Stream one remote JSONL process and own its cancellation cleanup."""
     process = await ssh.create_process(command, connections=connections)
     stderr_task = asyncio.create_task(process.stderr.read())
     try:

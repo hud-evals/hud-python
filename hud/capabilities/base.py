@@ -50,14 +50,6 @@ def _normalize_url(url: str, *, default_scheme: str, default_port: int | None) -
 
 @dataclass(frozen=True)
 class Capability(Generic[ClientT_co]):
-    """One way into an environment: a named server speaking ``protocol`` at ``url``.
-
-    ``url`` is where a ``CapabilityClient`` dials; ``env_url`` is where the environment serves it,
-    which code inside the environment dials. ``Capability[Client]`` in an agent's ``__call__``
-    names one by the client that speaks it. ``observations`` maps what it reports of a run to
-    each record's schema. It serializes at ``env_url``, as the environment publishes it.
-    """
-
     name: str
     protocol: str
     url: str
@@ -150,7 +142,6 @@ class Capability(Generic[ClientT_co]):
         auth_token: str | None = None,
         transport: Literal["sse", "streamable-http", "websocket"] | None = None,
     ) -> Capability[MCPClient]:
-        """``mcp`` — MCP server (ws/wss/http/https; no stdio)."""
         m = re.match(r"^([a-zA-Z][a-zA-Z0-9+\-.]*):", url)
         if m and "://" not in url:
             raise ValueError(
@@ -194,7 +185,6 @@ class CapabilityClient(ABC):
     @classmethod
     @asynccontextmanager
     async def open(cls, capability: Capability) -> AsyncGenerator[Self]:
-        """A connected client for ``capability``, closed on exit."""
         if capability.protocol != cls.protocol:
             raise ValueError(
                 f"{cls.__name__} speaks {cls.protocol!r}; "

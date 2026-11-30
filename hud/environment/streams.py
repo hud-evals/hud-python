@@ -9,8 +9,6 @@ if TYPE_CHECKING:
 
 
 async def _pump(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    # Resets are a normal end for tunneled streams (an SSH client hanging up, a container
-    # dying). A reset carries no EOF, so close the far side or it waits forever.
     try:
         while data := await reader.read(65536):
             writer.write(data)

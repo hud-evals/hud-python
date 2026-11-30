@@ -1,9 +1,3 @@
-"""Pass rate across the bug variants on Daytona, broken down by bug count.
-
-A 15-55% pass rate means the task separates stronger attempts from weaker ones;
-near 0% or near 100% means retune the task.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -46,7 +40,7 @@ async def main(*, variants: int, group: int, max_concurrent: int, start: int, mo
     unattributed = 0
     variant_by_slug = {task.slug: task.args["variant"] for task in taskset}
     for trace in traces:
-        if not any(step.source == "user" for step in trace.steps):  # task never started
+        if not any(step.source == "user" for step in trace.steps):
             unattributed += 1
             continue
         k = len(bugs.broken_for(variant_by_slug[trace.slug]))

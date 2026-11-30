@@ -145,15 +145,6 @@ async def _docker_output(*args: str) -> AsyncGenerator[None]:
 
 
 class DockerRuntime:
-    """Start a HUD environment from an image or a Docker Compose file.
-
-    An image is started with ``docker run``. A Compose file is normalized (interpolated
-    against its project ``.env``) and started with a provider override: the control-channel
-    port is published on the service that owns ``main``'s network, and ``main`` gets HUD's
-    nested-workspace security profile, session volumes, bind mounts, env vars, resource
-    limits and, with ``service_access``, the Docker socket.
-    """
-
     def __init__(
         self,
         image: str | None = None,

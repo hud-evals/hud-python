@@ -126,7 +126,6 @@ def upload_bundle(
                 headers={"Content-Type": content_type, "Content-Length": str(size)},
             )
         if response.is_error:
-            # The URL is presigned, so the error names only the status.
             raise HudNetworkError(f"Storage refused the upload: HTTP {response.status_code}")
         platform.post(f"/data/{file_id}/complete")
     except BaseException as exc:

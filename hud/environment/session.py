@@ -58,17 +58,10 @@ def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]
 
 @final
 class Session:
-    """One session of an environment and the task it holds suspended between setup and grade.
-
-    Task code runs with ``current_session_id`` set to the session's id.
-    """
-
     def __init__(self, env: Environment) -> None:
         self.env = env
         self.session_id = "sess-" + secrets.token_hex(4)
         self._held: tuple[TaskTemplate[Any], AsyncGenerator[Any, Any], Setup] | None = None
-        # This run's observations, by (capability, observation): those opened, and those
-        # whose source failed, which report no more.
         self._opened: set[tuple[str, str]] = set()
         self._dropped: set[tuple[str, str]] = set()
 
@@ -149,10 +142,6 @@ class Session:
             raise ValueError(f"task {task.id!r} graded with {grade_problems(exc)}") from exc
 
     async def observe(self, *, final: bool) -> list[Observation]:
-        """Each declared observation's records since the last call; ``final`` closes them.
-
-        An observation whose source fails logs a warning and reports no more.
-        """
         capabilities = self._held[2].capabilities if self._held else self.env.capabilities
         observed: list[Observation] = []
         for capability in capabilities:
@@ -195,7 +184,5 @@ class Session:
             try:
                 await gen.aclose()
             except Exception:
-                # The run is over either way; its template's cleanup failing is logged, not
-                # raised over the grade or the error that ended it.
                 LOGGER.exception("task teardown failed in session %s", self.session_id)
         await self.env.end_task()

@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 
 
 def declare(name: str) -> str:
-    """Source declaring Environment ``name``, whose shutdown hook leaves a marker in cwd."""
     return (
         "from pathlib import Path\n"
         "from hud import Environment\n"

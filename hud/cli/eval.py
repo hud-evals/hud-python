@@ -42,12 +42,6 @@ _RUNNABLE_AGENTS = tuple(agent for agent in AgentType if agent is not AgentType.
 
 
 class Placement(StrEnum):
-    """Named ``--runtime`` choices; a ``tcp://`` url attaches to a served env instead.
-
-    ``LOCAL`` starts each row in Docker or a subprocess; the other names are providers
-    each row's ``runtime_config`` is handed to as-is.
-    """
-
     LOCAL = "local"
     HUD = "hud"
     HOSTED = "hosted"
@@ -371,7 +365,6 @@ def eval_command(
             beside = SubprocessRuntime(source_path if source_path.is_dir() else source_path.parent)
 
             def spawn(task: Task) -> AbstractAsyncContextManager[Runtime]:
-                # A row its source defines runs that source; a data row, the env beside it.
                 return (SubprocessRuntime(source_path) if task.environment is not None else beside)(
                     task
                 )

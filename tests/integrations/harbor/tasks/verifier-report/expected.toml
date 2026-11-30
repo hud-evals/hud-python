@@ -1,4 +1,3 @@
-# A long verifier report stays on the evaluation whole, its middle included.
 base = "agent-answer"
 reward = 0.0
 error = "PASSED tests/test_outputs.py::test_case_250\n"

@@ -143,12 +143,6 @@ class _OutputProtocol(asyncio.StreamReaderProtocol):
 
 
 class ProcessOutput:
-    """Capture a command's pipe, retaining bytes pending when its leader exits.
-
-    ``finish`` takes only the bytes already in the pipe, since descendants may hold its write end
-    open.
-    """
-
     def __init__(self, fd: int) -> None:
         self.file = os.fdopen(fd, "rb", buffering=0)
         self.reader = asyncio.StreamReader()
@@ -170,8 +164,6 @@ class ProcessOutput:
             return
         transport.pause_reading()
         try:
-            # Descendants may retain the write end. Capture bytes already in
-            # the pipe without waiting for those descendants to exit.
             available = array.array("i", [0])
             fcntl.ioctl(self.file.fileno(), termios.FIONREAD, available, True)
             remaining = available[0]
@@ -246,13 +238,6 @@ class ProcessGroup:
         *,
         max_wait: float | None = None,
     ) -> ProcessResult:
-        """Wait up to ``max_wait`` for the leader, tear the group down, and return its output.
-
-        A timeout sets ``timed_out`` instead of raising.
-
-        The deadline follows the process leader rather than pipe EOF: a
-        background child may inherit the pipes after the leader has finished.
-        """
         stdout = bytearray()
         stderr = bytearray()
 

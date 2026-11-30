@@ -41,7 +41,6 @@ def search_path(path: Path) -> list[Path]:
 
 
 def imports(path: Path) -> list[tuple[str, str | None]]:
-    """``(module, name)`` for every import in ``path``; ``name`` is None for ``import module``."""
     found: list[tuple[str, str | None]] = []
     for node in ast.walk(ast.parse(path.read_text("utf-8"))):
         if isinstance(node, ast.Import):
@@ -52,7 +51,6 @@ def imports(path: Path) -> list[tuple[str, str | None]]:
 
 
 def resolves(module: str, name: str | None) -> bool:
-    """``module`` imports and has ``name``, as an attribute or a submodule."""
     imported = importlib.import_module(module)
     if name is None or hasattr(imported, name):
         return True
@@ -62,7 +60,6 @@ def resolves(module: str, name: str | None) -> bool:
 
 
 def third_party(path: Path) -> set[str]:
-    """Non-stdlib packages ``path`` needs, besides hud, through the cookbook modules it imports."""
     local = {
         sibling.stem: sibling
         for directory in search_path(path)

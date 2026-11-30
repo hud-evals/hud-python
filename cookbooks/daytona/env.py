@@ -1,10 +1,3 @@
-"""A coding task graded by its tests: fix the seeded bugs in calc.py.
-
-Runs the same under LocalRuntime and DaytonaRuntime.
-
-Reward is binary — every test passes or the rollout scores zero.
-"""
-
 from __future__ import annotations
 
 import asyncio

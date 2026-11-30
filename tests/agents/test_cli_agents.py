@@ -39,12 +39,8 @@ EVERY_CLI = pytest.mark.parametrize(
         pytest.param("pi", "pi", id="pi"),
     ],
 )
-# The variable each CLI reads its model key from.
 MODEL_KEY = {"claude": "ANTHROPIC_API_KEY", "codex": "INFERENCE_API_KEY", "pi": "INFERENCE_API_KEY"}
-# The variable naming the directory each CLI reads its login and settings from.
 CONFIG_HOME = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "pi": "PI_CODING_AGENT_DIR"}
-# Where a workspace runs: unsandboxed where the host gives no sandbox, and in the
-# sandbox lane, where its CLI reaches its model through a process-bound relay.
 BACKINGS = pytest.mark.parametrize(
     "backing",
     [
@@ -90,8 +86,6 @@ async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_li
     started = time.monotonic()
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
     await task().run(kind())
-    # One second plus twice a measured full run, so the hung CLI has started before the
-    # timeout lands.
     timeout = 1.0 + 2 * (time.monotonic() - started)
     hung = clis.Stub(
         tmp_path / "ws" / ".stub",

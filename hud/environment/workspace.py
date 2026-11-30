@@ -116,8 +116,6 @@ def _guarded_process_argv(
 
 
 class _WindowsJob:
-    """Windows Job Object which owns a subprocess and all of its descendants."""
-
     def __init__(self, kernel32: Any | None = None) -> None:
         from ctypes import wintypes
 
@@ -219,7 +217,6 @@ class _WindowsJob:
             raise OSError(int(self._kernel32.GetLastError()), "AssignProcessToJobObject failed")
 
     def resume(self, process: subprocess.Popen[bytes]) -> None:
-        """Resume the primary thread of a process created with CREATE_SUSPENDED."""
         snapshot = self._kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPTHREAD, 0)
         if snapshot == ctypes.c_void_p(-1).value:
             raise OSError(int(self._kernel32.GetLastError()), "thread snapshot failed")
@@ -259,7 +256,6 @@ class _WindowsJob:
 class Bubblewrap:
     path: str
     pid_unshare: str | None = None
-    # Whether ``--perms`` can set a tmpfs mode (bubblewrap 0.5+).
     tmpfs_modes: bool = False
 
 
@@ -270,7 +266,6 @@ def usable_bwrap() -> Bubblewrap | None:
 
 @functools.cache
 def _probe_bwrap() -> Bubblewrap | str:
-    """This host's bubblewrap launch mode, or why none works; probed once per process."""
     path = shutil.which("bwrap")
     if path is None:
         if sys.platform != "win32":
@@ -458,7 +453,6 @@ def _env_argv(env: Mapping[str, str]) -> list[str]:
 
 
 def _open_pty(process: asyncssh.SSHServerProcess[bytes]) -> tuple[int, int]:
-    """A terminal pair sized to what the client asked for: (master, slave)."""
     master_fd, slave_fd = pty.openpty()
     _set_winsize(slave_fd, *process.get_terminal_size())
     return master_fd, slave_fd
@@ -498,7 +492,6 @@ async def _pty_streams(master_fd: int) -> tuple[asyncio.StreamWriter, ProcessOut
 def _payload_argv(
     command: str | list[str] | None, env: Mapping[str, str], *, ctty: bool = False
 ) -> list[str]:
-    """The session itself: a login shell (or an exact argv) under ``env``."""
     argv = [*(_ctty_argv() if ctty else []), *_env_argv(env)]
     if isinstance(command, str):
         return [*argv, "bash", "-lc", command]
@@ -604,7 +597,6 @@ class Workspace:
         self._sandbox_init: int | None = None
         self._namespace: NamespaceHostClient | None = None
         self._bridge: NamespaceProcess | None = None
-        # The ``(host, port)`` addresses the bridge listens on.
         self._listening: set[tuple[str, int]] = set()
         self._sandbox_lock = asyncio.Lock()
         # The bridge has one fixed visitor route, so its socket and policy have
@@ -652,21 +644,11 @@ class Workspace:
 
     @property
     def owns_netns(self) -> bool:
-        """Whether the workspace has a network of its own.
-
-        True when the task severed the network, and true when it declared what
-        may be reached — a policy needs somewhere to apply. False leaves
-        sessions on the host's network, where they can address whatever
-        else is listening on it.
-        """
+        """Whether the workspace has a network of its own."""
         return not self.network or self.allowed_hosts is not None
 
     async def add_peer(self, peer: Peer, *, first: bool = False) -> None:
-        """Add a host service, to a running sandbox too.
-
-        Its address answers and its name resolves before this returns, and every
-        other peer keeps the address it was bound at.
-        """
+        """Add a host service, to a running sandbox too."""
         async with self._sandbox_lock:
             if self._egress is not None:
                 host, port, path = self._egress.add_peer(peer)
@@ -681,11 +663,7 @@ class Workspace:
                 self._hosts_path = self._write_hosts()
 
     def remove_peer(self, peer: Peer) -> None:
-        """Remove a host service, from a running sandbox too.
-
-        Its name stops resolving and its address stops answering, while every other
-        peer keeps the address it was bound at.
-        """
+        """Remove a host service, from a running sandbox too."""
         self.peers = tuple(candidate for candidate in self.peers if candidate != peer)
         if self._egress is not None and peer in self._egress.peers:
             self._egress.remove_peer(peer)
@@ -694,11 +672,7 @@ class Workspace:
 
     @property
     def addresses(self) -> Mapping[str, str]:
-        """The loopback address each peer name answers on inside the workspace.
-
-        That is where the running sandbox's bridge bound it, or where the next
-        sandbox will.
-        """
+        """The loopback address each peer name answers on inside the workspace."""
         if self._egress is not None:
             return self._egress.addresses
         return bind_addresses(self.peers, reserved_ports=self.ports)
@@ -778,10 +752,7 @@ class Workspace:
         )
 
     async def start(self) -> None:
-        """Ensure the SSH accept loop is running. Idempotent.
-
-        Returns only after every published workspace service is accepting clients.
-        """
+        """Ensure the SSH accept loop is running. Idempotent."""
         if self._require_isolation and self._bwrap is None:
             probe = _probe_bwrap()
             detail = f" Probe failures: {probe}" if isinstance(probe, str) else ""
@@ -817,11 +788,7 @@ class Workspace:
         self._file_tracker = tracker
 
     async def stop(self) -> None:
-        """Stop accepting SSH sessions and release the socket.
-
-        Credentials stay on disk; a later ``start`` re-binds (fresh port
-        unless one was pinned) and reuses them.
-        """
+        """Stop accepting SSH sessions and release the socket."""
         await self.discard_sandbox()
         self._file_tracker = None
         if self._acceptor is not None:
@@ -1160,11 +1127,7 @@ class Workspace:
         return Privileges(no_new_privs=no_new_privs)
 
     async def sandbox_pid(self) -> int | None:
-        """The live sandbox's init pid, starting one if none is running.
-
-        ``None`` where bwrap cannot sandbox: sessions then run directly, and
-        nothing persists between them beyond the files.
-        """
+        """The live sandbox's init pid, starting one if none is running."""
         if self._bwrap is None:
             return None
         if (live := self._live_sandbox_pid()) is not None:
@@ -1283,7 +1246,6 @@ class Workspace:
             raise
 
     async def _route_out(self, routes: bytes) -> None:
-        """Have the bridge listen on ``routes``, one line of its stdin."""
         assert self._bridge is not None
         self._bridge.stdin.write(routes)
         await self._bridge.stdin.drain()
@@ -1383,8 +1345,6 @@ class Workspace:
                 self._configured_cred_dir.chmod(0o700)
                 self._cred_dir = self._configured_cred_dir
             else:
-                # No ``hud`` in the name: a session that can list the temp directory
-                # should not learn what runs it.
                 self._cred_dir = Path(tempfile.mkdtemp(prefix="ssh-"))
         return self._cred_dir
 
@@ -1642,9 +1602,6 @@ class Workspace:
                 elif (identity := self._shell_identity()) is not None:
                     argv = entry_argv(argv, into=[], privileges=Privileges(identity=identity))
             if sys.platform != "win32":
-                # Namespace/process wrappers must not receive caller-controlled
-                # loader variables or server secrets. The inner payload injects
-                # the session's actual environment after those wrappers.
                 proc_env: dict[str, str] | None = {
                     "PATH": inherit_environment().get("PATH", "/usr/local/bin:/usr/bin:/bin"),
                 }

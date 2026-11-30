@@ -45,14 +45,6 @@ class _TaskFunction(Protocol[P]):
 
 
 class Answer(BaseModel, Generic[T]):
-    """The maybe-parsed answer a ``returns=``-typed task receives for grading.
-
-    When a task specifies ``returns=SomeModel``, the answer received by the
-    task's evaluate phase is an ``Answer[SomeModel]``: ``content`` is the agent's
-    answer parsed into the declared type (or the original string when parsing
-    failed — grade it accordingly), ``raw`` is always the string as submitted.
-    """
-
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     content: T = Field(description="The parsed structured answer")
@@ -126,7 +118,6 @@ class TaskTemplate(Generic[P]):
         functools.update_wrapper(self, func)
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> EvalTask:
-        # Avoid the environment -> eval import cycle.
         from hud.eval.task import Task
 
         bound = self.sig.bind(*args, **kwargs)
@@ -269,10 +260,6 @@ class Environment:
         track_files: bool = True,
         **kwargs: Any,
     ) -> Workspace:
-        """Attach a ``Workspace`` serving ``name`` over ``ssh``; extra kwargs go to ``Workspace``.
-
-        With ``track_files`` its capability declares the ``filetracking`` observation.
-        """
         if name in self._workspaces:
             raise ValueError(f"workspace capability {name!r} is already attached")
         ws = Workspace(root, track_files=track_files, **kwargs)

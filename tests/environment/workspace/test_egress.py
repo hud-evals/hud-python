@@ -48,7 +48,6 @@ def internet(
     servers: Mapping[str, int] | None = None,
     resolve: Mapping[str, str] | None = None,
 ) -> None:
-    """Fake DNS for the test: ``servers`` reach test ports, ``resolve`` as given, others fail."""
     public = {name: f"6.0.0.{index}" for index, name in enumerate(servers or {}, start=1)}
     ports = {public[name]: port for name, port in (servers or {}).items()}
     addresses = {**public, **(resolve or {})}
@@ -77,7 +76,6 @@ def internet(
 
 @contextmanager
 def sockets() -> Generator[Path]:
-    """A socket directory outside the pytest tmp dir: unix socket paths cap near 104 bytes."""
     directory = Path(tempfile.mkdtemp(dir="/tmp"))
     try:
         yield directory
@@ -313,7 +311,6 @@ def serving(handler: type[BaseHTTPRequestHandler]) -> Generator[int]:
 
 @contextmanager
 def raw_upstream(answer: bytes) -> Generator[int]:
-    """A server that reads one request to its blank line and answers ``answer``."""
     server = socket.create_server(("127.0.0.1", 0))
     server.settimeout(5)
 
@@ -334,7 +331,6 @@ def raw_upstream(answer: bytes) -> Generator[int]:
 
 @contextmanager
 def half_close_upstream(listener: socket.socket) -> Generator[list[bytes]]:
-    """Reads a connection to its EOF, records it, then answers ``RESPONSE``."""
     requests: list[bytes] = []
     listener.settimeout(5)
 
@@ -515,7 +511,6 @@ def test_the_bridge_ignores_workspace_imports_and_closes_reset_connections(
                 closed = upstream.recv(1)
 
     assert not marker.exists()
-    # Where the sockets live is configuration, not something a process listing shows.
     assert str(directory) not in command_line
     assert closed == b""
 
@@ -641,7 +636,6 @@ async def test_a_verifier_run_is_held_to_the_policy_it_runs_under(
 
 @contextmanager
 def relay_to(upstream: type[BaseHTTPRequestHandler], **connection: Any) -> Generator[int]:
-    """A connection relay in front of ``upstream``, holding the controller's credential."""
     with (
         serving(upstream) as port,
         ConnectionRelay(

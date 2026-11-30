@@ -43,10 +43,8 @@ from hud.utils.process import inherit_environment, run_until_terminated
 
 hud_console = HUDConsole()
 
-# Never uploaded. Applied last, so a ``.dockerignore`` negation cannot re-include them.
 SENSITIVE_EXCLUDES = [".git", ".env", ".env.*", "*.env"]
 
-# Local junk no image needs. Applied first, so ``.dockerignore`` can re-include any of it.
 DEFAULT_EXCLUDES = [
     "__pycache__",
     "*.pyc",
@@ -185,8 +183,6 @@ class _BuildStatus(TypedDict):
 
 @dataclass(frozen=True)
 class _DeployResult:
-    """JSON document for one deploy; a dry run fills the plan fields, a build the build fields."""
-
     success: bool
     action: str = "deploy"
     build_id: str | None = None

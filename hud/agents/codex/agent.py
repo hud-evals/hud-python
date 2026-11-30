@@ -34,7 +34,6 @@ _CODEX_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _toml_table(values: dict[str, str]) -> str:
-    """``values`` as a TOML inline table, the form ``-c`` takes for a header map."""
     return "{" + ",".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in values.items()) + "}"
 
 
@@ -207,8 +206,6 @@ class CodexEvents:
 
 
 class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
-    """Runs ``codex exec`` over SSH inside the environment workspace."""
-
     config_cls = CodexCLIConfig
     provider = "openai"
     executable = "codex"
@@ -274,7 +271,6 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                     ]
                 )
             if token := capability.params.get("auth_token"):
-                # Codex reads the bearer token from a variable, which keeps it out of argv.
                 env[f"HUD_MCP_TOKEN_{index}"] = token
                 args.extend(
                     [

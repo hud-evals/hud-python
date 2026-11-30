@@ -34,8 +34,6 @@ METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 @dataclass(frozen=True)
 class Request:
-    """One recorded request, addressed relative to its service's prefix."""
-
     service: str
     method: str
     path: str
@@ -56,8 +54,6 @@ class Request:
 
 @dataclass
 class Reply:
-    """What a route answers. ``stream`` sends server-sent events or other chunks as they come."""
-
     status: int = 200
     json: Any = None
     body: bytes | str | None = None
@@ -76,15 +72,12 @@ class _Route:
 
 
 def _compile(path: str) -> re.Pattern[str]:
-    """``/trace/{id}`` matches one segment per name; ``{rest:path}`` matches the remainder."""
     regex = re.sub(r"\{(\w+):path\}", r"(?P<\1>.*)", path)
     regex = re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", regex)
     return re.compile(f"^{regex}$")
 
 
 class FakeServices:
-    """The fake HUD backend; an undeclared route answers 404. Use the ``services`` fixture."""
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._routes: list[_Route] = []
@@ -116,7 +109,6 @@ class FakeServices:
 
     def stop(self) -> None:
         self._server.should_exit = True
-        # A delayed reply a test walked away from must not hold up the end of the session.
         self._server.force_exit = True
         self._thread.join(timeout=10)
 
@@ -144,7 +136,6 @@ class FakeServices:
         json: Any = None,
         status: int = 200,
     ) -> None:
-        """Answer ``method path``; ``replies`` go in order, the last repeating; later routes win."""
         if handler is not None and replies:
             raise ValueError("a route takes replies or a handler, not both")
         answer = handler or _Sequence(list(replies) or [Reply(status=status, json=json)])
@@ -159,7 +150,6 @@ class FakeServices:
     def requests(
         self, service: str | None = None, method: str | None = None, path: str | None = None
     ) -> list[Request]:
-        """Recorded requests, filtered; ``path`` accepts the same ``{name}`` patterns as routes."""
         pattern = _compile(path) if path is not None else None
         with self._lock:
             recorded = list(self._requests)

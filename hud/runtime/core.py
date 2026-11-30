@@ -26,7 +26,6 @@ if TYPE_CHECKING:
 
     from hud.eval.task import Task
 
-# How long a connect waits for a freshly provisioned env to serve when nothing sets a limit.
 READY_TIMEOUT_SECONDS = 300
 
 
@@ -80,11 +79,6 @@ class RuntimeLimits(BaseModel):
 
 
 class RuntimeConfig(BaseModel):
-    """Typed task-environment launch requirements.
-
-    ``Task.runtime_config`` is the requested config; ``Runtime.config`` is the one applied.
-    """
-
     model_config = ConfigDict(extra="forbid")
 
     image: str | None = Field(default=None, min_length=1)
@@ -131,20 +125,11 @@ class Provider(Protocol):
 
 @dataclass(frozen=True)
 class Runtime:
-    """An acquired host: its environment's control address, and how to move a session's files.
-
-    Opening a session on ``url`` waits up to ``ready_timeout`` seconds for the environment; a
-    WebSocket ``url`` sends ``headers`` with its handshake. ``config`` is what its provider
-    applied. Constructed directly, it is a provider that yields itself.
-    """
-
     url: str
     config: RuntimeConfig | None = None
     ready_timeout: float = field(default=READY_TIMEOUT_SECONDS, kw_only=True)
     headers: Mapping[str, str] = field(default_factory=dict, kw_only=True)
 
-    # Whether ``snapshot_session`` can export a control session for another runtime to
-    # restore. Without it, a verifier must run beside the actor.
     transports_sessions: ClassVar[bool] = False
 
     def __post_init__(self) -> None:
@@ -156,10 +141,6 @@ class Runtime:
 
     @asynccontextmanager
     async def snapshot_session(self, session_id: str) -> AsyncGenerator[Path | None]:
-        """Yield a portable archive of one control session's files when present.
-
-        ``None`` means this runtime cannot export the session.
-        """
         session_dir(session_id)
         yield None
 

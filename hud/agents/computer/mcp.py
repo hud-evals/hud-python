@@ -117,7 +117,6 @@ async def bridge_computer_mcp(
     *,
     shell: str,
 ) -> AsyncGenerator[dict[str, Any]]:
-    """Bridge a controller-side computer MCP process into a remote POSIX shell."""
     if shell in WINDOWS_SHELLS:
         raise RuntimeError(f"computer use needs a POSIX workspace, not a {shell} shell")
 
