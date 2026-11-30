@@ -780,6 +780,24 @@ async def test_a_run_pi_aborts_ends_as_an_error(tmp_path: Path) -> None:
     )
 
 
+async def test_claude_code_records_why_a_model_call_ended_in_the_sdks_words(
+    tmp_path: Path,
+) -> None:
+    stdout = clis.jsonl(
+        WRITE,
+        clis.claude_assistant({"type": "text", "text": "par"}, stop="max_tokens"),
+        clis.claude_result("par"),
+    )
+    stub = clis.Stub(tmp_path / "ws" / ".stub", "claude", stdout=stdout)
+    stub.install()
+
+    task = workspace_task(tmp_path / "ws", env=stub.shell_env())
+    (trace,) = (await task().run(ClaudeCLIAgent())).traces
+
+    recorded = [step.finish_reason for step in trace.steps if isinstance(step, AgentStep)]
+    assert recorded == ["tool_calls", "length"]
+
+
 async def test_a_pi_answer_cut_off_at_the_output_limit_stops_for_length(tmp_path: Path) -> None:
     stdout = clis.jsonl(
         clis.PI_STARTED,

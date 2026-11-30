@@ -16,7 +16,7 @@ from hud.agents.cli import (
     ModelEndpoint,
 )
 from hud.agents.computer import mcp as computer_mcp
-from hud.agents.types import AgentStep, PiConfig, ToolStep, Usage
+from hud.agents.types import AgentStep, FinishReason, PiConfig, ToolStep, Usage
 from hud.telemetry.context import get_trace_headers
 from hud.types import (
     ContentBlock,
@@ -37,6 +37,21 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _PI_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
+
+
+_FINISH_REASONS: dict[str, FinishReason] = {
+    "stop": "stop",
+    "length": "length",
+    "toolUse": "tool_calls",
+    "error": "error",
+    "aborted": "error",
+}
+
+
+def _finish_reason(stop_reason: str) -> FinishReason:
+    if stop_reason not in _FINISH_REASONS:
+        raise ValueError(f"pi reported an unknown stopReason {stop_reason!r}")
+    return _FINISH_REASONS[stop_reason]
 
 
 class PiEvents:
@@ -122,7 +137,7 @@ class PiEvents:
                 content=content,
                 reasoning="\n".join(thoughts) or None,
                 tool_calls=calls,
-                finish_reason=stop_reason,
+                finish_reason=_finish_reason(stop_reason),
                 model=message.get("responseModel") or message["model"],
                 usage=Usage(
                     prompt_tokens=usage["input"] + usage["cacheRead"] + usage["cacheWrite"],

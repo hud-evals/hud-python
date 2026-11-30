@@ -4,7 +4,7 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any
 
-from hud.agents.types import AgentStep, ToolStep, Usage
+from hud.agents.types import AgentStep, FinishReason, ToolStep, Usage
 from hud.types import (
     BlobResourceContents,
     ContentBlock,
@@ -21,6 +21,24 @@ if TYPE_CHECKING:
     from hud.eval.run import Run
 
 logger = logging.getLogger(__name__)
+
+_FINISH_REASONS: dict[str, FinishReason] = {
+    "end_turn": "stop",
+    "stop_sequence": "stop",
+    "max_tokens": "length",
+    "model_context_window_exceeded": "length",
+    "tool_use": "tool_calls",
+    "pause_turn": "tool_calls",
+    "refusal": "refusal",
+}
+
+
+def _finish_reason(stop_reason: str | None) -> FinishReason | None:
+    if stop_reason is None:
+        return None
+    if stop_reason not in _FINISH_REASONS:
+        raise ValueError(f"Claude Code reported an unknown stop_reason {stop_reason!r}")
+    return _FINISH_REASONS[stop_reason]
 
 
 def agent_step(message: dict[str, Any]) -> AgentStep:
@@ -53,7 +71,7 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
         or None,
         tool_calls=calls,
         model=message["model"],
-        finish_reason=stop_reason,
+        finish_reason=_finish_reason(stop_reason),
         refusal=refusal,
         usage=Usage(
             prompt_tokens=usage["input_tokens"]

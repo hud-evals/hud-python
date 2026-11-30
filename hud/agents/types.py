@@ -25,6 +25,8 @@ from hud.types import (
 )
 from hud.utils.serialization import json_safe_value
 
+FinishReason = Literal["stop", "length", "tool_calls", "refusal", "error"]
+
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
 CodexReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 ShellVariableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
@@ -162,7 +164,7 @@ class AgentStep(Step[StepSource]):
     content: str | None = None
     reasoning: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list[ToolCall])
-    finish_reason: str | None = None
+    finish_reason: FinishReason | None = None
     refusal: str | None = None
     citations: list[Citation] = Field(default_factory=list[Citation])
     raw: Any | None = None

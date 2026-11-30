@@ -132,6 +132,9 @@ def written_by_0_6(spans: Path) -> None:
             attributes[SCHEMA_ATTRIBUTE] = "hud.step.v1"
             if payload.get("source") == "agent":
                 payload.update(done=False, stop_reason=None)
+                payload["finish_reason"] = {"tool_calls": "toolUse"}.get(
+                    payload["finish_reason"], payload["finish_reason"]
+                )
     spans.write_text("".join(json.dumps(record) + "\n" for record in records))
 
 
@@ -148,8 +151,11 @@ async def test_a_local_trace_written_by_0_6_renders(
     result = hud("trace", "get", trace_id, "--json", cwd=tmp_path)
 
     assert result.exit_code == 0, result
-    answers = [event["text"] for event in result.json if event["kind"] == "agent_message"]
-    assert answers[-1] == "Wrote it."
+    agent = [event for event in result.json if event["kind"] == "agent_message"]
+    assert [(event["text"], event["finish_reason"]) for event in agent][-2:] == [
+        (None, "toolUse"),
+        ("Wrote it.", "stop"),
+    ]
 
 
 async def test_a_local_trace_renders_despite_a_record_cut_short(

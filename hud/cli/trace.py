@@ -127,7 +127,7 @@ def get_command(
 
 
 _STEP_SCHEMA_V1 = "hud.step.v1"
-_REMOVED_IN_STEP_V2 = frozenset({"done", "stop_reason"})
+_UNREAD_V1_STEP_FIELDS = frozenset({"done", "stop_reason", "finish_reason"})
 
 
 def _local_events(path: Path) -> list[dict[str, Any]]:
@@ -159,8 +159,8 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
                 "error": payload.get("error"),
             }
         elif schema in (STEP_SCHEMA, _STEP_SCHEMA_V1) and (
-            event := _step_event(
-                payload if schema == STEP_SCHEMA else _step_from_v1(payload), span.get("name")
+            event := (_step_event if schema == STEP_SCHEMA else _step_from_v1)(
+                payload, span.get("name")
             )
         ):
             events.append(
@@ -174,8 +174,12 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
     return [*events, outcome] if outcome is not None else events
 
 
-def _step_from_v1(payload: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in payload.items() if key not in _REMOVED_IN_STEP_V2}
+def _step_from_v1(payload: dict[str, Any], span_name: str | None) -> dict[str, Any] | None:
+    step = {key: value for key, value in payload.items() if key not in _UNREAD_V1_STEP_FIELDS}
+    event = _step_event(step, span_name)
+    if event is not None and event["kind"] == "agent_message":
+        event["finish_reason"] = payload.get("finish_reason")
+    return event
 
 
 def _step_event(payload: dict[str, Any], span_name: str | None) -> dict[str, Any] | None:
