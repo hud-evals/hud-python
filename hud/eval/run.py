@@ -22,7 +22,6 @@ from typing import (
     get_type_hints,
 )
 
-from hud.agents.types import AgentConfig
 from hud.capabilities.base import Capability
 from hud.environment.client import connect
 from hud.graders.base import Grade
@@ -268,8 +267,7 @@ async def rollout(
     observe = functools.partial(_export_observation, trace.trace_id)
     parent = parent_trace(trace.trace_id)
     parent_trace_id = parent.hex if parent is not None else None
-    config = getattr(agent, "config", None)
-    agent_model = config.model if isinstance(config, AgentConfig) else None
+    agent_model = agent.config.model
     report = functools.partial(
         trace_exit,
         trace,
@@ -438,7 +436,7 @@ async def _grade(
         _record_failure(run, phase, exc)
         return
     trace.grade = grade
-    # What the trace view shows for the grade call: the answer it graded, as on released SDKs.
+    # The grade call as the trace shows it: the answer it graded and the grade.
     call = TaskCall(
         phase="evaluate",
         name=task_id,

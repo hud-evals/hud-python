@@ -20,11 +20,10 @@ from hud.utils.process import finish_output, stream_output
 from .compose import SECCOMP_PROFILE, ComposeConfig
 from .core import (
     READY_TIMEOUT_SECONDS,
-    SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
-    session_dir,
 )
+from .sessions import SESSION_STATE_ROOT, session_dir
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
@@ -269,10 +268,7 @@ class ModalRuntime:
             else (
                 "sh",
                 "-c",
-                f"mkdir -p {SESSION_STATE_ROOT} /media/hud && "
-                "rm -rf /media/hud/sessions && "
-                f"ln -s {SESSION_STATE_ROOT} /media/hud/sessions && "
-                'exec "$@"',
+                f'mkdir -p {SESSION_STATE_ROOT} && exec "$@"',
                 "hud-runtime",
                 *self.command,
             )

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import TypeAdapter, ValidationError
 
 from hud.graders.base import Grade, grade_problems
-from hud.runtime.core import session_dir
+from hud.runtime.sessions import session_dir
 
 from .env import Answer, Setup, current_session_id
 from .utils import HudProtocolError

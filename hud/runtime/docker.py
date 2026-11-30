@@ -22,11 +22,10 @@ from hud.utils.process import create_process_group_exec, finish_output, stream_o
 from .compose import SECCOMP_PROFILE, ComposeConfig, DockerBindMount
 from .core import (
     READY_TIMEOUT_SECONDS,
-    SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
-    session_dir,
 )
+from .sessions import SESSION_STATE_ROOT, session_dir
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
@@ -34,9 +33,6 @@ if TYPE_CHECKING:
     from hud.eval.task import Task
 
 logger = logging.getLogger("hud.runtime")
-
-# Images built before session state moved to SESSION_STATE_ROOT still write it here.
-_SESSION_ALIAS_ROOT = "/media/hud/sessions"
 
 _DOCKER_SECURITY_ARGS = (
     "--security-opt",
@@ -351,8 +347,6 @@ class DockerRuntime:
                 *_DOCKER_SECURITY_ARGS,
                 "--mount",
                 f"type=volume,source={session_volume},target={SESSION_STATE_ROOT}",
-                "--mount",
-                f"type=volume,source={session_volume},target={_SESSION_ALIAS_ROOT}",
                 "--publish",
                 f"127.0.0.1::{self.port}",
                 config.image,

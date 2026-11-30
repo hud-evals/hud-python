@@ -8,7 +8,6 @@ import json
 import math
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self
 
 from pydantic import (
@@ -21,6 +20,7 @@ from pydantic import (
 )
 
 from .compose import ComposeProject
+from .sessions import session_dir
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
@@ -30,21 +30,6 @@ if TYPE_CHECKING:
 
 # How long a connect waits for a freshly provisioned env to serve when nothing sets a limit.
 READY_TIMEOUT_SECONDS = 300
-
-
-# Where a session keeps, inside its host, the state it hands to a verifier placed elsewhere.
-SESSION_STATE_ROOT = PurePosixPath("/runtime/sessions")
-
-
-def validate_session_id(session_id: str) -> None:
-    if not session_id or session_id in {".", ".."} or "/" in session_id or "\\" in session_id:
-        raise ValueError("runtime session id must be a single path component")
-
-
-def session_dir(session_id: str) -> PurePosixPath:
-    """``session_id``'s directory under ``SESSION_STATE_ROOT``."""
-    validate_session_id(session_id)
-    return SESSION_STATE_ROOT / session_id
 
 
 class RuntimeGPU(BaseModel):
@@ -190,12 +175,12 @@ class Runtime:
 
         ``None`` means this runtime cannot export the session.
         """
-        validate_session_id(session_id)
+        session_dir(session_id)
         yield None
 
     async def restore_session(self, session_id: str, source: Path) -> None:
         """Restore a portable archive into one control session."""
-        validate_session_id(session_id)
+        session_dir(session_id)
 
 
 class Shared:

@@ -76,7 +76,7 @@ class Setup(BaseModel):
     receives the run's full set, routed to where it reaches them.
     """
 
-    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+    model_config = ConfigDict(frozen=True)
 
     prompt: list[PromptMessage]
     capabilities: list[Capability] = Field(default_factory=list)
