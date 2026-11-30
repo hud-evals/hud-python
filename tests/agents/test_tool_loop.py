@@ -278,3 +278,34 @@ async def test_every_image_of_a_tool_result_reaches_the_model_in_order(
         for part in frames
     ]
     assert colours == [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
+
+
+async def test_image_turns_keeps_only_the_latest_tool_results_images(
+    models: Models, tmp_path: Path
+) -> None:
+    server = FastMCP("cameras")
+
+    @server.tool
+    def look() -> list[mcp_types.ContentBlock]:
+        """Show three frames."""
+        return [png("red"), png("lime"), png("blue")]
+
+    models.script([call("look"), call("look"), call("look"), Turn(text="done")])
+
+    async with mcp_server(server, name="cameras") as cameras:
+        task = workspace_task(tmp_path / "ws", capabilities=(cameras,))
+        agent = OpenAIChatAgent(OpenAIChatConfig(model="qwen3.6-plus", image_turns=2))
+        (trace,) = (await task().run(agent)).traces
+
+    assert trace.status == "completed"
+    last = models.requests()[-1]
+    contents = [
+        part
+        for message in last.body["messages"]
+        if message["role"] == "user" and isinstance(message["content"], list)
+        for part in message["content"]
+    ]
+    assert sum(part["type"] == "image_url" for part in contents) == 6
+    assert [part["text"] for part in contents if part.get("text", "").startswith("[")] == [
+        "[3 earlier images omitted]"
+    ]
