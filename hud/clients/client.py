@@ -25,6 +25,7 @@ from hud.environment.utils import (
     send_frame,
     splice,
 )
+from hud.utils.deprecation import DeprecatedAttribute, warn_outside_hud
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
@@ -102,11 +103,23 @@ class Manifest:
     bindings: list[Capability]
 
 
+_OPEN_CAPABILITY = (
+    "declare a `Capability[XClient]` parameter on the agent's `__call__` and open it with "
+    "`XClient.open(cap)` there"
+)
+_NO_CANCEL = "it has no replacement; closing the connection cancels the task there"
+
+
 class HudClient:
     """JSON-RPC client for a served env's control channel.
 
     Prefer ``connect``, which yields a client with ``manifest`` set and closes it.
     """
+
+    manifest = DeprecatedAttribute[Manifest | None](
+        "use `async with client.setup(task_id, args) as setup:` and read `setup.capabilities` there"
+    )
+    connections = DeprecatedAttribute["tuple[Connection, ...]"]("it has no replacement")
 
     def __init__(
         self,
@@ -122,8 +135,8 @@ class HudClient:
         self._ids = itertools.count(1)
         self._call_lock = asyncio.Lock()
         self._closed = False
-        self.manifest: Manifest | None = None
-        self.connections: tuple[Connection, ...] = ()
+        self._manifest: Manifest | None = None
+        self._connections: tuple[Connection, ...] = ()
         self._routes: dict[str, str] = {}
         self._opened: dict[str, CapabilityClient] = {}
         self._forwarders: list[asyncio.Server] = []
@@ -163,11 +176,15 @@ class HudClient:
         """
         params: dict[str, Any] = {}
         if session_id is not None:
+            warn_outside_hud(
+                "`HudClient.hello(session_id=...)`",
+                "it has no replacement; a session closes with its connection there",
+            )
             params["session_id"] = session_id
         result = await self._call("hello", params)
-        self.connections = ()
+        self._connections = ()
         bindings = [Capability.from_manifest(binding) for binding in result["bindings"]]
-        self.manifest = Manifest(session_id=result["session_id"], bindings=bindings)
+        self._manifest = Manifest(session_id=result["session_id"], bindings=bindings)
         self._routes.clear()
         if self._dial is not None:
             dial = self._dial
@@ -222,18 +239,23 @@ class HudClient:
                         parts.fragment,
                     )
                 )
-        return self.manifest
+        return self._manifest
 
     async def bind(
         self, connections: Sequence[Connection], *, reply_timeout: float | None = None
     ) -> None:
         """Bind ``connections`` to this session in place of the ones it holds."""
-        assert self.manifest is not None
-        params: dict[str, Any] = {"session_id": self.manifest.session_id}
+        warn_outside_hud(
+            "`HudClient.bind`",
+            "a CLI agent passes its own `Connection` to `SSHClient.create_process(connections=)` "
+            "there",
+        )
+        assert self._manifest is not None
+        params: dict[str, Any] = {"session_id": self._manifest.session_id}
         if connections:
             params["connections"] = [connection.to_wire() for connection in connections]
         await self._call("hello", params, reply_timeout=reply_timeout)
-        self.connections = tuple(connections)
+        self._connections = tuple(connections)
 
     def binding(self, ref: str) -> Capability:
         """Find the capability matching ``ref`` (name, protocol family, or protocol).
@@ -241,11 +263,15 @@ class HudClient:
         Returns the wire data, for when something else owns the connection. Raises
         ``KeyError`` when ``ref`` matches none or several.
         """
-        if self.manifest is None:
+        warn_outside_hud("`HudClient.binding`", _OPEN_CAPABILITY)
+        return self._binding(ref)
+
+    def _binding(self, ref: str) -> Capability:
+        if self._manifest is None:
             raise RuntimeError("call hello() before accessing bindings")
         matches = [
             capability
-            for capability in self.manifest.bindings
+            for capability in self._manifest.bindings
             if ref
             in (
                 capability.name,
@@ -261,7 +287,7 @@ class HudClient:
         if len(matches) > 1:
             names = ", ".join(f"{c.name} ({c.protocol})" for c in matches)
             raise KeyError(f"ambiguous capability {ref!r}; matches: {names}")
-        available = ", ".join(f"{c.name} ({c.protocol})" for c in self.manifest.bindings)
+        available = ", ".join(f"{c.name} ({c.protocol})" for c in self._manifest.bindings)
         raise KeyError(f"no capability {ref!r} (available: {available or '<none>'})")
 
     async def open(self, ref: str) -> CapabilityClient:
@@ -269,7 +295,8 @@ class HudClient:
 
         This connection owns the client and closes it on ``close()``.
         """
-        cap = self.binding(ref)
+        warn_outside_hud("`HudClient.open`", _OPEN_CAPABILITY)
+        cap = self._binding(ref)
         cap_client = self._opened.get(cap.name)
         if cap_client is None:
             client_cls = _CLIENT_REGISTRY.get(cap.protocol)
@@ -297,17 +324,24 @@ class HudClient:
         args: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Start a task; returns the first yield (``{"prompt": ...}``)."""
+        warn_outside_hud("`HudClient.start_task`", "use `client.setup(task_id, args)` there")
         return await self._call("tasks.start", {"id": task_id, "args": args or {}})
 
     async def grade(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Send ``tasks.grade``; returns the evaluation dict (``{"score": ...}``)."""
+        warn_outside_hud(
+            "`HudClient.grade(payload)`",
+            "use `client.grade(task_id, args, [Trace(content=...)])` there",
+        )
         return await self._call("tasks.grade", payload)
 
     async def cancel(self) -> None:
+        warn_outside_hud("`HudClient.cancel`", _NO_CANCEL)
         await self._call("tasks.cancel", {})
 
     async def abandon_task(self) -> None:
         """Cancel the task, even mid-call, wait briefly for its teardown, then abort."""
+        warn_outside_hud("`HudClient.abandon_task`", _NO_CANCEL)
         frame = encode_frame(
             {"jsonrpc": "2.0", "id": next(self._ids), "method": "tasks.cancel", "params": {}},
             max_bytes=CONTROL_FRAME_LIMIT_BYTES,
@@ -426,13 +460,22 @@ def _runtime_ready_timeout(runtime: Runtime, default: float) -> float:
 async def connect(
     runtime: Runtime,
     *,
-    ready_timeout: float = DEFAULT_READY_TIMEOUT,
+    ready_timeout: float | None = None,
 ) -> AsyncGenerator[HudClient]:
     """Connect a ``HudClient`` to a runtime's control channel, retrying until it answers.
 
-    The host's teardown stays with its provider. While open, a periodic heartbeat
-    probes the transport; a transport failure cancels the body and raises that error.
+    ``ready_timeout`` defaults to ``DEFAULT_READY_TIMEOUT``. The host's teardown stays
+    with its provider. While open, a periodic heartbeat probes the transport; a
+    transport failure cancels the body and raises that error.
     """
+    if ready_timeout is None:
+        ready_timeout = DEFAULT_READY_TIMEOUT
+    else:
+        warn_outside_hud(
+            "`connect(runtime, ready_timeout=...)`",
+            "use `Runtime(url, ready_timeout=...)` there",
+            stacklevel=3,
+        )
     client = await _connect_ready(
         dialer(runtime.url, runtime.params),
         ready_timeout=_runtime_ready_timeout(runtime, ready_timeout),

@@ -27,7 +27,7 @@ from hud.telemetry.context import (
 from hud.telemetry.exporter import export
 from hud.telemetry.span import normalize_trace_id
 from hud.types import PromptMessage, Step, TaskCall, TextContent, Trace
-from hud.utils.deprecation import warn_deprecated
+from hud.utils.deprecation import DeprecatedAttribute, warn_deprecated, warn_outside_hud
 from hud.utils.gateway import routes_to_gateway
 from hud.utils.time import now_iso
 
@@ -166,6 +166,9 @@ def parse_grade(frame: dict[str, Any]) -> Grade:
     A boolean ``score``, or a mistyped ``done``, ``isError``, ``content``, ``info`` or
     ``subscores``, is read as released SDKs read it, with a warning; hud v0.7.0 rejects it.
     """
+    warn_outside_hud(
+        "`hud.eval.run.parse_grade`", "validate the frame with `Grade.model_validate(frame)` there"
+    )
     if "score" not in frame:
         raise HudProtocolError(
             -32603, f"tasks.grade: a grade frame needs a 'score', got keys {sorted(frame)}"
@@ -200,8 +203,28 @@ def export_step(trace_id: str, step: Step[Any]) -> None:
     )
 
 
+_CALL_PROMPT = (
+    "declare `prompt: str` or `prompt: list[PromptMessage]` on the agent's `__call__` there"
+)
+_RUN_CONNECTIONS = (
+    "a CLI agent passes its own `Connection` to `SSHClient.create_process(connections=)` there"
+)
+
+
 class Run:
-    """The live handle an agent drives for one task; its ``trace`` is graded on exit."""
+    """The live handle an agent drives for one task; its ``trace`` is graded on exit.
+
+    hud v0.7.0 keeps only ``trace`` and ``record``; the other members, and building a
+    ``Run`` yourself, warn when code outside ``hud`` uses them.
+    """
+
+    prompt = DeprecatedAttribute[str | list[Any] | None](_CALL_PROMPT)
+    bindings = DeprecatedAttribute[dict[str, dict[str, Any]]](
+        "it has no replacement; a run's capabilities arrive as `__call__` parameters with "
+        "their params refined there"
+    )
+    runtime_config = DeprecatedAttribute["RuntimeConfig | None"]("it has no replacement")
+    connections = DeprecatedAttribute[dict[str, Connection]](_RUN_CONNECTIONS)
 
     def __init__(
         self,
@@ -213,37 +236,54 @@ class Run:
         runtime_config: RuntimeConfig | None = None,
         connections: Sequence[Connection] = (),
     ) -> None:
+        warn_outside_hud(
+            "Building a `Run` to drive a task",
+            "run tasks with `Task.run` or `rollout`, which build the run there",
+        )
         self._client = client
         self._task_id = task_id
         self._args = args
         self._best_effort_grade = best_effort_grade
-        self.runtime_config = runtime_config
-        self.connections = {connection.name: connection for connection in connections}
-        self.prompt: str | list[Any] | None = None
+        self._runtime_config = runtime_config
+        self._connections = {connection.name: connection for connection in connections}
+        self._prompt: str | list[Any] | None = None
         # Episode-scoped connection data (a slot token, a per-episode url) refining the
         # manifest's env-lifetime bindings.
-        self.bindings: dict[str, dict[str, Any]] = {}
+        self._bindings: dict[str, dict[str, Any]] = {}
         self.trace = Trace()
 
     @property
     def client(self) -> HudClient:
+        warn_outside_hud(
+            "`Run.client`",
+            "declare `Capability[XClient]` parameters on the agent's `__call__` and open each "
+            "with `XClient.open(cap)` there",
+        )
         if self._client is None:
             raise RuntimeError("this run has no live client")
         return self._client
 
     @property
     def task_id(self) -> str:
+        warn_outside_hud("`Run.task_id`", "it has no replacement")
         return self._task_id
 
     @property
     def prompt_messages(self) -> list[PromptMessage]:
-        if self.prompt is None or isinstance(self.prompt, str):
-            return _prompt_messages({"content": self.prompt or ""})
-        return [message for item in self.prompt for message in _prompt_messages(item)]
+        warn_outside_hud(
+            "`Run.prompt_messages`",
+            "declare `prompt: list[PromptMessage]` on the agent's `__call__` there",
+        )
+        if self._prompt is None or isinstance(self._prompt, str):
+            return _prompt_messages({"content": self._prompt or ""})
+        return [message for item in self._prompt for message in _prompt_messages(item)]
 
     @property
     def prompt_text(self) -> str:
         """The prompt's text turns joined by blank lines; images and resources are dropped."""
+        warn_outside_hud(
+            "`Run.prompt_text`", "declare `prompt: str` on the agent's `__call__` there"
+        )
         return self.trace.prompt_text or ""
 
     def record(self, step: Step) -> None:
@@ -258,8 +298,8 @@ class Run:
     async def __aenter__(self) -> Self:
         started_at = now_iso()
         started = await self.client.start_task(self._task_id, self._args)
-        self.prompt = started.get("prompt")
-        self.bindings = _episode_bindings(started)
+        self._prompt = started.get("prompt")
+        self._bindings = _episode_bindings(started)
         self.record(
             Step(
                 source="task",
@@ -272,7 +312,7 @@ class Run:
                 started_at=started_at,
             ),
         )
-        if self.prompt is not None:
+        if self._prompt is not None:
             self.record(Step(source="user", messages=self.prompt_messages))
         return self
 
@@ -419,6 +459,8 @@ async def rollout(
     errored and graded best-effort. ``rollout_timeout`` bounds everything
     through grading; on expiry the env's task is cancelled.
     """
+    if connections:
+        warn_outside_hud("`rollout(connections=...)`", _RUN_CONNECTIONS)
     actor_runtime_config = resolve_runtime_config(runtime, task)
     agent_timeout = validate_rollout_timeouts(
         task,

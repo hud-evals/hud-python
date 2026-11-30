@@ -12,7 +12,6 @@ import pytest
 from hud import Grade, Taskset, Trace
 from hud.agents.types import AgentStep, Sample
 from hud.runtime import HUDRuntime, LocalRuntime
-from hud.settings import settings
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast
 
@@ -27,13 +26,6 @@ from train import (
     split_taskset,
     within_group_reward_std,
 )
-
-
-@pytest.fixture(autouse=True)
-def isolate_hud(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "telemetry_enabled", False)
-    monkeypatch.setattr(settings, "api_key", None)
-    monkeypatch.setattr(settings, "trace_dir", None)
 
 
 @pytest.fixture

@@ -41,7 +41,6 @@ ROOT_RUNTIME_NAMES = sorted(set(RUNTIME_NAMES) - {"ModalRuntime", "Provider", "S
 RETIRED = [
     *[("hud", name, "hud.runtime") for name in ROOT_RUNTIME_NAMES],
     ("hud", "Connection", "hud.capabilities"),
-    ("hud", "connect", "hud.clients"),
     ("hud", "SyncPlan", "hud.cli.tasksets"),
     ("hud", "instrument", "hud.telemetry"),
     *[("hud.eval", name, "hud") for name in ["Grade", "Job", "Run", "Task", "Taskset", "Trace"]],
@@ -90,6 +89,42 @@ def test_every_retired_import_warns_with_the_new_path_and_returns_the_same_objec
             broken.append(f"{old}.{name}: not the object at `{new}`")
 
     assert broken == []
+
+
+# a name hud v0.7.0 removes -> what its warning names in its place
+REMOVED = [
+    ("hud", "connect", "`hud.environment.client`"),
+    ("hud.clients", "HudClient", "`hud.environment.client`"),
+    ("hud.clients", "connect", "`hud.environment.client`"),
+    ("hud.clients", "HudProtocolError", "`hud.environment`"),
+    ("hud.clients", "Manifest", "`setup.capabilities`"),
+    ("hud.clients", "register_client", "`MyClient.open(cap)`"),
+    ("hud.settings", "settings", "`PlatformClient.from_settings()`"),
+    ("hud.settings", "Settings", "`PlatformClient.from_settings()`"),
+]
+
+
+@pytest.mark.parametrize(("old", "name", "instead"), REMOVED)
+def test_a_name_hud_v0_7_removes_warns_with_its_replacement_and_still_imports(
+    old: str, name: str, instead: str
+) -> None:
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        value = getattr(import_module(old), name)
+        again = getattr(import_module(old), name)
+
+    messages = {
+        str(warning.message)
+        for warning in record
+        if warning.category is HudDeprecationWarning and warning.filename == __file__
+    }
+    assert len(messages) == 1, messages
+    (message,) = messages
+    assert message.startswith(
+        f"`{name}` from `{old}` is deprecated and will be removed in hud v0.7.0"
+    )
+    assert instead in message
+    assert value is again
 
 
 @pytest.mark.parametrize("module", ["hud", "hud.train"])
