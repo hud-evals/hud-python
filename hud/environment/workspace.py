@@ -17,7 +17,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal
 
 import asyncssh
 from pydantic import TypeAdapter
@@ -366,42 +366,39 @@ def _is_root() -> bool:
 MountKind = Literal["ro", "rw", "tmpfs", "symlink", "proc", "dev"]
 
 
-class _MountFlags(NamedTuple):
-    flag: str
-    # The flag that skips a missing source, for kinds that have one.
-    optional_flag: str | None
-    takes_source: bool
-
-
-_MOUNT_FLAGS: dict[MountKind, _MountFlags] = {
-    "ro": _MountFlags("--ro-bind", "--ro-bind-try", takes_source=True),
-    "rw": _MountFlags("--bind", "--bind-try", takes_source=True),
-    "symlink": _MountFlags("--symlink", None, takes_source=True),
-    "tmpfs": _MountFlags("--tmpfs", None, takes_source=False),
-    "proc": _MountFlags("--proc", None, takes_source=False),
-    "dev": _MountFlags("--dev", None, takes_source=False),
-}
-
-
 @dataclass(slots=True, frozen=True)
 class Mount:
-    """One bubblewrap mount in the workspace sandbox; an ``optional`` bind skips missing sources."""
+    """One bubblewrap mount in the workspace sandbox."""
 
     kind: MountKind
     src: str = ""
     dst: str = ""
     optional: bool = False
-    # Permission bits for a ``tmpfs`` mount, applied where bwrap supports ``--perms``.
     mode: int | None = None
 
+    def __post_init__(self) -> None:
+        if self.optional and self.kind not in ("ro", "rw"):
+            raise ValueError(f"optional applies to ro and rw mounts, not {self.kind!r}")
+        if self.mode is not None and self.kind != "tmpfs":
+            raise ValueError(f"mode applies to tmpfs mounts, not {self.kind!r}")
+
     def to_bwrap_args(self, *, bind_devices: bool = False, tmpfs_modes: bool = False) -> list[str]:
-        if self.kind == "dev" and bind_devices:
-            return ["--dev-bind", "/dev", self.dst]
-        if self.kind == "tmpfs" and self.mode is not None and tmpfs_modes:
-            return ["--perms", f"{self.mode:04o}", "--tmpfs", self.dst]
-        flags = _MOUNT_FLAGS[self.kind]
-        flag = flags.optional_flag if (self.optional and flags.optional_flag) else flags.flag
-        return [flag, self.src, self.dst] if flags.takes_source else [flag, self.dst]
+        match self.kind:
+            case "ro" | "rw":
+                flag = "--ro-bind" if self.kind == "ro" else "--bind"
+                return [f"{flag}-try" if self.optional else flag, self.src, self.dst]
+            case "symlink":
+                return ["--symlink", self.src, self.dst]
+            case "tmpfs" if self.mode is not None and tmpfs_modes:
+                return ["--perms", f"{self.mode:04o}", "--tmpfs", self.dst]
+            case "tmpfs":
+                return ["--tmpfs", self.dst]
+            case "proc":
+                return ["--proc", self.dst]
+            case "dev" if bind_devices:
+                return ["--dev-bind", "/dev", self.dst]
+            case "dev":
+                return ["--dev", self.dst]
 
 
 # Slim distros merge ``/lib`` into ``/usr/lib`` with symlinks; the sandbox mirrors them.

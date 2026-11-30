@@ -16,7 +16,7 @@ from hud import Environment, Task
 from hud.environment import Mount, Workspace
 from hud.environment.client import connect
 from hud.environment.egress import Peer
-from hud.environment.workspace import usable_bwrap
+from hud.environment.workspace import MountKind, usable_bwrap
 from hud.runtime import LocalRuntime
 from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX
@@ -24,6 +24,18 @@ from tests.conftest import SANDBOX
 from .conftest import shell
 
 IDENTITY = "echo $(id -u) $(id -g) $(id -G)"
+
+
+@pytest.mark.parametrize(
+    ("kind", "option"),
+    [("tmpfs", {"optional": True}), ("symlink", {"optional": True}), ("ro", {"mode": 0o755})],
+    ids=["optional-tmpfs", "optional-symlink", "mode-on-a-bind"],
+)
+def test_a_mount_refuses_an_option_its_kind_ignores(
+    kind: MountKind, option: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match=f"not {kind!r}"):
+        Mount(kind, src="/src", dst="/dst", **option)
 
 
 def namespace(kind: str) -> str:
