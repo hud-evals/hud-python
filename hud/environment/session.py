@@ -7,7 +7,7 @@ import inspect
 import secrets
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from hud.graders.base import Grade, grade_problems
 from hud.runtime.core import session_dir
@@ -36,16 +36,6 @@ def session_state_dir(session_id: str | None = None) -> PurePosixPath:
         if session_id is None:
             raise RuntimeError("session_state_dir() names the current session only in task code")
     return session_dir(session_id)
-
-
-def _jsonable(value: Any) -> Any:
-    if isinstance(value, BaseModel):
-        return value.model_dump(mode="json", by_alias=True)
-    if isinstance(value, dict):
-        return {k: _jsonable(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_jsonable(v) for v in value]
-    return value
 
 
 def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:
@@ -169,13 +159,8 @@ class Session:
                 await self._teardown(gen)
         if isinstance(evaluation, (int, float)):
             evaluation = {"score": float(evaluation)}
-        if isinstance(evaluation, dict) and not isinstance(evaluation.get("score"), (int, float)):
-            raise TypeError(
-                f"task {task.id!r} graded with a dict missing a numeric "
-                f"'score' (keys: {sorted(evaluation)})"
-            )
         try:
-            return Grade.model_validate(_jsonable(evaluation), by_name=False)
+            return Grade.model_validate(evaluation, by_name=False)
         except ValidationError as exc:
             raise ValueError(f"task {task.id!r} graded with {grade_problems(exc)}") from exc
 

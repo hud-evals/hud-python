@@ -68,7 +68,11 @@ class SubScore(BaseModel):
 
 
 class Grade(BaseModel):
-    """A task's verdict; it serializes as the ``tasks.grade`` frame, extra keys included."""
+    """A task's verdict; it serializes as the ``tasks.grade`` frame, extra keys included.
+
+    A grade states its ``reward`` (``score``); only an error grade (``is_error``), a run that
+    could not be graded, may leave it out.
+    """
 
     model_config = ConfigDict(
         extra="allow",
@@ -83,6 +87,17 @@ class Grade(BaseModel):
     info: dict[str, Any] = Field(default_factory=dict)
     is_error: bool = Field(default=False, alias="isError")
     subscores: list[SubScore] | None = None
+
+    @model_validator(mode="after")
+    def _states_its_reward(self) -> Grade:
+        # Extra keys count as set, and a frame's "reward" key is one of them.
+        if "reward" in self.model_fields_set - (self.model_extra or {}).keys() or self.is_error:
+            return self
+        keys = sorted(self.model_fields_set)
+        raise ValueError(
+            f"a grade needs a reward ('score'); got keys {keys}. A run that could not "
+            "be graded is Grade(is_error=True, content=...)"
+        )
 
     @model_validator(mode="after")
     def _subscores_explain_reward(self) -> Grade:

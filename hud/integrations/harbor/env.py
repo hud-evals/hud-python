@@ -473,7 +473,8 @@ async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
             except (RuntimeError, OSError) as error:
                 collected = Grade(is_error=True, content=str(error))
             else:
-                collected = Grade()
+                # A separate verifier's grade replaces the run's; this one only ends the task.
+                collected = Grade(reward=0.0, content="collected for the separate verifier")
             # The verifier runs from this session's files, not this run, so its outcome goes too.
             (session / "actor-grade.json").write_text(collected.model_dump_json())
             yield collected
