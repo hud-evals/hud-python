@@ -464,20 +464,17 @@ def through_a_connection_relay(
             pass
 
     with serving(Upstream) as port:
-        relay = ConnectionRelay(
-            Connection(
-                name="inference",
-                capability="ssh",
-                url=f"http://127.0.0.1:{port}/v1",
-                headers={"Authorization": "Bearer scoped-runtime-token"},
-            )
+        connection = Connection(
+            name="inference",
+            capability="ssh",
+            url=f"http://127.0.0.1:{port}/v1",
+            headers={"Authorization": "Bearer scoped-runtime-token"},
         )
-        relay.start()
-        try:
-            with socket.create_connection(("127.0.0.1", relay.port), timeout=5) as client:
-                yield client, requests
-        finally:
-            relay.stop()
+        with (
+            ConnectionRelay(connection) as relay,
+            socket.create_connection(("127.0.0.1", relay.port), timeout=5) as client,
+        ):
+            yield client, requests
 
 
 @pytest.mark.parametrize(
@@ -667,20 +664,18 @@ async def test_a_verifier_run_is_held_to_the_policy_it_runs_under(
 @contextmanager
 def relay_to(upstream: type[BaseHTTPRequestHandler], **connection: Any) -> Generator[int]:
     """A connection relay in front of ``upstream``, holding the controller's credential."""
-    with serving(upstream) as port:
-        relay = ConnectionRelay(
+    with (
+        serving(upstream) as port,
+        ConnectionRelay(
             Connection(
                 name="inference",
                 capability="ssh",
                 url=f"http://127.0.0.1:{port}{connection.get('prefix', '')}",
                 headers=connection.get("headers", {"Authorization": "Bearer scoped-runtime-token"}),
             )
-        )
-        relay.start()
-        try:
-            yield relay.port
-        finally:
-            relay.stop()
+        ) as relay,
+    ):
+        yield relay.port
 
 
 def test_a_connection_relay_replaces_credentials_and_preserves_streaming() -> None:

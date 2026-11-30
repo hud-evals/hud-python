@@ -252,11 +252,11 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
     """Open a session on the environment ``runtime`` places.
 
     A served environment yields a ``HudClient`` over its control channel, whose session
-    closes with the connection. Connecting retries
-    until the environment answers ``hello``, for the runtime's ``ready_timeout``: a proxied
-    port (``docker -p``, a port-forward) can accept before the environment behind it
-    serves. While the session is open, a heartbeat probes the connection; a failure cancels
-    the body and raises that error.
+    closes with the connection. Connecting retries until the environment
+    answers ``hello``, for the runtime's ``ready_timeout``: a proxied port (``docker -p``, a
+    port-forward) can accept before the environment behind it serves. While the session is
+    open, a heartbeat probes the connection; a failure cancels the body and raises that
+    error.
     """
     dial = dialer(runtime.url, runtime.headers)
     loop = asyncio.get_running_loop()
@@ -264,30 +264,24 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
     while True:
         try:
             reader, writer = await dial()
-        except OSError:
-            if loop.time() >= deadline:
+            client = HudClient(reader, writer, dial=dial)
+            try:
+                await client.hello()
+            except asyncio.CancelledError:
+                client.abort()
                 raise
-            await asyncio.sleep(_CONNECT_RETRY_SECONDS)
-            continue
-        client = HudClient(reader, writer, dial=dial)
-        try:
-            await client.hello()
+            except BaseException:
+                # A failed hello closes the socket, or the env's handler, and the session the
+                # hello opened, stay open waiting on it.
+                await client.close()
+                raise
             break
-        except asyncio.CancelledError:
-            client.abort()
-            raise
         except (EOFError, OSError):
-            # No live env behind the accepted connection yet: EOF on the reply, or a
-            # reset racing the hello write.
-            await client.close()
+            # Nothing serving yet: a refused dial, EOF on the hello reply, or a reset racing
+            # the hello write.
             if loop.time() >= deadline:
                 raise
             await asyncio.sleep(_CONNECT_RETRY_SECONDS)
-        except BaseException:
-            # A real failure still closes the socket, or the env's handler, and the
-            # session this hello opened, stay open waiting on it.
-            await client.close()
-            raise
 
     owner = asyncio.current_task()
     assert owner is not None

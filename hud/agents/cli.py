@@ -11,7 +11,7 @@ import shlex
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import ClassVar, Literal, NamedTuple, cast
+from typing import ClassVar, Literal, cast
 
 import asyncssh
 from pydantic import Field, field_validator
@@ -60,12 +60,17 @@ class _ProviderSettings(HudSettings):
         return value
 
 
-class ModelEndpoint(NamedTuple):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ModelEndpoint:
+    """Where a CLI calls its model: the base ``url``, the ``key`` and ``headers`` it sends,
+    whether that is the HUD ``gateway``, and the process-bound ``connection`` that carries
+    it when the key stays outside the sandbox."""
+
     url: str
     key: str
     headers: dict[str, str]
     gateway: bool
-    connection: Connection | None
+    connection: Connection | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +105,7 @@ class CLIAgent(Agent[ConfigT_co]):
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
     ) -> None:
-        endpoint = model_endpoint(shell, self.provider, gateway=self.config.gateway)
+        endpoint = resolve_model_endpoint(shell, self.provider, gateway=self.config.gateway)
         connection = endpoint.connection if endpoint is not None else None
         kind = shell.params.get("shell", "bash")
         async with SSHClient.open(shell) as ssh:
@@ -117,7 +122,15 @@ class CLIAgent(Agent[ConfigT_co]):
                         f"connection only reaches the launched process; put the native "
                         f"{self.executable} binary on PATH or provide the managed runtime bundle"
                     )
-            async with self.launch(run, ssh, executable, endpoint, prompt, tools, screens) as cli:
+            async with self.launch(
+                run,
+                ssh=ssh,
+                executable=executable,
+                endpoint=endpoint,
+                prompt=prompt,
+                tools=tools,
+                screens=screens,
+            ) as cli:
                 logger.info("SSH exec %s CLI (%d chars)", self.executable, len(cli.command))
                 returncode, stderr = await run_jsonl(
                     ssh,
@@ -133,6 +146,7 @@ class CLIAgent(Agent[ConfigT_co]):
     def launch(
         self,
         run: Run,
+        *,
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,
@@ -143,7 +157,7 @@ class CLIAgent(Agent[ConfigT_co]):
         """This CLI's run for one rollout, its files in place for the block."""
 
 
-def model_endpoint(
+def resolve_model_endpoint(
     shell: Capability[SSHClient],
     provider: Literal["anthropic", "openai"],
     *,
@@ -171,11 +185,20 @@ def model_endpoint(
                 url=platform.gateway_url,
                 headers={"Authorization": f"Bearer {key}", **get_trace_headers()},
             )
-            return ModelEndpoint(connection.client_url, "hud-process-bound", {}, True, connection)
-        endpoint = ModelEndpoint(platform.gateway_url, key, get_trace_headers(), True, None)
+            return ModelEndpoint(
+                url=connection.client_url,
+                # A placeholder the CLIs require; the relay adds the real key on the way out.
+                key="hud-process-bound",
+                headers={},
+                gateway=True,
+                connection=connection,
+            )
+        endpoint = ModelEndpoint(
+            url=platform.gateway_url, key=key, headers=get_trace_headers(), gateway=True
+        )
     elif own:
         url = {"anthropic": providers.anthropic_base_url, "openai": providers.openai_base_url}
-        endpoint = ModelEndpoint(url[provider], own, {}, False, None)
+        endpoint = ModelEndpoint(url=url[provider], key=own, headers={}, gateway=False)
     else:
         return None
     if shell.params.get("isolation") != "none":

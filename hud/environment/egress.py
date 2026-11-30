@@ -22,7 +22,7 @@ import urllib.parse
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -690,7 +690,8 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
 
 
 class ConnectionRelay:
-    """Credential-owning HTTP relay for one controller-provided connection."""
+    """Credential-owning HTTP relay for one controller-provided connection, serving while
+    its ``with`` block runs."""
 
     def __init__(self, connection: Connection) -> None:
         self.connection = connection
@@ -706,10 +707,11 @@ class ConnectionRelay:
     def port(self) -> int:
         return int(self._server.server_address[1])
 
-    def start(self) -> None:
+    def __enter__(self) -> Self:
         self._thread.start()
+        return self
 
-    def stop(self) -> None:
+    def __exit__(self, *exc_info: object) -> None:
         self._server.shutdown()
         self._server.server_close()
         self._thread.join()

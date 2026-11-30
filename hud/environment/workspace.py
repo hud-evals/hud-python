@@ -743,18 +743,19 @@ class Workspace:
             and process_connections_supported()
         )
 
-    async def _install_connections(
+    @contextlib.asynccontextmanager
+    async def _connections_installed(
         self, connections: Sequence[Connection]
-    ) -> list[tuple[Connection, Peer, ConnectionRelay]]:
-        """Relay each of one process's connections into the workspace, for that process.
+    ) -> AsyncGenerator[tuple[str, ...]]:
+        """Relay each of one process's connections into the workspace, for that process,
+        and yield their names; leaving the block removes them.
 
         While a connection is installed every other process runs guarded away from it, so
         a name another process holds is refused.
         """
         if connections and not self.supports_process_connections:
             raise RuntimeError("this workspace does not support process-bound connections")
-        installed: list[tuple[Connection, Peer, ConnectionRelay]] = []
-        try:
+        with contextlib.ExitStack() as installed:
             for connection in connections:
                 if connection.name in self._process_connections:
                     raise RuntimeError(
@@ -768,25 +769,14 @@ class Workspace:
                         f"connection endpoint {connection.host}:{connection.port} conflicts "
                         "with an authored peer"
                     )
-                relay = ConnectionRelay(connection)
-                relay.start()
+                relay = installed.enter_context(ConnectionRelay(connection))
                 peer = Peer(connection.host, connection.port, target=("127.0.0.1", relay.port))
                 # Claimed before the await, so a concurrent process cannot take the name.
                 self._process_connections[connection.name] = peer
-                installed.append((connection, peer, relay))
+                installed.callback(self._process_connections.pop, connection.name)
+                installed.callback(self.remove_peer, peer)
                 await self.add_peer(peer, first=True)
-        except BaseException:
-            self._release_connections(installed)
-            raise
-        return installed
-
-    def _release_connections(
-        self, installed: Sequence[tuple[Connection, Peer, ConnectionRelay]]
-    ) -> None:
-        for connection, peer, relay in reversed(installed):
-            del self._process_connections[connection.name]
-            self.remove_peer(peer)
-            relay.stop()
+            yield tuple(connection.name for connection in connections)
 
     def _shell_identity(self) -> tuple[int, int] | None:
         """The (uid, gid) agent sessions drop to, if they drop at all.
@@ -1661,20 +1651,18 @@ class Workspace:
 
     async def _handle_process(self, process: asyncssh.SSHServerProcess[bytes]) -> None:
         """Serve one exec request, with the connections it carries installed for it alone."""
-        try:
-            installed = await self._install_connections(self._requested_connections(process))
-        except (ValueError, RuntimeError) as exc:
-            LOGGER.warning("workspace session setup failed: %s", exc)
-            if not process.channel.is_closing():
-                process.stderr.write(f"workspace: cannot prepare shell: {exc}\n".encode())
-                process.exit(1)
-            return
-        try:
-            await self._serve_process(
-                process, tuple(connection.name for connection, *_ in installed)
-            )
-        finally:
-            self._release_connections(installed)
+        async with contextlib.AsyncExitStack() as scope:
+            try:
+                names = await scope.enter_async_context(
+                    self._connections_installed(self._requested_connections(process))
+                )
+            except (ValueError, RuntimeError) as exc:
+                LOGGER.warning("workspace session setup failed: %s", exc)
+                if not process.channel.is_closing():
+                    process.stderr.write(f"workspace: cannot prepare shell: {exc}\n".encode())
+                    process.exit(1)
+                return
+            await self._serve_process(process, names)
 
     async def _serve_process(
         self, process: asyncssh.SSHServerProcess[bytes], requested_connections: tuple[str, ...]

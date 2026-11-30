@@ -60,6 +60,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
     async def launch(
         self,
         run: Run,
+        *,
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,

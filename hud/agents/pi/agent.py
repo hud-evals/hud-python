@@ -184,6 +184,7 @@ class PiAgent(CLIAgent[PiConfig]):
     async def launch(
         self,
         run: Run,
+        *,
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,

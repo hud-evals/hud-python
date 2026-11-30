@@ -226,6 +226,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
     async def launch(
         self,
         run: Run,
+        *,
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,
