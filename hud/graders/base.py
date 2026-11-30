@@ -9,7 +9,6 @@ from pydantic import (
     Field,
     SerializationInfo,
     SerializerFunctionWrapHandler,
-    ValidationError,
     model_serializer,
     model_validator,
 )
@@ -108,14 +107,6 @@ class Grade(BaseModel):
     @classmethod
     def ungraded(cls) -> Grade:
         return cls(is_error=True, content="not graded")
-
-
-def grade_problems(error: ValidationError) -> str:
-    """One line per invalid field of a frame: its key, the problem and the input."""
-    return "; ".join(
-        f"{'.'.join(map(str, item['loc']))!r}: {item['msg']}, got {item['input']!r}"
-        for item in error.errors()
-    )
 
 
 class Grader:

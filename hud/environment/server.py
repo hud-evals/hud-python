@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_mode
 
 from hud.capabilities.base import Capability
 from hud.environment import load_environment
-from hud.graders.base import grade_problems
 from hud.utils.futures import settle
 from hud.utils.process import run_until_terminated
 
@@ -36,6 +35,7 @@ from .wire import (
     read_frame,
     reply,
     send_frame,
+    validation_problems,
 )
 
 if TYPE_CHECKING:
@@ -87,14 +87,14 @@ async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
     try:
         return _Request.model_validate(frame)
     except ValidationError as exc:
-        raise InvalidFrameError(f"frame is not a request: {grade_problems(exc)}") from exc
+        raise InvalidFrameError(f"frame is not a request: {validation_problems(exc)}") from exc
 
 
 def _params(model: type[Result], request: _Request) -> Result:
     try:
         return model.model_validate(request.params)
     except ValidationError as exc:
-        raise HudProtocolError(f"{request.method}: {grade_problems(exc)}") from exc
+        raise HudProtocolError(f"{request.method}: {validation_problems(exc)}") from exc
 
 
 async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, message: str) -> None:

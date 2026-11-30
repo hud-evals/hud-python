@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, TypeVar, final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from hud.graders.base import grade_problems
 from hud.types import Observation
 
 if TYPE_CHECKING:
@@ -28,6 +27,14 @@ class Method(StrEnum):
     TASKS_GRADE = "tasks.grade"
     OBSERVE = "observe"
     TUNNEL_OPEN = "tunnel.open"
+
+
+def validation_problems(error: ValidationError) -> str:
+    """Each invalid field of ``error`` as its key, the problem and the input, on one line."""
+    return "; ".join(
+        f"{'.'.join(map(str, item['loc']))!r}: {item['msg']}, got {item['input']!r}"
+        for item in error.errors()
+    )
 
 
 class HudProtocolError(RuntimeError):
@@ -196,4 +203,4 @@ async def call(
     try:
         return result.model_validate(answer.get("result"), by_name=False)
     except ValidationError as exc:
-        raise HudProtocolError(f"{name!r}: {grade_problems(exc)}") from exc
+        raise HudProtocolError(f"{name!r}: {validation_problems(exc)}") from exc
