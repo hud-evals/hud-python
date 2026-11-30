@@ -67,7 +67,7 @@ def format_chat_result(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": "Tool returned the following:"},
-                    image_parts[-1],
+                    *image_parts,
                 ],
             },
         ),
