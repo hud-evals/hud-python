@@ -8,7 +8,7 @@ from hud.utils.modules import iter_modules
 
 from .env import Answer, Environment, Setup
 from .wire import HudProtocolError, error, read_frame, reply, send_frame
-from .workspace import Mount, Workspace
+from .workspace import Bind, Dev, Mount, Proc, Symlink, Tmpfs, Workspace
 
 
 def load_environment(
@@ -82,9 +82,14 @@ def load_environment(
 
 __all__ = [
     "Answer",
+    "Bind",
+    "Dev",
     "HudProtocolError",
     "Mount",
+    "Proc",
     "Setup",
+    "Symlink",
+    "Tmpfs",
     "Workspace",
     "error",
     "load_environment",

@@ -312,6 +312,14 @@ For a complete repository workspace with hidden-test grading, run `hud init my-c
 | `ws.ssh_url` / `ws.ssh_host_pubkey` / `ws.ssh_client_key_path` / `ws.ssh_user` | Connection address, host key, client key path, and username. |
 | `ws.bwrap_available` | Whether `bwrap` isolation is active. |
 
-A `Mount` (`hud.environment`) configures a single bwrap mount, `Mount(kind, src, dst, optional)`, where `kind` is one of `ro`, `rw`, `tmpfs`, `symlink`, `proc`, `dev`.
+A `Mount` (`hud.environment`) is one bwrap mount, one type per kind:
+
+| Mount | Makes |
+|-------|-------|
+| `Bind(src, dst, *, writable=False, optional=False)` | Host path `src` at `dst`, read-only unless `writable`; `optional` skips a missing `src`. |
+| `Tmpfs(dst, *, mode=None)` | A fresh in-memory filesystem; `mode` sets its permission bits. |
+| `Symlink(target, dst)` | A symbolic link at `dst` pointing to `target`. |
+| `Proc(dst)` | A procfs of the sandbox's own processes. |
+| `Dev(dst)` | A device directory. |
 
 For authoring a complete environment around a capability, see [creating an environment](/v6/guides/creating-an-environment); for the object and serving API, see [environment](/v6/reference/environment).

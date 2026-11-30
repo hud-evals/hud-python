@@ -17,7 +17,7 @@ from pydantic_core import to_jsonable_python
 from hud.capabilities.base import Capability
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, VISITOR_PORT, Peer
 from hud.environment.server import DEFAULT_PORT
-from hud.environment.workspace import Mount
+from hud.environment.workspace import Bind
 from hud.eval.task import Task
 from hud.eval.taskset import Taskset
 from hud.runtime.compose import (
@@ -497,7 +497,7 @@ def adapt(
                     update={"image": f"hud-harbor-sidecar:{sidecar_tag}"}
                 )
         compose_main = compose.services["main"]
-        workspace_mounts: list[Mount] = []
+        workspace_mounts: list[Bind] = []
         main = compose_project.services["main"]
         runtime_volumes: list[str | dict[str, Any]] = []
         for index, volume in enumerate(main.volumes):
@@ -518,11 +518,7 @@ def adapt(
                 read_only = volume.get("read_only") is True
                 runtime_volumes.append({**volume, "target": str(MOUNTS_ROOT / str(index))})
             workspace_mounts.append(
-                Mount(
-                    "ro" if read_only else "rw",
-                    src=str(MOUNTS_ROOT / str(index)),
-                    dst=str(target),
-                )
+                Bind(str(MOUNTS_ROOT / str(index)), str(target), writable=not read_only)
             )
         compose_project.services["main"] = main.model_copy(update={"volumes": runtime_volumes})
         dockerfile = source.dockerfile
