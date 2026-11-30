@@ -17,6 +17,7 @@ from hud.clients.client import HudProtocolError, connect
 from hud.eval.taskset import Taskset
 from hud.runtime.core import Runtime
 from hud.runtime.local import SubprocessRuntime
+from hud.utils.deprecation import warn_deprecated
 from hud.utils.process import run_until_terminated
 
 if TYPE_CHECKING:
@@ -25,6 +26,10 @@ if TYPE_CHECKING:
 task_app = CLI(
     help="Start a task or grade an answer (attaches to a running env, or spawns from source).",
     rich_markup_mode="rich",
+)
+
+_SERVE_AND_EVAL = (
+    "serve the environment with `hud serve` and run `hud eval <source> --runtime tcp://host:port`"
 )
 
 
@@ -91,6 +96,7 @@ def list_command(
         hud task list --json
         hud task list --quiet[/not dim]
     """
+    warn_deprecated("`hud task list`", "use `hud eval <source> --all --dry-run` there")
     items = [
         {"slug": slug, "id": task.id, "args": task.args}
         for slug, task in Taskset.from_file(source).items()
@@ -135,6 +141,7 @@ def start_command(
         hud task start fix_bug --json
         hud task start fix_bug --source . --args '{}'[/not dim]
     """
+    warn_deprecated("`hud task start`", _SERVE_AND_EVAL)
     task_id, task_args, placement = _resolve(task, source, url, args)
 
     async def _run() -> dict[str, Any]:
@@ -187,6 +194,7 @@ def grade_command(
         hud task grade fix_bug --answer-file answer.txt[/not dim]
     """
     answer_text = CLI.read_text(answer_file) if answer_file is not None else answer
+    warn_deprecated("`hud task grade`", _SERVE_AND_EVAL)
     task_id, task_args, placement = _resolve(task, source, url, args)
 
     async def _run() -> dict[str, Any]:

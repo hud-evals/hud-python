@@ -225,6 +225,11 @@ def eval_command(
     ):
         if used:
             warn_deprecated(f"`hud eval {spelling}`", f"use {instead}")
+    if auto_respond:
+        warn_deprecated(
+            "`hud eval --auto-respond`",
+            "it has no replacement; only the deprecated provider agents read it",
+        )
     if group_size is None:
         group_size = deprecated_group_size
     if runtime is not None and remote:
