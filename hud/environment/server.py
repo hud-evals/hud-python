@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, TypeAdapter, create_model
+from pydantic_core import to_jsonable_python
 
 from hud.environment import load_environment
 from hud.utils.process import run_until_terminated
@@ -203,7 +204,7 @@ class _Connection:
                 # are concrete here.
                 result: dict[str, Any] = {
                     "session_id": self.session.session_id,
-                    "bindings": [c.to_manifest() for c in env.capabilities],
+                    "bindings": to_jsonable_python(env.capabilities),
                 }
             elif method == "tasks.list":
                 result = {

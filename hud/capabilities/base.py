@@ -9,10 +9,11 @@ import re
 import sys
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, Self
 from urllib.parse import urlsplit, urlunsplit
 
+from pydantic import Field, model_serializer
+from pydantic.dataclasses import dataclass
 from typing_extensions import TypeVar
 
 if TYPE_CHECKING:
@@ -52,7 +53,7 @@ def _normalize_url(url: str, *, default_scheme: str, default_port: int | None) -
     return s
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Capability(Generic[ClientT_co]):
     """One way into an environment: a named server speaking ``protocol`` at ``url``.
 
@@ -66,46 +67,38 @@ class Capability(Generic[ClientT_co]):
     ``observations`` maps each record the capability can report of a run, such as a
     workspace's ``filetracking``, to the schema of its spans. Only the control channel
     opens one.
+
+    It serializes as the environment publishes it, at ``env_url``: the address that means
+    something outside the process that routed it. An ``mcp`` capability that names no
+    ``transport`` takes the one its URL's scheme implies.
     """
 
     name: str
     protocol: str
     url: str
-    params: dict[str, Any] = field(default_factory=dict)
+    params: dict[str, Any] = Field(default_factory=dict)
     env_url: str = ""
-    observations: dict[str, str] = field(default_factory=dict)
+    observations: dict[str, str] = Field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.env_url:
             object.__setattr__(self, "env_url", self.url)
+        if self.protocol == "mcp" and "transport" not in self.params:
+            scheme = urlsplit(self.url).scheme
+            transport = "websocket" if scheme in {"ws", "wss"} else "streamable-http"
+            object.__setattr__(self, "params", {**self.params, "transport": transport})
 
-    def to_manifest(self) -> dict[str, Any]:
-        manifest: dict[str, Any] = {
+    @model_serializer
+    def _as_published(self) -> dict[str, Any]:
+        published: dict[str, Any] = {
             "name": self.name,
             "protocol": self.protocol,
-            "url": self.url,
-            "params": dict(self.params),
+            "url": self.env_url,
+            "params": self.params,
         }
         if self.observations:
-            manifest["observations"] = dict(self.observations)
-        return manifest
-
-    @classmethod
-    def from_manifest(cls, data: dict[str, Any]) -> Capability:
-        protocol = data["protocol"]
-        url = data["url"]
-        params = dict(data["params"]) if "params" in data and data["params"] is not None else {}
-        if protocol == "mcp" and "transport" not in params:
-            params["transport"] = (
-                "websocket" if urlsplit(url).scheme in {"ws", "wss"} else "streamable-http"
-            )
-        return cls(
-            name=data["name"],
-            protocol=protocol,
-            url=url,
-            params=params,
-            observations=dict(data.get("observations") or {}),
-        )
+            published["observations"] = self.observations
+        return published
 
     @classmethod
     def ssh(

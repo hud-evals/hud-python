@@ -31,7 +31,7 @@ A capability is `(name, protocol, url, params)` - concrete wire data carrying th
 | `params` | `dict` | Protocol-specific connection params. |
 | `observations` | `dict[str, str]` | What the capability can report of a run, each observation's name mapped to the schema of its spans, such as `{"filetracking": "hud.filetracking.v1"}` on a tracked workspace. Only the rollout opens one, on its own stream beside the capability's. |
 
-`Capability.ssh`, `Capability.mcp` and `Capability.rfb` build a capability for their protocol: they set the `protocol`, fill in the URL's default scheme and port, and pack the params. Other protocols, `cdp` among them, use the constructor. `cap.to_manifest()` and `Capability.from_manifest(data)` convert to and from the wire format.
+`Capability.ssh`, `Capability.mcp` and `Capability.rfb` build a capability for their protocol: they set the `protocol`, fill in the URL's default scheme and port, and pack the params. Other protocols, `cdp` among them, use the constructor. A capability is a pydantic dataclass: it validates its fields, loads from its wire form with `Capability(**data)`, and serializes at the address the environment publishes it on.
 
 ## Spinning up a capability
 

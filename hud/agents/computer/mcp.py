@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import secrets
@@ -97,7 +98,7 @@ class _BridgeSettings(HudSettings):
 async def run_computer_mcp() -> None:
     """Run computer-use over stdio in a controller-side child process."""
     bridge = _BridgeSettings()
-    capability = Capability.from_manifest(json.loads(bridge.capability))
+    capability = Capability(**json.loads(bridge.capability))
     screenshot_encoding = TypeAdapter(ScreenshotEncoding).validate_json(bridge.screenshot_encoding)
 
     rfb = await RFBClient.connect(capability)
@@ -143,7 +144,8 @@ async def bridge_computer_mcp(
 
         environ = inherited_environment(
             {
-                RFB_CAPABILITY_ENV: json.dumps(capability.to_manifest(), separators=(",", ":")),
+                # The routed capability whole: the child dials its local address.
+                RFB_CAPABILITY_ENV: json.dumps(dataclasses.asdict(capability)),
                 SCREENSHOT_ENCODING_ENV: screenshot_encoding.model_dump_json(),
             }
         )

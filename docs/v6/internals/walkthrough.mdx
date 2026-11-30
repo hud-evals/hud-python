@@ -466,7 +466,7 @@ describes how it ends.
 ```python hud/environment/client.py · HudClient.hello
 async def hello(self):
     result = await self._call("hello", {})          # -> server session
-    bindings = [Capability.from_manifest(b) for b in result["bindings"]]
+    bindings = [Capability(**b) for b in result["bindings"]]
     self._session_id, self._bindings = result["session_id"], bindings
 ```
 
@@ -478,7 +478,7 @@ the loop sends back as the reply:
 if method == "hello":
     # ... the connection's first hello opens the session ...
     result = {"session_id": session.session_id,
-              "bindings": [c.to_manifest() for c in env.capabilities]}
+              "bindings": to_jsonable_python(env.capabilities)}
 ```
 
 The heartbeat re-sends that `hello` on the open session. Then `rollout` starts the task.

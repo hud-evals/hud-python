@@ -111,7 +111,7 @@ class HudClient:
         """Open this connection's session, which closes with the connection."""
         result = await self._call("hello", {})
         self._session_id = result["session_id"]
-        self._bindings = [Capability.from_manifest(binding) for binding in result["bindings"]]
+        self._bindings = [Capability(**binding) for binding in result["bindings"]]
 
     @asynccontextmanager
     async def setup(

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import pytest
+from pydantic_core import to_jsonable_python
 
 from hud import Environment
 from hud.capabilities import SSHClient
@@ -131,7 +132,7 @@ async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with
         assert address.hostname is not None and address.port is not None
         async with relay(address.hostname, address.port) as flaky:
             flaky.refuse(2)
-            binding = {**shell_binding.to_manifest(), "url": "ssh://agent@environment:22"}
+            binding = {**to_jsonable_python(shell_binding), "url": "ssh://agent@environment:22"}
             hello = {"session_id": "s-1", "env": {"name": "stub", "version": "1.0"}}
             async with control_peer(
                 [

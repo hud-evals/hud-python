@@ -174,7 +174,7 @@ verifier_mounts = (
 env = Environment(CONFIG.name)
 verifier_lock = asyncio.Lock()
 for capability in CONFIG.capabilities:
-    env.add_capability(Capability.from_manifest(capability))
+    env.add_capability(Capability(**capability))
 workspace = env.workspace(
     TASK_WORKDIR,
     guest_path=WORKDIR.as_posix(),

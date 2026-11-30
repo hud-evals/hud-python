@@ -19,7 +19,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    field_serializer,
     field_validator,
 )
 
@@ -96,19 +95,6 @@ class Setup(BaseModel):
         if isinstance(value, str):
             return [PromptMessage(role="user", content=TextContent(type="text", text=value))]
         return value
-
-    @field_validator("capabilities", mode="before")
-    @classmethod
-    def _manifests(cls, value: Any) -> Any:
-        if not isinstance(value, list):
-            return value
-        return [Capability.from_manifest(c) if isinstance(c, dict) else c for c in value]
-
-    @field_serializer("capabilities")
-    def _dump_capabilities(self, capabilities: list[Capability]) -> list[dict[str, Any]]:
-        # A capability's address is where the environment serves it; a routed copy's
-        # local address means nothing outside the process that routed it.
-        return [{**c.to_manifest(), "url": c.env_url} for c in capabilities]
 
 
 def _parameter_signature(func: types.FunctionType) -> inspect.Signature:

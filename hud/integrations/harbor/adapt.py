@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic_core import to_jsonable_python
 
 from hud.capabilities.base import Capability
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, VISITOR_PORT, Peer
@@ -669,15 +670,17 @@ def adapt(
                     else {**verifier_phase.environment.env, **verifier_phase.env}
                 ),
             ),
-            capabilities=[
-                Capability.mcp(
-                    name=server.name,
-                    url=cast("str", server.url),
-                    transport=server.transport,
-                ).to_manifest()
-                for server in environment.mcp_servers
-                if server.transport != "stdio"
-            ],
+            capabilities=to_jsonable_python(
+                [
+                    Capability.mcp(
+                        name=server.name,
+                        url=cast("str", server.url),
+                        transport=server.transport,
+                    )
+                    for server in environment.mcp_servers
+                    if server.transport != "stdio"
+                ]
+            ),
             local_aliases=["main"],
             peers=peers,
         )
