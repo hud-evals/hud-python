@@ -1,10 +1,3 @@
-"""``SSHClient`` against a real ``env.workspace`` served on loopback.
-
-Most tests connect to the workspace's ``ssh`` capability through
-``relayed`` (``tests/capabilities/conftest.py``), which can sever the connection
-mid-command or stall a handshake.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -37,7 +30,6 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the workspace s
 
 @asynccontextmanager
 async def shell(tmp_path: Path) -> AsyncGenerator[tuple[SSHClient, FlakyRelay, Path]]:
-    """A client connected to a served workspace's ``ssh`` capability through a relay."""
     root = tmp_path / "workspace"
     root.mkdir()
     environment = Environment("ssh-faults")
@@ -157,10 +149,7 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
 
 
 async def ended(client: SSHClient, pid_file: str) -> bool:
-    """Whether the process whose pid ``pid_file`` holds is gone (a zombie counts as gone).
-
-    Asked through the workspace, whose pid namespace the pid belongs to.
-    """
+    """Whether the process whose pid ``pid_file`` holds is gone (a zombie counts as gone)."""
     stat = await client.run(f"cat /proc/$(cat {pid_file})/stat", check=False)
     return stat.exit_status != 0 or str(stat.stdout).split(") ", 1)[1][0] == "Z"
 

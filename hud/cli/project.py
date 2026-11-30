@@ -1,5 +1,3 @@
-"""Projects: platform records, placement, and the ``hud project`` commands."""
-
 from __future__ import annotations
 
 import uuid
@@ -97,7 +95,6 @@ class Placement:
     def resolve(
         cls, platform: PlatformClient, link: DirectoryLink, *, flag: str | None
     ) -> Placement:
-        """The configured Project, most specific source first."""
         for ref, source in (
             (flag, "--project"),
             (str(link.project_id) if link.project_id else None, str(CONFIG_PATH)),
@@ -119,19 +116,19 @@ class Placement:
 
 project_app = CLI(
     name="project",
-    help="Show and choose the Project for new environments and tasksets",
+    help="Show and choose the Project for new environments and tasksets\n\n"
+    "Without a subcommand, shows the Project selected for this directory.",
     add_completion=False,
     rich_markup_mode="rich",
 )
 
 
-@project_app.command("list")
+@project_app.command("list", help="List all visible Projects and their canonical IDs.")
 def list_command(
     quiet: bool = typer.Option(
         False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
     ),
 ) -> Any:
-    """List all visible Projects and their canonical IDs."""
     platform = PlatformClient.from_settings()
     projects: list[Project] = []
     while True:
@@ -157,7 +154,10 @@ def list_command(
     return [project.model_dump(mode="json") for project in projects]
 
 
-@project_app.command("create")
+@project_app.command(
+    "create",
+    help="Create a Project and link this directory unless --no-use is passed.",
+)
 def create_command(
     ctx: typer.Context,
     name: str = typer.Argument(..., help="Name for the new Project"),
@@ -173,7 +173,6 @@ def create_command(
         help="Skip confirmation prompts (required in non-interactive terminals).",
     ),
 ) -> Any:
-    """Create a Project and link this directory unless --no-use is passed."""
     platform = PlatformClient.from_settings()
     payload = {"name": name}
     if description:
@@ -196,7 +195,10 @@ def create_command(
     return created.model_dump(mode="json")
 
 
-@project_app.command("use")
+@project_app.command(
+    "use",
+    help="Link a directory to a Project in .hud/config.json for this account and team.",
+)
 def use_command(
     ctx: typer.Context,
     ref: str = typer.Argument(..., help="Project name or ID (see hud project list)"),
@@ -204,7 +206,6 @@ def use_command(
         False, "--dry-run", help="Print the planned action without making changes."
     ),
 ) -> Any:
-    """Link a directory to a Project in .hud/config.json for this account and team."""
     platform = PlatformClient.from_settings()
     state = DirectoryState(AuthScope.resolve(platform), ctx.meta["hud_project_directory"] or ".")
     state.load()
@@ -225,7 +226,6 @@ def project_callback(
     ctx: typer.Context,
     directory: str | None = typer.Option(None, "--directory", "-C"),
 ) -> Any:
-    """Show the Project selected for this directory."""
     ctx.meta["hud_project_directory"] = directory
     if ctx.invoked_subcommand is not None:
         return

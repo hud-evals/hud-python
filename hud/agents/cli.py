@@ -1,5 +1,3 @@
-"""Process boundary for JSONL CLI agents."""
-
 # No ``from __future__ import annotations``: the rollout reads ``CLIAgent.__call__``'s
 # parameters at runtime to learn what a CLI agent takes.
 
@@ -208,7 +206,7 @@ async def resolve_executable(
     command: str,
     managed_paths: dict[str, str],
 ) -> str:
-    """Resolve a CLI against the live SSH target: its managed path, else its PATH."""
+    """Resolve a CLI against the live SSH target: its runtime-bundle path, else its PATH."""
     if ssh.capability.params.get("shell", "bash") in WINDOWS_SHELLS:
         result = await ssh.run(
             powershell("[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture"),
@@ -256,7 +254,7 @@ def _normalize_arch(value: str) -> str:
     normalized = {
         "amd64": "x64",
         "x86_64": "x64",
-        "x64": "x64",  # Windows RuntimeInformation.OSArchitecture
+        "x64": "x64",
         "arm64": "arm64",
         "aarch64": "arm64",
     }.get(value)

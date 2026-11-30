@@ -1,7 +1,3 @@
-"""``HostedRuntime``: the platform runs the whole rollout; this process submits it, polls
-its trace to a terminal state, and folds the result into a ``Run``. A deadline or a
-cancel here cancels the rollout on the platform."""
-
 from __future__ import annotations
 
 import asyncio

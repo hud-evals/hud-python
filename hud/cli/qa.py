@@ -1,5 +1,3 @@
-"""List, run, and inspect HUD's QA checks on evaluation traces and tasks."""
-
 from __future__ import annotations
 
 import time
@@ -114,7 +112,6 @@ def _from_result(result: dict[str, Any]) -> _Presentation:
 
 
 def _presentation(row: dict[str, Any]) -> _Presentation:
-    """How a ``/v2/qa/results`` row reads; the row's own verdict wins over its output's."""
     status = str(row["status"])
     if status == "error":
         error = row.get("error")
@@ -136,7 +133,6 @@ def _verdict(result: dict[str, Any], view: _Presentation) -> Text:
 
 
 def _headline(text: str | None) -> Markdown | str:
-    """The first non-empty line of a markdown summary."""
     line = next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
     return Markdown(line) if line else "-"
 
@@ -146,14 +142,12 @@ def _level(result: dict[str, Any]) -> Level:
 
 
 def _subject_id(result: dict[str, Any]) -> str:
-    """The trace or task a result judges."""
     if _level(result) is Level.task:
         return str(result["subject_task_id"])
     return str(result["subject_trace_id"])
 
 
 def _print_results(results: list[dict[str, Any]], level: Level) -> None:
-    """One table row per result: trace or task, check, verdict, and the summary's first line."""
     if not results:
         hud_console.stdout.print("[yellow]No QA results found.[/yellow]")
         return
@@ -198,7 +192,6 @@ def _finding_panel(index: int, finding: _Finding) -> Panel:
 
 
 def _print_result(result: dict[str, Any], web_url: str) -> None:
-    """One result in full: verdict, details, markdown summary, findings, and links."""
     level = _level(result)
     subject_id = _subject_id(result)
     view = _presentation(result)
@@ -261,7 +254,6 @@ def _results(
 
 
 def _checks_level(platform: PlatformClient, check_keys: list[str]) -> Level:
-    """The one level every named check runs at."""
     catalog = platform.get("/qa/checks", _Catalog)["checks"]
     levels = {check["key"]: check["subject_type"] for check in catalog}
     unknown = [key for key in check_keys if key not in levels]
@@ -298,7 +290,16 @@ qa_app = CLI(
 )
 
 
-@qa_app.command("list")
+@qa_app.command(
+    "list",
+    help="""List the QA checks HUD runs on evaluation traces and tasks.
+
+    [not dim]Examples:
+        hud qa list
+        hud qa list --level task
+        hud qa list --json
+        hud qa list --quiet[/not dim]""",
+)
 def list_command(
     quiet: bool = typer.Option(
         False, "--quiet", "-q", help="Print one check key per line, with no headers (for piping)."
@@ -307,14 +308,6 @@ def list_command(
         None, "--level", case_sensitive=False, help="Only the checks that run at this level."
     ),
 ) -> Any:
-    """List the QA checks HUD runs on evaluation traces and tasks.
-
-    [not dim]Examples:
-        hud qa list
-        hud qa list --level task
-        hud qa list --json
-        hud qa list --quiet[/not dim]
-    """
     catalog = PlatformClient.from_settings().get("/qa/checks", _Catalog)
     checks = [
         check for check in catalog["checks"] if level is None or check["subject_type"] == level
@@ -343,7 +336,20 @@ def list_command(
     return response
 
 
-@qa_app.command("run")
+@qa_app.command(
+    "run",
+    help="""Run QA checks on completed evaluation traces or on tasks as one run.
+
+    The checks decide what the IDs are: trace-level checks take traces, task-level
+    checks take tasks and judge each task's current version.
+
+    [not dim]Examples:
+        hud qa run failure_analysis <trace-id>
+        hud qa run reward_hacking,false_positive <trace-id> <trace-id> --no-wait --json
+        hud qa run task_reward_exploit,task_failure_analysis <task-id>
+        hud qa run failure_analysis <trace-id> --yes --json
+        hud qa run failure_analysis <trace-id> --dry-run --json[/not dim]""",
+)
 def run_checks(
     checks: str = typer.Argument(
         ...,
@@ -382,18 +388,6 @@ def run_checks(
         help="Skip confirmation prompts (required in non-interactive terminals).",
     ),
 ) -> Any:
-    """Run QA checks on completed evaluation traces or on tasks as one run.
-
-    The checks decide what the IDs are: trace-level checks take traces, task-level
-    checks take tasks and judge each task's current version.
-
-    [not dim]Examples:
-        hud qa run failure_analysis <trace-id>
-        hud qa run reward_hacking,false_positive <trace-id> <trace-id> --no-wait --json
-        hud qa run task_reward_exploit,task_failure_analysis <task-id>
-        hud qa run failure_analysis <trace-id> --yes --json
-        hud qa run failure_analysis <trace-id> --dry-run --json[/not dim]
-    """
     check_keys = list(dict.fromkeys(key.strip() for key in checks.split(",") if key.strip()))
     if not check_keys:
         raise CliError(
@@ -453,7 +447,17 @@ def run_checks(
     return Result(results) if failed else results
 
 
-@qa_app.command("results")
+@qa_app.command(
+    "results",
+    help="""Inspect the QA result in effect for every check on the given traces or tasks.
+
+    A task's result in effect is the latest one on its current version.
+
+    [not dim]Examples:
+        hud qa results <trace-id>
+        hud qa results --level task <task-id>
+        hud qa results --level task <task-id> --history --json[/not dim]""",
+)
 def list_results(
     ids: list[UUID] = typer.Argument(
         ...,
@@ -471,15 +475,6 @@ def list_results(
         ),
     ),
 ) -> Any:
-    """Inspect the QA result in effect for every check on the given traces or tasks.
-
-    A task's result in effect is the latest one on its current version.
-
-    [not dim]Examples:
-        hud qa results <trace-id>
-        hud qa results --level task <task-id>
-        hud qa results --level task <task-id> --history --json[/not dim]
-    """
     results = _results(
         PlatformClient.from_settings(),
         level,

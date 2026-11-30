@@ -25,7 +25,7 @@ from hud.utils.process import ProcessGroup, ProcessOutput, ProcessResult, create
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-if sys.platform != "win32":  # the pty a session runs on has no Windows analogue
+if sys.platform != "win32":
     import pty
 
 _AF_NETLINK = getattr(socket, "AF_NETLINK", 16)
@@ -284,8 +284,6 @@ def _map_identities(pid: int) -> None:
 
 
 class NamespaceProcess:
-    """A process launched by a ``NamespaceHost``."""
-
     def __init__(self, process: asyncssh.SSHClientProcess[bytes]) -> None:
         self._process = process
         self.stdin = process.stdin

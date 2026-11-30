@@ -1,8 +1,3 @@
-"""What an agent's shell session carries over the SSH wire, and what survives it.
-
-The ``backing`` axis runs each scenario on whatever the host gives and in the sandbox lane.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -34,16 +29,13 @@ BACKINGS = [
 
 
 async def alive(client: SSHClient, pid: int) -> bool:
-    """Whether ``pid``, as the session numbers it, is a live process (an unreaped zombie
-    counts as gone). A sandbox numbers its processes in a pid namespace of its own."""
+    """Whether ``pid`` in the session's pid namespace is live; an unreaped zombie is gone."""
     status = (await client.run(f"ps -o stat= -p {pid}")).stdout
     assert isinstance(status, str)
     return bool(status.strip()) and not status.strip().startswith("Z")
 
 
 async def test_output_arrives_while_the_command_is_still_running(tmp_path: Path) -> None:
-    """Held until exit, a long build tells the agent nothing while it runs and
-    a session that never exits says nothing at all."""
     async with shell(tmp_path / "root") as (_, client):
         started = time.monotonic()
         process = await client.conn.create_process("echo first; sleep 5; echo second")
@@ -98,8 +90,6 @@ async def test_a_session_carries_its_streams_and_exit_status(
 async def test_a_session_that_asks_for_a_terminal_gets_one(
     tmp_path: Path, backing: dict[str, Any]
 ) -> None:
-    """Programs branch on isatty: without a pty they take their batch path, so
-    a terminal task is graded on behaviour a terminal would never produce."""
     async with shell(tmp_path / "root", **backing) as (_, client):
         with_pty = await client.conn.run(
             "test -t 0 && test -t 1 && echo TTY || echo NOT_TTY; stty size",
@@ -118,7 +108,6 @@ async def test_a_session_that_asks_for_a_terminal_gets_one(
 async def test_a_resize_does_not_cost_the_session_its_keyboard(
     tmp_path: Path, backing: dict[str, Any]
 ) -> None:
-    """Resizing the terminal leaves the session reading its input."""
     async with shell(tmp_path / "root", **backing) as (_, client):
         process = await client.conn.create_process(
             "cat", term_type="xterm-256color", term_size=(80, 24)

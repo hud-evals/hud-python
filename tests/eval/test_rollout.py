@@ -1,6 +1,3 @@
-"""One rollout: what the agent is handed, and how what the agent, the grader or a
-deadline did decides the run's reward, status and error."""
-
 # No ``from __future__ import annotations``: the rollout reads the test agents' ``__call__``
 # parameters at runtime.
 
@@ -49,8 +46,6 @@ async def test_the_agent_is_handed_the_prompt_as_turns() -> None:
 
 
 class OpenpiClient(CapabilityClient):
-    """A client for an ``openpi`` protocol."""
-
     protocol: ClassVar[str] = "openpi"
 
     @classmethod

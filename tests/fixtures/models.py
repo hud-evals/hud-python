@@ -1,20 +1,3 @@
-"""Scripted model providers behind the fake inference gateway.
-
-One provider-neutral script answers the four wire protocols hud's agents speak:
-
-- OpenAI Chat Completions: ``POST /chat/completions``
-- OpenAI Responses: ``POST /responses``
-- Anthropic Messages, streamed as server-sent events: ``POST /v1/messages``, or
-  unstreamed through Bedrock: ``POST /model/{model}/invoke``
-- Gemini: ``POST /v1beta/models/{model}:generateContent``, or ``:streamGenerateContent``
-  as server-sent events
-
-A script is a list of turns, or a function from ``ModelRequest`` to a turn.
-The turn a request gets is read from the conversation the request carries (how
-many assistant turns it already holds), so one script serves many concurrent
-rollouts. Agents reach the script through ``HUD_GATEWAY_URL`` or a ``base_url``.
-"""
-
 from __future__ import annotations
 
 import itertools
@@ -39,14 +22,7 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class Turn:
-    """One assistant turn. ``fail`` answers with an HTTP error instead, such as a 529 or 400.
-
-    ``native`` holds provider-native entries appended after the tool calls as they
-    are: Responses output items, Anthropic content blocks, Gemini parts or Chat
-    Completions tool calls. ``finish`` replaces the protocol's finish reason, and
-    ``extra`` is merged into the turn's envelope: the Chat Completions choice, the
-    Responses response, the Anthropic message or the Gemini candidate.
-    """
+    """One assistant turn. ``fail`` answers with an HTTP error instead, such as a 529 or 400."""
 
     text: str | None = None
     tool_calls: tuple[ToolCall, ...] = ()
@@ -72,8 +48,6 @@ def stream_error(kind: str, *, headers: dict[str, str] | None = None) -> Turn:
 
 @dataclass(frozen=True)
 class ModelRequest:
-    """A model request as the provider received it, with the turn it asks for."""
-
     protocol: str
     model: str
     body: dict[str, Any]
@@ -82,7 +56,6 @@ class ModelRequest:
 
     @property
     def tools(self) -> list[str]:
-        """Names of the tools the request offers."""
         names: list[str] = []
         for tool in self.body.get("tools") or []:
             if self.protocol == "gemini":
@@ -181,7 +154,6 @@ class Models:
         self._turns, self._policy = list(turns), None
 
     def respond(self, policy: Callable[[ModelRequest], Turn]) -> None:
-        """Answer every request with ``policy(request)``."""
         self._turns, self._policy = [], policy
 
     def queue(self, turns: Sequence[Turn]) -> None:

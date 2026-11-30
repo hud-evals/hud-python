@@ -1,6 +1,3 @@
-"""Where a run's spans go: local span files and the HUD telemetry service, and when an
-upload is flushed."""
-
 from __future__ import annotations
 
 import subprocess

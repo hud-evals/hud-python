@@ -35,7 +35,6 @@ def _api() -> ApiClient:
 
 
 async def _create_once(daytona: AsyncDaytona, snapshot: str, ephemeral: bool) -> float:
-    """Time one create, then delete the sandbox."""
     started = time.perf_counter()
     sandbox = await daytona.create(
         CreateSandboxFromSnapshotParams(

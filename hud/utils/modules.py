@@ -1,5 +1,3 @@
-"""Load authored Python source files and directories."""
-
 from __future__ import annotations
 
 import contextlib

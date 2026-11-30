@@ -1,10 +1,3 @@
-"""What the example promises: hinted arguments, safe staging, weighted grading, the runtime key.
-
-Each test starts a fresh environment process against the stand-in platform in
-``conftest.py``, starts a task with the arguments a task row carries, and grades
-an answer: what a rollout does, without an agent.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,7 +31,6 @@ def row(attachments: list[dict] | None = None, criteria: list[dict] | None = Non
 
 @asynccontextmanager
 async def served(task: Task):
-    """A fresh environment process serving ``task``, and a client connected to it."""
     async with SubprocessRuntime(ENV_SOURCE)(task) as runtime, connect(runtime) as client:
         yield client
 

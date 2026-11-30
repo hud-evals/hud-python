@@ -1,5 +1,3 @@
-"""HTTP request utilities for the HUD API."""
-
 from __future__ import annotations
 
 import asyncio
@@ -56,7 +54,6 @@ def _retry_delay(
 
 
 def _retry_after_seconds(response: httpx2.Response) -> float | None:
-    """The wait the API advised in ``Retry-After`` (delay-seconds form), capped; None if absent."""
     value = response.headers.get("Retry-After")
     if value is None:
         return None
@@ -72,7 +69,6 @@ def _retry_after_seconds(response: httpx2.Response) -> float | None:
 def _response_retry_wait(
     response: httpx2.Response, attempt: int, max_retries: int, retry_delay: float, url: str
 ) -> float:
-    """Seconds to wait before retrying a response: the advised wait, else the shared backoff."""
     advised = _retry_after_seconds(response)
     if advised is None:
         return _retry_delay(
@@ -107,7 +103,6 @@ _announced_deprecations: set[tuple[str, str, str]] = set()
 
 
 def _warn_if_deprecated(method: str, response: httpx2.Response) -> None:
-    """Warn once per process for each deprecation notice the HUD API sends."""
     if "Deprecation" not in response.headers:
         return
     notice = (
@@ -133,7 +128,6 @@ def _warn_if_deprecated(method: str, response: httpx2.Response) -> None:
 
 
 def _parse_reply(response: httpx2.Response, reply: type[T] | None) -> Any:
-    """The body as ``reply``, or its decoded JSON without one; a 204 or empty body is ``{}``."""
     try:
         payload = {} if response.status_code == 204 or not response.content else response.json()
         return payload if reply is None else TypeAdapter(reply).validate_python(payload)

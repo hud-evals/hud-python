@@ -25,5 +25,4 @@ def json_safe_value(value: Any) -> Any:
 
 
 def json_safe_dict(values: dict[str, Any]) -> dict[str, Any]:
-    """Serialize a mapping into JSON-compatible data."""
     return {key: json_safe_value(value) for key, value in values.items()}

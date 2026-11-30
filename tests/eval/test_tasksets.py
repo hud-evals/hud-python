@@ -1,7 +1,3 @@
-"""Tasksets: the rows a source, a data file or the platform holds, and how ``Task.run`` and
-``Taskset.run`` expand them into rollouts that are placed, bounded and collected into one
-``Job``."""
-
 from __future__ import annotations
 
 import asyncio

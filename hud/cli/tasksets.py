@@ -1,5 +1,3 @@
-"""Platform tasksets for the CLI: finding one, diffing a local taskset against it, uploading."""
-
 from __future__ import annotations
 
 import json
@@ -30,8 +28,6 @@ class TaskUploadResult(TypedDict):
 
 @dataclass(slots=True)
 class SyncPlan:
-    """Diff between a local taskset and a remote taskset."""
-
     to_create: list[Task] = field(default_factory=list)
     to_update: list[Task] = field(default_factory=list)
     unchanged: list[Task] = field(default_factory=list)
@@ -121,7 +117,6 @@ class TasksetRecord(BaseModel):
 
 
 def find_taskset(platform: PlatformClient, name_or_id: str) -> TasksetRecord | None:
-    """The platform taskset with this id or name, or None when there is none."""
     taskset_id = taskset_id_for(platform, name_or_id)
     if taskset_id is None:
         return None

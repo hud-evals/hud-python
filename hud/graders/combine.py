@@ -1,5 +1,3 @@
-"""``combine`` — the native subscore combiner."""
-
 from __future__ import annotations
 
 import asyncio
@@ -56,7 +54,6 @@ async def _ready(subscore: SubScore) -> SubScore:
 
 
 def _unique_names(names: list[str]) -> list[str]:
-    """``names`` with every repeated name suffixed ``-1``, ``-2``, ..., skipping names in use."""
     counts = Counter(names)
     taken = set(names)
     last_suffix: dict[str, int] = {}

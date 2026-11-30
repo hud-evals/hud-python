@@ -1,5 +1,3 @@
-"""Small HUD environment used by the Fireworks Serverless RL cookbook."""
-
 from __future__ import annotations
 
 import re
@@ -25,9 +23,8 @@ def grade_final_integer(answer: str | None, expected: int) -> Grade:
     )
 
 
-@env.template()
+@env.template(description="Reward the correct final integer for a multiplication problem.")
 async def multiply(a: int, b: int):
-    """Reward the correct final integer for a multiplication problem."""
     answer = yield (
         f"What is {a} * {b}? Work it out, then put the final integer on its own "
         "line at the end of your answer."

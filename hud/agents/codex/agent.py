@@ -1,5 +1,3 @@
-"""Codex CLI harness over a workspace SSH capability."""
-
 from __future__ import annotations
 
 import json
@@ -41,8 +39,6 @@ def _toml_table(values: dict[str, str]) -> str:
 
 
 class CodexEvents:
-    """Translate ``codex exec --json`` events into canonical HUD steps."""
-
     def __init__(self, run: Run, *, model: str, started_at: str) -> None:
         self.run = run
         self.model = model
@@ -267,7 +263,6 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                     f"MCP server name {capability.name!r} cannot be a codex config key; "
                     "use letters, digits, '_' and '-'"
                 )
-            # Codex runs inside the environment, where the server lives.
             args.extend(
                 ["-c", f"mcp_servers.{capability.name}.url={json.dumps(capability.env_url)}"]
             )
@@ -304,7 +299,6 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                 args.extend(["-c", f"model_providers.inference.http_headers={headers}"])
 
         args.append("-")
-        # Injected credentials get a throwaway CODEX_HOME; otherwise an ambient login applies.
         if ssh.capability.params.get("shell", "bash") in WINDOWS_SHELLS:
             invocation = (
                 f"& {powershell_quote(executable)} "

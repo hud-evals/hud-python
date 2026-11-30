@@ -1,5 +1,3 @@
-"""Generated environment projects: ``hud init`` output with the SDK from this checkout installed."""
-
 from __future__ import annotations
 
 import json
@@ -37,8 +35,6 @@ def system_python() -> str:
 
 @dataclass(frozen=True)
 class Project:
-    """A generated project and its own ``hud``, run from the project's environment."""
-
     root: Path
     python: Path
 
@@ -58,7 +54,6 @@ class Project:
         )
 
     def check(self) -> None:
-        """The template's own lint and tests, as a user runs them before deploying."""
         for args in CHECKS:
             completed = self.run(*args)
             assert completed.returncode == 0, (
@@ -80,7 +75,6 @@ class Project:
             ignored.write("!.hud-sdk/\n!.hud-sdk/**\n")
 
     def write_rows(self, data_file: str | None) -> Path:
-        """Write the first task as a JSON row beside the env source, attaching ``data_file``."""
         exported = self.run("-c", EXPORT_TASKS)
         assert exported.returncode == 0, exported.stderr
         row = json.loads((self.root / ".hud" / "tasks.json").read_text())[0]
@@ -101,12 +95,7 @@ def generate(
     uv: Uv,
     environment: Path | None = None,
 ) -> Project:
-    """``hud init`` a project from ``template``, then install this checkout's SDK into it.
-
-    The wheel is copied into the project, as a deploy needs it inside the build
-    context. ``environment`` installs the project's Python somewhere other than
-    ``.venv``, the way an image does.
-    """
+    """``hud init`` a project from ``template``, then install this checkout's SDK into it."""
     created = hud("init", directory.name, "--dir", str(directory.parent), "--template", template)
     assert created.exit_code == 0, created
     bundled = directory / ".hud-sdk" / wheel.name

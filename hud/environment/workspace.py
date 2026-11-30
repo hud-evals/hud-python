@@ -1,5 +1,3 @@
-"""Workspace: a directory + bwrap-isolated SSH server."""
-
 from __future__ import annotations
 
 import asyncio
@@ -55,7 +53,7 @@ from hud.utils.process import (
     inherit_environment,
 )
 
-if sys.platform != "win32":  # the pty a session runs on has no Windows analogue
+if sys.platform != "win32":
     import fcntl
     import pty
     import termios
@@ -266,7 +264,6 @@ class Bubblewrap:
 
 
 def usable_bwrap() -> Bubblewrap | None:
-    """A working bubblewrap launch mode for this host, if one exists."""
     probe = _probe_bwrap()
     return probe if isinstance(probe, Bubblewrap) else None
 
@@ -422,7 +419,6 @@ DEFAULT_SYSTEM_MOUNTS: tuple[Mount, ...] = (
     Mount("symlink", src="usr/sbin", dst="/sbin"),
     Mount("proc", dst="/proc"),
     Mount("dev", dst="/dev"),
-    # World-writable like a host /tmp, so unprivileged sessions get scratch space.
     Mount("tmpfs", dst=_SANDBOX_TMP, mode=0o1777),
 )
 
@@ -457,10 +453,6 @@ def _without_harness_config(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def _env_argv(env: Mapping[str, str]) -> list[str]:
-    """``env -i`` and its assignments: an exact environment for what follows.
-
-    Understood by every bubblewrap, unlike ``--clearenv``, which 0.4 lacks.
-    """
     env_bin = shutil.which("env") or "/usr/bin/env"
     return [env_bin, "-i", *(f"{k}={v}" for k, v in env.items())]
 
@@ -473,11 +465,6 @@ def _open_pty(process: asyncssh.SSHServerProcess[bytes]) -> tuple[int, int]:
 
 
 def _set_winsize(fd: int, width: int, height: int, pixwidth: int, pixheight: int) -> None:
-    """Tell the terminal how big it is.
-
-    Full-screen programs lay out against this and never re-measure, so a stale
-    size leaves them drawing to the wrong shape for the rest of the session.
-    """
     with contextlib.suppress(OSError):
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, pixwidth, pixheight))
 
@@ -499,7 +486,6 @@ def _ctty_argv() -> list[str]:
 
 
 async def _pty_streams(master_fd: int) -> tuple[asyncio.StreamWriter, ProcessOutput]:
-    """Async input and bounded output capture for a terminal."""
     loop = asyncio.get_running_loop()
     output = ProcessOutput(master_fd)
     await output.start()
@@ -585,8 +571,6 @@ class Workspace:
         self.local_aliases = frozenset(local_aliases)
         self.ports = frozenset(ports)
         self._egress: Egress | None = None
-        # The workspace's own /etc/hosts (the host's, plus its peers),
-        # materialized alongside the session keys when there is one to write.
         self._hosts_path: Path | None = None
         self.env: dict[str, str] = dict(env or {})
         self._system_mounts: tuple[Mount, ...] = tuple(
@@ -604,8 +588,6 @@ class Workspace:
         self._ssh_user = user
         self._shell_uid = shell_uid
         self._shell_gid = shell_gid
-        # Whether the root is chowned to the shell identity at start. Off where the
-        # image staged it already: whose it is, is the image's statement.
         self._hand_over_root = hand_over_root
         self._require_isolation = require_isolation
         self._acceptor: asyncssh.SSHAcceptor | None = None
@@ -618,17 +600,12 @@ class Workspace:
         self._bound_port: int | None = None
         self._track_files = track_files
         self._file_tracker: FileTracker | None = None
-        # The sandbox sessions run in, spawned on first use and held until
-        # discard_sandbox(). Its namespaces are what makes a process the agent
-        # backgrounds outlive the command that started it.
         self._sandbox: asyncio.subprocess.Process | None = None
         self._sandbox_init: int | None = None
         self._namespace: NamespaceHost | None = None
         self._bridge: NamespaceProcess | None = None
         # The ``(host, port)`` addresses the bridge listens on.
         self._listening: set[tuple[str, int]] = set()
-        # Sessions start concurrently (an agent can issue parallel tool calls),
-        # and two that each started a sandbox would not share one.
         self._sandbox_lock = asyncio.Lock()
         # The bridge has one fixed visitor route, so its socket and policy have
         # one owner for the full lifetime of each visiting command.
@@ -664,8 +641,6 @@ class Workspace:
             egress = Egress(self._credentials_dir() / "visitor", allowed, token=token)
             egress.start()
             try:
-                # The peers are the workspace's, bound by its own bridge: a visitor
-                # reaches them at those addresses, so they stay out of its proxy.
                 yield proxy_environment(
                     VISITOR_PORT,
                     self.addresses,
@@ -741,7 +716,6 @@ class Workspace:
     async def _connections_installed(
         self, connections: Sequence[Connection]
     ) -> AsyncGenerator[tuple[str, ...]]:
-        """Install one process's connections for it for the block; a held name is refused."""
         if connections and not self.supports_process_connections:
             raise RuntimeError("this workspace does not support process-bound connections")
         with contextlib.ExitStack() as installed:
@@ -768,22 +742,14 @@ class Workspace:
             yield tuple(connection.name for connection in connections)
 
     def _shell_identity(self) -> tuple[int, int] | None:
-        """The (uid, gid) agent sessions drop to, if they drop at all.
-
-        Only when serving as root on Linux: off root the option is a
-        documented no-op.
-        """
         if self._shell_uid is None or not _is_root() or sys.platform != "linux":
             return None
         return self._shell_uid, self._shell_uid if self._shell_gid is None else self._shell_gid
 
     def _prepare_runtime(self) -> None:
-        """Materialize filesystem credentials and bind the SSH socket."""
         if self._sock is not None:
             return
         if self._shell_uid is not None and _is_root() and self._shell_identity() is None:
-            # Fail closed: serving as root while unable to drop would run every
-            # agent shell as root, exactly what shell_uid exists to prevent.
             raise RuntimeError(
                 "shell_uid is set and the server is root, but privileges can only be "
                 "dropped on Linux. Refusing to serve agent shells as root."
@@ -846,9 +812,7 @@ class Workspace:
             raise
 
     async def _start_file_tracking(self) -> None:
-        """Take the baseline snapshot."""
         tracker = FileTracker(self.root)
-        # The baseline walk is CPU-bound; keep it off the event loop.
         await asyncio.get_running_loop().run_in_executor(None, tracker.take_baseline)
         self._file_tracker = tracker
 
@@ -897,7 +861,6 @@ class Workspace:
 
     @property
     def ssh_client_key_path(self) -> Path:
-        """Ephemeral client private key path."""
         self._prepare_runtime()
         assert self._client_key_path is not None
         return self._client_key_path
@@ -1160,27 +1123,14 @@ class Workspace:
     def _command_env(
         self, env: Mapping[str, str] | None = None, *, inherit_workspace_env: bool = True
     ) -> dict[str, str]:
-        """The environment a workspace command starts from.
-
-        The serving process's minus ``HUD_`` variables, then the workspace's own
-        unless ``inherit_workspace_env`` is false, then ``env``.
-        """
         workspace_env = self.env if inherit_workspace_env else {}
         return {**_without_harness_config(inherit_environment()), **workspace_env, **(env or {})}
 
     def _full_env(self, env: Mapping[str, str] | None = None) -> dict[str, str]:
-        """The environment a session starts from, however it is placed.
-
-        A session dropped to ``shell_uid`` starts from a minimal environment
-        built from scratch; any other starts from a command's. Both carry the
-        egress proxy, the workspace network's only route out.
-        """
         proxy = self._egress.environment() if self._egress is not None else {}
         if self._shell_identity() is not None:
             base = {
                 "PATH": inherit_environment().get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-                # The server's HOME (/root) is unreadable by the dropped uid;
-                # the workspace is the one directory guaranteed writable.
                 "HOME": self._guest_path,
                 "TERM": inherit_environment().get("TERM", "xterm"),
             }
@@ -1220,10 +1170,8 @@ class Workspace:
         if (live := self._live_sandbox_pid()) is not None:
             return live
         async with self._sandbox_lock:
-            # Another session may have started it while this one waited.
             if (live := self._live_sandbox_pid()) is not None:
                 return live
-            # A sandbox whose owner died leaves processes and state behind.
             await self.discard_sandbox()
             return await self._start_sandbox()
 
@@ -1234,7 +1182,6 @@ class Workspace:
         return self._sandbox_init
 
     async def _start_sandbox(self) -> int:
-        """Start the trusted namespace owner and its agent-visible holder."""
         bwrap = self._bwrap
         assert bwrap is not None
         try:
@@ -1349,7 +1296,6 @@ class Workspace:
         self._listening.update((host, port) for host, port, _path in json.loads(routes))
 
     async def _sandbox_error(self) -> str:
-        """Whatever the sandbox said on the way down, for a failure message."""
         if self._sandbox is None or self._sandbox.stderr is None:
             return "no output"
         with contextlib.suppress(Exception):
@@ -1405,14 +1351,9 @@ class Workspace:
         shutil.rmtree(root)
 
     def _shared_tmpfs(self, mount: Mount) -> Path:
-        """The host directory backing ``mount`` in every session view of the sandbox."""
         return self._credentials_dir() / "tmpfs" / mount.dst.strip("/").replace("/", "-")
 
     def _create_shared_tmpfs(self) -> None:
-        """Fresh, empty directories for the sandbox's tmpfs mounts, with their declared modes.
-
-        A ``credentials_dir`` the caller configured can hold a previous process's.
-        """
         self._remove_shared_tmpfs()
         for mount in self._system_mounts:
             if mount.kind == "tmpfs":
@@ -1484,7 +1425,6 @@ class Workspace:
         return key, key.export_public_key().decode("ascii").strip()
 
     def _ensure_authorized_keys_file(self) -> Path:
-        """Write the authorized_keys file asyncssh wants on disk."""
         creds = self._credentials_dir()
         auth_path = creds / "authorized_keys"
         priv_path = creds / "client_ed25519"
@@ -1502,7 +1442,6 @@ class Workspace:
     def _requested_connections(
         process: asyncssh.SSHServerProcess[bytes],
     ) -> tuple[Connection, ...]:
-        """The connections an exec request carries for its process alone."""
         raw = getattr(process, "env", {}).get(PROCESS_CONNECTIONS_REQUEST)
         if raw is None:
             return ()
@@ -1526,7 +1465,6 @@ class Workspace:
     async def _run_windows_session(
         self, process: asyncssh.SSHServerProcess[bytes], env: dict[str, str]
     ) -> None:
-        """Run a session command on Windows in a worker thread, inside a job object."""
         # On Windows, asyncio.create_subprocess_exec uses the ProactorEventLoop's
         # IOCP machinery for process-exit notification.  When the IOCP event fires
         # after the subprocess coroutine has already returned (a race that can
@@ -1632,7 +1570,6 @@ class Workspace:
         process.exit(child.returncode)
 
     async def _handle_process(self, process: asyncssh.SSHServerProcess[bytes]) -> None:
-        """Serve one exec request, with the connections it carries installed for it alone."""
         async with contextlib.AsyncExitStack() as scope:
             try:
                 names = await scope.enter_async_context(
@@ -1654,9 +1591,6 @@ class Workspace:
         privileges: Privileges | None = None
         try:
             pid = await self.sandbox_pid()
-            # Sessions start from an exact environment, so a terminal's TERM has to
-            # be put there deliberately: without it curses and tput have no
-            # terminal description and fall back or fail outright.
             term_type = process.term_type
             wants_tty = bool(term_type)
             session_env = {"TERM": term_type} if term_type else None
@@ -1801,7 +1735,6 @@ class Workspace:
 
         assert sub is not None
         if pty_pair is not None:
-            # The child holds the terminal now; this side keeps only the master.
             os.close(pty_pair[1])
             stdin_writer, output = await _pty_streams(pty_pair[0])
             local_outputs.append(output)
@@ -1860,7 +1793,6 @@ class Workspace:
                         stdin_writer.close()
 
         stdin_task = asyncio.create_task(relay_stdin())
-        # One stream on a terminal, where stderr shares the tty, two otherwise.
         output_tasks = [asyncio.create_task(forward_output(stdout_reader, process.stdout))]
         if stderr_reader is not None:
             output_tasks.append(asyncio.create_task(forward_output(stderr_reader, process.stderr)))

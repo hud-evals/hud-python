@@ -1,5 +1,3 @@
-"""Generic HUD platform API client."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -16,8 +14,6 @@ T = TypeVar("T")
 
 
 class Page(BaseModel, Generic[T]):
-    """One page of a HUD API listing."""
-
     items: list[T]
     total: int
 
@@ -75,7 +71,6 @@ class PlatformClient:
 
     @classmethod
     def from_settings(cls) -> PlatformClient:
-        """The platform HUD's settings name, signed in with ``HUD_API_KEY`` when it is set."""
         platform = _PlatformSettings()
         return cls(
             platform.api_url,
@@ -87,14 +82,12 @@ class PlatformClient:
         )
 
     def require_key(self) -> str:
-        """``api_key``, or ``HudAuthenticationError`` when signed out."""
         if self.api_key is None:
             raise HudAuthenticationError("HUD_API_KEY is required")
         return self.api_key
 
     @property
     def base_url(self) -> str:
-        """Origin + version prefix, e.g. ``https://api.hud.ai/v2``."""
         return f"{self.api_url.rstrip('/')}{self.api_prefix}"
 
     def url(self, path: str, params: dict[str, Any] | None = None) -> str:

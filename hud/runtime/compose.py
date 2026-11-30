@@ -1,5 +1,3 @@
-"""Typed Docker Compose data used by runtime adapters."""
-
 from __future__ import annotations
 
 import contextlib
@@ -184,8 +182,6 @@ class ComposePort(BaseModel):
 
 
 class ComposeService(BaseModel):
-    """The normalized subset of a Compose service that HUD runtimes execute."""
-
     model_config = ConfigDict(extra="allow")
 
     image: str | None = None
@@ -289,8 +285,6 @@ class ComposeService(BaseModel):
 
 
 class ComposeConfig(BaseModel):
-    """Normalized Compose data with unknown fields preserved for native runtimes."""
-
     model_config = ConfigDict(extra="allow")
 
     name: str | None = None
@@ -476,8 +470,6 @@ class ComposeLaunchFiles:
 
 @dataclass(frozen=True, slots=True)
 class DockerBindMount:
-    """A provider-owned bind mount injected into a Docker environment."""
-
     source: Path
     target: PurePosixPath
     read_only: bool = True

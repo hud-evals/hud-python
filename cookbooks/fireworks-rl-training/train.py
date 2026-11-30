@@ -1,5 +1,3 @@
-"""Train a Fireworks LoRA directly from rewards produced by a HUD taskset."""
-
 from __future__ import annotations
 
 import argparse
@@ -55,12 +53,7 @@ def group_relative_advantages(rewards: list[float]) -> list[float]:
 
 
 def within_group_reward_std(traces: list[Trace]) -> float:
-    """Mean per-group reward std: the spread GRPO actually trains on.
-
-    Advantages are computed within each group, so a group whose rollouts all
-    score the same produces zero gradient even if the overall mean looks
-    healthy.
-    """
+    """Mean per-group reward std: the spread GRPO trains on, since advantages are per group."""
     grouped: dict[str, list[float]] = {}
     for trace in traces:
         if trace.group_id:
@@ -687,7 +680,7 @@ async def train(args: argparse.Namespace) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description=__doc__,
+        description="Train a Fireworks LoRA directly from rewards produced by a HUD taskset.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(

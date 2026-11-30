@@ -1,5 +1,3 @@
-"""HUD runtime tunnel provider."""
-
 from __future__ import annotations
 
 import contextlib

@@ -1,11 +1,3 @@
-"""Serve the environment the way HUD does, against local stand-ins for the desktop and the judge.
-
-Nothing here needs a real desktop or a HUD account: a TCP listener stands in for
-the VNC server, and a small HTTP server stands in for the inference gateway the
-LLM judge calls. The environment runs in its own process, configured only
-through environment variables, exactly as ``hud eval`` serves it.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -45,7 +37,6 @@ class Judge:
 
 @pytest.fixture(autouse=True)
 def judge(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    """Point the environment at the stand-in judge, with no HUD key and no user config."""
     stand_in = Judge()
     thread = threading.Thread(target=stand_in.server.serve_forever, daemon=True)
     thread.start()
@@ -60,7 +51,6 @@ def judge(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
 @pytest.fixture(autouse=True)
 async def desktop(monkeypatch: pytest.MonkeyPatch):
-    """A listener on the environment's VNC port, so it starts without a real desktop."""
     server = await asyncio.start_server(lambda reader, writer: writer.close(), "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     monkeypatch.setenv("VNC_PORT", str(port))

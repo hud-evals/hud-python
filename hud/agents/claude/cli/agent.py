@@ -1,5 +1,3 @@
-"""ClaudeCLIAgent — runs ``claude`` CLI over SSH inside the env workspace."""
-
 from __future__ import annotations
 
 import json
@@ -81,7 +79,6 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                         headers["Authorization"] = f"Bearer {token}"
                     server: dict[str, Any] = {
                         "type": _MCP_SERVER_TYPES[capability.params["transport"]],
-                        # The CLI runs inside the environment, where the server lives.
                         "url": capability.env_url,
                         "headers": headers,
                     }

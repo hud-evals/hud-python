@@ -1,5 +1,3 @@
-"""SSHClient — asyncssh connection wrapper."""
-
 from __future__ import annotations
 
 import asyncio
@@ -202,11 +200,9 @@ class SSHClient(CapabilityClient):
             ) from last_error
 
     async def read_text(self, path: str, *, timeout_s: float | None = None) -> str:
-        """Read a UTF-8 text file through the exec channel."""
         return _decode(await self.read_bytes(path, timeout_s=timeout_s))
 
     async def read_bytes(self, path: str, *, timeout_s: float | None = None) -> bytes:
-        """Read a file through the exec channel without decoding it."""
         if self._is_windows:
             quoted = _powershell_quote(path)
             script = f"[Convert]::ToBase64String([IO.File]::ReadAllBytes({quoted}))"

@@ -1,10 +1,3 @@
-"""Where HUD's configuration comes from.
-
-Each concern declares its settings as a ``HudSettings`` model in the module that owns it.
-A value comes from the process environment, else the working directory's ``.env``, else
-``~/.hud/.env``.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

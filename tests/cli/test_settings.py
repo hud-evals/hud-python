@@ -1,6 +1,3 @@
-"""Where the CLI's configuration comes from: the process environment, then the project's
-``.env``, then what ``hud set`` saved."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

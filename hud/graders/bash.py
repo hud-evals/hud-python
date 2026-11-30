@@ -1,5 +1,3 @@
-"""``BashGrader`` — run a shell command and score by exit code."""
-
 from __future__ import annotations
 
 import asyncio
@@ -28,7 +26,6 @@ class BashGrader(Grader):
         timeout_seconds: float | None = None,
         **unexpected: Any,
     ) -> SubScore:
-        """Run ``command`` via ``bash -lc`` and score by exit code."""
         if unexpected:
             raise TypeError(f"BashGrader got unexpected arguments: {', '.join(sorted(unexpected))}")
         if command is None:

@@ -35,12 +35,10 @@ class FlakyRelay:
 
     @property
     def open(self) -> int:
-        """Client connections the relay currently holds open."""
         return len(self._writers)
 
     @property
     def stalled(self) -> int:
-        """Connections waiting for ``release``."""
         return self._stalled
 
     def sever(self) -> None:

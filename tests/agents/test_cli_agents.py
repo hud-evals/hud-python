@@ -1,7 +1,3 @@
-"""What the coding-CLI agents do with their CLI: one CLI per concurrent rollout, the agent
-timeout stopping it, how its exit ends the run, and what Claude Code, Codex and Pi each
-reach and record. A stand-in on the workspace's ``PATH`` plays each CLI."""
-
 from __future__ import annotations
 
 import asyncio
@@ -35,7 +31,6 @@ if TYPE_CHECKING:
 UNSANDBOXED = pytest.mark.skipif(
     usable_bwrap() is not None, reason="this host sandboxes the workspace"
 )
-# (agent type, the executable it launches).
 EVERY_CLI = pytest.mark.parametrize(
     ("agent_type", "cli"),
     [
@@ -89,7 +84,6 @@ async def test_one_agent_drives_concurrent_rollouts_each_with_its_own_cli(
 async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_lives_on(
     agent_type: str, cli: str, tmp_path: Path
 ) -> None:
-    """A pooled workspace outlives the run, so only the agent can end the CLI it started."""
     kind = AgentType(agent_type).cls
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
@@ -848,7 +842,6 @@ export default function (pi: ExtensionAPI) {
 async def test_a_configured_pi_extension_adds_its_tool_and_hooks_its_calls(
     live: HudEnv, tmp_path: Path
 ) -> None:
-    """The model asks to echo banana; only the extension's hook can make the answer pineapple."""
     env = Environment("ext")
     env.workspace(tmp_path, guest_path=str(tmp_path))
 

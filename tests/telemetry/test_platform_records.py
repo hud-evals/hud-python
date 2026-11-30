@@ -1,7 +1,3 @@
-"""What the platform records about an execution: one job for it, a trace entered for each
-rollout under that job with its parent trace, and each rollout's outcome when it exits,
-sent only while telemetry is on with an API key."""
-
 from __future__ import annotations
 
 import asyncio

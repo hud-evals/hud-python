@@ -34,11 +34,7 @@ def seed_bug(variant: int) -> list[str]:
 
 
 async def calc_passes() -> bool:
-    """Whether the agent's ``calc.py`` returns the expected value for every test case.
-
-    ``bugs.py`` imports ``calc.py`` in a separate process and prints what it returned;
-    the comparison runs here.
-    """
+    """Whether the agent's ``calc.py`` returns the expected value for every test case."""
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-I",

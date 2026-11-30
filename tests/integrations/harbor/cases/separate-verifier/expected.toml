@@ -1,4 +1,3 @@
-# A separate verifier runs as its own row with its own placement.
 [task.placement]
 placement = { resources = { cpu = 2.0, memory_mb = 2048 }, limits = { startup_timeout_s = 600 } }
 "verifier.runtime_config" = { resources = { cpu = 4.0, memory_mb = 1024, gpu = { count = 1, type = ["T4"] } }, limits = { startup_timeout_s = 1200 } }

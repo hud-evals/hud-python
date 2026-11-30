@@ -1,13 +1,3 @@
-"""The cookbooks against this checkout's SDK: every module imports, and the local runs complete.
-
-Cookbooks live outside the package and its tests, so an SDK change can break
-them silently: a moved import path, a renamed export. Every ``hud`` name a
-cookbook imports must exist; every cookbook module must import, unless a
-third-party package it needs is not installed; and the cookbooks whose README
-runs them with no outside account complete one capped rollout with a scripted
-model. CI's Cookbooks job runs them, through the ``e2e`` marker.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -47,7 +37,6 @@ def cookbook_of(path: Path) -> Path:
 
 
 def search_path(path: Path) -> list[Path]:
-    """Where a cookbook's scripts find its sibling modules: their directory and the cookbook's."""
     return list(dict.fromkeys([path.parent, cookbook_of(path)]))
 
 
@@ -73,8 +62,7 @@ def resolves(module: str, name: str | None) -> bool:
 
 
 def third_party(path: Path) -> set[str]:
-    """The packages ``path`` needs from outside the stdlib, hud and its cookbook, through the
-    cookbook modules it imports as well."""
+    """Non-stdlib packages ``path`` needs, besides hud, through the cookbook modules it imports."""
     local = {
         sibling.stem: sibling
         for directory in search_path(path)

@@ -1,5 +1,3 @@
-"""Docker runtime provider."""
-
 from __future__ import annotations
 
 import asyncio
@@ -61,7 +59,6 @@ async def _require_free_disk(exec_in_main: Sequence[str], storage_mb: int) -> No
 
 
 async def _published_port(docker: Sequence[str], owner: str, port: int, name: str) -> int:
-    """The host port ``owner`` publishes ``port`` on; raises with its last logs if it exited."""
     mapping, _ = await _docker(*docker, "port", owner, str(port))
     if not mapping.strip():
         logs_out, logs_err = await _docker(*docker, "logs", "--tail", "40", owner, check=False)
@@ -93,7 +90,6 @@ async def _docker_deadline(
 
 
 async def _wait_serving(container: str, name: str, seconds: float) -> None:
-    """Return once the env in ``container`` announces its port; raise if it exits first."""
     logs = await create_process_group_exec(
         "docker",
         "logs",
@@ -118,7 +114,6 @@ async def _wait_serving(container: str, name: str, seconds: float) -> None:
                 if text.startswith(PORT_ANNOUNCEMENT):
                     return
                 tail.append(text)
-            # The log follow ends when the container stops.
             code, _ = await _docker("wait", container)
     except TimeoutError:
         raise TimeoutError(f"{name} did not serve within {seconds:.0f}s") from None
@@ -381,8 +376,6 @@ class DockerRuntime:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DockerEndpoint(Runtime):
-    """The ``Runtime`` a ``DockerRuntime`` yields: its control channel and ``container`` id."""
-
     transports_sessions: ClassVar[bool] = True
 
     container: str

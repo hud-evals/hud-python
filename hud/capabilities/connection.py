@@ -1,5 +1,3 @@
-"""Controller-provided HTTP connections bound to trusted process executions."""
-
 from __future__ import annotations
 
 import hashlib
@@ -67,7 +65,6 @@ class Connection:
 
     @property
     def client_url(self) -> str:
-        """Credential-free URL configured in the bound process."""
         parts = urlsplit(self.url)
         return urlunsplit(("http", self.host, parts.path, "", ""))
 

@@ -1,5 +1,3 @@
-"""The grading contract: ``SubScore``, ``Grade`` and ``Grader``."""
-
 from __future__ import annotations
 
 from typing import Any, cast
@@ -22,12 +20,6 @@ _SUMMARY_SERIALIZATION_CONTEXT = "hud_summary"
 
 
 class SubScore(BaseModel):
-    """One node in the grade breakdown tree.
-
-    A leaf subscore is a single measurement. A parent preserves the subscores
-    used to derive its value in ``children``.
-    """
-
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(..., description="Name of this subscore component")
@@ -121,7 +113,6 @@ class Grade(BaseModel):
 
     @classmethod
     def ungraded(cls) -> Grade:
-        """The grade of a trace that has not been graded."""
         return cls(is_error=True, content="not graded")
 
 
@@ -144,7 +135,6 @@ class Grader:
 
     @classmethod
     async def grade(cls, weight: float, name: str | None = None, **kwargs: Any) -> SubScore:
-        """Run the grader and package the result as a ``SubScore``."""
         score = await cls.compute_score(**kwargs)
         if not isinstance(score, SubScore):
             value, info = score if isinstance(score, tuple) else (score, None)
@@ -159,5 +149,4 @@ class Grader:
 
     @classmethod
     async def compute_score(cls, **kwargs: Any) -> SubScore | float | tuple[float, dict[str, Any]]:
-        """Score between ``0.0`` and ``1.0``; a bare float or ``(float, info)`` is also accepted."""
         raise NotImplementedError("Subclasses must implement compute_score")

@@ -105,7 +105,10 @@ GPU_DRIVER_MOUNTS = tuple(
 
 @dataclass(frozen=True, slots=True)
 class Account:
-    """A Docker ``USER`` spec resolved against an image's ``/etc/passwd`` and ``/etc/group``."""
+    """A Docker ``USER`` spec resolved against an image's ``/etc/passwd`` and ``/etc/group``.
+
+    ``identity`` ``None`` keeps root.
+    """
 
     # The uid and gid to drop to; ``None`` keeps root.
     identity: tuple[int, int] | None

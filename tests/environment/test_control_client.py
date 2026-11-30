@@ -1,5 +1,3 @@
-"""``connect`` and ``HudClient`` against a scripted peer that records every frame it receives."""
-
 from __future__ import annotations
 
 import asyncio
@@ -23,7 +21,6 @@ CAPABILITIES = [
 
 
 def started(capabilities: list[dict[str, str]]) -> Action:
-    """A ``tasks.setup`` reply whose setup holds ``capabilities``."""
     return Action(
         "answer", result={**Setup("go").model_dump(mode="json"), "capabilities": capabilities}
     )

@@ -1,13 +1,3 @@
-"""Stand-ins for the ``claude``, ``codex`` and ``pi`` executables a CLI agent launches.
-
-Each records what the agent handed it (argv, the variables it set, stdin, ``.hud_*``
-files, Pi's ``models.json``), can call what it was configured with (MCP servers, a
-computer, Pi's model), prints the JSONL stream the real CLI would, and exits as told.
-Like the real CLIs, each is a native executable: a compiled launcher that runs the stub
-script in its own process. ``answer`` and ``prompt`` speak either CLI's stream by
-its executable name.
-"""
-
 from __future__ import annotations
 
 import json
@@ -232,12 +222,7 @@ sys.exit(behavior.get("exit", 0))
 
 @dataclass
 class Stub:
-    """A stub CLI installed in ``bin``; ``captures()`` reads what each invocation recorded.
-
-    For an agent in a sandbox, ``root`` goes inside the workspace: besides /usr and /etc,
-    the workspace is the only host path a sandbox shows. ``shebang`` installs the stub
-    script itself, as an npm package's launcher script is.
-    """
+    """A stub CLI installed in ``bin``; ``captures()`` reads what each invocation recorded."""
 
     root: Path
     name: str
@@ -311,13 +296,7 @@ class Stub:
         return [json.loads(path.read_text()) for path in sorted(self.captures_dir.glob("*.json"))]
 
     def shell_env(self, *, path: str | None = None) -> dict[str, str]:
-        """The workspace shell environment, with every agent variable this process holds
-        blanked so a capture shows only what the agent set.
-
-        Workspace sessions are login shells, and system profiles prepend their own
-        directories (where a real ``claude`` may live), so the session's home gets a
-        profile that puts ``path`` (default: the stub, then the system) on ``PATH`` last.
-        """
+        """The shell env: this process's agent variables blanked, ``path`` last on ``PATH``."""
         home = self.root / "home"
         home.mkdir(parents=True, exist_ok=True)
         search = path or f"{self.bin}:/usr/local/bin:/usr/bin:/bin"
@@ -422,7 +401,6 @@ PI_ABORTED = {"type": "agent_settled", "aborted": True}
 
 
 def answer(cli: str, text: str) -> str:
-    """The stream ``cli`` prints when it answers ``text``."""
     if cli == "claude":
         return jsonl(claude_assistant({"type": "text", "text": text}), claude_result(text))
     if cli == "pi":
@@ -433,8 +411,6 @@ def answer(cli: str, text: str) -> str:
 
 
 def prompt(cli: str, stdin: str) -> str:
-    """The prompt ``cli`` read from its stdin: Claude's stream-json message, or the text
-    codex and pi read."""
     if cli == "claude":
         return json.loads(stdin)["message"]["content"][0]["text"]
     return stdin

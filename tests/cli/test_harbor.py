@@ -1,6 +1,3 @@
-"""``hud harbor import``: bundle Harbor folders into a taskset and follow the import to its
-end."""
-
 from __future__ import annotations
 
 import io
@@ -45,7 +42,6 @@ FOLDERS = {
 
 
 def record(status: str, *, error: str | None = None, format: str = "harbor") -> dict[str, Any]:
-    """An import as the platform reports it at ``status``."""
     ended = status not in {"queued", "starting", "running", "cancelling"}
     return {
         "id": IMPORT_ID,
@@ -63,8 +59,6 @@ def record(status: str, *, error: str | None = None, format: str = "harbor") -> 
 
 @pytest.fixture
 def importer(signed_in: FakeServices, hud: Hud) -> FakeServices:
-    """Harbor folders in the directory, and a platform that stores a bundle, creates the
-    ``tb2`` taskset it is not holding yet, and completes each import with ``REPORT``."""
     write_files(hud.cwd, FOLDERS)
     formats = [{"format": "harbor", "title": "Harbor", "max_input_bytes": 1024**3}]
     signed_in.route("api", "GET", "/v2/imports/formats", json={"formats": formats})
@@ -90,7 +84,6 @@ def importer(signed_in: FakeServices, hud: Hud) -> FakeServices:
 
 
 def bundle(services: FakeServices) -> dict[str, bytes]:
-    """The bundle the platform received, member by member."""
     (upload,) = services.requests("api", "PUT", "/uploads/{id}")
     with zipfile.ZipFile(io.BytesIO(upload.body)) as archive:
         return {name: archive.read(name) for name in archive.namelist()}

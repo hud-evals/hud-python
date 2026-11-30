@@ -1,10 +1,3 @@
-"""A minimal RFB (VNC) server: a fixed framebuffer that records input events.
-
-It speaks RFB 3.8 with no authentication or a VNC password, and Raw or ZLib
-encoding, enough for ``hud.capabilities.RFBClient`` and the computer-use tools
-built on it.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -155,7 +148,6 @@ async def fake_screen(
     *,
     password: str | None = None,
 ) -> AsyncGenerator[FakeScreen]:
-    """Serve a ``FakeScreen`` on loopback for the duration of the block."""
     screen = FakeScreen(width, height, color, password=password)
     server = await asyncio.start_server(screen.session, "127.0.0.1", 0)
     screen.port = server.sockets[0].getsockname()[1]

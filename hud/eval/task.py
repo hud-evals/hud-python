@@ -1,5 +1,3 @@
-"""Portable task rows and single-task execution."""
-
 from __future__ import annotations
 
 import hashlib
@@ -27,8 +25,6 @@ if TYPE_CHECKING:
 
 
 class Task(BaseModel):
-    """A task row: env name, task id and arguments, shared across rollouts."""
-
     model_config = ConfigDict(validate_assignment=True, arbitrary_types_allowed=True)
 
     env: str = Field(min_length=1)

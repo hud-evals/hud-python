@@ -1,5 +1,3 @@
-"""A scripted control-channel peer."""
-
 from __future__ import annotations
 
 import asyncio
@@ -56,7 +54,6 @@ class ControlPeer:
         return f"tcp://127.0.0.1:{self.port}"
 
     def requests(self, method: str | None = None) -> list[dict[str, Any]]:
-        """The request frames received, those calling ``method`` when given."""
         return [
             frame.message
             for frame in self.frames

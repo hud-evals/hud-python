@@ -54,7 +54,7 @@ class StrictModel(BaseModel):
 
 
 class DataFileRef(StrictModel):
-    """One uploaded data file to stage into the workspace."""
+    model_config = ConfigDict(json_schema_extra={"description": "One uploaded data file to stage into the workspace."})
 
     file_id: str = Field(description="Id of the uploaded data file.")
     path: str | None = Field(
@@ -64,7 +64,9 @@ class DataFileRef(StrictModel):
 
 
 class Criterion(StrictModel):
-    """One criterion, exactly as ``LLMJudgeGrader`` takes it."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "One criterion, exactly as ``LLMJudgeGrader`` takes it."}
+    )
 
     requirement: str = Field(description="What the answer has to do.")
     weight: float = Field(
@@ -82,8 +84,7 @@ _ATTACHMENTS = TypeAdapter(list[DataFileRef])
 _CRITERIA = TypeAdapter(list[Criterion])
 
 
-class DataFileError(RuntimeError):
-    """A referenced data file could not be staged."""
+class DataFileError(RuntimeError): ...
 
 
 def _destination(root: Path, relative: str) -> Path:
@@ -142,7 +143,6 @@ async def _stage(
 
 
 async def _grade(answer: str, question: str, criteria: list[Criterion]) -> Grade:
-    """Judge the answer against the criteria, which are the grader's own input."""
     return await combine(
         LLMJudgeGrader.grade(
             weight=1.0,
@@ -162,7 +162,6 @@ async def review_files(
     attachments: Attachments,
     criteria: Criteria,
 ):
-    """Answer a prompt about uploaded files, graded by weighted criteria."""
     refs = _ATTACHMENTS.validate_python(attachments)
     rows = _CRITERIA.validate_python(criteria)
 

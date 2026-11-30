@@ -1,6 +1,3 @@
-"""``hud sync``: push local tasks to a platform taskset, export one, and link a directory to
-a deployed environment."""
-
 from __future__ import annotations
 
 import json
@@ -38,7 +35,6 @@ ONE, TWO = (Task(env="example", id="solve", args={"n": n}).slug for n in (1, 2))
 
 
 def exported(*ns: int, env: str = "example") -> list[dict[str, Any]]:
-    """Tasks as the platform exports them: the local rows for ``solve(n)``, in ``env``."""
     return [
         {
             "name": Task(env="example", id="solve", args={"n": n}).slug,
@@ -52,8 +48,6 @@ def exported(*ns: int, env: str = "example") -> list[dict[str, Any]]:
 
 @pytest.fixture
 def platform(signed_in: FakeServices, hud: Hud) -> FakeServices:
-    """A directory holding ``tasks.py`` and a platform with no ``demo`` taskset yet, which
-    creates one on upload."""
     (hud.cwd / "tasks.py").write_text(TASKS_PY)
     signed_in.route("api", "GET", "/v2/tasksets", json={"items": [], "total": 0})
     signed_in.route(
@@ -68,7 +62,6 @@ def platform(signed_in: FakeServices, hud: Hud) -> FakeServices:
 def holding(
     services: FakeServices, taskset_id: str, name: str, tasks: list[dict[str, Any]]
 ) -> None:
-    """Let the platform hold taskset ``name`` with ``tasks`` under ``taskset_id``."""
     services.route(
         "api",
         "GET",

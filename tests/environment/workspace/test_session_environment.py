@@ -1,12 +1,3 @@
-"""What environment a process the workspace starts sees.
-
-HUD's own variables in the serving process are a credential leak where they hold
-a key, and a tell everywhere else: an agent that finds ``HUD_`` anything knows
-what is running it. So no entry point hands them on. What the task declares is
-the task's, HUD-shaped name or not, and the image's ``PATH`` (the interpreters
-and tools the task installed) reaches every process.
-"""
-
 from __future__ import annotations
 
 import os

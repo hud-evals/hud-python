@@ -140,7 +140,6 @@ def adapted(case: Case, sdk_wheel: Path, tmp_path: Path) -> harbor.AdaptResult:
 
 
 def report(trace: Trace) -> str:
-    """Everything a failed trace says about why, for assertions and their messages."""
     info = trace.grade.info
     return "\n".join(
         str(part)

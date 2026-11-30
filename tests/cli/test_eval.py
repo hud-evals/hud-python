@@ -1,6 +1,3 @@
-"""``hud eval``: real rollouts of a taskset, placed where each row says. Local rows run Pi
-in a workspace, where a stand-in plays the ``pi`` executable."""
-
 from __future__ import annotations
 
 import json
@@ -53,7 +50,6 @@ def tasks_source(grade: str = '1.0 if answer == "ok" else 0.0') -> str:
 
 @pytest.fixture
 def pi(hud: Hud, hud_env: HudEnv, signed_in: FakeServices) -> clis.Stub:
-    """A signed-in user whose workspace's ``pi`` always answers "ok"."""
     root = hud.cwd / "ws"
     stub = clis.Stub(root / ".stub", "pi", stdout=clis.answer("pi", "ok"))
     stub.install()
@@ -69,7 +65,6 @@ def tasks(hud: Hud, pi: clis.Stub) -> Path:
 
 
 def run(hud: Hud, *argv: str) -> Any:
-    """``hud eval ... --yes --json``; the result document of a successful run."""
     result = hud("eval", *argv, "--yes", "--json")
     assert result.exit_code == 0, result
     return result.json
@@ -221,7 +216,6 @@ SOLVE = (
 
 
 def named(name: str, reward: str) -> str:
-    """An env ``name`` whose ``solve`` pays ``reward``."""
     return (
         f"from hud import Environment\nenv = Environment({name!r})\n"
         + workspace()

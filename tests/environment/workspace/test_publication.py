@@ -1,9 +1,3 @@
-"""A workspace publishes its ``ssh`` capability when the environment serves, never before.
-
-Keys, sockets and the directory appear at serve time, the manifest carries the published
-address, and stopping the environment takes the daemon down.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -51,7 +45,6 @@ async def test_a_workspace_lives_exactly_while_its_environment_serves(tmp_path: 
 
 
 async def test_session_credentials_live_privately_outside_the_served_root(tmp_path: Path) -> None:
-    """The agent's shell root must not hold its own SSH key material."""
     async with shell(tmp_path / "root") as (workspace, client):
         credentials = Path(client.capability.params["client_key_path"]).parent
         mode = stat.S_IMODE(credentials.stat().st_mode)

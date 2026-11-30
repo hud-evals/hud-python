@@ -1,5 +1,3 @@
-"""Rollouts the HUD platform runs whole, agent included."""
-
 from __future__ import annotations
 
 import asyncio
@@ -141,7 +139,6 @@ async def _submit_and_await(
 
 
 def _fold(state: _TraceState, trace_id: str) -> Trace:
-    """Build the local view of a remotely-executed rollout from its trace state."""
     trace = Trace()
     # The poll loop only returns terminal states.
     trace.status = cast("TraceStatus", state["status"])

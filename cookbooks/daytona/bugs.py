@@ -3,9 +3,6 @@
 Each function is self-contained — no function calls another — so an injected bug
 fails only its own tests. That keeps difficulty a function of how many bugs are
 present rather than of which dependency chain happened to break.
-
-A variant breaks a deterministic subset of ``FUNCS`` of size k, k cycling 4/5/6
-(``K_CYCLE``).
 """
 
 from __future__ import annotations

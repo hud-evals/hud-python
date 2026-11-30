@@ -1,10 +1,3 @@
-"""The coding environment, served the way HUD serves it and driven over its control channel.
-
-Each test starts a fresh environment process, starts a task, edits the agent's
-repository the way an agent would, and grades: what a rollout does, without an
-agent. The workspace refuses to run unisolated, so every test here is ``sandbox``.
-"""
-
 import shlex
 import subprocess
 import sys
@@ -67,7 +60,6 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 @asynccontextmanager
 async def served(row: Task):
-    """A fresh environment process serving ``row``, and a client connected to it."""
     async with SubprocessRuntime(ENV_SOURCE)(row) as runtime, connect(runtime) as client:
         yield client
 
@@ -82,7 +74,6 @@ def fix_the_widget(repo: Path) -> None:
 
 
 def tamper_with_the_tests(repo: Path) -> None:
-    """Rewrite the hidden test's path and plant a git filter that would rewrite it on apply."""
     git(repo, "config", "filter.agent.clean", "cat").check_returncode()
     (repo / ".gitattributes").write_text("* filter=agent\n")
     (repo / "test_widget.py").write_text("def test_not_broken():\n    assert True\n")

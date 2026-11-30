@@ -1,11 +1,3 @@
-"""Serve the environment the way HUD does, against a local stand-in for the HUD platform.
-
-The stand-in answers the three things this environment calls: the data-file API
-(metadata and a presigned download URL), the storage behind that URL, and the
-inference gateway the LLM judge uses. The environment runs in its own process,
-configured only through environment variables, exactly as ``hud eval`` serves it.
-"""
-
 from __future__ import annotations
 
 import json
@@ -33,11 +25,7 @@ class Received:
 
 
 class Platform:
-    """The HUD API, storage and gateway this environment talks to.
-
-    The judge grades like a perfect answer: positive criteria MET, negative ones
-    UNMET. An answer listed in ``rejected_answers`` gets an HTTP 400 instead.
-    """
+    """HUD API, storage and a judge grading a perfect answer; ``rejected_answers`` get a 400."""
 
     def __init__(self) -> None:
         self.files: dict[str, DataFile] = {}
@@ -106,7 +94,6 @@ def workspace(tmp_path: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def platform(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workspace: Path):
-    """Point the environment at the stand-in platform with a runtime key and no user config."""
     stand_in = Platform()
     thread = threading.Thread(target=stand_in.server.serve_forever, daemon=True)
     thread.start()

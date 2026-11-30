@@ -1,5 +1,3 @@
-"""Filesystem change tracker for a workspace directory."""
-
 from __future__ import annotations
 
 import base64
@@ -20,8 +18,6 @@ LOGGER = logging.getLogger("hud.environment.file_tracker")
 
 # The observation a tracking workspace's capability declares, and the persisted schema the
 # platform reads its ``filetracking.*`` spans under.
-# What the tracker is asked: ``open`` once a run's setup is done, ``poll`` while its agent
-# works, ``close`` once the agent's access has ended.
 ObservationCall: TypeAlias = Literal["open", "poll", "close"]
 
 
@@ -37,7 +33,6 @@ OBSERVATION = "filetracking"
 SCHEMA = "hud.filetracking.v1"
 
 
-# Noise paths excluded from tracking entirely (build output, caches, VCS internals).
 DEFAULT_EXCLUDE_PATTERNS: tuple[str, ...] = (
     "node_modules/",
     ".venv/",
@@ -50,7 +45,6 @@ DEFAULT_EXCLUDE_PATTERNS: tuple[str, ...] = (
     ".hg",
     ".svn",
     ".jj",
-    # HUD CLI workspace state (e.g. .hud/config.json).
     ".hud/",
     ".tmp/",
     ".gradle/",
@@ -96,8 +90,6 @@ SECRET_DENY_PATTERNS: tuple[str, ...] = (
 # Files larger than this are left out of snapshots.
 DEFAULT_MAX_FILE_SIZE: int = 10 * 1024 * 1024
 
-# Artifacts worth preserving as downloads. Common source edits are already
-# represented by diffs; HTML is included because it is often the rendered result.
 DEFAULT_CAPTURE_EXTENSIONS: tuple[str, ...] = (
     ".docx",
     ".htm",
@@ -129,8 +121,6 @@ CAPTURE_CONTENT_TYPES: dict[str, str] = {
 
 @dataclass(frozen=True)
 class FileEntry:
-    """Snapshot of a single file's state."""
-
     rel_path: str
     size: int
     mtime_ns: int
@@ -144,15 +134,11 @@ class FileEntry:
 
 @dataclass
 class ScanBudget:
-    """New file-content bytes one scan has read into memory."""
-
     bytes_loaded: int = 0
 
 
 @dataclass
 class Snapshot:
-    """A point-in-time snapshot of the tracked filesystem."""
-
     timestamp: float
     files: dict[str, FileEntry] = field(default_factory=dict)
     scan_duration_ms: float = 0.0
@@ -163,8 +149,6 @@ ChangeStatus: TypeAlias = Literal["added", "modified", "deleted"]
 
 @dataclass
 class PatchEntry:
-    """A single file's diff between two snapshots."""
-
     path: str
     status: ChangeStatus
     patch: str  # unified diff text (placeholder for binary/redacted/over-limit)
@@ -176,31 +160,22 @@ class PatchEntry:
 
 @dataclass
 class DiffResult:
-    """Result of diffing two snapshots."""
-
     patches: list[PatchEntry]
     snapshot_timestamp: float
     scan_duration_ms: float
     files_scanned: int
     files_changed: int
-    truncated: bool = False  # True if the diff payload was capped by _MAX_DIFF_BYTES
+    truncated: bool = False
     # Paths dropped by the byte cap; not reported. The tracker keeps them pending so a
     # later poll re-diffs them.
     skipped_paths: list[str] = field(default_factory=list)
 
 
 class FileTracker:
-    """Tracks file changes under a directory ``root`` via snapshot diffing."""
-
-    # Cap on new file content read per scan (50 MB raw is ~100 MB as Python text). Past
-    # it, changed files are still recorded but diff as a placeholder.
     _MAX_SCAN_CONTENT_BYTES: int = 50 * 1024 * 1024
 
-    # Hard cap on total serialized diff payload. Patches that would push the
-    # cumulative total past this are skipped (smaller ones still pack in).
     _MAX_DIFF_BYTES: int = 50 * 1024 * 1024
 
-    # Larger files diff as a placeholder, so ``difflib`` never allocates unbounded.
     _MAX_DIFF_FILE_BYTES: int = 1 * 1024 * 1024
 
     # Captured artifacts ship base64 in telemetry: the raw total stays well under the
@@ -518,7 +493,6 @@ class FileTracker:
     def _build_entry(
         self, abs_path: str, rel: str, stat: os.stat_result, budget: ScanBudget
     ) -> FileEntry:
-        """Build a ``FileEntry``, reusing cached content when unchanged."""
         prev = self._previous_snapshot.files.get(rel) if self._previous_snapshot else None
         if prev is not None and prev.mtime_ns == stat.st_mtime_ns and prev.size == stat.st_size:
             return FileEntry(
@@ -597,7 +571,6 @@ class FileTracker:
 
     @staticmethod
     def _read_lines(path: str) -> tuple[str, ...] | None:
-        """Read a file as text lines; None if binary/unreadable."""
         try:
             with open(path, encoding="utf-8", errors="strict") as f:
                 return tuple(f.read().splitlines())
@@ -608,7 +581,6 @@ class FileTracker:
 
     @staticmethod
     def _hash_file(path: str, size: int) -> str:
-        """SHA-256 of a file's content (a content-address; the diff dedup key)."""
         h = hashlib.sha256()
         try:
             with open(path, "rb") as f:
@@ -619,7 +591,6 @@ class FileTracker:
         return h.hexdigest()
 
     def _diff(self, old: Snapshot, new: Snapshot) -> DiffResult:
-        """Unified diffs between two snapshots, smallest-first within a byte cap."""
         changed: list[tuple[str, FileEntry | None, FileEntry | None, ChangeStatus]] = []
         for path in set(old.files) | set(new.files):
             old_entry = old.files.get(path)

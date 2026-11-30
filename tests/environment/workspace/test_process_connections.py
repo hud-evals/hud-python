@@ -1,8 +1,3 @@
-"""Connections bound to one process: only that process reaches them, while it runs.
-
-Each guard backend (seccomp user notification, ptrace) is held to the same table.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -40,8 +35,6 @@ ECHO = Task(env="sessions", id="echo")
 
 
 class Recorded(BaseHTTPRequestHandler):
-    """Answers ``ok`` and records the Authorization header it was sent."""
-
     authorizations: list[str | None]
 
     def do_GET(self) -> None:
@@ -101,7 +94,6 @@ MSG_FASTOPEN = 0x20000000
 
 
 def fast_open_fetch(send: str, host: str, port: int) -> str:
-    """Fetch ``host:port`` over a socket that ``send`` opens with TCP Fast Open."""
     return (
         "import socket;"
         f"address=(socket.gethostbyname({host!r}),{port});"
@@ -200,7 +192,6 @@ async def test_only_the_guarded_process_reaches_its_protected_destination(
 
 
 def python(source: str) -> str:
-    """A session command running ``source`` on the image's interpreter."""
     return f"exec python3 -c {shlex.quote(source)}"
 
 
@@ -333,7 +324,6 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
 
 @asynccontextmanager
 async def holding(ssh: SSHClient, connection: Connection) -> AsyncGenerator[None]:
-    """A process that holds ``connection`` for the block."""
     process = await ssh.create_process("echo ready; cat >/dev/null", connections=(connection,))
     assert await process.stdout.readline() == b"ready\n"
     try:

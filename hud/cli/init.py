@@ -1,5 +1,3 @@
-"""``hud init``: start a project from an example HUD environment."""
-
 from __future__ import annotations
 
 import io
@@ -18,7 +16,6 @@ from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
 
-# ``environments/<id>`` in the SDK repository, with the picker's description.
 EXAMPLES: dict[str, str] = {
     "coding": "Coding — A repository workspace with a SWE-bench task and hidden-test grading.",
     "cua": "Computer Use — A virtual Linux desktop with deterministic and model-judged grading.",
@@ -28,6 +25,18 @@ EXAMPLES: dict[str, str] = {
     ),
     "blank": "Blank — A minimal letter-counting task for building an environment from scratch.",
 }
+
+
+INIT_HELP = """Create a new HUD environment package.
+
+[not dim]Choose an example environment and copy it into ./NAME. Examples come from the
+matching HUD SDK source. Pass --template to skip the picker.
+
+Examples:
+    hud init                              # choose an example interactively
+    hud init my-env                       # choose an example → ./my-env
+    hud init my-env --template cua        # computer use → ./my-env
+    hud init my-env --template blank      # minimal scaffold → ./my-env[/not dim]"""
 
 
 def init_command(
@@ -48,17 +57,6 @@ def init_command(
         "a NAME use coding.",
     ),
 ) -> Any:
-    """Create a new HUD environment package.
-
-    [not dim]Choose an example environment and copy it into ./NAME. Examples come from the
-    matching HUD SDK source. Pass --template to skip the picker.
-
-    Examples:
-        hud init                              # choose an example interactively
-        hud init my-env                       # choose an example → ./my-env
-        hud init my-env --template cua        # computer use → ./my-env
-        hud init my-env --template blank      # minimal scaffold → ./my-env[/not dim]
-    """
     hud_console = HUDConsole()
 
     if preset is None:
@@ -112,7 +110,6 @@ def init_command(
                 ),
             )
         else:
-            # An installed SDK: fetch the example from this version's release tag.
             version = Version(__version__)
             headers = {}
             if token := CLISettings().github_token:

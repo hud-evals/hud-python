@@ -1,8 +1,5 @@
 """Pass rate across the bug variants on Daytona, broken down by bug count.
 
-    PYTHONPATH=. uv run bench/baseline.py  # 24 variants, 1 rollout each
-    PYTHONPATH=. uv run bench/baseline.py --variants 24 --group 2
-
 A 15-55% pass rate means the task separates stronger attempts from weaker ones;
 near 0% or near 100% means retune the task.
 """

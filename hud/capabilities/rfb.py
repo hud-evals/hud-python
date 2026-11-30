@@ -1,5 +1,3 @@
-"""RFBClient: a VNC (RFB 3.8) session, fast enough for LLM agents, not video-rate control."""
-
 from __future__ import annotations
 
 import asyncio
@@ -67,7 +65,6 @@ async def _read_text(reader: asyncio.StreamReader) -> str:
 
 
 async def _open(capability: Capability) -> _Session:
-    """Connect, authenticate and initialise an RFB 3.8 session for ``capability``."""
     parts = urlsplit(capability.url)
     if parts.hostname is None or parts.port is None:
         raise ValueError(f"rfb capability missing host or port: {capability.url!r}")
@@ -123,8 +120,6 @@ async def _open(capability: Capability) -> _Session:
 
 
 class RFBClient(CapabilityClient):
-    """Live VNC/RFB connection: screenshots, and the pointer and keyboard it drives."""
-
     protocol: ClassVar[str] = "rfb"
 
     def __init__(self, capability: Capability, session: _Session) -> None:
@@ -165,7 +160,6 @@ class RFBClient(CapabilityClient):
         return self._x, self._y
 
     async def _capture(self) -> Image.Image:
-        """Request the whole framebuffer and read updates until every pixel has arrived."""
         session = self._session
         size = (session.width, session.height)
         session.writer.write(struct.pack(">BBHHHH", 3, 0, 0, 0, *size))
@@ -248,7 +242,6 @@ class RFBClient(CapabilityClient):
 
     @contextlib.contextmanager
     def holding_button(self, button: int) -> Generator[None]:
-        """Hold ``button`` down for the block."""
         self.button_down(button)
         try:
             yield
@@ -256,7 +249,6 @@ class RFBClient(CapabilityClient):
             self.button_up(button)
 
     def click(self, button: int) -> None:
-        """Press and release ``button`` where the pointer is."""
         with self.holding_button(button):
             pass
 
@@ -293,7 +285,6 @@ class RFBClient(CapabilityClient):
                 self._key(code, down=False)
 
     def press_keys(self, *keys: str) -> None:
-        """Press a chord of ``keys`` and release it."""
         with self.holding_keys(*keys):
             pass
 

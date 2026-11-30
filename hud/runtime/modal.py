@@ -1,5 +1,3 @@
-"""Modal runtime provider."""
-
 from __future__ import annotations
 
 import asyncio
@@ -41,8 +39,6 @@ _SESSION_ARCHIVE = "/runtime/session.tar.gz"
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModalEndpoint(Runtime):
-    """The ``Runtime`` a ``ModalRuntime`` yields: its control channel and Modal ``sandbox``."""
-
     transports_sessions: ClassVar[bool] = True
 
     sandbox: modal.Sandbox
@@ -119,12 +115,10 @@ class ModalEndpoint(Runtime):
 
 
 class ModalRuntime:
-    """The Modal provider: each acquisition ``Sandbox.create``s a fresh container.
+    """Each acquisition creates a fresh Modal ``Sandbox``, terminated on exit.
 
-    The control channel is exposed as a raw TCP tunnel, the only kind ``connect``
-    dials, and the sandbox terminates on exit. ``image_name`` names a published image;
-    an ``image`` is built once, on first use. Requires the ``modal`` extra and a
-    configured token.
+    ``image_name`` names a published image; an ``image`` is built once, on first use.
+    Requires the ``modal`` extra and a configured Modal token.
     """
 
     def __init__(
@@ -150,7 +144,6 @@ class ModalRuntime:
         self.sandbox_secrets = tuple(sandbox_secrets or ())
         self.registry_secret = registry_secret
         self.workdir = workdir
-        # An unset workdir keeps the image WORKDIR.
         self.command = (
             tuple(command) if command is not None else ("sh", "-c", default_serve_command(port))
         )

@@ -1,5 +1,3 @@
-"""Claude CLI stream translation."""
-
 from __future__ import annotations
 
 import json
@@ -69,8 +67,6 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
 
 
 class ClaudeEvents:
-    """Translate Claude CLI stream messages into canonical HUD steps."""
-
     def __init__(self, run: Run, *, started_at: str) -> None:
         self.run = run
         self.agent_started_at = started_at
@@ -124,7 +120,6 @@ class ClaudeEvents:
                                     )
                                 )
                             case "document" if item["source"]["type"] in ("base64", "text"):
-                                # The CLI's Read on a PDF.
                                 source = item["source"]
                                 uri = f"document://{call_id}/{index}"
                                 resource: TextResourceContents | BlobResourceContents = (

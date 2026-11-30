@@ -1,5 +1,3 @@
-"""Capped rollouts: the scripted answers they get and what a clean lifecycle leaves in the spans."""
-
 from __future__ import annotations
 
 import json
@@ -16,7 +14,6 @@ LIFECYCLE_SOURCES = {"task", "agent", "system"}
 
 
 def task_calls(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The ``task_call`` of every task step, in order."""
     return [step["task_call"] for step in steps if step["source"] == "task"]
 
 

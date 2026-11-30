@@ -1,5 +1,3 @@
-"""Jobs, each trace's root span, and their platform reporting."""
-
 from __future__ import annotations
 
 import asyncio
@@ -52,12 +50,11 @@ class Job:
 
     @property
     def errors(self) -> list[Trace]:
-        """Traces whose grade is an error, which ``reward`` excludes."""
         return [trace for trace in self.traces if trace.grade.is_error]
 
     @property
     def results(self) -> dict[str, list[Trace]]:
-        """Traces by task slug, a list per slug since ``group`` repeats each task."""
+        """Traces keyed by task slug."""
         out: dict[str, list[Trace]] = {}
         for trace in self.traces:
             out.setdefault(trace.slug or "", []).append(trace)

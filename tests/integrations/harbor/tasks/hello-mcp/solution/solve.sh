@@ -1,6 +1,5 @@
 #!/bin/sh
 set -eu
-# Call the MCP server the way an agent in the workspace would.
 python3 - <<'PY'
 import json
 from pathlib import Path

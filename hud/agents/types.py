@@ -1,5 +1,3 @@
-"""Agent configs and the step payloads agents record."""
-
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Self
@@ -72,9 +70,10 @@ class ClaudeCLIConfig(AgentConfig):
 
 
 class CodexCLIConfig(AgentConfig):
-    """``sandbox`` does not apply under an inference connection; the workspace isolates it.
+    """Codex CLI settings; ``sandbox`` does not apply under an inference connection.
 
-    Without injected credentials, the environment's own Codex login applies.
+    Under one, the workspace isolates the process, since Codex's own sandbox would block the
+    relay socket. Without injected credentials, the environment's own Codex login applies.
     """
 
     model_name: str = "Codex CLI"
@@ -85,15 +84,12 @@ class CodexCLIConfig(AgentConfig):
 
 
 class PiConfig(AgentConfig):
-    """Pi calls ``model`` over Chat Completions: through the HUD gateway, or at
-    ``OPENAI_BASE_URL`` with ``OPENAI_API_KEY``.
+    """Pi's config: ``model`` over Chat Completions, via the HUD gateway or ``OPENAI_BASE_URL``.
 
-    ``system_prompt`` is appended to Pi's own. ``completion_kwargs`` is merged into every
-    request body, with ``extra_body`` entries at the top level. ``model_info`` holds Pi's
-    ``models.json`` fields for ``model``, such as ``contextWindow``, ``input`` and ``compat``.
-    ``extensions`` maps a file name to the source of a Pi extension loaded into the run.
-    Each ``rfb`` screen becomes a ``computer`` MCP tool, so ``model_info["input"]`` must
-    include ``"image"`` when the environment has one.
+    ``system_prompt`` is appended to Pi's own, and ``completion_kwargs`` is merged into every
+    request body with ``extra_body`` entries at the top level. ``model_info`` holds Pi's
+    ``models.json`` fields for ``model``; its ``input`` must include ``"image"`` when the
+    environment has an ``rfb`` screen. ``extensions`` maps a file name to a Pi extension's source.
     """
 
     model_name: str = "Pi"
@@ -114,7 +110,6 @@ class PiConfig(AgentConfig):
 
     @property
     def request_body(self) -> dict[str, Any]:
-        """The fields Pi merges into every request body."""
         body = {key: value for key, value in self.completion_kwargs.items() if key != "extra_body"}
         body.update(self.completion_kwargs.get("extra_body") or {})
         if self.checkpoint is not None:
@@ -160,8 +155,6 @@ class Sample(BaseModel):
 
 
 class Usage(BaseModel):
-    """Per-step token and cost accounting, normalized across providers."""
-
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     cached_tokens: int | None = None

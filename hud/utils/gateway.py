@@ -1,5 +1,3 @@
-"""HUD inference gateway: provider clients, and the model catalog they resolve against."""
-
 from __future__ import annotations
 
 import difflib
@@ -35,7 +33,6 @@ class GatewayModelInfo(BaseModel):
 
     @property
     def recency(self) -> datetime:
-        """Sort key for "newest first": the model's release, else when it joined the catalog."""
         return self.released_at or self.created_at or datetime.min.replace(tzinfo=UTC)
 
 
@@ -50,7 +47,11 @@ GATEWAY_MAX_RETRIES = 6
 
 
 def build_gateway_client() -> AsyncOpenAI:
-    """An OpenAI SDK client pointed at the HUD gateway, with trace headers attached."""
+    """An OpenAI SDK client pointed at the HUD gateway, with trace headers attached.
+
+    At capacity the gateway answers 503 with ``Retry-After``; the client waits it out up to
+    ``GATEWAY_MAX_RETRIES`` times, more than the SDK's default of two.
+    """
     platform = PlatformClient.from_settings()
     return AsyncOpenAI(
         api_key=platform.require_key(),
@@ -83,8 +84,10 @@ def _model_catalog(platform: PlatformClient) -> list[GatewayModelInfo]:
 
 
 def resolve_gateway_model(model: str, platform: PlatformClient | None = None) -> GatewayModelInfo:
-    """The catalog entry for a model id, display name, or slug (case-insensitive;
-    a slug's provider prefix is optional)."""
+    """The catalog entry for a model id, display name, or slug, matched case-insensitively.
+
+    A slug's provider prefix is optional.
+    """
     names = [
         (name, entry)
         for entry in list_gateway_models(platform)

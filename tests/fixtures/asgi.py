@@ -1,5 +1,3 @@
-"""Serve an ASGI app, or an MCP server, on a loopback port inside the test's event loop."""
-
 from __future__ import annotations
 
 import asyncio
@@ -49,7 +47,6 @@ async def mcp_server(
     name: str = "tools",
     transport: Literal["streamable-http", "sse"] = "streamable-http",
 ) -> AsyncGenerator[Capability]:
-    """Serve ``server`` over HTTP on loopback; yield the capability that reaches it."""
     path = "/mcp" if transport == "streamable-http" else "/sse"
     async with serve_asgi(server.http_app(path=path, transport=transport)) as port:
         yield Capability.mcp(name=name, url=f"http://127.0.0.1:{port}{path}", transport=transport)

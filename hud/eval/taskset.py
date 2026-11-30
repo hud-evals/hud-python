@@ -1,5 +1,3 @@
-"""Task collections and the scheduler that runs them."""
-
 from __future__ import annotations
 
 import asyncio
@@ -142,7 +140,6 @@ class Taskset:
             )
         target.parent.mkdir(parents=True, exist_ok=True)
         context = {"base_path": target.parent.resolve()}
-        # None fields are omitted; defaults restore them on load.
         data = [task.model_dump(mode="json", exclude_none=True, context=context) for task in self]
 
         if target.suffix == ".json":
@@ -236,11 +233,6 @@ class Taskset:
         ]
 
     def _resolve_placement(self) -> Provider:
-        """Pick the provider for this taskset's rows.
-
-        A platform taskset runs on HUD; otherwise image or Compose rows run under Docker
-        and rows an env minted run against that env. Any other row raises ``ValueError``.
-        """
         if self.taskset_id is not None:
             return HUDRuntime()
         rows = self.placed_rows()
@@ -287,7 +279,6 @@ class Taskset:
         for task in task_list:
             validate_rollout_timeouts(task, agent, rollout_timeout)
 
-        # A task's repeats share a group_id (the GRPO group).
         expanded: list[tuple[Task, str]] = []
         for task in task_list:
             group_id = uuid.uuid4().hex
@@ -332,7 +323,6 @@ class Taskset:
             f", max_concurrent={max_concurrent}" if max_concurrent else "",
         )
         async with contextlib.AsyncExitStack() as stack:
-            # A pooled placement such as Shared lives for this call unless already open.
             if isinstance(placement, contextlib.AbstractAsyncContextManager):
                 await stack.enter_async_context(placement)
             traces = await asyncio.gather(*(_one(t, gid) for t, gid in expanded))
@@ -344,8 +334,11 @@ class Taskset:
 
 
 def module_tasks(module: Any) -> list[Task]:
-    """The tasks a module declares: its public ``Task`` globals, ``Taskset`` members, and
-    ``Task`` items of public lists and tuples, ordered by attribute name."""
+    """The tasks a module declares, ordered by attribute name.
+
+    They are its public ``Task`` globals, ``Taskset`` members, and ``Task`` items of public
+    lists and tuples.
+    """
     tasks: list[Task] = []
     for name in dir(module):
         if name.startswith("_"):

@@ -1,5 +1,3 @@
-"""``ClaudeComputer``: Claude's computer-use actions, performed on a ``Screen``."""
-
 from __future__ import annotations
 
 import asyncio
@@ -144,8 +142,6 @@ _SCROLLS: dict[str, tuple[int, int]] = {
 
 
 class ClaudeComputer:
-    """Claude's computer actions (``left_click``, ``key``, ``zoom``, ...) on ``screen``."""
-
     def __init__(self, screen: Screen) -> None:
         self.screen = screen
 

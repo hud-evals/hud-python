@@ -1,5 +1,3 @@
-"""``hud deploy``: upload an environment and build it on the HUD platform."""
-
 from __future__ import annotations
 
 import ast
@@ -63,7 +61,6 @@ DEFAULT_EXCLUDES = [
     "Thumbs.db",
 ]
 
-# Directories skipped when looking for ``Environment(...)`` declarations.
 _UNSEARCHED_DIRS = {
     ".git",
     ".venv",
@@ -75,7 +72,6 @@ _UNSEARCHED_DIRS = {
     ".ruff_cache",
 }
 
-# The runtimes --runtime can save as a registry's default.
 _REGISTRY_RUNTIMES = ("hud", "modal")
 
 
@@ -205,6 +201,20 @@ class _DeployResult:
     details: dict[str, Any] = field(default_factory=dict)
 
 
+DEPLOY_HELP = """Build an environment on the HUD platform and stream the build logs.
+
+The directory argument is an environment directory or an env.py file. The name comes
+from the Environment(...) declaration; pass --name when the tree declares more than
+one. For a file, only its own declarations count and its parent directory is
+uploaded. Set Compose and other run settings with --runtime-config.
+
+[not dim]Examples:
+    hud deploy
+    hud deploy --name judge
+    hud deploy --yes --json
+    hud deploy --dry-run --json[/not dim]"""
+
+
 def deploy_command(
     directory: str = typer.Argument(".", help="Environment directory or env.py file"),
     name: str | None = typer.Option(
@@ -274,19 +284,6 @@ def deploy_command(
         help="Skip confirmation prompts (required in non-interactive terminals).",
     ),
 ) -> Any:
-    """Build an environment on the HUD platform and stream the build logs.
-
-    DIRECTORY is an environment directory or an env.py file. The name comes from
-    the Environment(...) declaration; pass --name when the tree declares more than
-    one. For a file, only its own declarations count and its parent directory is
-    uploaded. Set Compose and other run settings with --runtime-config.
-
-    [not dim]Examples:
-        hud deploy
-        hud deploy --name judge
-        hud deploy --yes --json
-        hud deploy --dry-run --json[/not dim]
-    """
     platform = PlatformClient.from_settings()
     source = Path(directory).expanduser().resolve()
     if source.is_file():
@@ -538,7 +535,6 @@ async def _upload_and_build(
     optional: dict[str, Any],
     link: DirectoryState | None,
 ) -> _DeployResult:
-    """Upload the build context, trigger the build, stream its logs, and wait for it."""
     hud_console.progress_message("Getting upload URL...")
     started = time.time()
     upload = await platform.apost("/builds/upload-url", _BuildUpload)

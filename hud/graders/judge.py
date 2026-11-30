@@ -1,5 +1,3 @@
-"""``LLMJudgeGrader``: per-criterion LLM evaluation through the HUD inference gateway."""
-
 from __future__ import annotations
 
 import asyncio
@@ -65,7 +63,6 @@ class LLMJudgeGrader(Grader):
         model: str = "claude-sonnet-5-5",
         **unexpected: Any,
     ) -> SubScore:
-        """Evaluate ``answer`` against ``criteria`` via parallel LLM judgments."""
         if unexpected:
             raise TypeError(
                 f"LLMJudgeGrader got unexpected arguments: {', '.join(sorted(unexpected))}"
@@ -131,7 +128,6 @@ def _user_prompt(criterion: _Criterion, answer: str, question: str) -> str:
 
 
 def _parse_verdict(content: str) -> tuple[bool, str]:
-    """Extract ``(met, explanation)`` from the judge's reply; raise if it has no verdict."""
     text = content.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     start, end = text.find("{"), text.rfind("}")
     if start != -1 and end > start:
@@ -153,7 +149,6 @@ def _parse_verdict(content: str) -> tuple[bool, str]:
 
 
 def _rubric_value(subscores: list[SubScore]) -> float:
-    """Met weight over total weight, or ``0.0`` when every weight is 0."""
     total = sum(subscore.weight for subscore in subscores)
     if total <= 0:
         return 0.0

@@ -1,5 +1,3 @@
-"""HudClient: the HUD format's session over the control channel, the client side of ``server``."""
-
 from __future__ import annotations
 
 import asyncio
@@ -73,7 +71,6 @@ class HudClient:
 
     @property
     def session_id(self) -> str:
-        """The environment's id for this session."""
         if self._session_id is None:
             raise RuntimeError("call hello() before accessing session_id")
         return self._session_id
@@ -138,7 +135,6 @@ class HudClient:
 
     @asynccontextmanager
     async def _observing(self, observe: Callable[[Observation], None]) -> AsyncGenerator[None]:
-        """Report the run's observations through ``observe`` for the block."""
 
         async def report(*, final: bool) -> bool:
             try:
@@ -201,7 +197,6 @@ class HudClient:
             self._tunnels.discard(task)
 
     async def _tunnel(self, tunnel: TunnelOpen) -> Streams:
-        """A stream to what ``tunnel`` names, through this session (``tunnel.open``)."""
         reader, writer = await self._dial()
         try:
             await call(
@@ -229,7 +224,6 @@ class HudClient:
         return [await self._call(Method.TASKS_GRADE, TaskGrade(answer=rollouts[0].content), Grade)]
 
     async def ping(self, *, reply_timeout: float) -> None:
-        """Probe the connection by re-sending ``hello``."""
         await self._call(Method.HELLO, None, HelloResult, reply_timeout=reply_timeout)
 
     async def _call(

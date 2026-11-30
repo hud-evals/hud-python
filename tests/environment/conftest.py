@@ -1,8 +1,3 @@
-"""A raw control-channel client, for speaking to a served environment byte for byte.
-
-The control channel is newline-delimited JSON-RPC over TCP.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -21,13 +16,10 @@ FRAME_LIMIT = 16 * 1024 * 1024
 
 
 def encode(frame: dict[str, Any]) -> bytes:
-    """One frame as the control channel carries it."""
     return json.dumps(frame, separators=(",", ":")).encode() + b"\n"
 
 
 class Wire:
-    """One TCP connection to a served control channel."""
-
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.reader = reader
         self.writer = writer
@@ -70,7 +62,6 @@ class Wire:
 
 @asynccontextmanager
 async def wire(url: str) -> AsyncGenerator[Wire]:
-    """Open a raw connection to the JSON-RPC port at ``tcp://host:port``."""
     address = urlsplit(url)
     reader, writer = await asyncio.open_connection(
         address.hostname, address.port, limit=2 * FRAME_LIMIT

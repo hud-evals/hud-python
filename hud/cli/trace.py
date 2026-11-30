@@ -1,5 +1,3 @@
-"""``hud trace`` — render a rollout's conversation turns."""
-
 from __future__ import annotations
 
 import json
@@ -50,19 +48,20 @@ trace_app = CLI(
 )
 
 
-@trace_app.command("get")
-def get_command(
-    trace_id: str = typer.Argument(..., help="Trace ID (UUID or 32-hex OTel id)"),
-) -> Any:
-    """Render the turns and tool calls for one rollout.
+@trace_app.command(
+    "get",
+    help="""Render the turns and tool calls for one rollout.
 
     Reads the local trace file (HUD_TRACE_DIR, ~/.hud/traces by default), else
     the HUD platform.
 
     [not dim]Examples:
         hud trace get <trace-id>
-        hud trace get <trace-id> --json[/not dim]
-    """
+        hud trace get <trace-id> --json[/not dim]""",
+)
+def get_command(
+    trace_id: str = typer.Argument(..., help="Trace ID (UUID or 32-hex OTel id)"),
+) -> Any:
     otel_id = normalize_trace_id(trace_id)
     local = directory / f"{otel_id}.jsonl" if (directory := trace_dir()) else None
 
@@ -89,8 +88,6 @@ def get_command(
     )
     hud_console.stdout.print(f"[dim]Source: {source}[/dim]\n")
 
-    # Payloads render as Text, never as markup: rich would read a literal
-    # `[len(s) // 2]` in agent output as a style tag and drop it.
     turn = 0
     for event in events:
         kind = event.get("kind")
@@ -171,7 +168,6 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
 
 
 def _step_event(payload: dict[str, Any], span_name: str | None) -> dict[str, Any] | None:
-    """One step as the platform projects it; ``None`` for one it shows only as a raw event."""
     match payload.get("source"):
         case "user":
             messages = Step.model_validate(payload).messages

@@ -1,12 +1,3 @@
-"""What every ``hud`` command does alike: anonymous analytics, an interrupt, asking before it
-changes anything, the error document a failure prints, the error kind a platform status
-maps to, retrying a transient failure, one id per line under ``--quiet``, and never echoing a
-secret it was given.
-
-The CLI owns these contracts once, so each table holds one row per distinct way a command
-reaches them, not one row per command.
-"""
-
 from __future__ import annotations
 
 import json
@@ -112,7 +103,6 @@ def answer_everything(services: FakeServices, reply: Reply) -> None:
 
 
 def failing(name: str, hud: Hud, hud_env: HudEnv) -> list[str]:
-    """The invocation of ``name`` that fails, run signed out."""
     argv, files = FAILING[name]
     write_files(hud.cwd, files)
     hud_env.set(HUD_API_KEY=None)
@@ -120,7 +110,6 @@ def failing(name: str, hud: Hud, hud_env: HudEnv) -> list[str]:
 
 
 def state(hud: Hud, hud_env: HudEnv) -> dict[Path, bytes]:
-    """Every file under the working directory and the user's ``~/.hud``."""
     return {
         path: path.read_bytes()
         for root in (hud.cwd, hud_env.home / ".hud")
@@ -132,7 +121,6 @@ def state(hud: Hud, hud_env: HudEnv) -> dict[Path, bytes]:
 
 @pytest.fixture
 def analytics(services: FakeServices, hud_env: HudEnv) -> FakeServices:
-    """CLI analytics on, posting to the telemetry service."""
     hud_env.set(HUD_CLI_ANALYTICS_ENABLED="1", CI=None)
     services.route("telemetry", "POST", "/sdk-events/cli", json={})
     return services
@@ -147,7 +135,6 @@ def events(services: FakeServices) -> list[dict[str, Any]]:
 
 
 def event(name: str, exit_code: int, error: Any) -> dict[str, Any]:
-    """The anonymous event an invocation of command ``name`` posts."""
     command, _, subcommand = name.partition(" ")
     return {
         "command": command,

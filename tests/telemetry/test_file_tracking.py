@@ -1,6 +1,3 @@
-"""File tracking in a trace: a rollout on a tracked workspace exports what the environment
-set up and what the agent changed as ``filetracking`` spans."""
-
 from __future__ import annotations
 
 import asyncio
@@ -46,7 +43,6 @@ class Writer(Agent):
 
 
 def tracked(root: Path, *, track_files: bool = True, seed: int = 0) -> Environment:
-    """A workspace whose task writes ``setup.txt``, and ``seed`` more files, as it starts."""
     env = Environment("tracked")
     env.workspace(root, track_files=track_files)
 
@@ -62,7 +58,6 @@ def tracked(root: Path, *, track_files: bool = True, seed: int = 0) -> Environme
 
 
 def exported(trace: Trace) -> list[tuple[str, dict[str, Any]]]:
-    """The run's file-tracking spans, in order, as (name, payload)."""
     return [
         (span["name"], span["attributes"]["hud.payload"])
         for span in spans(trace.trace_id)

@@ -1,5 +1,3 @@
-"""One session of an environment: the task it holds suspended between setup and grade."""
-
 from __future__ import annotations
 
 import asyncio
@@ -44,7 +42,6 @@ def session_state_dir(session_id: str | None = None) -> PurePosixPath:
 
 
 def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:
-    """``args`` validated against their parameters' annotations; ``TypeError`` names a misfit."""
     coerced: dict[str, Any] = {}
     for name, value in args.items():
         param = sig.parameters.get(name)
@@ -119,14 +116,11 @@ class Session:
         return self.env.capability(name)
 
     async def grade(self, answer: Any) -> Grade:
-        """Send ``answer`` to the task held here and return its grade."""
         held, self._held = self._held, None
         if held is None:
             raise HudProtocolError("no task in progress")
         task, gen, _ = held
         if task.return_type is not None:
-            # A declared return type parses the answer; one that does not parse still
-            # reaches the task, as written, to grade.
             adapter = TypeAdapter(task.return_type)
             raw = answer if isinstance(answer, str) else str(answer)
             try:
@@ -183,7 +177,6 @@ class Session:
         return observed
 
     async def cancel(self) -> None:
-        """Tear down the task held here, if any."""
         held, self._held = self._held, None
         if held is not None:
             with self._current():

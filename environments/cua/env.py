@@ -40,13 +40,12 @@ async def _up() -> None:
     env.add_capability(Capability.rfb(name="screen", url=f"rfb://{_HOST}:{_VNC_PORT}"))
 
 
-@env.template()
+@env.template(description="Run a computer-use task with shell checks, an LLM judge, or both.")
 async def cua_task(
     prompt: Annotated[str, Field(json_schema_extra={"x-hud-hint": "prompt"})],
     bash_checks: list[dict[str, Any]] | None = None,
     grading_criteria: list[str] | None = None,
 ):
-    """Run a computer-use task with shell checks, an LLM judge, or both."""
     global _task_started
 
     if not bash_checks and not grading_criteria:

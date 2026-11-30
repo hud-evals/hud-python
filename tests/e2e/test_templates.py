@@ -58,7 +58,6 @@ HOSTED_MODEL = "claude-sonnet-5-5"
 REAL_MODEL = ("--gateway",)
 
 
-# Every template; one serving an isolated workspace joins the sandbox lane.
 ROWS_BY_TEMPLATE = [
     pytest.param(
         name, marks=[pytest.mark.e2e, pytest.mark.sandbox] if name in SANDBOXED else [], id=name
@@ -81,7 +80,6 @@ def environment(request: pytest.FixtureRequest) -> Iterator[Path | None]:
 def init_and_check(
     hud: Hud, template: str, directory: Path, *, environment: Path | None, uv: Uv, wheel: Path
 ) -> Project:
-    """Generate ``template``, list its tasks, and pass its own checks."""
     project = generate(hud, template, directory, wheel=wheel, uv=uv, environment=environment)
     listed = project.hud("eval", ".", "--all", "--dry-run", "--json")
     assert listed.exit_code == 0, listed
@@ -94,7 +92,6 @@ def init_and_check(
 async def evaluate(
     project: Project, *model_args: str, data_file: str | None, hud_env: HudEnv
 ) -> dict[str, Any]:
-    """Evaluate the project's first task."""
     project.write_rows(data_file)
     async with fake_screen() as screen:
         hud_env.set(VNC_PORT=str(screen.port))

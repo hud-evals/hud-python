@@ -1,5 +1,3 @@
-"""``hud sync`` command group: sync tasks and environments to the platform."""
-
 from __future__ import annotations
 
 import csv
@@ -29,14 +27,31 @@ from hud.utils.platform import Page, PlatformClient
 
 sync_app = CLI(
     name="sync",
-    help="Sync tasks and environments to the HUD platform",
+    help="Sync tasks to a platform taskset and link directories to platform environments",
     add_completion=False,
     rich_markup_mode="rich",
     no_args_is_help=True,
 )
 
 
-@sync_app.command("tasks")
+@sync_app.command(
+    "tasks",
+    help="""Sync local task definitions to a platform taskset.
+
+    [not dim]Collects Task objects from Python files, directories, or JSON,
+    diffs against the remote taskset, and uploads changes.
+
+    Examples:
+        hud sync tasks my-taskset              # scan cwd, sync to 'my-taskset'
+        hud sync tasks my-taskset tasks.py     # from specific file
+        hud sync tasks my-taskset tasks/       # from directory
+        hud sync tasks                         # use stored taskset ID from .hud/config.json
+        hud sync tasks my-taskset --dry-run    # preview without uploading
+        hud sync tasks my-taskset --yes        # skip confirmation (CI)
+        hud sync tasks my-taskset --export tasks.csv   # export to CSV
+        hud sync tasks my-taskset --export tasks.json  # export to JSON
+        hud sync tasks my-taskset --dry-run --json     # machine-readable plan[/not dim]""",
+)
 def sync_tasks_command(
     taskset: str | None = typer.Argument(
         None,
@@ -73,7 +88,7 @@ def sync_tasks_command(
     force: bool = typer.Option(
         False,
         "--force",
-        help="Upload all tasks regardless of diff (skip signature comparison)",
+        help="Upload every task, including those whose content matches the remote taskset",
     ),
     export: str | None = typer.Option(
         None,
@@ -81,22 +96,6 @@ def sync_tasks_command(
         help="Export remote tasks to a file instead of syncing. Supports .json, .jsonl, and .csv",
     ),
 ) -> Any:
-    """Sync local task definitions to a platform taskset.
-
-    [not dim]Collects Task objects from Python files, directories, or JSON,
-    diffs against the remote taskset, and uploads changes.
-
-    Examples:
-        hud sync tasks my-taskset              # scan cwd, sync to 'my-taskset'
-        hud sync tasks my-taskset tasks.py     # from specific file
-        hud sync tasks my-taskset tasks/       # from directory
-        hud sync tasks                         # use stored taskset ID from .hud/config.json
-        hud sync tasks my-taskset --dry-run    # preview without uploading
-        hud sync tasks my-taskset --yes        # skip confirmation (CI)
-        hud sync tasks my-taskset --export tasks.csv   # export to CSV
-        hud sync tasks my-taskset --export tasks.json  # export to JSON
-        hud sync tasks my-taskset --dry-run --json     # machine-readable plan[/not dim]
-    """
     hud_console = HUDConsole()
     hud_console.header("Sync Tasks", icon="")
 
@@ -177,9 +176,6 @@ def sync_tasks_command(
 
     placement = Placement.resolve(platform, link, flag=project)
 
-    # The remote taskset to diff against. --force diffs against an empty one so
-    # every task uploads. A missing remote is created only for an explicit name,
-    # never for an id.
     record = find_taskset(platform, target_ref)
     if record is not None:
         remote_taskset = (
@@ -226,7 +222,6 @@ def sync_tasks_command(
     CLI.confirm_or_abort("Proceed?", yes=yes, default=False)
     placement.require_writable()
 
-    # The platform validates the environments the tasks reference.
     hud_console.progress_message("Uploading tasks...")
     try:
         result = upload_taskset(
@@ -257,7 +252,18 @@ def sync_tasks_command(
     }
 
 
-@sync_app.command("env")
+@sync_app.command(
+    "env",
+    help="""Link local directory to a platform environment.
+
+    [not dim]Resolves an environment by name or ID, verifies it exists, and stores
+    the registry ID in .hud/config.json for task sync checks.
+
+    Examples:
+        hud sync env my-env               # link cwd to the environment named my-env
+        hud sync env <environment-id> ./my-env  # link specific directory
+        hud sync env                      # interactive: pick from your envs[/not dim]""",
+)
 def sync_env_command(
     name: str | None = typer.Argument(
         None,
@@ -277,16 +283,6 @@ def sync_env_command(
         False, "--dry-run", help="Print the planned action without making changes."
     ),
 ) -> Any:
-    """Link local directory to a platform environment.
-
-    [not dim]Resolves an environment by name or ID, verifies it exists, and stores
-    the registry ID in .hud/config.json for task sync checks.
-
-    Examples:
-        hud sync env my-env               # link cwd to the environment named my-env
-        hud sync env <environment-id> ./my-env  # link specific directory
-        hud sync env                      # interactive: pick from your envs[/not dim]
-    """
     hud_console = HUDConsole()
     hud_console.header("Sync Environment", icon="")
 

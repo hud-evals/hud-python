@@ -1,5 +1,3 @@
-"""Managed subprocess helpers, and running a coroutine as this process's main task."""
-
 from __future__ import annotations
 
 import array
@@ -28,12 +26,10 @@ _PROCESS_EXIT_POLL_INTERVAL = 0.05
 
 
 def inherit_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment a spawned process starts from: this process's, with ``extra`` over it."""
     return {**os.environ, **(extra or {})}
 
 
 def export_environment(values: Mapping[str, str]) -> None:
-    """Add ``values`` to the environment every process this one spawns afterwards inherits."""
     os.environ.update(values)
 
 
@@ -147,7 +143,11 @@ class _OutputProtocol(asyncio.StreamReaderProtocol):
 
 
 class ProcessOutput:
-    """Capture a command's pipe, retaining bytes pending when its leader exits."""
+    """Capture a command's pipe, retaining bytes pending when its leader exits.
+
+    ``finish`` takes only the bytes already in the pipe, since descendants may hold its write end
+    open.
+    """
 
     def __init__(self, fd: int) -> None:
         self.file = os.fdopen(fd, "rb", buffering=0)
@@ -187,8 +187,6 @@ class ProcessOutput:
 
 @dataclass(frozen=True, slots=True)
 class ProcessResult:
-    """Captured outcome of a managed process group."""
-
     returncode: int | None
     stdout: bytes
     stderr: bytes

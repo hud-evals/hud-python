@@ -1,5 +1,3 @@
-"""Opening a capability with the client for its protocol, as a harness package does."""
-
 from __future__ import annotations
 
 from typing import ClassVar, Self
@@ -10,8 +8,6 @@ from hud.capabilities import Capability, CapabilityClient
 
 
 class EchoClient(CapabilityClient):
-    """A client for an ``echo`` protocol."""
-
     protocol: ClassVar[str] = "echo"
 
     def __init__(self, capability: Capability) -> None:

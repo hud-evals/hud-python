@@ -1,5 +1,3 @@
-"""Shared runtime configuration and placement contracts."""
-
 from __future__ import annotations
 
 import asyncio
@@ -33,8 +31,6 @@ READY_TIMEOUT_SECONDS = 300
 
 
 class RuntimeGPU(BaseModel):
-    """Requested GPU resources, provider-neutral where possible."""
-
     model_config = ConfigDict(extra="forbid")
 
     type: str | list[str] | None = Field(default=None, min_length=1)
@@ -48,8 +44,6 @@ class RuntimeGPU(BaseModel):
 
 
 class RuntimeTPU(BaseModel):
-    """Requested TPU slice."""
-
     model_config = ConfigDict(extra="forbid")
 
     type: str = Field(min_length=1)
@@ -57,8 +51,6 @@ class RuntimeTPU(BaseModel):
 
 
 class RuntimeResources(BaseModel):
-    """Provider-neutral runtime placement requests."""
-
     model_config = ConfigDict(extra="forbid")
 
     cpu: float | None = Field(default=None, gt=0)
@@ -81,8 +73,6 @@ class RuntimeResources(BaseModel):
 
 
 class RuntimeLimits(BaseModel):
-    """Runtime lifecycle limits in seconds."""
-
     model_config = ConfigDict(extra="forbid")
 
     startup_timeout_s: int | None = Field(default=None, gt=0)
@@ -136,8 +126,6 @@ class RuntimeConfig(BaseModel):
 
 
 class Provider(Protocol):
-    """Places a task: an async context manager yielding a connectable ``Runtime`` for its scope."""
-
     def __call__(self, task: Task, /) -> AbstractAsyncContextManager[Runtime]: ...
 
 
@@ -176,7 +164,6 @@ class Runtime:
         yield None
 
     async def restore_session(self, session_id: str, source: Path) -> None:
-        """Restore a portable archive into one control session."""
         session_dir(session_id)
 
 
@@ -243,8 +230,6 @@ class Shared:
                     self._deadlines.pop(key)
                     await self._contexts.pop(key).aclose()
                 if key not in self._addresses:
-                    # A failed boot retains nothing: it fails only its own rollout,
-                    # and the next lease retries.
                     context = contextlib.AsyncExitStack()
                     address = await context.enter_async_context(self.inner(task))
                     self._contexts[key] = context

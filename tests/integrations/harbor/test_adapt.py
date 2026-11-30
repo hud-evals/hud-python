@@ -93,7 +93,6 @@ def observed(row: Task) -> dict[str, Any]:
 
 
 def assert_stock_compose_complete(compose_path: Path) -> None:
-    """Every service has an image, and every path a build reads resolves inside the project."""
     project_root = compose_path.parent.resolve()
     services = json.loads(compose_path.read_text("utf-8"))["services"]
     for name, service in services.items():
@@ -187,7 +186,6 @@ def test_adapting_a_dataset_writes_the_projects_and_findings_its_case_expects(
 
 
 def main_image(dataset: Path, requirement: str) -> str:
-    """The image the adapted single task's ``main`` Compose service runs."""
     (row,) = harbor.adapt(dataset, hud_requirement=requirement).taskset
     assert row.runtime_config is not None and row.runtime_config.compose is not None
     assert isinstance(row.runtime_config.compose.document, Path)

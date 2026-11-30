@@ -1,5 +1,3 @@
-"""Local in-process and subprocess runtime providers."""
-
 from __future__ import annotations
 
 import asyncio
@@ -179,7 +177,6 @@ class SubprocessRuntime:
             )
 
             async def read_port() -> int | None:
-                """The port the child announces, or ``None`` once stdout ends without one."""
                 line_continues = False
                 while True:
                     eof = False

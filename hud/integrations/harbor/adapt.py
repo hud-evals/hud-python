@@ -1,5 +1,3 @@
-"""Adapt Harbor task directories into runnable HUD environments."""
-
 from __future__ import annotations
 
 import hashlib
@@ -64,7 +62,6 @@ CONTROLLER_ROOT = Path("/controller")
 CONTROLLER_MODULE = "hud.integrations.harbor.env:env"
 MOUNTS_ROOT = Path("/mounts")
 TASK_ROOT = Path("/rootfs")
-# Ports HUD binds in the main service: the egress bridge, its visitor relay and the control channel.
 RESERVED_PORTS = frozenset({BRIDGE_PORT, VISITOR_PORT, DEFAULT_PORT})
 IGNORED = shutil.ignore_patterns(
     "__pycache__",
@@ -202,8 +199,6 @@ class AdaptFinding(BaseModel):
 
 
 class AdaptFailure(BaseModel):
-    """All findings for one Harbor task."""
-
     task: str
     path: Path
     findings: tuple[AdaptFinding, ...]
@@ -211,8 +206,6 @@ class AdaptFailure(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class AdaptResult:
-    """Successful task rows and structured failures from one adaptation."""
-
     taskset: Taskset
     failures: tuple[AdaptFailure, ...]
 
@@ -622,8 +615,6 @@ def adapt(
             isinstance(argument, str) for argument in entrypoint
         ):
             raise ValueError("OCI image Entrypoint must be a list of strings")
-        # Reserved ports an image EXPOSEs are not forwarded; _inspect_task rejects
-        # explicit Compose declarations of them.
         ports = compose_main.tcp_ports | (
             image_ports(resolved.main, image="main image") - RESERVED_PORTS
         )

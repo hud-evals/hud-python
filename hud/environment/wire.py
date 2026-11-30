@@ -45,25 +45,19 @@ class HudProtocolError(RuntimeError):
         self.message = message
 
 
-class InvalidFrameError(ValueError):
-    """A frame is not a JSON-RPC request or reply."""
+class InvalidFrameError(ValueError): ...
 
 
-class FrameTooLargeError(ValueError):
-    """An encoded JSON-RPC frame exceeds its channel's byte limit."""
+class FrameTooLargeError(ValueError): ...
 
 
 @final
 class HelloResult(BaseModel):
-    """``hello``'s result: the id of the session the connection opened."""
-
     session_id: str
 
 
 @final
 class TaskSetup(BaseModel):
-    """``tasks.setup`` params; the result is the run's ``Setup``."""
-
     model_config = ConfigDict(extra="forbid")
 
     id: str
@@ -72,8 +66,6 @@ class TaskSetup(BaseModel):
 
 @final
 class TaskGrade(BaseModel):
-    """``tasks.grade`` params: the agent's answer; the result is its ``Grade``."""
-
     model_config = ConfigDict(extra="forbid")
 
     answer: Any = None
@@ -90,8 +82,7 @@ class TunnelOpen(BaseModel):
 
 
 @final
-class TunnelOpened(BaseModel):
-    """``tunnel.open``'s result: the stream is open; it carries nothing else."""
+class TunnelOpened(BaseModel): ...
 
 
 @final
@@ -105,8 +96,6 @@ class Observe(BaseModel):
 
 @final
 class ObservationReply(BaseModel):
-    """``observe``'s result: each observation's records since the last call, as spans."""
-
     records: list[Observation]
 
 

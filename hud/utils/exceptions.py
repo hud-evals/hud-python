@@ -1,5 +1,3 @@
-"""HUD SDK exceptions."""
-
 from __future__ import annotations
 
 import contextlib
@@ -27,8 +25,6 @@ class HudException(Exception):
 
 
 class HudRequestError(HudException):
-    """A failed HUD API request."""
-
     def __init__(
         self,
         message: str,
@@ -103,12 +99,10 @@ class HudAuthenticationError(HudException):
     """Missing or invalid HUD API key."""
 
 
-class HudTimeoutError(HudException):
-    """Request timed out."""
+class HudTimeoutError(HudException): ...
 
 
-class HudNetworkError(HudException):
-    """Network connection issue."""
+class HudNetworkError(HudException): ...
 
 
 class HudDeprecationWarning(FutureWarning):

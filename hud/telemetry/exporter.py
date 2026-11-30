@@ -1,5 +1,3 @@
-"""Batching span exporter for the HUD telemetry backend."""
-
 from __future__ import annotations
 
 import atexit
@@ -34,7 +32,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Upload threads, sized for image-heavy rollouts.
 _UPLOAD_WORKERS = 8
 
 _local_lock = threading.Lock()
@@ -92,7 +89,6 @@ class _TelemetrySettings(HudSettings):
 
     @property
     def is_reporting(self) -> bool:
-        """Whether runs and spans reach the HUD platform: telemetry is on and signed in."""
         return self.telemetry_enabled and PlatformClient.from_settings().api_key is not None
 
 
@@ -112,7 +108,6 @@ def export_span(span: Span) -> None:
     The upload needs telemetry on and an API key.
     """
     telemetry = _TelemetrySettings()
-    # A local directory that can't be written is warned about once and doesn't fail the run.
     if (directory := telemetry.trace_dir) is not None:
         try:
             directory.mkdir(parents=True, exist_ok=True)
@@ -140,8 +135,6 @@ def flush(timeout: float = 10.0) -> bool:
 
 @final
 class _Uploader:
-    """Batches queued spans and uploads them per trace, on daemon threads."""
-
     def __init__(self) -> None:
         self.spans: queue.Queue[dict[str, Any] | threading.Event] = queue.Queue()
         # Each a trace's spans with where they go: (task run id, spans, telemetry URL, key).
@@ -230,7 +223,6 @@ class _Uploader:
         return [], 0
 
     def _upload(self) -> None:
-        """Post queued uploads, one trace's spans each, for the process's life."""
         while True:
             task_run_id, spans, telemetry_url, api_key = self.uploads.get()
             try:

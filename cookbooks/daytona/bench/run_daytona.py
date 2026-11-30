@@ -21,7 +21,6 @@ from timing import TimedProvider
 
 SNAPSHOT = snapshot_name()
 
-# Any gateway model works.
 MODEL = "claude-haiku-4-5"
 
 

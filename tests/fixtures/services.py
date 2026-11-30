@@ -1,15 +1,3 @@
-"""A local stand-in for every HUD service the SDK talks to.
-
-One HTTP and WebSocket server answers for the API, telemetry, inference gateway,
-runtime gateway, training service and web app, each under its own path prefix.
-Every request is recorded. Tests declare the replies they need with
-``FakeServices.route``; anything undeclared answers 404, so a test notices
-traffic it did not expect.
-
-The server runs on its own thread and event loop, so the SDK reaches it the
-same way from an in-process rollout and from a ``hud`` subprocess.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -95,7 +83,7 @@ def _compile(path: str) -> re.Pattern[str]:
 
 
 class FakeServices:
-    """The fake HUD backend. Use the ``services`` fixture rather than constructing one."""
+    """The fake HUD backend; an undeclared route answers 404. Use the ``services`` fixture."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -144,7 +132,6 @@ class FakeServices:
         return f"http://127.0.0.1:{self.port}/{service}"
 
     def env(self) -> dict[str, str]:
-        """``HUD_*_URL`` variables pointing every service here."""
         return {var: self.url(service) for service, var in SERVICE_ENV.items()}
 
     def route(
@@ -157,13 +144,7 @@ class FakeServices:
         json: Any = None,
         status: int = 200,
     ) -> None:
-        """Answer ``method path`` on ``service``.
-
-        ``replies`` are served in order and the last repeats; ``handler`` computes a
-        reply from each ``Request``; with neither, the route answers ``json``
-        with ``status``. Later routes win over earlier ones, so a test can override
-        a fixture's default.
-        """
+        """Answer ``method path``; ``replies`` go in order, the last repeating; later routes win."""
         if handler is not None and replies:
             raise ValueError("a route takes replies or a handler, not both")
         answer = handler or _Sequence(list(replies) or [Reply(status=status, json=json)])

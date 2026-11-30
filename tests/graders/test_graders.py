@@ -1,7 +1,3 @@
-"""Graders as task authors use them: a template grades the agent's answer with ``combine``,
-the bash grader, the LLM judge or a grader of its own, and the run's reward and
-evaluation show the result."""
-
 from __future__ import annotations
 
 import json

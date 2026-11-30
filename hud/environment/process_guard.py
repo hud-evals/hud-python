@@ -237,7 +237,6 @@ def _install_connect_trace() -> None:
 
 @functools.cache
 def _detected_backend() -> GuardBackend | None:
-    """This host's guard backend, probed once per process."""
     if sys.platform != "linux":
         return None
     try:
@@ -471,7 +470,6 @@ def _trace_exec(
         raise RuntimeError("ptrace process connections currently require x86_64")
     original = os.fork()
     if original == 0:
-        # The child never returns into the parent's code: it execs, or exits 127.
         try:
             channel.close()
             _ptrace(_PTRACE_TRACEME, 0)
@@ -531,7 +529,6 @@ def _probe_ptrace() -> bool:
             except OSError as exc:
                 os._exit(0 if exc.errno == errno.EPERM else 1)
         finally:
-            # The child never returns into the parent's code.
             os._exit(1)
     try:
         _, status = os.waitpid(original, 0)

@@ -1,7 +1,3 @@
-"""The control channel as a peer speaks it: a task's typed start and answer, how a
-session's template is torn down, a request at the frame limit, sessions that drop and
-resume, capability streams tunneled through its port, and malformed frames."""
-
 from __future__ import annotations
 
 import asyncio
@@ -292,7 +288,6 @@ async def test_a_connection_cannot_name_another_connections_session() -> None:
 
 @pytest.fixture
 async def echo_port() -> AsyncIterator[int]:
-    """A daemon on the environment's network that echoes every byte back."""
 
     async def echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

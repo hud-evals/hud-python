@@ -1,10 +1,3 @@
-"""``HUDRuntime``: the agent loop runs here against an environment the platform hosts,
-reached through a runtime session and a WebSocket tunnel.
-
-The fake runtime service relays each tunnel's bytes to an environment served in this
-process, so a tunneled rollout really completes and its reward proves it.
-"""
-
 from __future__ import annotations
 
 import uuid

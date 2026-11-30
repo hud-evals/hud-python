@@ -1,5 +1,3 @@
-"""Styled console output for the HUD CLI."""
-
 from __future__ import annotations
 
 import logging
@@ -13,7 +11,6 @@ from rich.panel import Panel
 from rich.prompt import Confirm, IntPrompt
 from rich.table import Table
 
-# Chosen to read on both light and dark terminal backgrounds.
 GOLD = "rgb(192,150,12)"
 RED = "rgb(205,92,92)"
 GREEN = "rgb(60,140,80)"
@@ -24,14 +21,10 @@ SECONDARY = "rgb(108,113,196)"
 
 
 class Symbols:
-    """Rich-markup glyphs shared across CLI output."""
-
     ITEM = f"[{GOLD}]•[/{GOLD}]"
 
 
 class HUDConsole:
-    """Design system for HUD CLI output."""
-
     sym = Symbols
 
     def __init__(self, logger: logging.Logger | None = None) -> None:
@@ -78,7 +71,6 @@ class HUDConsole:
         console.print(message, **kwargs)
 
     def dim_info(self, label: str, value: str, stderr: bool = True) -> None:
-        """Print a dimmed ``label`` and its ``value`` on one line."""
         console = self._stderr_console if stderr else self._stdout_console
         console.print(
             f"[{DIM} not bold]{escape(label)}[/{DIM} not bold] [default]{escape(value)}[/default]"
@@ -140,7 +132,6 @@ class HUDConsole:
     def command_example(
         self, command: str, description: str | None = None, stderr: bool = True
     ) -> None:
-        """Print an indented command, with ``description`` as a trailing ``#`` comment."""
         console = self._stderr_console if stderr else self._stdout_console
         if description:
             console.print(

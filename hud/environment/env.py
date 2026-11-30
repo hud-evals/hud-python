@@ -1,5 +1,3 @@
-"""Environment: capabilities and task templates served over the HUD wire protocol."""
-
 from __future__ import annotations
 
 import contextlib
@@ -36,8 +34,6 @@ LOGGER = logging.getLogger("hud.environment")
 P = ParamSpec("P")
 T = TypeVar("T")
 
-# The control session whose task call is running; session-keyed state (per-session
-# state dirs, claims a capability's server ties to one session) keys on it.
 current_session_id: ContextVar[str | None] = ContextVar("hud_current_session_id", default=None)
 
 
@@ -124,10 +120,7 @@ class TaskTemplate(Generic[P]):
         self.id = id
         self.description = description
         self.func: Callable[..., AsyncGenerator[Any, Any]] = func
-        # Type(s) the agent is given as input (a model or union; ``None`` = text).
         self.input_type = input
-        # Type the agent must produce (``None`` = plain text). Drives answer
-        # deserialization into ``Answer[T]``.
         self.return_type = returns
         self.sig = _parameter_signature(cast("types.FunctionType", func))
         functools.update_wrapper(self, func)
@@ -152,17 +145,12 @@ class Environment:
     ) -> None:
         self.name = name
         self.version = version
-        # Published capabilities; hooks publish the ones the env runs itself at serve time.
         self.capabilities: list[Capability] = []
         self._started = False
         self._hooks_done = False
         for entry in capabilities or []:
             self.add_capability(entry)
-        # Registered task templates by id (the ``@env.template`` registry).
-        # Each value mints concrete ``Task`` rows when called.
         self.tasks: dict[str, TaskTemplate[Any]] = {}
-        # Backing-daemon lifecycle hooks run once by the serving host
-        # around its lifetime.
         self._on_start: list[Callable[[], Awaitable[None]]] = []
         self._on_stop: list[Callable[[], Awaitable[None]]] = []
         self._on_task_teardown: list[Callable[[], Awaitable[None]]] = []
@@ -259,7 +247,6 @@ class Environment:
         self.capabilities = [c for c in self.capabilities if c.name != cap.name] + [cap]
 
     def capability(self, name: str) -> Capability:
-        """Look up a published capability by name."""
         cap = next((c for c in self.capabilities if c.name == name), None)
         if cap is None:
             raise KeyError(f"unknown capability: {name!r}")

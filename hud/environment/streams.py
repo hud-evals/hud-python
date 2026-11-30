@@ -1,5 +1,3 @@
-"""Byte plumbing: splicing two streams, and forwarding command output."""
-
 from __future__ import annotations
 
 import asyncio
@@ -58,7 +56,6 @@ async def forward_output(
     reader: asyncio.StreamReader | asyncssh.SSHReader[bytes],
     writer: asyncssh.SSHWriter[bytes],
 ) -> None:
-    """Forward command output with SSH backpressure."""
     while chunk := await reader.read(65536):
         writer.write(chunk)
         await writer.drain()

@@ -1,5 +1,3 @@
-"""Capability declarations + CapabilityClient ABC."""
-
 from __future__ import annotations
 
 import logging
@@ -29,7 +27,6 @@ ClientT_co = TypeVar(
 
 
 def _normalize_url(url: str, *, default_scheme: str, default_port: int | None) -> str:
-    """Coerce shorthand ``host[:port]`` into a full ``scheme://host:port[/path]`` URL."""
     s = url if "://" in url else f"{default_scheme}://{url}"
     parts = urlsplit(s)
     if parts.scheme == "":

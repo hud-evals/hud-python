@@ -1,5 +1,3 @@
-"""The computer-use MCP server, bridged into a CLI agent's workspace over SSH."""
-
 from __future__ import annotations
 
 import asyncio
@@ -42,12 +40,14 @@ logger = logging.getLogger(__name__)
 
 
 def create_computer_mcp(rfb: RFBClient, screenshot_encoding: ScreenshotEncoding) -> fastmcp.FastMCP:
-    """Build a FastMCP server with one ``computer`` tool backed by ``rfb``."""
 
     mcp = fastmcp.FastMCP("computer-use")
     computer_actions = ClaudeComputer(Screen(rfb, screenshot_encoding))
 
-    @mcp.tool()
+    @mcp.tool(
+        description="Control a remote screen — screenshot, click, type, key, scroll, move, drag, "
+        "wait, zoom.\n\nReturns the resulting screenshot image so you can see the screen state."
+    )
     async def computer(
         action: Annotated[str, Field(json_schema_extra={"enum": list(ACTIONS)})],
         coordinate: list[int] | None = None,
@@ -59,10 +59,6 @@ def create_computer_mcp(rfb: RFBClient, screenshot_encoding: ScreenshotEncoding)
         repeat: int | None = None,
         region: list[int] | None = None,
     ) -> mcp_types.CallToolResult:
-        """Control a remote screen — screenshot, click, type, key, scroll, move, drag, wait, zoom.
-
-        Returns the resulting screenshot image so you can see the screen state.
-        """
         arguments = {
             name: value
             for name, value in {
@@ -88,8 +84,9 @@ def create_computer_mcp(rfb: RFBClient, screenshot_encoding: ScreenshotEncoding)
 
 @final
 class _BridgeSettings(HudSettings):
-    """What ``bridge_computer_mcp`` hands its child, through the environment: argv is visible
-    to every user of the host, and a capability's params can hold credentials.
+    """What ``bridge_computer_mcp`` hands its child, through the environment rather than argv.
+
+    Argv is visible to every user of the host, and a capability's params can hold credentials.
     """
 
     capability: str = Field(validation_alias=RFB_CAPABILITY_ENV)

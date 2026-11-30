@@ -1,10 +1,3 @@
-"""A bounded workspace's ways out: the policy proxy, peer forwards and the bridge.
-
-The proxy and each peer forward serve on a unix socket, and the bridge offers
-them as ports inside the workspace's network. Scenarios speak to them over real
-sockets; the internet behind the proxy is ``internet``.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -55,15 +48,7 @@ def internet(
     servers: Mapping[str, int] | None = None,
     resolve: Mapping[str, str] | None = None,
 ) -> None:
-    """Stand in for the internet, as a process in the test reaches it by name, until the
-    test ends.
-
-    Each name in ``servers`` resolves to a public address of its own, and a connection
-    to that address reaches the local port the test serves the host on, so code that
-    refuses anything but the public internet still reaches a test server. A name in
-    ``resolve`` resolves to the address given. Every other name fails to resolve, as it
-    would offline; IP literals and ``localhost`` resolve as usual.
-    """
+    """Fake DNS for the test: ``servers`` reach test ports, ``resolve`` as given, others fail."""
     public = {name: f"6.0.0.{index}" for index, name in enumerate(servers or {}, start=1)}
     ports = {public[name]: port for name, port in (servers or {}).items()}
     addresses = {**public, **(resolve or {})}
@@ -112,7 +97,6 @@ def proxy(allowed: set[str], **options: Any) -> Generator[Egress]:
 
 
 def exchange(path: Path, request: bytes) -> bytes:
-    """One request to a unix-socket proxy, and its whole response."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(5)
         client.connect(str(path))
@@ -372,7 +356,6 @@ def half_close_upstream(listener: socket.socket) -> Generator[list[bytes]]:
 def bridge(
     egress: Egress, cwd: Path, **options: Any
 ) -> Generator[tuple[int, subprocess.Popen[bytes]]]:
-    """The bridge process serving ``egress`` on a free loopback port."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as holder:
         holder.bind(("127.0.0.1", 0))
         port = holder.getsockname()[1]
@@ -569,8 +552,6 @@ print(" ".join(statuses))
 async def test_overlapping_verifier_runs_keep_their_own_policies_and_credentials(
     tmp_path: Path,
 ) -> None:
-    """Each verifier run is held to its own allowlist behind its own credential,
-    and a second run waits for the first to release the visitor route."""
     root = tmp_path / "root"
 
     def visitor(name: str, own: str, other: str) -> Any:
