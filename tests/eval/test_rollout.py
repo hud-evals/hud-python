@@ -173,6 +173,14 @@ async def test_a_task_that_cannot_supply_what_the_agent_declares_never_runs_it(
             id="a-frame-naming-the-reward-by-its-field",
         ),
         pytest.param(
+            {"score": 1.0, "reward": 0.5},
+            0.0,
+            "not graded",
+            "error",
+            "'reward' is not a grade key",
+            id="a-frame-with-both-score-and-reward",
+        ),
+        pytest.param(
             {"score": 1.0, "content": {"detail": 1}},
             0.0,
             "not graded",
