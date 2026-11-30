@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from hud.environment.egress import Peer
-from hud.environment.workspace import Bind
+from hud.environment.workspace import Mount
 
 if TYPE_CHECKING:
     from hud.runtime.compose import ComposeHealthcheck
@@ -144,7 +144,7 @@ class ControllerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    mounts: list[Bind]
+    mounts: list[Mount]
     workdir: str
     image_user: str | int | None
     image_env: dict[str, str]
