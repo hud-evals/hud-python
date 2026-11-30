@@ -42,9 +42,9 @@ _MCP_SERVER_TYPES = {"streamable-http": "http", "sse": "sse", "websocket": "ws"}
 
 
 class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
-    """Runs ``claude`` CLI over SSH inside the env workspace.
+    """Runs the ``claude`` CLI in the environment's workspace over SSH.
 
-    The env's MCP bindings become the CLI's MCP servers; RFB computers are bridged in over SSH.
+    The run's MCP capabilities become its MCP servers; RFB computers are bridged in over SSH.
     """
 
     config_cls = ClaudeCLIConfig

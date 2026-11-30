@@ -1,9 +1,4 @@
-"""Environment: capabilities and task templates behind the HUD wire protocol.
-
-It declares what exists (identity, capabilities, registered templates) and the
-daemon hooks a host runs around serving, and holds the per-session
-connections the server binds. ``hud.environment.server`` puts it on the wire.
-"""
+"""Environment: capabilities and task templates served over the HUD wire protocol."""
 
 from __future__ import annotations
 
@@ -72,10 +67,7 @@ class Answer(BaseModel, Generic[T]):
 class Setup(BaseModel):
     """What a run's setup hands it: the prompt and the run's capabilities.
 
-    A template's first ``yield`` is a ``Setup``, or a string or message list as shorthand
-    for one without run capabilities. A run capability named like one of the
-    environment's replaces it for the run; the others are added beside them. The engine
-    receives the run's full set, routed to where it reaches them.
+    A run capability named like one of the environment's replaces it for the run.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -116,10 +108,7 @@ def _parameter_signature(func: types.FunctionType) -> inspect.Signature:
 
 
 class TaskTemplate(Generic[P]):
-    """A registered ``@env.template``: calling it with args binds a runnable ``Task``.
-
-    A ``Session`` drives its async-generator ``func`` when the env is served.
-    """
+    """A registered ``@env.template``; calling it with args returns a runnable ``Task``."""
 
     def __init__(
         self,
@@ -152,7 +141,7 @@ class TaskTemplate(Generic[P]):
 
 
 class Environment:
-    """Capabilities + tasks dispatched over the HUD wire protocol."""
+    """Capabilities and task templates, served over the HUD wire protocol."""
 
     def __init__(
         self,
@@ -189,10 +178,8 @@ class Environment:
     ) -> Callable[[_TaskFunction[P]], TaskTemplate[P]]:
         """Register an async-generator task template; calling it with args returns a ``Task``.
 
-        The generator yields the run's ``Setup``, then, once the answer is sent back, its
-        grade: ``yield Setup(...)``, or a prompt string or message list as shorthand,
-        then ``yield Grade(...)`` or a number. ``input`` and ``returns`` declare the agent's input
-        and answer types, published in the manifest as JSON schemas; ``returns`` also
+        The generator yields its ``Setup`` (or a prompt string or message list), then its grade
+        (a ``Grade`` or a number). ``input`` and ``returns`` declare the agent's types; ``returns``
         parses the answer into ``Answer[T]``.
         """
 
@@ -281,8 +268,7 @@ class Environment:
     def observer(
         self, capability: str, observation: str
     ) -> Callable[[ObservationCall], list[ObservationRecord]]:
-        """What answers ``observation`` of ``capability``: the started workspace's file
-        tracker, for the ``filetracking`` observation it declares."""
+        """What answers ``observation`` of ``capability``; ``ValueError`` when nothing serves it."""
         workspace = self._workspaces.get(capability)
         if workspace is None or workspace.file_tracker is None or observation != OBSERVATION:
             raise ValueError(f"capability {capability!r} serves no observation {observation!r}")
@@ -296,14 +282,9 @@ class Environment:
         track_files: bool = True,
         **kwargs: Any,
     ) -> Workspace:
-        """Attach a ``Workspace`` serving ``name`` over ``ssh``.
+        """Attach a ``Workspace`` serving ``name`` over ``ssh``; extra kwargs go to ``Workspace``.
 
-        Registers the start → publish → stop lifecycle on this env's hooks;
-        nothing touches the filesystem until the env actually serves. Extra
-        kwargs go to ``Workspace`` (``network=``, ``env=``, ...).
-
-        With ``track_files`` its capability declares the ``filetracking`` observation, and
-        a rollout records this workspace's setup and agent file diffs.
+        With ``track_files`` its capability declares the ``filetracking`` observation.
         """
         if name in self._workspaces:
             raise ValueError(f"workspace capability {name!r} is already attached")
@@ -322,12 +303,7 @@ class Environment:
         return ws
 
     async def start(self) -> None:
-        """Run ``@env.initialize`` hooks. Idempotent until ``stop``.
-
-        Run by the host before the control channel serves, so every
-        capability — including ones published by hooks — is concrete by the
-        time a client says ``hello``.
-        """
+        """Run ``@env.initialize`` hooks; idempotent until ``stop``."""
         if self._started:
             return
         self._started = True

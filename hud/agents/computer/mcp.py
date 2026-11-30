@@ -88,9 +88,9 @@ def create_computer_mcp(rfb: RFBClient, screenshot_encoding: ScreenshotEncoding)
 
 @final
 class _BridgeSettings(HudSettings):
-    """What ``bridge_computer_mcp`` hands its child process. The environment, not argv,
-    carries it: a capability's params can hold credentials, and argv is visible to every
-    user of the host."""
+    """What ``bridge_computer_mcp`` hands its child, through the environment: argv is visible
+    to every user of the host, and a capability's params can hold credentials.
+    """
 
     capability: str = Field(validation_alias=RFB_CAPABILITY_ENV)
     screenshot_encoding: str = Field(validation_alias=SCREENSHOT_ENCODING_ENV)
@@ -145,7 +145,7 @@ async def bridge_computer_mcp(
 
         environ = inherit_environment(
             {
-                # The routed capability whole: the child dials its local address.
+                # ``asdict``, not the published form: the child dials the routed ``url``.
                 RFB_CAPABILITY_ENV: json.dumps(dataclasses.asdict(capability)),
                 SCREENSHOT_ENCODING_ENV: screenshot_encoding.model_dump_json(),
             }

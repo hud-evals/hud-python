@@ -28,8 +28,7 @@ _PROCESS_EXIT_POLL_INTERVAL = 0.05
 
 
 def inherit_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment a process this one spawns starts from: this process's own, with
-    ``extra`` over it. Configuration is read from settings, not from here."""
+    """The environment a spawned process starts from: this process's, with ``extra`` over it."""
     return {**os.environ, **(extra or {})}
 
 

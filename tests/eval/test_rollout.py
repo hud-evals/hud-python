@@ -49,7 +49,7 @@ async def test_the_agent_is_handed_the_prompt_as_turns() -> None:
 
 
 class OpenpiClient(CapabilityClient):
-    """A client for a protocol the SDK ships none for, as a harness package defines its own."""
+    """A client for an ``openpi`` protocol."""
 
     protocol: ClassVar[str] = "openpi"
 

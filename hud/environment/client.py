@@ -50,10 +50,7 @@ LOGGER = logging.getLogger("hud.environment.client")
 
 @final
 class HudClient:
-    """The session of a served environment: JSON-RPC over its control channel.
-
-    Prefer ``connect``, which yields a client that has said ``hello`` and closes it.
-    """
+    """A served environment's session over its control channel; open one with ``connect``."""
 
     def __init__(
         self,
@@ -64,7 +61,6 @@ class HudClient:
     ) -> None:
         self._reader = reader
         self._writer = writer
-        # Opens connections for capability tunnels.
         self._dial = dial
         self._ids = itertools.count(1)
         self._call_lock = asyncio.Lock()
@@ -118,20 +114,15 @@ class HudClient:
         *,
         observe: Callable[[Observation], None] | None = None,
     ) -> AsyncGenerator[Setup]:
-        """Start ``task_id`` with ``args`` on this session (``tasks.setup``) and yield the
-        run's ``Setup``, its capabilities routed to this process; leaving the block cuts
-        the routes, ending the agent's access.
+        """Set ``task_id`` up and yield its ``Setup``, capabilities routed here for the block.
 
-        With ``observe``, every observation the run's capabilities declare reports through
-        it for the block: opened on entry, polled while the agent works, and closed
-        once its access has ended.
+        With ``observe``, the run's observations report through it for the block.
         """
         setup = await self._set_up(task_id, args)
         async with contextlib.AsyncExitStack() as scope:
             if observe is not None and any(c.observations for c in setup.capabilities):
                 await scope.enter_async_context(self._observing(observe))
             scope.callback(self._cut_routes)
-            # Each capability at a local address that tunnels to it through this session.
             routed: list[Capability] = []
             for capability in setup.capabilities:
                 forwarder = await asyncio.start_server(
@@ -147,9 +138,7 @@ class HudClient:
 
     @asynccontextmanager
     async def _observing(self, observe: Callable[[Observation], None]) -> AsyncGenerator[None]:
-        """Report the run's observations through ``observe`` for the block: ``observe`` on
-        entry for each one's baseline, every 2 s while the block runs, and once more,
-        final, on exit. A failed call logs a warning and stops reporting; the run goes on."""
+        """Report the run's observations through ``observe`` for the block."""
 
         async def report(*, final: bool) -> bool:
             try:
@@ -187,8 +176,7 @@ class HudClient:
                 await report(final=True)
 
     async def _set_up(self, task_id: str, args: dict[str, Any]) -> Setup:
-        """Start ``task_id``: the run's ``Setup``, every capability it holds at its
-        environment-native address."""
+        """Set ``task_id`` up and return its ``Setup`` at environment-native addresses."""
         # The environment drops its held task before this setup can fail.
         self._task = None
         setup = await self._call(Method.TASKS_SETUP, TaskSetup(id=task_id, args=args), Setup)
@@ -232,11 +220,7 @@ class HudClient:
     async def grade(
         self, task_id: str, args: dict[str, Any], rollouts: Sequence[Trace]
     ) -> list[Grade]:
-        """Grade ``rollouts`` with ``task_id`` (``tasks.grade``) on its answer.
-
-        A HUD task grades one rollout. When this session does not hold ``task_id`` with ``args``,
-        it sets the task up first: a HUD task is graded through the run it started.
-        """
+        """Grade one rollout with ``task_id``, setting it up first unless this session holds it."""
         if len(rollouts) != 1:
             raise ValueError(f"a HUD task grades one rollout at a time, got {len(rollouts)}")
         if self._task != (task_id, args):
@@ -245,8 +229,7 @@ class HudClient:
         return [await self._call(Method.TASKS_GRADE, TaskGrade(answer=rollouts[0].content), Grade)]
 
     async def ping(self, *, reply_timeout: float) -> None:
-        """Re-send ``hello``, which names the session the connection already opened, to probe
-        the connection."""
+        """Probe the connection by re-sending ``hello``."""
         await self._call(Method.HELLO, None, HelloResult, reply_timeout=reply_timeout)
 
     async def _call(
@@ -280,12 +263,8 @@ class HudClient:
 async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
     """Open a session on the environment ``runtime`` places.
 
-    A served environment yields a ``HudClient`` over its control channel, whose session
-    closes with the connection. Connecting retries until the environment
-    answers ``hello``, for the runtime's ``ready_timeout``: a proxied port (``docker -p``, a
-    port-forward) can accept before the environment behind it serves. While the session is
-    open, a heartbeat probes the connection; a failure cancels the body and raises that
-    error.
+    Retries until the environment answers ``hello``, up to ``runtime.ready_timeout``. A failed
+    heartbeat cancels the body and raises its error.
     """
     dial = dialer(runtime.url, runtime.headers)
     loop = asyncio.get_running_loop()
@@ -319,7 +298,6 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
     async def heartbeat() -> None:
         nonlocal heartbeat_error
         while True:
-            # Every two minutes, each probe answered within 5 s.
             await asyncio.sleep(120.0)
             try:
                 await client.ping(reply_timeout=5.0)

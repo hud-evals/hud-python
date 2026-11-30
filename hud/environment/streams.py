@@ -1,5 +1,4 @@
-"""Byte plumbing between streams: tunnels splice two connections, SSH sessions forward
-command output."""
+"""Byte plumbing: splicing two streams, and forwarding command output."""
 
 from __future__ import annotations
 
@@ -30,12 +29,9 @@ async def splice(
     a: tuple[asyncio.StreamReader, asyncio.StreamWriter],
     b: tuple[asyncio.StreamReader, asyncio.StreamWriter],
 ) -> None:
-    """Pipe two byte streams into each other until both directions hit EOF.
+    """Pipe two byte streams into each other until both reach EOF, then close both writers."""
 
-    Closes both writers on the way out — under Python 3.12 an unclosed
-    connection parks ``Server.wait_closed()`` forever.
-    """
-
+    # Under Python 3.12 an unclosed connection parks ``Server.wait_closed()`` forever.
     async def _drain_close() -> None:
         for writer in (a[1], b[1]):
             writer.close()

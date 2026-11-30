@@ -1,7 +1,5 @@
-"""HUD telemetry: OTel-shaped spans and batched export.
-
-``is_reporting`` and ``trace_dir`` are where runs and spans go, the one reading of the
-telemetry settings for every other part of the SDK.
+"""HUD telemetry: OTel-shaped spans and batched export; ``is_reporting`` and ``trace_dir`` say
+where they go.
 """
 
 from __future__ import annotations

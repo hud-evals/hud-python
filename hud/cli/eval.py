@@ -99,8 +99,7 @@ class EvalConfig(BaseModel):
 
 
 def _taskset(source: str, config: EvalConfig) -> Taskset:
-    """The rows an eval of ``source`` runs: its tasks, narrowed to ``config.task_ids``, or to
-    the first unless ``config.all``."""
+    """The rows an eval of ``source`` runs: ``config.task_ids``, every row, or the first."""
     if Path(source).exists():
         hud_console.info(f"Loading tasks from: {source}")
         taskset = Taskset.from_file(source)

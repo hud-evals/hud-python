@@ -49,7 +49,7 @@ hud init my-custom-env --template blank
 
 ## The protocol
 
-HUD is **protocol-first**. An agent and an environment exchange just three things: a **manifest** (the environment's capabilities and tasks), **`tasks.start`** that returns the prompt, and **`tasks.grade`** that returns the reward. In between, the agent just *works*, driving the capabilities itself. HUD owns only that thin envelope, so any model or harness plugs into any environment.
+HUD is **protocol-first**. An agent and an environment exchange just two things: **`tasks.setup`**, which returns the prompt and the run's capabilities, and **`tasks.grade`**, which returns the reward. In between, the agent just *works*, driving the capabilities itself. The environment's **manifest** (its tasks and capabilities) is readable on its own, for introspection. HUD owns only that thin envelope, so any model or harness plugs into any environment.
 
 ```mermaid
 sequenceDiagram
@@ -58,13 +58,13 @@ sequenceDiagram
     participant Caps as Capabilities (ssh · mcp · cdp · rfb)
     Note over Env,Caps: environment holds & serves these
     Agent->>Env: hello
-    Env-->>Agent: manifest (capabilities)
-    Agent->>Env: tasks.start
-    Env-->>Agent: prompt
+    Env-->>Agent: session id
+    Agent->>Env: tasks.setup
+    Env-->>Agent: prompt + capabilities
     rect rgb(238,238,238)
     Note over Agent,Caps: the agent works, driving capabilities directly
     Agent->>Caps: shell · browser · GUI · tools
-    Caps-->>Agent: observations
+    Caps-->>Agent: results
     end
     Agent->>Env: tasks.grade
     Env-->>Agent: reward

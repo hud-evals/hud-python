@@ -550,7 +550,7 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
     """Fixed-upstream reverse proxy which replaces controller-owned headers."""
 
     protocol_version = "HTTP/1.1"
-    binding: Connection
+    target: Connection
 
     def log_message(self, format: str, *args: Any) -> None:
         """The bound process's traffic is not the environment's log."""
@@ -605,7 +605,7 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
         if request_target.scheme or request_target.netloc:
             self._fail(400, "absolute-request-target")
             return
-        upstream = urllib.parse.urlsplit(self.binding.url)
+        upstream = urllib.parse.urlsplit(self.target.url)
         base_path = upstream.path.rstrip("/")
         request_path = request_target.path or "/"
         if not _is_canonical_path(request_path):
@@ -621,7 +621,7 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
             return
 
         replacements = {
-            name.casefold(): (name, value) for name, value in self.binding.headers.items()
+            name.casefold(): (name, value) for name, value in self.target.headers.items()
         }
         headers = {
             key: value
@@ -690,15 +690,14 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
 
 
 class ConnectionRelay:
-    """Credential-owning HTTP relay for one controller-provided connection, serving while
-    its ``with`` block runs."""
+    """An HTTP relay holding one connection's credential, serving while its ``with`` block runs."""
 
     def __init__(self, connection: Connection) -> None:
         self.connection = connection
         handler = type(
             f"_{connection.name.title().replace('_', '')}ConnectionProxy",
             (_ConnectionProxy,),
-            {"binding": connection},
+            {"target": connection},
         )
         self._server = _RelayServer(("127.0.0.1", 0), handler)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)

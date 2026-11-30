@@ -65,7 +65,6 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("hud.environment.workspace")
 
-# What an exec request names in its connection request: the process's own connections.
 _CONNECTION_REQUEST = TypeAdapter(list[Connection])
 _PROCESS_CLOSE_TIMEOUT_S = 5.0
 _SANDBOX_TMP = "/tmp"  # noqa: S108
@@ -525,18 +524,10 @@ def _payload_argv(
 class Workspace:
     """A directory served over bubblewrap-isolated SSH as an ``ssh`` capability.
 
-    ``env.workspace(root)`` attaches one to an ``Environment``, which starts it and
-    publishes the capability when the env serves. Construction writes nothing:
-    keys, sockets and the root directory are created on first use. Drive it
-    directly with ``start()``, ``capability()`` and ``stop()`` to publish the
-    capability yourself.
-
-    When the server runs as root on Linux, ``shell_uid`` and ``shell_gid`` drop
-    agent sessions to that identity: the privilege wall for hosts where bwrap
-    is unavailable and the env process holds secrets the agent must not read. Off
-    root they do nothing; as root on another platform, ``start`` refuses. Unless
-    ``hand_over_root`` is false, only the root directory itself is handed to that
-    uid; content staged in the image is the author's to chown.
+    ``env.workspace(root)`` attaches one; construction writes nothing. As root on Linux,
+    ``shell_uid`` and ``shell_gid`` drop agent sessions to that identity (off root they do
+    nothing; as root elsewhere ``start`` refuses), and unless ``hand_over_root`` is false the
+    root directory is handed to that uid.
     """
 
     def __init__(
@@ -750,12 +741,7 @@ class Workspace:
     async def _connections_installed(
         self, connections: Sequence[Connection]
     ) -> AsyncGenerator[tuple[str, ...]]:
-        """Relay each of one process's connections into the workspace, for that process,
-        and yield their names; leaving the block removes them.
-
-        While a connection is installed every other process runs guarded away from it, so
-        a name another process holds is refused.
-        """
+        """Install one process's connections for it for the block; a held name is refused."""
         if connections and not self.supports_process_connections:
             raise RuntimeError("this workspace does not support process-bound connections")
         with contextlib.ExitStack() as installed:
@@ -921,12 +907,7 @@ class Workspace:
         return self._ssh_user
 
     def capability(self, name: str = "shell") -> Capability:
-        """The concrete ``ssh`` capability — materializes keys + bind.
-
-        Carries the managed client key's *content*, so the binding
-        authenticates from anywhere the daemon is reachable — including a
-        client on the other side of a container boundary.
-        """
+        """The concrete ``ssh`` capability, carrying the client key's content."""
         key_path = self.ssh_client_key_path
         capability = Capability.ssh(
             name=name,

@@ -85,7 +85,7 @@ sequenceDiagram
 
 The actor task is graded best-effort to complete its generator lifecycle; its grade is provisional.
 The verifier then grades the run: the engine asks the verifier's session to grade the actor's
-rollout with the verifier task. A HUD session starts that task, since it does not hold it, and
+rollout with the verifier task. A HUD session sets that task up, since it does not hold it, and
 grades it on the agent's answer (`trace.content`), the same value the actor was graded on. No
 agent runs and nothing is tracked. Its evaluation is the run's grade of record. An actor failure does
 not stop the verifier. A verifier provisioning or grading failure leaves the run errored and

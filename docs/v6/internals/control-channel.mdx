@@ -90,9 +90,9 @@ session.
 async def accept(reader, writer):
     first = await _read_request(reader)
     if first.method == Method.TUNNEL_OPEN:
-        await _stream(env, first, reader, writer)
+        await _stream(env, sessions, first, reader, writer)
     else:
-        await channel.handle(first, reader, writer)
+        await _Connection(env, sessions, writer).serve(first, reader)
 ```
 
 The fork is connection-local. Control-session connections continue parsing
@@ -118,8 +118,8 @@ observation (a `filetracking` diff is `filetracking.diff`).
 The server runs `observe` beside its read loop, like `tasks.setup` and `tasks.grade`, so a
 slow diff never hides a hang-up, and a reply can carry up to **160 MiB**, since a final diff of
 50 MiB plus base64 artifacts outgrows the control limit. An observation whose source fails is
-logged and reports no more; the run goes on. The workspace that declares `filetracking` is
-also its source, so the declaration and what answers it have one owner.
+logged and reports no more; the run goes on. A tracked workspace's file tracker answers its
+`filetracking` observation.
 
 The session methods are independent of this TCP multiplexing rule. A transport
 with native streams could carry the same methods while expressing capability
@@ -132,7 +132,7 @@ id, which `tunnel.open` routes through, and each session holds at most one suspe
 `tasks.grade` consumes it, and closing the session tears it down.
 
 A session belongs to the connection whose first `hello` opened it and closes
-when that connection ends: its task is cancelled, even mid-start or mid-grade,
+when that connection ends: its task is cancelled, even mid-setup or mid-grade,
 and its capabilities released. The server keeps reading the connection while a
 `tasks.setup` or `tasks.grade` runs, so it notices the connection ending even
 when that call never returns; any other request meanwhile is refused.
@@ -173,7 +173,7 @@ transport's job (a provider tunnel, an SSH forward, the platform gateway):
 
 ```python hud/environment/server.py · _stream
 tunnel = _params(TunnelOpen, request)
-owner = channel.env if tunnel.session_id is None else channel.session(tunnel.session_id)
+owner = env if tunnel.session_id is None else sessions[tunnel.session_id]
 cap = owner.capability(tunnel.capability)
 parts = urlsplit(cap.url)
 backend = await asyncio.open_connection(parts.hostname, parts.port)
@@ -206,8 +206,8 @@ async def setup(self, task_id, args):
 
 The yielded `Setup` carries every capability at its routed local URL, with `env_url` keeping
 the address inside the environment. Agents open those through a capability client's `open`,
-so all external capability traffic follows the control address even when a manifest binding
-contains a host-local or otherwise unreachable address.
+so all external capability traffic follows the control address even when a capability's
+own address is host-local or otherwise unreachable.
 
 The [walkthrough](/v6/internals/walkthrough#connecting) places the handshake and
 forwarders on the execution path. [Placement](/v6/internals/placement) explains

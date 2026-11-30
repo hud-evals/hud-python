@@ -143,14 +143,11 @@ class Provider(Protocol):
 
 @dataclass(frozen=True)
 class Runtime:
-    """An acquired host: where its environment is, and how to move a session's files
-    between hosts.
+    """An acquired host: its environment's control address, and how to move a session's files.
 
-    ``url`` is the environment's control channel, and opening a session on it waits up to
-    ``ready_timeout`` seconds for the environment behind it to answer; a WebSocket ``url``
-    sends ``headers`` with its handshake. ``config`` is the runtime configuration its
-    provider applied. Constructed directly, a runtime is also a provider that yields itself
-    and leaves teardown to whoever provisioned the host.
+    Opening a session on ``url`` waits up to ``ready_timeout`` seconds for the environment; a
+    WebSocket ``url`` sends ``headers`` with its handshake. ``config`` is what its provider
+    applied. Constructed directly, it is a provider that yields itself.
     """
 
     url: str

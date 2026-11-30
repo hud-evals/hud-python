@@ -60,14 +60,9 @@ class _PlatformSettings(HudSettings):
 class PlatformClient:
     """Sync/async client for the HUD platform API; HTTP errors raise ``HudRequestError``.
 
-    A call that names a reply type gets the body as that type, and a body that is not one
-    raises ``HudReplyError``; a call that names none gets the decoded JSON. ``api_url`` is
-    the bare origin; ``api_prefix`` is prepended to every path, so callers pass
-    version-free paths such as ``/tasks/upload``. The other URLs locate the platform's
-    services: the web app people view its records in, the inference gateway, the runtime
-    service that leases deployed environments, and telemetry ingestion. ``api_key`` is
-    ``None`` when signed out; ``require_key`` and every request then raise
-    ``HudAuthenticationError``.
+    A call naming a reply type gets the body as that type (else ``HudReplyError``), any other the
+    decoded JSON. Paths are version-free; ``api_prefix`` is prepended. ``api_key`` is ``None``
+    when signed out, and ``require_key`` and every request then raise ``HudAuthenticationError``.
     """
 
     api_url: str

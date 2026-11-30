@@ -4,7 +4,7 @@ description: "Write your own runtime for Daytona sandboxes, then run graded roll
 icon: "/logo/daytona.svg"
 ---
 
-Three parts: a coding environment with a graded task, a runtime that places each rollout in a fresh Daytona sandbox, and an eval that runs every task variant wide on it. HUD ships no Daytona runtime; the cookbook writes one in a single file, `runtime.py`, and the same pattern places rollouts on any infrastructure you can start a container on. The full walkthrough, with the concurrency and warm-pool measurements, lives in [Daytona's guide](https://www.daytona.io/docs/guides/reinforcement-learning/hud-rl-cookbook).
+Three parts: a coding environment with a graded task, a runtime that places each rollout in a fresh Daytona sandbox, and an eval that runs every task variant wide on it. The runtime is one file, `runtime.py`, and the same pattern places rollouts on any infrastructure you can start a container on. The full walkthrough, with the concurrency and warm-pool measurements, lives in [Daytona's guide](https://www.daytona.io/docs/guides/reinforcement-learning/hud-rl-cookbook).
 
 <Card title="Open the source" icon="github" href="https://github.com/hud-evals/hud-python/tree/main/cookbooks/daytona">
   The complete project: the environment, the runtime, the task list, and the benchmark receipts behind the numbers.

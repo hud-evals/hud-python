@@ -55,20 +55,10 @@ def _normalize_url(url: str, *, default_scheme: str, default_port: int | None) -
 class Capability(Generic[ClientT_co]):
     """One way into an environment: a named server speaking ``protocol`` at ``url``.
 
-    ``url`` is the address a ``CapabilityClient`` dials. ``env_url`` is where the environment
-    serves it, which code running inside the environment dials; the two differ once a
-    session routes the capability to this process.
-
-    ``Capability[SSHClient]`` names a capability by the client that speaks its protocol;
-    an agent's ``__call__`` parameters use it to say what the agent takes.
-
-    ``observations`` maps each record the capability can report of a run, such as a
-    workspace's ``filetracking``, to the schema of its spans. Only the control channel
-    opens one.
-
-    It serializes as the environment publishes it, at ``env_url``: the address that means
-    something outside the process that routed it. An ``mcp`` capability that names no
-    ``transport`` takes the one its URL's scheme implies.
+    ``url`` is where a ``CapabilityClient`` dials; ``env_url`` is where the environment serves it,
+    which code inside the environment dials. ``Capability[Client]`` in an agent's ``__call__``
+    names one by the client that speaks it. ``observations`` maps what it reports of a run to
+    each record's schema. It serializes at ``env_url``, as the environment publishes it.
     """
 
     name: str
@@ -113,13 +103,11 @@ class Capability(Generic[ClientT_co]):
         isolation: Literal["bwrap", "none"] | None = None,
         process_connections: bool = False,
     ) -> Capability[SSHClient]:
-        """``ssh`` — SSH daemon with publickey auth.
+        """``ssh``: an SSH daemon with publickey auth.
 
-        ``client_key`` is the private key's content and works across network
-        namespaces; ``client_key_path`` works only when client and daemon share a
-        filesystem. ``shell`` (``bash``, ``powershell`` or ``cmd``) defaults to this
-        platform's. ``cwd`` is where sessions start, a path in the session's own
-        namespace. ``isolation`` records the sandbox actually granted to the workspace.
+        ``client_key`` (the key's content) works across network namespaces, ``client_key_path``
+        only on a shared filesystem. ``shell`` defaults to this platform's; ``cwd`` is a path in the
+        session's own namespace; ``isolation`` is the sandbox the workspace was granted.
         """
         normalized = _normalize_url(url, default_scheme="ssh", default_port=22)
         if shell is None:
@@ -146,10 +134,9 @@ class Capability(Generic[ClientT_co]):
         password: str | None = None,
         display: int = 0,
     ) -> Capability[RFBClient]:
-        """``rfb`` — VNC/RFB pixel + HID server.
+        """``rfb``: a VNC/RFB server; a URL without a port gets ``5900 + display``.
 
-        A URL without a port gets ``5900 + display``. Envs with several screens publish
-        one capability per display.
+        An environment with several screens publishes one capability per display.
         """
         normalized = _normalize_url(url, default_scheme="rfb", default_port=5900 + display)
         params: dict[str, Any] = {"display": display}

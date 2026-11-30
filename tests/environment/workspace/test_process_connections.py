@@ -1,10 +1,6 @@
-"""Connections bound to one process: only that process reaches them.
+"""Connections bound to one process: only that process reaches them, while it runs.
 
-An exec request carries its ``Connection``s; the workspace serves each behind a
-credential-owning relay that only the process it was requested for may connect to, for
-as long as that process runs. The guard that enforces this has one
-backend per kernel facility (seccomp user notification, ptrace), each held to
-the same table; the served workspace is the sandbox-lane scenario.
+Each guard backend (seccomp user notification, ptrace) is held to the same table.
 """
 
 from __future__ import annotations

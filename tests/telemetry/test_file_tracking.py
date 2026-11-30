@@ -154,7 +154,7 @@ async def test_a_tracker_that_cannot_be_reached_exports_nothing_and_the_run_goes
     tmp_path: Path,
 ) -> None:
     env = Environment("tracked")
-    # Declares an observation no workspace serves, so opening it is refused.
+    # Declares an observation no workspace serves, so observing it reports nothing.
     env.add_capability(
         Capability(
             name="shell",

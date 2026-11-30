@@ -236,11 +236,7 @@ SourceT_co = TypeVar("SourceT_co", covariant=True, default=StepSource)
 
 
 class TaskCall(BaseModel):
-    """The task-lifecycle RPC a ``task`` step records.
-
-    ``setup`` is ``tasks.setup`` (result carries the opening prompt payload);
-    ``evaluate`` is ``tasks.grade`` (result carries the evaluation dict).
-    """
+    """The task call a ``task`` step records: ``setup`` or ``evaluate`` (``tasks.grade``)."""
 
     phase: Literal["setup", "evaluate"]
     name: str
@@ -287,8 +283,7 @@ StopCondition: TypeAlias = Literal["length", "malformed_tool_call"]
 @final
 @dataclass(frozen=True, slots=True)
 class Observation:
-    """One schema-tagged record a session makes of a run, such as a workspace diff; the
-    engine exports it on the run's trace as a span named ``name``."""
+    """One schema-tagged record a session makes of a run; exported as a span named ``name``."""
 
     name: str
     schema: str

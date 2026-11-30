@@ -61,8 +61,7 @@ async def _require_free_disk(exec_in_main: Sequence[str], storage_mb: int) -> No
 
 
 async def _published_port(docker: Sequence[str], owner: str, port: int, name: str) -> int:
-    """The host port ``owner`` publishes ``port`` on, failing with its last logs if it
-    exited first."""
+    """The host port ``owner`` publishes ``port`` on; raises with its last logs if it exited."""
     mapping, _ = await _docker(*docker, "port", owner, str(port))
     if not mapping.strip():
         logs_out, logs_err = await _docker(*docker, "logs", "--tail", "40", owner, check=False)

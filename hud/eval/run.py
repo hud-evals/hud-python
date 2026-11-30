@@ -53,14 +53,11 @@ logger = logging.getLogger("hud.eval.run")
 
 
 class EnvironmentSession(Protocol):
-    """One live environment as the engine drives it: each format's session maps running
-    and grading onto that format's own operations.
+    """One live environment as the engine drives it; each format maps these onto its own calls.
 
-    ``setup`` begins a run and yields its ``Setup``, capabilities at the addresses this
-    process reaches them; leaving the block ends the agent's access. ``grade`` returns one
-    grade per rollout, in order, and needs no setup before it. Within ``setup``, a session
-    that records the run, such as a tracked workspace's diffs, hands each record to
-    ``observe``. Closing the session cancels any task it holds.
+    ``setup`` yields the run's ``Setup``, capabilities routed here, and ends the agent's access
+    on exit, handing each record it makes of the run to ``observe``. ``grade`` returns one grade
+    per rollout and needs no setup first. Closing the session cancels its task.
     """
 
     def setup(
@@ -79,10 +76,7 @@ class EnvironmentSession(Protocol):
 def validate_rollout_timeouts(
     task: Task, agent: Agent, rollout_timeout: float | None
 ) -> float | None:
-    """Check the agent's timeout against ``rollout_timeout`` and return the agent's timeout.
-
-    Runtime limits are checked once placement reports the config it applied.
-    """
+    """Return the agent's timeout; ``ValueError`` when it does not fit ``rollout_timeout``."""
     agent_timeout = agent.config.timeout_seconds
     if task.agent_config is not None:
         agent_timeout = task.agent_config.get("timeout_seconds", agent_timeout)
@@ -105,8 +99,7 @@ def _check_limits(
     agent_timeout: float | None,
     rollout_timeout: float | None,
 ) -> None:
-    """Raise naming the first limit of the ``role`` runtime's applied ``config`` that does
-    not fit the agent's timeout or ``rollout_timeout``."""
+    """Raise naming the first ``config`` limit past the agent's timeout or ``rollout_timeout``."""
     limits = config.limits if config is not None else None
     if limits is None:
         return
@@ -167,23 +160,18 @@ def _export_observation(trace_id: str, observation: Observation) -> None:
 
 @dataclass
 class Run:
-    """What an agent sees of one task besides the arguments its ``__call__`` declares: the
-    trace it writes.
+    """What an agent sees of one task besides its ``__call__`` arguments: the trace it writes.
 
-    The parameters after ``run`` are the agent's contract: a ``str`` takes the task's one
-    user text turn and a ``list[PromptMessage]`` its turns; a ``Capability[Client]`` takes
-    the one capability that client speaks, ``Capability[Client] | None`` at most one, and
-    ``list[Capability[Client]]`` all of them. The rollout supplies them before the agent
-    runs and refuses a task that cannot.
+    The parameters after ``run`` are the agent's contract: ``str`` takes the one user text turn,
+    ``list[PromptMessage]`` the turns, ``Capability[Client]`` exactly one capability its client
+    speaks, ``Capability[Client] | None`` at most one, and ``list[Capability[Client]]`` all of
+    them. A task that cannot supply them is refused before the agent runs.
     """
 
     trace: Trace
 
     def record(self, step: Step) -> None:
-        """Append ``step`` to the trace and export it under the trace's id.
-
-        A run whose trace has no id records in memory only.
-        """
+        """Append ``step`` to the trace and export it; a trace without an id stays in memory."""
         self.trace.record(step)
         if self.trace.trace_id is not None:
             export_step(self.trace.trace_id, step)
@@ -192,10 +180,9 @@ class Run:
 def _arguments(
     agent: Agent, prompt: list[PromptMessage], capabilities: Sequence[Capability]
 ) -> dict[str, Any]:
-    """What ``agent``'s ``__call__`` declares after ``run``, from the task's prompt and
-    capabilities; raises ``ValueError`` naming what the task cannot supply."""
+    """What ``agent``'s ``__call__`` declares after ``run``; ``ValueError`` names a misfit."""
     name = type(agent).__name__
-    # The rollout's own Run, so an agent module may import it for type checking only.
+    # An agent module may import ``Run`` for type checking only; its hints resolve it here.
     hints = get_type_hints(type(agent).__call__, localns={"Run": Run})
     published = ", ".join(f"{c.name} ({c.protocol})" for c in capabilities) or "nothing"
     arguments: dict[str, Any] = {}
@@ -246,13 +233,11 @@ async def rollout(
     trace_id: str | None = None,
     rollout_timeout: float | None = None,
 ) -> Trace:
-    """Run ``task`` with ``agent`` on ``runtime``, grade the run, and return the trace.
+    """Run ``task`` with ``agent`` on ``runtime``, grade it, and return the trace.
 
-    The task's verifier, when it has one, grades the run in place of the task. Failures
-    come back on the trace instead of raising, as an error step naming the phase they hit;
-    a failure after the task started keeps the partial trace and still grades it.
-    ``rollout_timeout`` bounds everything through grading: on expiry the rollout returns
-    and the env's task is cancelled, while teardown finishes in the background.
+    A verifier, when the task has one, grades in place of the task. Failures land on the trace
+    as an error step naming their phase, not as exceptions. Past ``rollout_timeout`` the rollout
+    returns and the task is cancelled; teardown finishes in the background.
     """
     agent_timeout = validate_rollout_timeouts(task, agent, rollout_timeout)
     if job_id is None:  # every trace reports under a job; a lone rollout is a job of one
@@ -263,7 +248,6 @@ async def rollout(
     )
     assert trace.trace_id is not None
     run = Run(trace)
-    # Where the session's records of the run go: its trace, when that is recorded anywhere.
     observe = functools.partial(_export_observation, trace.trace_id)
     parent = parent_trace(trace.trace_id)
     parent_trace_id = parent.hex if parent is not None else None
@@ -427,8 +411,7 @@ async def rollout(
 async def _grade(
     run: Run, session: EnvironmentSession, task_id: str, args: dict[str, Any], phase: str
 ) -> None:
-    """Grade ``run`` with ``task_id`` on ``session`` and record it; a failure is recorded
-    under ``phase`` and leaves the run ungraded."""
+    """Grade and record ``run`` with ``task_id``; a failure records under ``phase``."""
     trace = run.trace
     started_at = now_iso()
     try:
@@ -438,7 +421,6 @@ async def _grade(
         _record_failure(run, phase, exc)
         return
     trace.grade = grade
-    # The grade call as the trace shows it: the answer it graded and the grade.
     call = TaskCall(
         phase="evaluate",
         name=task_id,
@@ -458,8 +440,7 @@ async def _grade(
 
 
 def _record_failure(run: Run, phase: str, exc: BaseException) -> None:
-    """Error ``run`` with ``exc``, recorded under the phase it interrupted; the caller
-    logs its traceback."""
+    """Error ``run`` with ``exc`` under ``phase``; the caller logs its traceback."""
     # Unlike str(exc), this keeps the __notes__ providers attach (e.g. env output).
     detail = "".join(traceback.format_exception_only(exc)).strip()
     run.trace.status = "error"
@@ -467,8 +448,7 @@ def _record_failure(run: Run, phase: str, exc: BaseException) -> None:
 
 
 async def _close_shielded(stack: contextlib.AsyncExitStack) -> None:
-    """Close ``stack`` to the end even if the caller is cancelled while it closes; a close
-    that outlives its caller logs what it raises."""
+    """Close ``stack`` even if the caller is cancelled meanwhile."""
     cleanup = asyncio.create_task(stack.aclose())
     try:
         await asyncio.shield(cleanup)

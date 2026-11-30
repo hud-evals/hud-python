@@ -36,16 +36,12 @@ _ENVIRONMENT_LOCKS: WeakValueDictionary[Environment, asyncio.Lock] = WeakValueDi
 
 
 class LocalRuntime:
-    """The local provider: run an environment in this process, serving its control channel
-    on a loopback port, so a local session is the same as a served one.
+    """Run an environment in this process, serving its control channel on a loopback port.
 
-    ``source`` is a ``.py`` file or directory loaded per acquisition (``env`` picks
-    one of several environments, defaulting to the task's), a live ``Environment``,
-    or a ``(task) -> Environment`` constructor called per acquisition.
-
-    ``ready_timeout`` bounds ``@env.initialize``. Acquisitions of one environment
-    instance are serialized. Hooks share this event loop, so blocking env code stalls
-    concurrent rollouts; ``SubprocessRuntime`` isolates them in a process.
+    ``source`` is a ``.py`` file or directory (``env`` picks among several), a live
+    ``Environment``, or a ``(task) -> Environment`` constructor. ``ready_timeout`` bounds
+    ``@env.initialize``. Hooks share this event loop, so blocking env code stalls concurrent
+    rollouts; ``SubprocessRuntime`` isolates them.
     """
 
     def __init__(

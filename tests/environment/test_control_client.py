@@ -1,6 +1,4 @@
-"""The control channel's client side: ``Runtime.connect`` and ``HudClient`` against a
-scripted peer that answers each connection and records every frame it receives.
-"""
+"""``connect`` and ``HudClient`` against a scripted peer that records every frame it receives."""
 
 from __future__ import annotations
 

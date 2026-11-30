@@ -68,8 +68,7 @@ REFRESH_EVERY_S = 60
 
 @dataclass(frozen=True, kw_only=True)
 class DaytonaEndpoint(Runtime):
-    """The runtime ``DaytonaRuntime`` yields: the control channel and the ``sandbox`` behind it
-    (bench/warmpool.py reads its region)."""
+    """The runtime ``DaytonaRuntime`` yields: the control channel and the ``sandbox`` behind it."""
 
     sandbox: AsyncSandbox
 

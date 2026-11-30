@@ -64,9 +64,7 @@ class _ProviderSettings(HudSettings):
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelEndpoint:
-    """Where a CLI calls its model: the base ``url``, the ``key`` and ``headers`` it sends,
-    whether that is the HUD ``gateway``, and the process-bound ``connection`` that carries
-    it when the key stays outside the sandbox."""
+    """Where a CLI calls its model; ``connection`` carries it to keep the key out of the sandbox."""
 
     url: str
     key: str
@@ -78,8 +76,7 @@ class ModelEndpoint:
 @final
 @dataclass(frozen=True, slots=True)
 class CLILaunch:
-    """One CLI run: its ``command``, the ``stdin`` it reads, and how its JSON-lines output
-    becomes steps on the run's trace, a line at a time and then at exit."""
+    """One CLI run: its command, its stdin, and how its JSON-lines output becomes trace steps."""
 
     command: str
     stdin: str | None
@@ -88,13 +85,8 @@ class CLILaunch:
 
 
 class CLIAgent(Agent[ConfigT_co]):
-    """Runs a coding CLI in the environment's workspace; the CLI calls its model itself.
+    """Runs a coding CLI in the environment's workspace; each CLI supplies its ``launch``."""
 
-    ``__call__`` runs every CLI the same way. A CLI declares what differs as class
-    attributes, and ``launch`` turns its configuration into its own command.
-    """
-
-    # The provider whose API the CLI speaks.
     provider: ClassVar[Literal["anthropic", "openai"]]
     executable: ClassVar[str]
     # Where the runtime bundle installs the CLI, by platform.
@@ -168,13 +160,10 @@ def resolve_model_endpoint(
 ) -> ModelEndpoint | None:
     """Where the CLI calls its model, or ``None`` to use the workspace's own login.
 
-    The HUD gateway carries it when ``gateway`` forces it, or when the provider has no key
-    of its own and ``HUD_API_KEY`` is set; else the provider's own API with its key, read
-    with its base URL from ``ANTHROPIC_*`` or ``OPENAI_*``. A workspace that supports
-    process connections
-    reaches it through a relay bound to the CLI's process alone, which holds the key outside
-    the sandbox. Otherwise the CLI holds a key, which only a
-    workspace declared unsandboxed (isolation ``none``) is given.
+    The HUD gateway when ``gateway`` forces it or the provider has no key of its own, else the
+    provider's API. A gateway key reaches the CLI through a connection bound to its process
+    where the workspace supports one; any other key goes only to an unsandboxed workspace, and
+    a sandboxed one is refused.
     """
     providers = _ProviderSettings()
     own = {"anthropic": providers.anthropic_api_key, "openai": providers.openai_api_key}[provider]

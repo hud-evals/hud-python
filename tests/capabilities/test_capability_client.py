@@ -10,7 +10,7 @@ from hud.capabilities import Capability, CapabilityClient
 
 
 class EchoClient(CapabilityClient):
-    """A client for a protocol the SDK ships no client for, defined the way RUA defines its own."""
+    """A client for an ``echo`` protocol."""
 
     protocol: ClassVar[str] = "echo"
 

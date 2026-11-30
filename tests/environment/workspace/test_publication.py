@@ -1,8 +1,7 @@
-"""A workspace publishes its ``ssh`` binding when the environment serves, never before.
+"""A workspace publishes its ``ssh`` capability when the environment serves, never before.
 
-``env.workspace(root)`` is pure declaration: keys, sockets and the directory
-materialize at serve time, the manifest carries the published address, and
-stopping the environment takes the daemon down.
+Keys, sockets and the directory appear at serve time, the manifest carries the published
+address, and stopping the environment takes the daemon down.
 """
 
 from __future__ import annotations

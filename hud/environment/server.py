@@ -80,9 +80,7 @@ class _Request(BaseModel):
 
 @final
 class _TaskEntry(BaseModel):
-    """One task in the ``manifest`` reply: ``args`` is the JSON Schema the platform
-    validates a stored task's arguments against; ``input`` and ``returns`` are set only when
-    the task declares the agent's types."""
+    """One task in the ``manifest`` reply; ``input`` and ``returns`` only when declared."""
 
     id: str
     description: str | None
@@ -93,8 +91,7 @@ class _TaskEntry(BaseModel):
 
 @final
 class _Manifest(BaseModel):
-    """The ``manifest`` reply: the environment's tasks and its capabilities, at their
-    environment-native addresses, for introspection without opening a session."""
+    """The ``manifest`` reply: the environment's tasks and capabilities."""
 
     tasks: list[_TaskEntry]
     capabilities: list[Capability]
@@ -120,8 +117,7 @@ def _params(model: type[Result], request: _Request) -> Result:
 
 
 async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, message: str) -> None:
-    """Answer request ``msg_id`` (None when it could not be read) with an error; one whose
-    message outgrows the control limit reports that instead."""
+    """Answer ``msg_id`` with an error; one past the control limit reports that instead."""
     try:
         await send_frame(
             writer, error(msg_id, -32000, message), max_bytes=CONTROL_FRAME_LIMIT_BYTES
@@ -132,14 +128,10 @@ async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, me
 
 @final
 class _Connection:
-    """One control connection: the session its first ``hello`` opened, and the task call it
-    awaits.
+    """One control connection, and the session its first ``hello`` opened, closed with it.
 
-    The session lives as long as the connection: when it ends, even mid-call, ``close``
-    cancels the session's task and releases its capabilities. tasks.setup and tasks.grade
-    run the task's own code, which can take as long as it likes, so the connection awaits
-    them beside its read loop: a hang-up still reaches the call, and any other request
-    meanwhile is refused.
+    Task calls and ``observe`` run beside the read loop, so a hang-up still reaches them; any
+    other request meanwhile is refused.
     """
 
     def __init__(
@@ -151,7 +143,7 @@ class _Connection:
         self.writer = writer
         self.session: Session | None = None
         self._work: asyncio.Task[None] | None = None
-        # The task start or grade the session runs, shielded from ``_work``'s cancellation.
+        # The task setup or grade the session runs, shielded from ``_work``'s cancellation.
         self._call: asyncio.Task[Setup | Grade] | None = None
 
     async def close(self) -> None:
@@ -273,9 +265,7 @@ class _Connection:
 
 
 def _task_entry(task: TaskTemplate[Any]) -> _TaskEntry:
-    """``task``'s ``manifest`` entry. Its ``args`` schema is what the platform validates a
-    stored task's arguments against and renders argument forms from; an unannotated
-    parameter accepts anything."""
+    """``task``'s ``manifest`` entry; an unannotated parameter accepts anything."""
     fields: dict[str, Any] = {}
     allow_additional = False
     for name, param in task.sig.parameters.items():
@@ -305,11 +295,7 @@ async def _stream(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
-    """One capability stream: dial the resolved daemon and splice raw bytes.
-
-    With a ``session_id`` the capability resolves through that session's run, so a
-    capability its setup added is reachable only while the run holds it.
-    """
+    """Splice one capability stream to its daemon, through ``session_id``'s run when given."""
     try:
         tunnel = _params(TunnelOpen, request)
         name = tunnel.capability
@@ -345,12 +331,9 @@ async def bind(
 ) -> AsyncGenerator[asyncio.Server]:
     """Accept control connections for the started ``env`` until the block exits.
 
-    A connection's first frame decides what it is: ``tunnel.open`` opens one raw
-    capability stream; anything else begins a JSON-RPC control session. On exit the
-    server closes, its connections are cut, and its open sessions close, cancelling
-    their tasks.
+    A ``tunnel.open`` first frame opens a capability stream; any other begins a control
+    session. On exit, open sessions close, cancelling their tasks.
     """
-    # The open sessions by id; each closes with the connection that opened it.
     sessions: dict[str, Session] = {}
     # Tracked so shutdown cancels handlers instead of abandoning them mid-splice.
     handlers: set[asyncio.Task[None]] = set()

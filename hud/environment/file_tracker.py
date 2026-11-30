@@ -278,11 +278,10 @@ class FileTracker:
         return diff
 
     def observe(self, call: ObservationCall) -> list[ObservationRecord]:
-        """Answer one call on the ``filetracking`` observation, one call at a time.
+        """Answer one ``filetracking`` call, one at a time.
 
-        ``open`` reports setup's changes and the file manifest, and makes the current state
-        the baseline the agent's edits diff against; ``poll`` reports the changes since the
-        last call, when any; ``close`` the final changes and the changed artifacts.
+        ``open`` reports setup's changes and makes the baseline, ``poll`` the changes since, and
+        ``close`` the final changes and the changed artifacts.
         """
         with self._lock:
             previous = self._previous_snapshot

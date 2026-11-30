@@ -1,9 +1,6 @@
 """Opening a connection to an environment's control channel by its address's scheme.
 
-``tcp://`` (or no scheme) is a plain socket, ``tls://`` the same stream inside TLS,
-and ``ws://`` / ``wss://`` a WebSocket whose binary messages carry the stream.
-Every scheme yields an asyncio stream pair, so the control protocol above it is
-the same everywhere.
+``tcp://`` (or none), ``tls://``, ``ws://`` and ``wss://`` each yield an asyncio stream pair.
 """
 
 from __future__ import annotations
@@ -29,11 +26,7 @@ _CARRIERS: set[asyncio.Task[None]] = set()
 
 
 def dialer(url: str, headers: Mapping[str, str]) -> Callable[[], Awaitable[Streams]]:
-    """The function that opens one connection to ``url``.
-
-    A WebSocket address sends ``headers`` with its handshake; its server answering 5xx
-    is not serving yet, like a refused TCP connect.
-    """
+    """The function that opens one connection to ``url``; a WebSocket 5xx means not serving yet."""
     parts = urlsplit(url)
     host = parts.hostname or "127.0.0.1"
     port = parts.port
@@ -71,8 +64,7 @@ async def _websocket(url: str, headers: dict[str, str]) -> Streams:
 async def _carry(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter, websocket: Any
 ) -> None:
-    """Carry bytes both ways between a stream pair and a WebSocket until one side closes,
-    then close both; a transport failure ends the carrier with a warning."""
+    """Carry bytes between a stream pair and a WebSocket until one side closes, then close both."""
 
     async def tcp_to_ws() -> None:
         while data := await reader.read(65536):

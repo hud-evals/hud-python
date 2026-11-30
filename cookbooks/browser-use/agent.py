@@ -1,9 +1,7 @@
-"""browser-use as a HUD agent: it drives the browser an environment publishes as ``cdp``.
+"""browser-use as a HUD agent, driving the browser an environment publishes as ``cdp``.
 
-HUD ships no client for ``cdp``, so this cookbook brings its own: ``BrowserCDP`` opens the
-capability as a browser-use ``Browser``, which drives the browser over its own CDP client
-while browser-use runs its own loop. The run records one coarse agent step with
-browser-use's final answer.
+``BrowserCDP`` opens the capability as a browser-use ``Browser``. The run records one agent
+step with browser-use's final answer.
 """
 
 # No ``from __future__ import annotations``: the rollout reads ``__call__``'s parameters at

@@ -140,9 +140,7 @@ def flush(timeout: float = 10.0) -> bool:
 
 @final
 class _Uploader:
-    """Batches queued spans and uploads them per trace, on daemon threads that run for the
-    process's life. The intake thread owns the batching state; ``lock`` guards the threads,
-    the HTTP client and ``pending``, the count of uploads queued but not yet finished."""
+    """Batches queued spans and uploads them per trace, on daemon threads."""
 
     def __init__(self) -> None:
         self.spans: queue.Queue[dict[str, Any] | threading.Event] = queue.Queue()

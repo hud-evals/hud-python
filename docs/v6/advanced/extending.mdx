@@ -44,7 +44,7 @@ class MyHarness(Agent):
 
 The rollout supplies those arguments before `__call__`. A task that cannot - no `ssh`
 capability, two of them, or a prompt the agent cannot take - ends as an error naming the agent and
-what it was missing, and the agent never runs. That is the whole seam. An agent keeps no per-run
+what it was missing, and the agent never runs. An agent keeps no per-run
 state - everything comes from its arguments - so one instance drives many concurrent rollouts.
 Every agent carries an `AgentConfig` (`agent.config`, e.g. `timeout_seconds`); if you override
 `__init__`, call `super().__init__()` (or pass your own config).
@@ -83,7 +83,7 @@ When `__call__` returns, your access ends: the routes to the environment are cut
 Record the step family that matches what happened - `AgentStep` (a model turn), `ToolStep` (a tool
 round-trip), or `SubagentStep` (a nested rollout); see [Types](/v6/reference/types).
 
-### A protocol the SDK ships no client for
+### A client for your own protocol
 
 The SDK has clients for `ssh`, `mcp` and `rfb`. Any other protocol is published the same way - a
 plain `Capability(name="sim", protocol="sim", url=...)` - and has a client of its own, which is how

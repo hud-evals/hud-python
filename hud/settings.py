@@ -1,8 +1,8 @@
 """Where HUD's configuration comes from.
 
-Each concern declares the settings it reads as a ``HudSettings`` model in the module that
-owns it, and builds the model when it needs the values. A value comes from the process
-environment, else the working directory's ``.env``, else ``~/.hud/.env`` (``hud set``).
+Each concern declares its settings as a ``HudSettings`` model in the module that owns it.
+A value comes from the process environment, else the working directory's ``.env``, else
+``~/.hud/.env``.
 """
 
 from __future__ import annotations

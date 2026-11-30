@@ -23,7 +23,6 @@ async def settle(tasks: Iterable[asyncio.Future[Any]]) -> None:
 
 
 def report_failure(task: asyncio.Future[Any]) -> None:
-    """Log what a finished ``task`` raised, unless it was cancelled; a done callback for a
-    task nobody awaits any more."""
+    """Log what a finished ``task`` raised, unless it was cancelled; fits a done callback."""
     if not task.cancelled() and (failure := task.exception()) is not None:
         LOGGER.error("task %r failed", task, exc_info=failure)

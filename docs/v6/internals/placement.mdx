@@ -16,7 +16,7 @@ callable.
 | --- | --- |
 | **Task row** | A `Task` (`hud/eval/task.py`): an env *name*, a task id, bound args. The name is the join key; a row a template minted also carries the live `environment`, which is never serialized - see [what we start with](/v6/internals/walkthrough#what-we-start-with). |
 | **Provider** | Anything callable as `(task) -> async context manager yielding a Runtime` (`hud/runtime/`). Entering the context provisions; exiting tears down. |
-| **Runtime** | One acquired host: its address (`url`, connection `params`, optional `config`) and the operations on it - opening a session (`connect`) and moving a session's files to another host. |
+| **Runtime** | One acquired host: its control-channel address (`url`, with `headers` and `ready_timeout` for dialing it, and the `config` its provider applied), and moving a session's files to another host. `hud.environment.client.connect(runtime)` opens a session on it. |
 | **Host** | The provisioned instance behind a url - a local env, a subprocess, a container, a cloud sandbox. |
 
 ## The contract
@@ -43,16 +43,13 @@ class Provider(Protocol):
 
 @dataclass(frozen=True)
 class Runtime:
-    url: str            # tcp://127.0.0.1:7000
-    params: dict = ...  # auth token, sandbox id
+    url: str                       # tcp://127.0.0.1:7000
     config: RuntimeConfig | None = None
+    ready_timeout: float = 300     # how long connect waits
+    headers: Mapping[str, str] = {}  # sent with a WebSocket url
 
     def __call__(self, task):     # a Runtime is
         return nullcontext(self)  # itself a provider
-
-    @asynccontextmanager
-    async def connect(self, ...):  # a session on the
-        ...                        # control channel at url
 ```
 
 </div>

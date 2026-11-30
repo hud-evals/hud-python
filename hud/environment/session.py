@@ -1,4 +1,4 @@
-"""One session of an environment: the task it holds suspended between start and grade."""
+"""One session of an environment: the task it holds suspended between setup and grade."""
 
 from __future__ import annotations
 
@@ -35,9 +35,7 @@ LOGGER = logging.getLogger("hud.environment.session")
 
 
 def session_state_dir(session_id: str | None = None) -> PurePosixPath:
-    """Where a session keeps, inside its host, the state it hands to a verifier
-    placed elsewhere; by default, the session whose task code is running. Tasks write
-    it; providers snapshot and restore it."""
+    """A session's state directory in its host; by default the one whose task code runs."""
     if session_id is None:
         session_id = current_session_id.get()
         if session_id is None:
@@ -46,8 +44,7 @@ def session_state_dir(session_id: str | None = None) -> PurePosixPath:
 
 
 def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:
-    """``args`` validated against their parameters' annotations; one that does not validate
-    raises ``TypeError`` naming it."""
+    """``args`` validated against their parameters' annotations; ``TypeError`` names a misfit."""
     coerced: dict[str, Any] = {}
     for name, value in args.items():
         param = sig.parameters.get(name)
@@ -64,12 +61,9 @@ def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]
 
 @final
 class Session:
-    """One session of an environment and the task it holds suspended between start and grade.
+    """One session of an environment and the task it holds suspended between setup and grade.
 
-    Task code, teardown hooks included, runs with ``current_session_id`` set to the
-    session's id: environment code keys per-session state, such as robot slot claims, on
-    it. The session holds its task only while the task is suspended, so ``cancel`` never
-    touches a task that is running.
+    Task code runs with ``current_session_id`` set to the session's id.
     """
 
     def __init__(self, env: Environment) -> None:
@@ -82,11 +76,9 @@ class Session:
         self._dropped: set[tuple[str, str]] = set()
 
     async def setup(self, task_id: str, args: dict[str, Any]) -> Setup:
-        """Start ``task_id``, replacing any task held here, and return its setup with every
-        capability the run holds: the environment's, with those its setup returned replacing
-        or joining them.
+        """Set ``task_id`` up in place of any held task; its ``Setup`` holds every run capability.
 
-        A start that fails tears its task down.
+        A setup that fails tears its task down.
         """
         task = self.env.tasks.get(task_id)
         if task is None:
@@ -119,8 +111,7 @@ class Session:
         return setup
 
     def capability(self, name: str) -> Capability:
-        """The capability ``name`` as the run held here sees it, or the environment's when no
-        run is held."""
+        """The capability ``name`` as the held run sees it, else the environment's."""
         if self._held is not None:
             for capability in self._held[2].capabilities:
                 if capability.name == name:
@@ -164,9 +155,10 @@ class Session:
             raise ValueError(f"task {task.id!r} graded with {grade_problems(exc)}") from exc
 
     async def observe(self, *, final: bool) -> list[Observation]:
-        """What every observation this session's capabilities declare reported since the last
-        call. An observation's first call opens it, its baseline; ``final`` closes each. One
-        whose source fails logs a warning and reports no more; the run goes on."""
+        """Each declared observation's records since the last call; ``final`` closes them.
+
+        An observation whose source fails logs a warning and reports no more.
+        """
         capabilities = self._held[2].capabilities if self._held else self.env.capabilities
         observed: list[Observation] = []
         for capability in capabilities:

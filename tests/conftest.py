@@ -1,16 +1,9 @@
 """The user's machine as the SDK under test meets it, and the fixtures that wire it in.
 
-Every test runs against an isolated SDK configuration: a temporary home, no
-developer credentials, telemetry uploads off, and every HUD service URL pointed
-at a closed local port. The SDK reads its configuration from environment
-variables when it needs a value, so ``HudEnv`` configures it the way a user
-does, by setting them for this process and every subprocess it starts. A test
-that talks to HUD services asks for the ``services`` fixture, which points the
-SDK at the fake backend instead.
-
-Tests marked ``e2e`` need something outside the process (a Docker daemon, a
-Linux sandbox, a real HUD account) and only run when selected with ``-m``;
-they skip themselves when what they need is missing.
+Every test runs with a temporary home, no developer credentials, telemetry uploads off,
+and every HUD service URL pointed at a closed local port; ``services`` points the SDK at
+the fake backend instead. Tests marked ``e2e`` need a Docker daemon, a Linux sandbox or a
+real HUD account, run only when selected with ``-m``, and skip when it is missing.
 """
 
 from __future__ import annotations

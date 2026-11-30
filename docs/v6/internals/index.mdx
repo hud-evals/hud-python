@@ -32,11 +32,11 @@ between them at rest. At run time they connect over a TCP control channel, a loo
 | Module | Role |
 | --- | --- |
 | `hud/environment/env.py` | The `Environment` declaration - capabilities, task templates, lifecycle hooks. Pure data, no runtime state. |
-| `hud/environment/session.py` | One session of an environment: the task it holds suspended from start to grade. |
+| `hud/environment/session.py` | One session of an environment: the task it holds suspended from setup to grade. |
 | `hud/environment/server.py` | Puts one declaration on the wire: the JSON-RPC control channel over its sessions. |
 | `hud/environment/client.py` | `HudClient` - a session on a served environment: the client side of the control channel, plus capability tunneling. |
 | `hud/eval/task.py` | The `Task` row - an env name, a task id, bound args. Plain pydantic. |
-| `hud/runtime/` | Placement: the `Provider` contract, the `Runtime` it yields and its `connect`, and every built-in (`LocalRuntime`, `DockerRuntime`, hosted, ...). |
+| `hud/runtime/` | Placement: the `Provider` contract, the `Runtime` it yields, and every built-in (`LocalRuntime`, `DockerRuntime`, hosted, ...). |
 | `hud/eval/run.py` | The `rollout` atom and the `Run` handle - one task driven to a graded result. |
 | `hud/eval/taskset.py` | The scheduler: expand tasks, pick placement once, gather rollouts into a `Job`. |
 | `hud/agents/base.py` | The `Agent` contract: `async __call__(run)`. |

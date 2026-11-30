@@ -4,12 +4,8 @@
     PYTHONPATH=. uv run bench/ladder.py --mode rollout  # real Claude rollouts (costs tokens)
     PYTHONPATH=. uv run bench/ladder.py --levels 1,8    # override the ladder
 
-Infra mode measures how sandbox spin-up and the one-SSH-connection-per-sandbox
-transport behave under fan-out. Each worker acquires a sandbox, opens a fresh
-control connection with ``connect(rt)`` (one real handshake), and exits; no
-agent, no tokens.
-
-Writes ``ladder.csv`` and ``ladder.svg``.
+In infra mode each worker acquires a sandbox and opens one control connection; no agent
+runs. Writes ``ladder.csv`` and ``ladder.svg``.
 """
 
 from __future__ import annotations

@@ -1,9 +1,7 @@
-"""The control channel's wire: newline-delimited JSON-RPC 2.0 frames, the methods a session
-and a capability stream answer, and the params each method takes.
+"""The control channel's wire: JSON-RPC 2.0 frames, one per line, and each method's params.
 
-``read_frame``, ``send_frame``, ``reply`` and ``error`` are the framing alone, which processes
-an environment drives use for their own JSON-RPC links; ``call`` sends one typed request on
-them.
+``read_frame``, ``send_frame``, ``reply`` and ``error`` are the framing alone, for any JSON-RPC
+link over a stream.
 """
 
 from __future__ import annotations
@@ -28,8 +26,7 @@ OBSERVATION_FRAME_LIMIT_BYTES = 160 * 1024 * 1024
 
 
 class Method(StrEnum):
-    """The control session's methods, and ``tunnel.open``, which opens a capability stream
-    instead when it is a connection's first frame."""
+    """The control channel's methods; ``tunnel.open`` is only ever a connection's first frame."""
 
     HELLO = "hello"
     MANIFEST = "manifest"
@@ -40,8 +37,7 @@ class Method(StrEnum):
 
 
 class HudProtocolError(RuntimeError):
-    """A JSON-RPC error: the env answers a request it refuses or fails with one, and a client
-    raises one when the env's reply is an error or not the method's result."""
+    """A JSON-RPC error reply, or a reply that is not its method's result."""
 
     def __init__(self, message: str, *, code: int = -32000) -> None:
         super().__init__(f"hud rpc error {code}: {message}")
@@ -66,8 +62,7 @@ class HelloResult(BaseModel):
 
 @final
 class TaskSetup(BaseModel):
-    """``tasks.setup`` params; the result is the run's ``Setup``, with every capability the
-    run holds: the environment's, and any its setup replaced or added."""
+    """``tasks.setup`` params; the result is the run's ``Setup``."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -86,10 +81,7 @@ class TaskGrade(BaseModel):
 
 @final
 class TunnelOpen(BaseModel):
-    """``tunnel.open`` params: the capability to reach. ``session_id`` routes it through that
-    session's run, where a capability the run's setup added lives; it is a route, not a
-    credential, since whoever reaches the control port is trusted and its transport
-    authenticates them."""
+    """``tunnel.open`` params; ``session_id`` routes it through that session's run."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -104,8 +96,7 @@ class TunnelOpened(BaseModel):
 
 @final
 class Observe(BaseModel):
-    """``observe`` params: ``final`` once the agent's access has ended, for each observation's
-    last records."""
+    """``observe`` params; ``final`` once the agent's access has ended."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -114,8 +105,7 @@ class Observe(BaseModel):
 
 @final
 class ObservationReply(BaseModel):
-    """``observe``'s result: what every observation the session's capabilities declare
-    reported since the previous call, each record as its span."""
+    """``observe``'s result: each observation's records since the last call, as spans."""
 
     records: list[Observation]
 
@@ -126,8 +116,7 @@ Result = TypeVar("Result", bound=BaseModel)
 async def send_frame(
     writer: asyncio.StreamWriter, msg: dict[str, Any], *, max_bytes: int | None = None
 ) -> None:
-    """Write one newline-delimited JSON frame and flush; one over ``max_bytes`` raises
-    ``FrameTooLargeError`` before anything is written."""
+    """Write one JSON frame and flush; past ``max_bytes``, raise ``FrameTooLargeError``."""
     data = json.dumps(msg, separators=(",", ":")).encode("utf-8")
     if max_bytes is not None and len(data) > max_bytes:
         described = f"{msg['method']!r} request" if "method" in msg else "response"
@@ -143,8 +132,7 @@ async def send_frame(
 async def read_frame(
     reader: asyncio.StreamReader, *, max_bytes: int | None = None
 ) -> dict[str, Any] | None:
-    """Read one frame's JSON object; None on EOF. An oversized frame requires closing the
-    connection."""
+    """Read one JSON frame; ``None`` on EOF. Close the connection after ``FrameTooLargeError``."""
     if max_bytes is None:
         line = await reader.readline()
     else:
@@ -201,9 +189,8 @@ async def call(
 ) -> Result:
     """Send one request on ``streams`` and return its reply as ``result``.
 
-    An error reply raises ``HudProtocolError``, as does a result of another shape; a closed
-    stream ``EOFError``; a reply to another request ``InvalidFrameError``, since the stream
-    is then out of step.
+    Raises ``HudProtocolError`` for an error or misshapen reply, ``EOFError`` when the stream
+    closes, and ``InvalidFrameError`` for a reply to another request.
     """
     name = str(method)
     reader, writer = streams

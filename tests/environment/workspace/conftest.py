@@ -1,12 +1,8 @@
-"""A served workspace, reached the way an agent reaches it: over its ``ssh`` binding.
+"""A served workspace, reached the way an agent reaches it: over its ``ssh`` capability.
 
-``shell`` serves ``env.workspace(root, ...)`` on loopback and yields the
-``Workspace`` it attached (for what the environment itself does with it: verifier
-runs, launches) with an SSH client on its published binding.
-
-Rows marked ``SANDBOX`` need Linux, root and bubblewrap; they run in the sandbox
-lane (``-m "e2e and sandbox"``), where every session runs in the bubblewrap
-sandbox. Unmarked rows run wherever the suite runs, sandboxed or not.
+``shell`` serves ``env.workspace(root, ...)`` on loopback and yields the attached
+``Workspace`` with an SSH client on its published capability. Rows marked ``SANDBOX`` need
+Linux, root and bubblewrap and run in the sandbox lane (``-m "e2e and sandbox"``).
 """
 
 from __future__ import annotations

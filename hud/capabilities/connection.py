@@ -20,14 +20,10 @@ _HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 @final
 @dataclass(frozen=True, slots=True)
 class Connection:
-    """An authenticated HTTP endpoint available only to one bound process.
+    """An authenticated HTTP endpoint only one bound process reaches.
 
-    ``url`` and ``headers`` describe the controller-selected upstream. The
-    process receives ``client_url`` instead and never receives the header
-    values. A runtime which cannot enforce process-bound connections must
-    reject the connection rather than expose it workspace-wide. It validates and
-    serializes as a pydantic dataclass: ``Connection(**data)`` loads one, and
-    ``pydantic_core.to_jsonable_python`` dumps it.
+    The process gets ``client_url``, never the header values. A runtime that cannot bind a
+    connection to one process must refuse it.
     """
 
     name: str
