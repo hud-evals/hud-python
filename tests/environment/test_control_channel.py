@@ -404,7 +404,7 @@ async def test_a_template_that_yields_a_frame_dict_is_told_to_yield_a_setup() ->
 Prompt = Annotated[str, Field(json_schema_extra={"x-hud-hint": "prompt"})]
 
 
-async def test_tasks_list_publishes_each_argument_schema_with_its_authors_hints() -> None:
+async def test_the_manifest_publishes_each_argument_schema_with_its_authors_hints() -> None:
     env = Environment("hinted")
 
     @env.template(description="Ask once.")
@@ -413,7 +413,7 @@ async def test_tasks_list_publishes_each_argument_schema_with_its_authors_hints(
         yield 1.0
 
     async with serving(env) as runtime, session(runtime.url) as peer:
-        listed = await peer.call("tasks.list")
+        listed = await peer.call("manifest")
 
     (task,) = listed["result"]["tasks"]
     assert (task["id"], task["description"]) == ("ask", "Ask once.")

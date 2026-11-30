@@ -80,7 +80,7 @@ class _Request(BaseModel):
 
 @final
 class _TaskEntry(BaseModel):
-    """One task in the ``tasks.list`` reply: ``args`` is the JSON Schema the platform
+    """One task in the ``manifest`` reply: ``args`` is the JSON Schema the platform
     validates a stored task's arguments against; ``input`` and ``returns`` are set only when
     the task declares the agent's types."""
 
@@ -93,7 +93,7 @@ class _TaskEntry(BaseModel):
 
 @final
 class _Manifest(BaseModel):
-    """The ``tasks.list`` reply: the environment's tasks and its capabilities, at their
+    """The ``manifest`` reply: the environment's tasks and its capabilities, at their
     environment-native addresses, for introspection without opening a session."""
 
     tasks: list[_TaskEntry]
@@ -223,7 +223,7 @@ class _Connection:
                         self.session = Session(self.env)
                         self.sessions[self.session.session_id] = self.session
                     result = HelloResult(session_id=self.session.session_id)
-                case Method.TASKS_LIST:
+                case Method.MANIFEST:
                     # env.start() ran before serving, so hook-published capabilities are
                     # concrete here.
                     result = _Manifest(
@@ -273,7 +273,7 @@ class _Connection:
 
 
 def _task_entry(task: TaskTemplate[Any]) -> _TaskEntry:
-    """``task``'s ``tasks.list`` entry. Its ``args`` schema is what the platform validates a
+    """``task``'s ``manifest`` entry. Its ``args`` schema is what the platform validates a
     stored task's arguments against and renders argument forms from; an unannotated
     parameter accepts anything."""
     fields: dict[str, Any] = {}

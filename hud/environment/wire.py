@@ -32,7 +32,7 @@ class Method(StrEnum):
     instead when it is a connection's first frame."""
 
     HELLO = "hello"
-    TASKS_LIST = "tasks.list"
+    MANIFEST = "manifest"
     TASKS_SETUP = "tasks.setup"
     TASKS_GRADE = "tasks.grade"
     OBSERVE = "observe"

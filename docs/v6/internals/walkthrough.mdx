@@ -714,7 +714,7 @@ This reading path exposes the boundaries encoded by the rollout engine.
   `SubprocessRuntime` and `DockerRuntime` move the env to its own host, where hooks run
   isolated from the caller.
 - **Every capability is concrete before the first connection.** `env.start()` runs all initialize
-  hooks before serving, so `tasks.list` and each run's setup see the same environment capabilities.
+  hooks before serving, so `manifest` and each run's setup see the same environment capabilities.
 - **A template generator is single-use per start.** `grade` closes it after the second yield, so
   one start grades exactly once; re-running the task means a fresh `tasks.setup`.
 - **Placement is chosen once per batch.** `Taskset.run` resolves one provider for all rows. Per-row
