@@ -105,7 +105,7 @@ setup and prompt once started, partial steps mid-run.
 `messages` and `task_call` lifecycle RPCs). The tool-agent family subclasses it in `hud.agents.types`,
 flat on the skeleton:
 
-- **`AgentStep`** - the model's turn: `content`, `reasoning`, `tool_calls`, `done`, plus `model`,
+- **`AgentStep`** - the model's turn: `content`, `reasoning`, `tool_calls`, `finish_reason`, plus `model`,
   `usage`, and token-level `sample` when the backend is trainable.
 - **`ToolStep`** - one tool round-trip: the `ToolCall` paired with its `ToolResult`.
 - **`SubagentStep`** - a nested rollout's `Trace`, embedded whole.

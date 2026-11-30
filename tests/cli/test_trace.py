@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -9,6 +10,8 @@ from hud import Environment, Task
 from hud.agents import PiAgent
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
+from hud.telemetry.span import PAYLOAD_ATTRIBUTE, SCHEMA_ATTRIBUTE
+from hud.types import STEP_SCHEMA
 from tests.fixtures import clis
 
 if TYPE_CHECKING:
@@ -118,6 +121,35 @@ async def test_a_local_trace_lists_tool_calls_with_their_results(
     assert answer["text"] == "Wrote it."
     assert (setup["name"], graded["name"]) == ("write_report", "write_report")
     assert (outcome["status"], outcome["reward"]) == ("completed", 1.0)
+
+
+def written_by_0_6(spans: Path) -> None:
+    records = [json.loads(line) for line in spans.read_text().splitlines()]
+    for record in records:
+        attributes = record["attributes"]
+        payload = attributes.get(PAYLOAD_ATTRIBUTE)
+        if attributes.get(SCHEMA_ATTRIBUTE) == STEP_SCHEMA:
+            attributes[SCHEMA_ATTRIBUTE] = "hud.step.v1"
+            if payload.get("source") == "agent":
+                payload.update(done=False, stop_reason=None)
+    spans.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+
+async def test_a_local_trace_written_by_0_6_renders(
+    hud: Hud,
+    signed_in: FakeServices,
+    hud_env: HudEnv,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trace_id = await write_a_report(hud_env, tmp_path, monkeypatch)
+    written_by_0_6(tmp_path / "spans" / f"{uuid.UUID(trace_id).hex}.jsonl")
+
+    result = hud("trace", "get", trace_id, "--json", cwd=tmp_path)
+
+    assert result.exit_code == 0, result
+    answers = [event["text"] for event in result.json if event["kind"] == "agent_message"]
+    assert answers[-1] == "Wrote it."
 
 
 async def test_a_local_trace_renders_despite_a_record_cut_short(

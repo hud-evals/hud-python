@@ -158,8 +158,6 @@ class ToolCall(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     annotation: str | None = None
     provider_name: str | None = None
-    # Whether the call's text and PDF results go back to Claude as citable documents.
-    citations_enabled: bool = False
 
     def __str__(self) -> str:
         args_str = ""
@@ -213,7 +211,7 @@ class ToolResult(BaseModel):
             return f"✓ {content_summary}"
 
 
-STEP_SCHEMA = "hud.step.v1"
+STEP_SCHEMA = "hud.step.v2"
 
 StepSource: TypeAlias = Literal["user", "agent", "tool", "task", "subagent", "system"]
 SourceT_co = TypeVar("SourceT_co", covariant=True, default=StepSource)
@@ -259,8 +257,6 @@ TraceStatus: TypeAlias = Literal["completed", "error", "cancelled"]
 
 # Why the rollout stopped; anything but "done" means a limit cut it off.
 StopReason: TypeAlias = Literal["done", "max_steps", "length", "timeout", "malformed_tool_call"]
-
-StopCondition: TypeAlias = Literal["length", "malformed_tool_call"]
 
 
 @final

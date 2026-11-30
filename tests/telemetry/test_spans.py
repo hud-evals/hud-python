@@ -146,7 +146,7 @@ async def test_every_rollout_step_is_uploaded_to_its_own_trace(
         step_statuses = {
             span["status_code"]
             for span in sent
-            if span["attributes"].get("hud.schema") == "hud.step.v1"
+            if span["attributes"].get("hud.schema") == "hud.step.v2"
         }
         assert ("ERROR" in step_statuses) is broken
 

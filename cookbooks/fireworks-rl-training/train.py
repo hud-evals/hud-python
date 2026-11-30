@@ -240,7 +240,6 @@ class FireworksAgent(Agent):
         run.record(
             AgentStep(
                 content=content,
-                done=True,
                 model=self.model,
                 sample=Sample(
                     prompt_token_ids=prompt_tokens,

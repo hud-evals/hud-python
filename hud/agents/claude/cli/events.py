@@ -52,7 +52,6 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
         )
         or None,
         tool_calls=calls,
-        done=not calls,
         model=message["model"],
         finish_reason=stop_reason,
         refusal=refusal,

@@ -19,7 +19,6 @@ from hud.capabilities.rfb import (
 from hud.types import (
     Step,
     StepSource,
-    StopCondition,
     ToolCall,
     ToolResult,
     Trace,
@@ -144,9 +143,6 @@ class Sample(BaseModel):
     """
 
     prompt_token_ids: list[int] = Field(default_factory=list[int])
-    # Serialized ``ModelInput`` chunks of a multimodal prompt; when set, they are the prompt
-    # and ``prompt_token_ids`` is empty.
-    prompt_chunks: list[dict[str, Any]] | None = None
     output_token_ids: list[int] = Field(default_factory=list[int])
     output_logprobs: list[float] = Field(default_factory=list[float])
 
@@ -156,8 +152,6 @@ class Usage(BaseModel):
     completion_tokens: int | None = None
     cached_tokens: int | None = None
     cost_usd: float | None = None
-    # Set on aggregate steps that wrap several calls.
-    llm_call_count: int | None = None
 
 
 class AgentStep(Step[StepSource]):
@@ -168,10 +162,7 @@ class AgentStep(Step[StepSource]):
     content: str | None = None
     reasoning: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list[ToolCall])
-    # No further tool calls expected — the loop's stop signal.
-    done: bool = False
     finish_reason: str | None = None
-    stop_reason: StopCondition | None = None
     refusal: str | None = None
     citations: list[Citation] = Field(default_factory=list[Citation])
     raw: Any | None = None

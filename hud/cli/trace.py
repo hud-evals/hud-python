@@ -126,6 +126,10 @@ def get_command(
     return events
 
 
+_STEP_SCHEMA_V1 = "hud.step.v1"
+_REMOVED_IN_STEP_V2 = frozenset({"done", "stop_reason"})
+
+
 def _local_events(path: Path) -> list[dict[str, Any]]:
     spans: list[dict[str, Any]] = []
     incomplete = 0
@@ -154,7 +158,11 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
                 "reward": payload.get("reward"),
                 "error": payload.get("error"),
             }
-        elif schema == STEP_SCHEMA and (event := _step_event(payload, span.get("name"))):
+        elif schema in (STEP_SCHEMA, _STEP_SCHEMA_V1) and (
+            event := _step_event(
+                payload if schema == STEP_SCHEMA else _step_from_v1(payload), span.get("name")
+            )
+        ):
             events.append(
                 {
                     "id": span.get("span_id"),
@@ -164,6 +172,10 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
                 }
             )
     return [*events, outcome] if outcome is not None else events
+
+
+def _step_from_v1(payload: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in payload.items() if key not in _REMOVED_IN_STEP_V2}
 
 
 def _step_event(payload: dict[str, Any], span_name: str | None) -> dict[str, Any] | None:
