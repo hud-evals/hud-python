@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from hud import Environment, Task
-from hud.environment import Mount, Workspace
+from hud.environment import Bind, Dev, Proc, Symlink, Tmpfs, Workspace
 from hud.environment.client import connect
 from hud.environment.egress import Peer
 from hud.environment.workspace import usable_bwrap
@@ -324,11 +324,11 @@ async def test_a_task_image_without_util_linux_runs_its_processes_dropped() -> N
             parent / "root",
             require_isolation=True,
             system_mounts=[
-                Mount("ro", src=str(image / "usr"), dst="/usr"),
-                Mount("symlink", src="usr/bin", dst="/bin"),
-                Mount("proc", dst="/proc"),
-                Mount("dev", dst="/dev"),
-                Mount("tmpfs", dst="/tmp", mode=0o1777),
+                Bind(str(image / "usr"), "/usr"),
+                Symlink("usr/bin", "/bin"),
+                Proc("/proc"),
+                Dev("/dev"),
+                Tmpfs("/tmp", mode=0o1777),
             ],
         ) as (workspace, _):
             launched = await (await workspace.launch(report, identity=(1000, 2000))).complete()

@@ -19,7 +19,7 @@ from hud.capabilities.base import Capability
 from hud.environment.egress import ANY_HOST
 from hud.environment.env import Environment
 from hud.environment.session import session_state_dir
-from hud.environment.workspace import Mount, Workspace
+from hud.environment.workspace import Bind, Dev, Proc, Tmpfs, Workspace
 from hud.graders.base import Grade
 from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
 from hud.utils.process import (
@@ -80,7 +80,7 @@ if not WORKDIR.is_absolute():
     raise ValueError(f"Harbor workdir must be absolute: {WORKDIR}")
 TASK_WORKDIR = TASK_ROOT / WORKDIR.relative_to("/")
 GPU_DRIVER_MOUNTS = tuple(
-    Mount("ro", src=str(path), dst=str(path))
+    Bind(str(path), str(path))
     for path in sorted(
         (
             {
@@ -155,17 +155,17 @@ environment_hosts = frozenset(CONFIG.environment.network.allowed_hosts)
 rooted_at_filesystem = len(WORKDIR.parts) == 1
 ARTIFACTS.mkdir(parents=True, exist_ok=True)
 ARTIFACTS.chmod(0o777)
-task_mounts = (*CONFIG.mounts, Mount("rw", src=str(ARTIFACTS), dst=str(ARTIFACTS)))
+task_mounts = (*CONFIG.mounts, Bind(str(ARTIFACTS), str(ARTIFACTS), writable=True))
 agent_mounts = (
     *task_mounts,
-    Mount("tmpfs", dst=str(TESTS)),
-    Mount("tmpfs", dst=str(VERIFIER_LOGS)),
-    Mount("ro", src="/dev/null", dst=str(AGENT_ANSWER)),
+    Tmpfs(str(TESTS)),
+    Tmpfs(str(VERIFIER_LOGS)),
+    Bind("/dev/null", str(AGENT_ANSWER)),
 )
 verifier_mounts = (
     *task_mounts,
-    Mount("rw", src=str(TESTS), dst=str(TESTS)),
-    Mount("rw", src=str(LOGS), dst=str(LOGS)),
+    Bind(str(TESTS), str(TESTS), writable=True),
+    Bind(str(LOGS), str(LOGS), writable=True),
 )
 
 env = Environment(CONFIG.name)
@@ -176,11 +176,11 @@ workspace = env.workspace(
     TASK_WORKDIR,
     guest_path=WORKDIR.as_posix(),
     system_mounts=(
-        Mount("rw", src=str(TASK_ROOT), dst="/"),
-        Mount("dev", dst="/dev"),
-        Mount("proc", dst="/proc"),
+        Bind(str(TASK_ROOT), "/", writable=True),
+        Dev("/dev"),
+        Proc("/proc"),
         *GPU_DRIVER_MOUNTS,
-        Mount("ro", src=str(MANAGED_AGENTS), dst=str(MANAGED_AGENTS), optional=True),
+        Bind(str(MANAGED_AGENTS), str(MANAGED_AGENTS), optional=True),
     ),
     mounts=agent_mounts,
     credentials_dir=RUNTIME_ROOT / "session-keys",
@@ -702,15 +702,11 @@ async def grade_separate(
                     guest_path="/",
                     system_mounts=(),
                     mounts=(
-                        Mount("dev", dst="/dev"),
-                        Mount("proc", dst="/proc"),
-                        Mount("rw", src=str(LOGS), dst="/logs"),
+                        Dev("/dev"),
+                        Proc("/proc"),
+                        Bind(str(LOGS), "/logs", writable=True),
                         *GPU_DRIVER_MOUNTS,
-                        *(
-                            [Mount("ro", src="/etc/resolv.conf", dst="/etc/resolv.conf")]
-                            if public
-                            else []
-                        ),
+                        *([Bind("/etc/resolv.conf", "/etc/resolv.conf")] if public else []),
                     ),
                     env=verifier_env,
                     network=verifier.network.enabled,
