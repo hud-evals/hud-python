@@ -125,9 +125,8 @@ tunnels through its own stream or upgrade mechanism.
 
 ## The suspended task
 
-`bind` creates one `_ControlChannel` for the served environment. That channel
-keeps the open `Session`s (`hud/environment/session.py`) by id, and each
-session holds at most one suspended task: `tasks.start` replaces it,
+`bind` keeps the served environment's open `Session`s (`hud/environment/session.py`) by
+id, which `tunnel.open` routes through, and each session holds at most one suspended task: `tasks.start` replaces it,
 `tasks.grade` consumes it, and closing the session tears it down.
 
 A session belongs to the connection whose first `hello` opened it and closes
@@ -136,13 +135,12 @@ and its capabilities released. The server keeps reading the connection while a
 `tasks.start` or `tasks.grade` runs, so it notices the connection ending even
 when that call never returns; any other request meanwhile is refused.
 
-```python hud/environment/server.py · _ControlChannel.handle
-connection = _Connection(self, writer)
+```python hud/environment/server.py · bind
+connection = _Connection(env, sessions, writer)
 try:
     await connection.serve(first, reader)
 finally:
-    if connection.session is not None:
-        await self.close_session(connection.session)   # cancel its task, release its capabilities
+    await connection.close()   # cancel its session's call and task, release its capabilities
 ```
 
 ## Capability streams
@@ -199,7 +197,7 @@ forwarders and cuts the open tunnels, so the agent's access ends with the setup 
 async def setup(self, task_id, args):
     setup = await self._start(task_id, args)
     try:
-        yield Setup(setup.prompt, capabilities=await self._route(setup.capabilities))
+        yield Setup(setup.prompt, capabilities=routed(setup.capabilities))  # local forwarders
     finally:
         self._cut_routes()
 ```

@@ -502,7 +502,7 @@ async with session.setup(task.id, task.args) as setup:   # tasks.start
 async def setup(self, task_id, args):
     setup = await self._start(task_id, args)        # tasks.start, read into a Setup
     try:
-        yield Setup(setup.prompt, capabilities=await self._route(setup.capabilities))
+        yield Setup(setup.prompt, capabilities=routed(setup.capabilities))  # local forwarders
     finally:
         self._cut_routes()                          # the agent's access ends here
 ```
@@ -510,10 +510,10 @@ async def setup(self, task_id, args):
 The frame reaches the server's `tasks.start` branch, which starts the task on this connection's
 `Session` (`hud/environment/session.py`):
 
-```python hud/environment/server.py · _ControlChannel.handle (tasks.start)
-elif method == "tasks.start":
-    # ... check that 'id' names one of env.tasks and 'args' is an object ...
-    result = await session.start_task(task_id, args)
+```python hud/environment/server.py · _Connection._respond (tasks.start)
+case Method.TASKS_START | Method.TASKS_GRADE:
+    start = _params(TaskStart, request)       # id and args, nothing else
+    call = session.start_task(start.id, start.args)
 ```
 
 `Session.start_task` replaces any task the session holds, instantiates the async generator, and
@@ -526,7 +526,8 @@ async def start_task(self, task_id, args):
     await self.cancel()                             # replace this session's own task, if any
     task = self.env.tasks[task_id]
     gen = task.func(**_coerce_args(task.sig, args))   # make the generator
-    setup = _setup(task.id, await gen.__anext__())  # run task fn to 1st yield
+    first = await gen.__anext__()                   # run task fn to 1st yield
+    setup = first if isinstance(first, Setup) else Setup(first)
     self._held = (task, gen, setup)
     return setup                                    # -> the Setup as JSON over the wire
 ```
@@ -608,9 +609,8 @@ async def grade(self, task_id, args, rollouts):
 
 The server's `tasks.grade` branch grades the session's task:
 
-```python hud/environment/server.py · _ControlChannel.handle (tasks.grade)
-elif method == "tasks.grade":
-    result = await session.grade(params)   # raises HudProtocolError(-32600) with no task
+```python hud/environment/server.py · _Connection._respond (tasks.grade)
+call = session.grade(_params(TaskGrade, request).answer)   # HudProtocolError with no task
 ```
 
 `Session.grade` sends the answer into the paused generator (optionally wrapped as `Answer[T]`
@@ -618,9 +618,10 @@ when `returns=` was declared), which advances past the first yield, evaluates, a
 **score**:
 
 ```python hud/environment/session.py · Session.grade
-async def grade(self, payload):
+async def grade(self, answer):
     (task, gen), self._held = self._held, None
-    evaluation = await gen.asend(_build_answer(task.return_type, payload))  # 2nd yield
+    # ... a declared return type parses the answer into Answer(content, raw) ...
+    evaluation = await gen.asend(answer)  # 2nd yield
     # ... a number, a dict or a Grade becomes a Grade ...
     return grade.model_dump(mode="json")  # the grade frame
 ```
@@ -703,7 +704,7 @@ This reading path exposes the boundaries encoded by the rollout engine.
   one container, or a Compose project whose `main` service owns the channel, or, from
   `LocalRuntime`, a loopback port on an environment started in this process. A verifier in another environment causes
   a second acquisition after the actor acquisition exits.
-- **A session holds one suspended task.** A `_ControlChannel` keys its `Session`s by id, so
+- **A session holds one suspended task.** Each connection opens its own `Session`, so
   concurrent sessions each own their own task, and a session closes with its connection (see the
   [control channel](/v6/internals/control-channel#the-suspended-task)).
 - **The agent loop runs in the caller's process.** Every provider except `HostedRuntime` is

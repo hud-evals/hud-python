@@ -71,50 +71,6 @@ def default_serve_command(port: int = DEFAULT_PORT) -> str:
 
 
 @final
-class _ControlChannel:
-    """The open sessions of one bound server, by id.
-
-    A connection's first ``hello`` opens a session, which lives as long as that
-    connection: when it ends, even mid-call, the session closes, cancelling its task and
-    releasing its capabilities.
-    """
-
-    def __init__(self, env: Environment) -> None:
-        self.env = env
-        self._open: dict[str, Session] = {}
-        # The task start or grade each session is running.
-        self.running: dict[str, asyncio.Task[Setup | Grade]] = {}
-
-    async def open_session(self) -> Session:
-        """A new session, its workspaces' sandboxes already started, so its first command
-        does not pay for starting one inside its own timeout."""
-        await self.env.open_session()
-        session = Session(self.env)
-        self._open[session.session_id] = session
-        return session
-
-    def session(self, session_id: str) -> Session | None:
-        """The open session ``session_id``, if any."""
-        return self._open.get(session_id)
-
-    async def close_session(self, session: Session) -> None:
-        del self._open[session.session_id]
-        await self.stop_call(session)
-        await session.cancel()
-
-    async def stop_call(self, session: Session) -> None:
-        """Cancel the task start or grade ``session`` is running, if any."""
-        if (call := self.running.pop(session.session_id, None)) is not None:
-            call.cancel()
-            await asyncio.wait((call,))
-
-    async def close(self) -> None:
-        """Close every open session (server shutdown)."""
-        for session in list(self._open.values()):
-            await self.close_session(session)
-
-
-@final
 class _Request(BaseModel):
     """A JSON-RPC request; one without an ``id`` is a notification, which gets no reply."""
 
@@ -178,18 +134,39 @@ async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, me
 
 @final
 class _Connection:
-    """One control connection: the session its ``hello`` opened, and the task call it awaits.
+    """One control connection: the session its first ``hello`` opened, and the task call it
+    awaits.
 
-    tasks.start and tasks.grade run the task's own code, which can take as long as it
-    likes, so the connection awaits them beside its read loop: a hang-up still reaches the
-    call, and any other request meanwhile is refused.
+    The session lives as long as the connection: when it ends, even mid-call, ``close``
+    cancels the session's task and releases its capabilities. tasks.start and tasks.grade
+    run the task's own code, which can take as long as it likes, so the connection awaits
+    them beside its read loop: a hang-up still reaches the call, and any other request
+    meanwhile is refused.
     """
 
-    def __init__(self, channel: _ControlChannel, writer: asyncio.StreamWriter) -> None:
-        self.channel = channel
+    def __init__(
+        self, env: Environment, sessions: dict[str, Session], writer: asyncio.StreamWriter
+    ) -> None:
+        self.env = env
+        # The bound server's open sessions by id, which ``tunnel.open`` routes through.
+        self.sessions = sessions
         self.writer = writer
         self.session: Session | None = None
         self._work: asyncio.Task[None] | None = None
+        # The task start or grade the session runs, shielded from ``_work``'s cancellation.
+        self._call: asyncio.Task[Setup | Grade] | None = None
+
+    async def close(self) -> None:
+        """Close the session, if one is open: cancel the call it runs and its task."""
+        if (session := self.session) is None:
+            return
+        self.session = None
+        del self.sessions[session.session_id]
+        if (call := self._call) is not None:
+            self._call = None
+            call.cancel()
+            await asyncio.wait((call,))
+        await session.cancel()
 
     async def serve(self, first: _Request, reader: asyncio.StreamReader) -> None:
         # The first frame is already read.
@@ -224,16 +201,12 @@ class _Connection:
                     await self._respond(request)
         finally:
             next_frame.cancel()
-            await self._stop_work()
-
-    async def _stop_work(self) -> None:
-        """Stop awaiting the call; the call itself stays with the session."""
-        if self._work is None:
-            return
-        stopping, self._work = self._work, None
-        stopping.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await stopping
+            # Stop awaiting the call; the call itself stays with the session.
+            if (stopping := self._work) is not None:
+                self._work = None
+                stopping.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await stopping
 
     async def _respond(self, request: _Request) -> None:
         """Answer one request: a notification runs without a reply."""
@@ -246,15 +219,18 @@ class _Connection:
                             f"hello takes no params, got {sorted(request.params)}"
                         )
                     if self.session is None:
-                        self.session = await self.channel.open_session()
+                        # Its workspaces' sandboxes start now, so its first command does not
+                        # pay for starting one inside its own timeout.
+                        await self.env.open_session()
+                        self.session = Session(self.env)
+                        self.sessions[self.session.session_id] = self.session
                     result = HelloResult(session_id=self.session.session_id)
                 case Method.TASKS_LIST:
-                    env = self.channel.env
                     # env.start() ran before serving, so hook-published capabilities are
                     # concrete here.
                     result = _Manifest(
-                        tasks=[_task_entry(task) for task in env.tasks.values()],
-                        capabilities=env.capabilities,
+                        tasks=[_task_entry(task) for task in self.env.tasks.values()],
+                        capabilities=self.env.capabilities,
                     )
                 case Method.TASKS_START | Method.TASKS_GRADE:
                     if (session := self.session) is None:
@@ -265,8 +241,7 @@ class _Connection:
                         call = session.start_task(start.id, start.args)
                     else:
                         call = session.grade(_params(TaskGrade, request).answer)
-                    running = asyncio.create_task(call)
-                    self.channel.running[session.session_id] = running
+                    self._call = running = asyncio.create_task(call)
                     # Shielded: the connection can stop waiting while the call runs on.
                     result = await asyncio.shield(running)
                 case _:
@@ -293,25 +268,12 @@ class _Connection:
 
 
 def _task_entry(task: TaskTemplate[Any]) -> _TaskEntry:
-    declared = {
-        key: TypeAdapter(typ).json_schema()
-        for key, typ in (("input", task.input_type), ("returns", task.return_type))
-        if typ is not None
-    }
-    return _TaskEntry(
-        id=task.id, description=task.description, args=_args_json_schema(task.sig), **declared
-    )
-
-
-def _args_json_schema(sig: inspect.Signature) -> dict[str, Any]:
-    """JSON Schema for a task function's parameters, published in the ``tasks.list`` manifest.
-
-    The platform validates stored task args against it and renders argument forms
-    from it. Unannotated parameters accept anything.
-    """
+    """``task``'s ``tasks.list`` entry. Its ``args`` schema is what the platform validates a
+    stored task's arguments against and renders argument forms from; an unannotated
+    parameter accepts anything."""
     fields: dict[str, Any] = {}
     allow_additional = False
-    for name, param in sig.parameters.items():
+    for name, param in task.sig.parameters.items():
         if param.kind is inspect.Parameter.VAR_KEYWORD:
             allow_additional = True
             continue
@@ -320,14 +282,20 @@ def _args_json_schema(sig: inspect.Signature) -> dict[str, Any]:
         annotation = Any if param.annotation is inspect.Parameter.empty else param.annotation
         default = ... if param.default is inspect.Parameter.empty else param.default
         fields[name] = (annotation, default)
-    schema = create_model("TaskArgs", **fields).model_json_schema()
-    schema.pop("title", None)
-    schema["additionalProperties"] = allow_additional
-    return schema
+    args = create_model("TaskArgs", **fields).model_json_schema()
+    args.pop("title", None)
+    args["additionalProperties"] = allow_additional
+    declared = {
+        key: TypeAdapter(typ).json_schema()
+        for key, typ in (("input", task.input_type), ("returns", task.return_type))
+        if typ is not None
+    }
+    return _TaskEntry(id=task.id, description=task.description, args=args, **declared)
 
 
 async def _stream(
-    channel: _ControlChannel,
+    env: Environment,
+    sessions: dict[str, Session],
     request: _Request,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
@@ -342,8 +310,8 @@ async def _stream(
         tunnel = _params(TunnelOpen, request)
         name = tunnel.capability
         if tunnel.session_id is None:
-            capability = channel.env.capability(name)
-        elif (session := channel.session(tunnel.session_id)) is None:
+            capability = env.capability(name)
+        elif (session := sessions.get(tunnel.session_id)) is None:
             raise ValueError(f"tunnel.open: unknown session {tunnel.session_id!r}")
         else:
             capability = session.capability(name)
@@ -353,7 +321,7 @@ async def _stream(
                     f"tunnel.open: capability {name!r} declares no observation "
                     f"{tunnel.observation!r}"
                 )
-            target: FileTracker | Streams = channel.env.file_tracker(name)
+            target: FileTracker | Streams = env.file_tracker(name)
         else:
             parts = urlsplit(capability.url)
             if parts.hostname is None or parts.port is None:
@@ -418,7 +386,8 @@ async def bind(
     server closes, its connections are cut, and its open sessions close, cancelling
     their tasks.
     """
-    channel = _ControlChannel(env)
+    # The open sessions by id; each closes with the connection that opened it.
+    sessions: dict[str, Session] = {}
     # Tracked so shutdown cancels handlers instead of abandoning them mid-splice.
     handlers: set[asyncio.Task[None]] = set()
 
@@ -432,14 +401,13 @@ async def bind(
             if first is None:
                 return
             if first.method == Method.TUNNEL_OPEN:
-                await _stream(channel, first, reader, writer)
+                await _stream(env, sessions, first, reader, writer)
             else:
-                connection = _Connection(channel, writer)
+                connection = _Connection(env, sessions, writer)
                 try:
                     await connection.serve(first, reader)
                 finally:
-                    if connection.session is not None:
-                        await channel.close_session(connection.session)
+                    await connection.close()
         except InvalidFrameError as exc:
             LOGGER.warning("rejecting control frame: %s", exc)
         except FrameTooLargeError as exc:
@@ -459,7 +427,6 @@ async def bind(
         for task in list(handlers):
             task.cancel()
         await settle(handlers)
-        await channel.close()
         await server.wait_closed()
 
 

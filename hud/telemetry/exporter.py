@@ -34,17 +34,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Upload parallelism and batch caps sized for image-heavy rollouts without oversized POSTs.
+# Upload threads, sized for image-heavy rollouts.
 _UPLOAD_WORKERS = 8
-_MAX_BATCH_SPANS = 100
-_MAX_BATCH_BYTES = 4 * 1024 * 1024
-_FLUSH_INTERVAL = 1.0
-_UPLOAD_RETRIES = 2
-_UPLOAD_RETRY_DELAY = 0.5
-_HTTP_TIMEOUT = httpx2.Timeout(connect=10.0, read=60.0, write=60.0, pool=10.0)
-
-
-_Upload = tuple[str, list[dict[str, Any]], str, str]
 
 _local_lock = threading.Lock()
 # Local directories already reported unwritable, so each is warned about once.
@@ -121,29 +112,22 @@ def export_span(span: Span) -> None:
     The upload needs telemetry on and an API key.
     """
     telemetry = _TelemetrySettings()
-    _write_local(span, telemetry.trace_dir)
+    # A local directory that can't be written is warned about once and doesn't fail the run.
+    if (directory := telemetry.trace_dir) is not None:
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            line = span.model_dump_json()
+            trace_file = directory / f"{span.trace_id}.jsonl"
+            with _local_lock, trace_file.open("a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError as exc:
+            with _local_lock:
+                first = directory not in _unwritable
+                _unwritable.add(directory)
+            if first:
+                logger.warning("local trace files can't be written to %s: %s", directory, exc)
     if telemetry.is_reporting:
         _UPLOADER.put(span.model_dump(mode="json"))
-
-
-def _write_local(span: Span, directory: Path | None) -> None:
-    """Append ``span`` to its trace's file in ``directory``, when local trace files are on.
-
-    A directory that can't be written is warned about once and doesn't fail the run.
-    """
-    if directory is None:
-        return
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-        line = span.model_dump_json()
-        with _local_lock, (directory / f"{span.trace_id}.jsonl").open("a", encoding="utf-8") as f:
-            f.write(line + "\n")
-    except OSError as exc:
-        with _local_lock:
-            first = directory not in _unwritable
-            _unwritable.add(directory)
-        if first:
-            logger.warning("local trace files can't be written to %s: %s", directory, exc)
 
 
 def flush(timeout: float = 10.0) -> bool:
@@ -162,7 +146,8 @@ class _Uploader:
 
     def __init__(self) -> None:
         self.spans: queue.Queue[dict[str, Any] | threading.Event] = queue.Queue()
-        self.uploads: queue.Queue[_Upload] = queue.Queue()
+        # Each a trace's spans with where they go: (task run id, spans, telemetry URL, key).
+        self.uploads: queue.Queue[tuple[str, list[dict[str, Any]], str, str]] = queue.Queue()
         self.pending = 0
         self.intake: threading.Thread | None = None
         self.client: httpx2.Client | None = None
@@ -193,7 +178,7 @@ class _Uploader:
             if self.intake is not None and self.intake.is_alive():
                 return
             self.client = httpx2.Client(
-                timeout=_HTTP_TIMEOUT,
+                timeout=httpx2.Timeout(connect=10.0, read=60.0, write=60.0, pool=10.0),
                 limits=httpx2.Limits(
                     max_connections=_UPLOAD_WORKERS * 2,
                     max_keepalive_connections=_UPLOAD_WORKERS * 2,
@@ -204,7 +189,7 @@ class _Uploader:
             # atexit handlers run, which would leave the exit flush nothing to upload with.
             for i in range(_UPLOAD_WORKERS):
                 threading.Thread(
-                    target=self._upload_loop, name=f"hud-telemetry-upload-{i}", daemon=True
+                    target=self._upload, name=f"hud-telemetry-upload-{i}", daemon=True
                 ).start()
             self.intake = threading.Thread(
                 target=self._intake, name="hud-telemetry-export", daemon=True
@@ -216,7 +201,7 @@ class _Uploader:
         nbytes = 0
         while True:
             try:
-                item = self.spans.get(timeout=_FLUSH_INTERVAL)
+                item = self.spans.get(timeout=1.0)
             except queue.Empty:
                 batch, nbytes = self._dispatch(batch)
                 continue
@@ -225,8 +210,10 @@ class _Uploader:
                 item.set()
                 continue
             batch.append(item)
-            nbytes += _span_bytes(item)
-            if len(batch) >= _MAX_BATCH_SPANS or nbytes >= _MAX_BATCH_BYTES:
+            # Spans are already JSON-ready; batches stop at 100 spans or 4 MiB so no POST grows
+            # oversized.
+            nbytes += len(json.dumps(item))
+            if len(batch) >= 100 or nbytes >= 4 * 1024 * 1024:
                 batch, nbytes = self._dispatch(batch)
 
     def _dispatch(self, batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
@@ -244,44 +231,34 @@ class _Uploader:
             self.uploads.put((task_run_id, spans, platform.telemetry_url, api_key))
         return [], 0
 
-    def _upload_loop(self) -> None:
+    def _upload(self) -> None:
+        """Post queued uploads, one trace's spans each, for the process's life."""
         while True:
-            upload = self.uploads.get()
+            task_run_id, spans, telemetry_url, api_key = self.uploads.get()
             try:
-                self._upload(*upload)
+                make_request_sync(
+                    method="POST",
+                    url=f"{telemetry_url}/trace/{task_run_id}/telemetry-upload",
+                    json={"telemetry": spans},
+                    api_key=api_key,
+                    max_retries=2,
+                    retry_delay=0.5,
+                    client=self.client,
+                )
+            except HudException as exc:
+                logger.warning(
+                    "telemetry upload failed for trace %s (%d spans): %s",
+                    task_run_id,
+                    len(spans),
+                    exc,
+                )
             finally:
                 with self.idle:
                     self.pending -= 1
                     self.idle.notify_all()
 
-    def _upload(
-        self, task_run_id: str, spans: list[dict[str, Any]], telemetry_url: str, api_key: str
-    ) -> None:
-        url = f"{telemetry_url}/trace/{task_run_id}/telemetry-upload"
-        try:
-            make_request_sync(
-                method="POST",
-                url=url,
-                json={"telemetry": spans},
-                api_key=api_key,
-                max_retries=_UPLOAD_RETRIES,
-                retry_delay=_UPLOAD_RETRY_DELAY,
-                client=self.client,
-            )
-        except HudException as exc:
-            logger.warning(
-                "telemetry upload failed for trace %s (%d spans): %s", task_run_id, len(spans), exc
-            )
-
 
 _UPLOADER = _Uploader()
-
-
-def _span_bytes(span: dict[str, Any]) -> int:
-    try:
-        return len(json.dumps(span, default=str))
-    except (TypeError, ValueError):
-        return 0
 
 
 atexit.register(lambda: flush(timeout=30.0))

@@ -7,7 +7,7 @@ import contextlib
 import itertools
 import logging
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, final
 from urllib.parse import urlsplit, urlunsplit
@@ -44,14 +44,9 @@ if TYPE_CHECKING:
     from hud.runtime.dial import Streams
     from hud.types import Trace
 
-    from .wire import ObservationCall, ObservationRecord, Result
+    from .wire import ObservationCall, Result
 
 LOGGER = logging.getLogger("hud.environment.client")
-_CONNECT_RETRY_SECONDS = 0.5
-# How often a run's observations are polled while the agent works.
-_OBSERVATION_POLL_SECONDS = 2.0
-_HEARTBEAT_INTERVAL_SECONDS = 120.0
-_HEARTBEAT_TIMEOUT_SECONDS = 5.0
 
 
 @final
@@ -135,14 +130,85 @@ class HudClient:
         setup = await self._start(task_id, args)
         async with contextlib.AsyncExitStack() as scope:
             if observe is not None:
-                observations = [
-                    _TunnelObservation(self._tunnel, capability.name, name, schema)
-                    for capability in setup.capabilities
-                    for name, schema in capability.observations.items()
-                ]
-                await scope.enter_async_context(_observing(observations, observe))
+                await scope.enter_async_context(self._observing(setup.capabilities, observe))
             scope.callback(self._cut_routes)
-            yield Setup(setup.prompt, capabilities=await self._route(setup.capabilities))
+            # Each capability at a local address that tunnels to it through this session.
+            routed: list[Capability] = []
+            for capability in setup.capabilities:
+                forwarder = await asyncio.start_server(
+                    partial(self._forward, capability.name), "127.0.0.1", 0
+                )
+                self._forwarders.append(forwarder)
+                local_port = forwarder.sockets[0].getsockname()[1]
+                parts = urlsplit(capability.url)
+                userinfo = f"{parts.username}@" if parts.username else ""
+                local = (parts.scheme, f"{userinfo}127.0.0.1:{local_port}", *parts[2:])
+                routed.append(replace(capability, url=urlunsplit(local)))
+            yield Setup(setup.prompt, capabilities=routed)
+
+    @asynccontextmanager
+    async def _observing(
+        self, capabilities: Sequence[Capability], observe: Callable[[Observation], None]
+    ) -> AsyncGenerator[None]:
+        """Report every observation ``capabilities`` declare through ``observe`` for the
+        block, each over its own ``tunnel.open`` stream: ``open`` on entry, ``poll`` every
+        2 s while the block runs, ``close`` on exit. One whose call fails logs a warning and
+        stops reporting; the run goes on."""
+        # (capability, observation, record schema), and the stream each one opened.
+        declared = [
+            (capability.name, name, schema)
+            for capability in capabilities
+            for name, schema in capability.observations.items()
+        ]
+        streams: dict[tuple[str, str, str], Streams] = {}
+        ids = itertools.count(1)
+
+        async def report(observation: tuple[str, str, str], step: ObservationCall) -> bool:
+            capability, name, schema = observation
+            started_at = now_iso()
+            try:
+                if step == "open":
+                    streams[observation] = await self._tunnel(
+                        TunnelOpen(capability=capability, observation=name)
+                    )
+                reply = await call(
+                    streams[observation],
+                    step,
+                    None,
+                    ObservationReply,
+                    msg_id=next(ids),
+                    max_bytes=OBSERVATION_FRAME_LIMIT_BYTES,
+                )
+            except (HudProtocolError, OSError, EOFError) as exc:
+                LOGGER.warning("observation %r failed: %s", name, exc)
+                if (failed := streams.pop(observation, None)) is not None:
+                    failed[1].close()
+                return False
+            for record in reply.records:
+                observe(Observation(f"{name}.{record.name}", schema, record.payload, started_at))
+            return True
+
+        live = [observation for observation in declared if await report(observation, "open")]
+        stop = asyncio.Event()
+
+        async def poll() -> None:
+            while live and not stop.is_set():
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), timeout=2.0)
+                if stop.is_set():
+                    return
+                live[:] = [observation for observation in live if await report(observation, "poll")]
+
+        poller = asyncio.create_task(poll())
+        try:
+            yield
+        finally:
+            stop.set()
+            await settle([poller])
+            for observation in live:
+                await report(observation, "close")
+                if (stream := streams.pop(observation, None)) is not None:
+                    stream[1].close()
 
     async def _start(self, task_id: str, args: dict[str, Any]) -> Setup:
         """Start ``task_id``: the run's ``Setup``, every capability it holds at its
@@ -152,21 +218,6 @@ class HudClient:
         setup = await self._call(Method.TASKS_START, TaskStart(id=task_id, args=args), Setup)
         self._task = task_id
         return setup
-
-    async def _route(self, capabilities: Sequence[Capability]) -> list[Capability]:
-        """``capabilities`` at local addresses that tunnel to them through this session."""
-        routed: list[Capability] = []
-        for capability in capabilities:
-            forwarder = await asyncio.start_server(
-                partial(self._forward, capability.name), "127.0.0.1", 0
-            )
-            self._forwarders.append(forwarder)
-            local_port = forwarder.sockets[0].getsockname()[1]
-            parts = urlsplit(capability.url)
-            userinfo = f"{parts.username}@" if parts.username else ""
-            local = (parts.scheme, f"{userinfo}127.0.0.1:{local_port}", *parts[2:])
-            routed.append(replace(capability, url=urlunsplit(local)))
-        return routed
 
     async def _forward(
         self, name: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -282,7 +333,7 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
             # the hello write.
             if loop.time() >= deadline:
                 raise
-            await asyncio.sleep(_CONNECT_RETRY_SECONDS)
+            await asyncio.sleep(0.5)
 
     owner = asyncio.current_task()
     assert owner is not None
@@ -291,9 +342,10 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
     async def heartbeat() -> None:
         nonlocal heartbeat_error
         while True:
-            await asyncio.sleep(_HEARTBEAT_INTERVAL_SECONDS)
+            # Every two minutes, each probe answered within 5 s.
+            await asyncio.sleep(120.0)
             try:
-                await client.ping(reply_timeout=_HEARTBEAT_TIMEOUT_SECONDS)
+                await client.ping(reply_timeout=5.0)
             except HudProtocolError as exc:
                 LOGGER.warning("control heartbeat failed: %s", exc)
                 return
@@ -317,102 +369,3 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
         if heartbeat_error is not None:
             raise heartbeat_error from None
         raise
-
-
-# What an observation call raises when the call, not the run, failed.
-_OBSERVATION_ERRORS = (HudProtocolError, OSError, EOFError)
-
-
-@final
-@dataclass(slots=True)
-class _TunnelObservation:
-    """An observation a capability declares, read over its side channel: a stream
-    ``tunnel.open`` opens with the observation beside the capability, on which ``open``,
-    ``poll`` and ``close`` each return its records."""
-
-    # Opens a ``tunnel.open`` stream through the session.
-    tunnel: Callable[[TunnelOpen], Awaitable[Streams]]
-    capability: str
-    name: str
-    schema: str
-    streams: Streams | None = None
-    ids: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
-
-    async def open(self) -> list[ObservationRecord]:
-        self.streams = await self.tunnel(
-            TunnelOpen(capability=self.capability, observation=self.name)
-        )
-        return await self._call("open")
-
-    async def poll(self) -> list[ObservationRecord]:
-        return await self._call("poll")
-
-    async def close(self) -> list[ObservationRecord]:
-        try:
-            return await self._call("close")
-        finally:
-            self.abort()
-
-    def abort(self) -> None:
-        if self.streams is not None:
-            self.streams[1].close()
-
-    async def _call(self, method: ObservationCall) -> list[ObservationRecord]:
-        assert self.streams is not None
-        reply = await call(
-            self.streams,
-            method,
-            None,
-            ObservationReply,
-            msg_id=next(self.ids),
-            max_bytes=OBSERVATION_FRAME_LIMIT_BYTES,
-        )
-        return reply.records
-
-
-@asynccontextmanager
-async def _observing(
-    observations: Sequence[_TunnelObservation], observe: Callable[[Observation], None]
-) -> AsyncGenerator[None]:
-    """Report ``observations`` through ``observe`` for the block: opened on entry, polled
-    while it runs, closed on exit. One whose call fails logs a warning and stops reporting;
-    the run goes on."""
-
-    async def report(
-        observation: _TunnelObservation, step: Callable[[], Awaitable[list[ObservationRecord]]]
-    ) -> bool:
-        started_at = now_iso()
-        try:
-            records = await step()
-        except _OBSERVATION_ERRORS as exc:
-            LOGGER.warning("observation %r failed: %s", observation.name, exc)
-            observation.abort()
-            return False
-        for record in records:
-            name = f"{observation.name}.{record.name}"
-            observe(Observation(name, observation.schema, record.payload, started_at))
-        return True
-
-    live = [
-        observation for observation in observations if await report(observation, observation.open)
-    ]
-    stop = asyncio.Event()
-
-    async def poll() -> None:
-        while live and not stop.is_set():
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=_OBSERVATION_POLL_SECONDS)
-            if stop.is_set():
-                return
-            live[:] = [
-                observation for observation in live if await report(observation, observation.poll)
-            ]
-
-    poller = asyncio.create_task(poll())
-    try:
-        yield
-    finally:
-        stop.set()
-        await settle([poller])
-        for observation in live:
-            await report(observation, observation.close)

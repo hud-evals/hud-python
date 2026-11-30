@@ -71,21 +71,8 @@ async def _websocket(url: str, headers: dict[str, str]) -> Streams:
 async def _carry(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter, websocket: Any
 ) -> None:
-    try:
-        await _splice_websocket(reader, writer, websocket)
-    except (OSError, EOFError, WebSocketException) as exc:
-        LOGGER.warning("control WebSocket ended: %s", exc)
-    finally:
-        await websocket.close()
-        writer.close()
-
-
-async def _splice_websocket(
-    reader: asyncio.StreamReader,
-    writer: asyncio.StreamWriter,
-    websocket: Any,
-) -> None:
-    """Carry bytes both ways between a stream pair and a WebSocket until one side closes."""
+    """Carry bytes both ways between a stream pair and a WebSocket until one side closes,
+    then close both; a transport failure ends the carrier with a warning."""
 
     async def tcp_to_ws() -> None:
         while data := await reader.read(65536):
@@ -104,11 +91,15 @@ async def _splice_websocket(
             task.cancel()
         done_results = await asyncio.gather(*done, return_exceptions=True)
         await asyncio.gather(*pending, return_exceptions=True)
+        for result in done_results:
+            if isinstance(result, BaseException) and not isinstance(result, ConnectionClosedOK):
+                raise result
+    except (OSError, EOFError, WebSocketException) as exc:
+        LOGGER.warning("control WebSocket ended: %s", exc)
     finally:
         for task in tasks:
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-    for result in done_results:
-        if isinstance(result, BaseException) and not isinstance(result, ConnectionClosedOK):
-            raise result
+        await websocket.close()
+        writer.close()

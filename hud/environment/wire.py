@@ -126,24 +126,20 @@ class ObservationReply(BaseModel):
 Result = TypeVar("Result", bound=BaseModel)
 
 
-def _encode(frame: dict[str, Any], *, max_bytes: int | None) -> bytes:
-    data = json.dumps(frame, separators=(",", ":")).encode("utf-8")
-    if max_bytes is not None and len(data) > max_bytes:
-        described = f"{frame['method']!r} request" if "method" in frame else "response"
-        raise FrameTooLargeError(
-            f"Control-channel {described} is {len(data)} bytes; limit is {max_bytes} bytes "
-            "(excluding the newline). Reduce inline JSON; pass large task data by file ID "
-            "and load it inside the environment."
-        )
-    return data + b"\n"
-
-
 async def send_frame(
     writer: asyncio.StreamWriter, msg: dict[str, Any], *, max_bytes: int | None = None
 ) -> None:
     """Write one newline-delimited JSON frame and flush; one over ``max_bytes`` raises
     ``FrameTooLargeError`` before anything is written."""
-    writer.write(_encode(msg, max_bytes=max_bytes))
+    data = json.dumps(msg, separators=(",", ":")).encode("utf-8")
+    if max_bytes is not None and len(data) > max_bytes:
+        described = f"{msg['method']!r} request" if "method" in msg else "response"
+        raise FrameTooLargeError(
+            f"Control-channel {described} is {len(data)} bytes; limit is {max_bytes} bytes "
+            "(excluding the newline). Reduce inline JSON; pass large task data by file ID "
+            "and load it inside the environment."
+        )
+    writer.write(data + b"\n")
     await writer.drain()
 
 

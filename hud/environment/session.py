@@ -65,39 +65,6 @@ def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]
     return coerced
 
 
-def _setup(task_id: str, first: Any) -> Setup:
-    """A template's first yield as its ``Setup``."""
-    match first:
-        case Setup():
-            return first
-        case str() | list():
-            return Setup(first)
-        case _:
-            raise TypeError(
-                f"task {task_id!r} first yielded {type(first).__name__}; yield a "
-                "`hud.Setup`, a string, or a list of `PromptMessage`"
-            )
-
-
-def _build_answer(return_type: Any, raw_text: Any) -> Any:
-    if return_type is None:
-        return raw_text
-
-    adapter = TypeAdapter(return_type)
-    try:
-        content = (
-            adapter.validate_json(raw_text)
-            if isinstance(raw_text, str)
-            else adapter.validate_python(raw_text)
-        )
-    except ValidationError:
-        content = raw_text  # an unparseable answer still reaches the task to grade
-    return Answer(
-        content=content,
-        raw=raw_text if isinstance(raw_text, str) else str(raw_text),
-    )
-
-
 @final
 class Session:
     """One session of an environment and the task it holds suspended between start and grade.
@@ -132,7 +99,13 @@ class Session:
         with self._current():
             try:
                 gen = task.func(**_coerce_args(task.sig, args))
-                setup = _setup(task.id, await gen.__anext__())
+                first = await gen.__anext__()
+                if not isinstance(first, Setup | str | list):
+                    raise TypeError(
+                        f"task {task.id!r} first yielded {type(first).__name__}; yield a "
+                        "`hud.Setup`, a string, or a list of `PromptMessage`"
+                    )
+                setup = first if isinstance(first, Setup) else Setup(first)
             except BaseException:
                 await self._teardown(gen)
                 raise
@@ -157,9 +130,23 @@ class Session:
         if held is None:
             raise HudProtocolError("no task in progress")
         task, gen, _ = held
+        if task.return_type is not None:
+            # A declared return type parses the answer; one that does not parse still
+            # reaches the task, as written, to grade.
+            adapter = TypeAdapter(task.return_type)
+            raw = answer if isinstance(answer, str) else str(answer)
+            try:
+                content = (
+                    adapter.validate_json(answer)
+                    if isinstance(answer, str)
+                    else adapter.validate_python(answer)
+                )
+            except ValidationError:
+                content = answer
+            answer = Answer(content=content, raw=raw)
         with self._current():
             try:
-                evaluation = await gen.asend(_build_answer(task.return_type, answer))
+                evaluation = await gen.asend(answer)
             except StopAsyncIteration:
                 evaluation = Grade(
                     content=f"task {task.id!r} ended without yielding a reward", is_error=True
