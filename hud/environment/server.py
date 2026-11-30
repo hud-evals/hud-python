@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
-from typing import TYPE_CHECKING, Any, Literal, cast, final, get_args
+from typing import TYPE_CHECKING, Any, Literal, final
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model
@@ -28,8 +28,8 @@ from .wire import (
     HudProtocolError,
     InvalidFrameError,
     Method,
-    ObservationCall,
     ObservationReply,
+    Observe,
     Result,
     TaskGrade,
     TaskStart,
@@ -44,10 +44,8 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Coroutine
 
     from hud.graders.base import Grade
-    from hud.runtime.dial import Streams
 
     from .env import Environment, Setup, TaskTemplate
-    from .file_tracker import FileTracker
 
 LOGGER = logging.getLogger("hud.environment.server")
 
@@ -195,7 +193,7 @@ class _Connection:
                             request.id,
                             f"{request.method}: a task call is still running",
                         )
-                elif request.method in (Method.TASKS_START, Method.TASKS_GRADE):
+                elif request.method in (Method.TASKS_START, Method.TASKS_GRADE, Method.OBSERVE):
                     self._work = asyncio.create_task(self._respond(request))
                 else:
                     await self._respond(request)
@@ -244,6 +242,11 @@ class _Connection:
                     self._call = running = asyncio.create_task(call)
                     # Shielded: the connection can stop waiting while the call runs on.
                     result = await asyncio.shield(running)
+                case Method.OBSERVE:
+                    if (session := self.session) is None:
+                        raise HudProtocolError(f"{request.method}: send hello first")
+                    observe = _params(Observe, request)
+                    result = ObservationReply(records=await session.observe(final=observe.final))
                 case _:
                     raise HudProtocolError(f"method not found: {request.method}")
             if request.id is None:
@@ -252,7 +255,9 @@ class _Connection:
                 await send_frame(
                     self.writer,
                     reply(request.id, result.model_dump(mode="json")),
-                    max_bytes=CONTROL_FRAME_LIMIT_BYTES,
+                    max_bytes=OBSERVATION_FRAME_LIMIT_BYTES
+                    if request.method == Method.OBSERVE
+                    else CONTROL_FRAME_LIMIT_BYTES,
                 )
             except FrameTooLargeError:
                 if request.method == Method.TASKS_START and self.session is not None:
@@ -300,8 +305,7 @@ async def _stream(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
-    """One capability stream: dial the resolved daemon and splice raw bytes, or, with an
-    ``observation``, serve that observation of the capability on the stream.
+    """One capability stream: dial the resolved daemon and splice raw bytes.
 
     With a ``session_id`` the capability resolves through that session's run, so a
     capability its setup added is reachable only while the run holds it.
@@ -315,18 +319,10 @@ async def _stream(
             raise ValueError(f"tunnel.open: unknown session {tunnel.session_id!r}")
         else:
             capability = session.capability(name)
-        if tunnel.observation is not None:
-            if tunnel.observation not in capability.observations:
-                raise ValueError(
-                    f"tunnel.open: capability {name!r} declares no observation "
-                    f"{tunnel.observation!r}"
-                )
-            target: FileTracker | Streams = env.file_tracker(name)
-        else:
-            parts = urlsplit(capability.url)
-            if parts.hostname is None or parts.port is None:
-                raise ValueError(f"capability {name!r} has no host:port to tunnel to")
-            target = await asyncio.open_connection(parts.hostname, parts.port)
+        parts = urlsplit(capability.url)
+        if parts.hostname is None or parts.port is None:
+            raise ValueError(f"capability {name!r} has no host:port to tunnel to")
+        target = await asyncio.open_connection(parts.hostname, parts.port)
     except (HudProtocolError, KeyError, ValueError, OSError) as exc:
         refusal = exc.message if isinstance(exc, HudProtocolError) else str(exc)
         LOGGER.warning("refusing capability stream: %s", refusal)
@@ -336,43 +332,11 @@ async def _stream(
     try:
         if request.id is not None:
             await send_frame(writer, reply(request.id, {}), max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-        if isinstance(target, tuple):
-            await splice((reader, writer), target)
-        else:
-            await _observe(target, reader, writer)
+        await splice((reader, writer), target)
     finally:
-        if isinstance(target, tuple):
-            target[1].close()
-            with contextlib.suppress(OSError):
-                await target[1].wait_closed()
-
-
-async def _observe(
-    tracker: FileTracker, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-) -> None:
-    """Answer ``open``, ``poll`` and ``close`` on one observation's stream until ``close``
-    or the session hangs up."""
-    while (request := await _read_request(reader)) is not None:
-        if request.id is None:
-            await _send_error(writer, None, "observation calls take an id")
-            continue
-        if request.method not in get_args(ObservationCall):
-            await _send_error(writer, request.id, f"observation: no call {request.method!r}")
-            continue
-        call = cast("ObservationCall", request.method)
-        try:
-            records = await asyncio.to_thread(tracker.observe, call)
-        except OSError as exc:
-            LOGGER.warning("observation %r failed: %s", call, exc)
-            await _send_error(writer, request.id, f"observation {call!r}: {exc}")
-            continue
-        await send_frame(
-            writer,
-            reply(request.id, ObservationReply(records=records).model_dump(mode="json")),
-            max_bytes=OBSERVATION_FRAME_LIMIT_BYTES,
-        )
-        if call == "close":
-            return
+        target[1].close()
+        with contextlib.suppress(OSError):
+            await target[1].wait_closed()
 
 
 @contextlib.asynccontextmanager

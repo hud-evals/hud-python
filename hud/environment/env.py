@@ -25,6 +25,7 @@ from pydantic import (
 from hud.capabilities.base import Capability
 from hud.types import PromptMessage, TextContent
 
+from .file_tracker import OBSERVATION
 from .workspace import Workspace
 
 if TYPE_CHECKING:
@@ -33,7 +34,7 @@ if TYPE_CHECKING:
 
     from hud.eval.task import Task as EvalTask
 
-    from .file_tracker import FileTracker
+    from .file_tracker import ObservationCall, ObservationRecord
 
 LOGGER = logging.getLogger("hud.environment")
 
@@ -277,13 +278,15 @@ class Environment:
             raise KeyError(f"unknown capability: {name!r}")
         return cap
 
-    def file_tracker(self, capability: str) -> FileTracker:
-        """The tracker of the started workspace ``capability`` names, which serves its
-        ``filetracking`` observation."""
+    def observer(
+        self, capability: str, observation: str
+    ) -> Callable[[ObservationCall], list[ObservationRecord]]:
+        """What answers ``observation`` of ``capability``: the started workspace's file
+        tracker, for the ``filetracking`` observation it declares."""
         workspace = self._workspaces.get(capability)
-        if workspace is None or workspace.file_tracker is None:
-            raise ValueError(f"capability {capability!r} has no tracked workspace")
-        return workspace.file_tracker
+        if workspace is None or workspace.file_tracker is None or observation != OBSERVATION:
+            raise ValueError(f"capability {capability!r} serves no observation {observation!r}")
+        return workspace.file_tracker.observe
 
     def workspace(
         self,

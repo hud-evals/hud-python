@@ -14,9 +14,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from hud.graders.base import Grade
 from hud.runtime.dial import dialer
-from hud.types import Observation
 from hud.utils.futures import settle
-from hud.utils.time import now_iso
 
 from .env import Setup
 from .streams import splice
@@ -27,6 +25,7 @@ from .wire import (
     HudProtocolError,
     Method,
     ObservationReply,
+    Observe,
     TaskGrade,
     TaskStart,
     TunnelOpen,
@@ -42,9 +41,9 @@ if TYPE_CHECKING:
     from hud.capabilities.base import Capability
     from hud.runtime.core import Runtime
     from hud.runtime.dial import Streams
-    from hud.types import Trace
+    from hud.types import Observation, Trace
 
-    from .wire import ObservationCall, Result
+    from .wire import Result
 
 LOGGER = logging.getLogger("hud.environment.client")
 
@@ -129,8 +128,8 @@ class HudClient:
         """
         setup = await self._start(task_id, args)
         async with contextlib.AsyncExitStack() as scope:
-            if observe is not None:
-                await scope.enter_async_context(self._observing(setup.capabilities, observe))
+            if observe is not None and any(c.observations for c in setup.capabilities):
+                await scope.enter_async_context(self._observing(observe))
             scope.callback(self._cut_routes)
             # Each capability at a local address that tunnels to it through this session.
             routed: list[Capability] = []
@@ -147,57 +146,36 @@ class HudClient:
             yield Setup(setup.prompt, capabilities=routed)
 
     @asynccontextmanager
-    async def _observing(
-        self, capabilities: Sequence[Capability], observe: Callable[[Observation], None]
-    ) -> AsyncGenerator[None]:
-        """Report every observation ``capabilities`` declare through ``observe`` for the
-        block, each over its own ``tunnel.open`` stream: ``open`` on entry, ``poll`` every
-        2 s while the block runs, ``close`` on exit. One whose call fails logs a warning and
-        stops reporting; the run goes on."""
-        # (capability, observation, record schema), and the stream each one opened.
-        declared = [
-            (capability.name, name, schema)
-            for capability in capabilities
-            for name, schema in capability.observations.items()
-        ]
-        streams: dict[tuple[str, str, str], Streams] = {}
-        ids = itertools.count(1)
+    async def _observing(self, observe: Callable[[Observation], None]) -> AsyncGenerator[None]:
+        """Report the run's observations through ``observe`` for the block: ``observe`` on
+        entry for each one's baseline, every 2 s while the block runs, and once more,
+        final, on exit. A failed call logs a warning and stops reporting; the run goes on."""
 
-        async def report(observation: tuple[str, str, str], step: ObservationCall) -> bool:
-            capability, name, schema = observation
-            started_at = now_iso()
+        async def report(*, final: bool) -> bool:
             try:
-                if step == "open":
-                    streams[observation] = await self._tunnel(
-                        TunnelOpen(capability=capability, observation=name)
-                    )
-                reply = await call(
-                    streams[observation],
-                    step,
-                    None,
+                reply = await self._call(
+                    Method.OBSERVE,
+                    Observe(final=final),
                     ObservationReply,
-                    msg_id=next(ids),
                     max_bytes=OBSERVATION_FRAME_LIMIT_BYTES,
                 )
             except (HudProtocolError, OSError, EOFError) as exc:
-                LOGGER.warning("observation %r failed: %s", name, exc)
-                if (failed := streams.pop(observation, None)) is not None:
-                    failed[1].close()
+                LOGGER.warning("observing the run failed: %s", exc)
                 return False
             for record in reply.records:
-                observe(Observation(f"{name}.{record.name}", schema, record.payload, started_at))
+                observe(record)
             return True
 
-        live = [observation for observation in declared if await report(observation, "open")]
+        live = await report(final=False)
         stop = asyncio.Event()
 
         async def poll() -> None:
+            nonlocal live
             while live and not stop.is_set():
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), timeout=2.0)
-                if stop.is_set():
-                    return
-                live[:] = [observation for observation in live if await report(observation, "poll")]
+                if not stop.is_set():
+                    live = await report(final=False)
 
         poller = asyncio.create_task(poll())
         try:
@@ -205,10 +183,8 @@ class HudClient:
         finally:
             stop.set()
             await settle([poller])
-            for observation in live:
-                await report(observation, "close")
-                if (stream := streams.pop(observation, None)) is not None:
-                    stream[1].close()
+            if live:
+                await report(final=True)
 
     async def _start(self, task_id: str, args: dict[str, Any]) -> Setup:
         """Start ``task_id``: the run's ``Setup``, every capability it holds at its
@@ -280,6 +256,7 @@ class HudClient:
         result: type[Result],
         *,
         reply_timeout: float | None = None,
+        max_bytes: int = CONTROL_FRAME_LIMIT_BYTES,
     ) -> Result:
         async with self._call_lock:
             try:
@@ -290,7 +267,7 @@ class HudClient:
                         params,
                         result,
                         msg_id=next(self._ids),
-                        max_bytes=CONTROL_FRAME_LIMIT_BYTES,
+                        max_bytes=max_bytes,
                     )
             except HudProtocolError:
                 raise

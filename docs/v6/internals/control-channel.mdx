@@ -66,6 +66,7 @@ A control session speaks JSON-RPC 2.0 for the connection's lifetime:
 | `tasks.list` | The environment's manifest for introspection, without a session: its tasks (each with the JSON Schema of its args) and its `capabilities`, each with the `observations` it declares. |
 | `tasks.start` | The selected task's first yield as a `Setup`: `{"prompt": [...], "capabilities": [...]}`, with every capability the run holds. |
 | `tasks.grade` | The selected task's evaluation as a `Grade`, its reward under `score`. |
+| `observe` | What every observation the session's capabilities declare reported since the previous call; `{"final": true}` once the agent's access has ended. See [observations](#observations). |
 
 Each request and response is one newline-delimited JSON frame. Calls on a
 `HudClient` are serialized, and reply ids must match the corresponding request.
@@ -99,25 +100,26 @@ JSON-RPC frames. Capability-stream connections send one JSON-RPC reply and then
 become raw bidirectional byte pipes. Several control sessions and capability
 streams can coexist on the same listening port.
 
-## Observation streams
+## Observations
 
 A capability's `observations` name what it can report of a run, each mapped to the schema of
-its records. `tunnel.open` with `observation` beside `capability` opens that observation's
-side channel instead of the capability's own server. The session opens it; the agent's routes
-only ever reach the capability itself, so what an observation reports reaches the trace alone.
-
-The stream speaks newline-delimited JSON-RPC, and every call returns
-`{"records": [{"name": ..., "payload": {...}}]}`:
+its records. The session reads them with `observe` on its own control connection; the agent's
+routes only ever reach the capability itself, so what an observation reports reaches the
+trace alone. Every reply is `{"records": [...]}`, each record already the span it becomes:
+`{"name": ..., "schema": ..., "payload": {...}, "started_at": ...}`, named after its
+observation (a `filetracking` diff is `filetracking.diff`).
 
 | Call | Records |
 | --- | --- |
-| `open` | The baseline. For `filetracking`: what setup changed (`setup`), when it changed anything, and the file manifest (`snapshot`). |
-| `poll` | What changed since the last call (`diff`), when anything did. |
-| `close` | The final records (`diff`, then `capture` with the changed artifacts); the stream ends after it. |
+| first `observe` after `tasks.start` | The baseline. For `filetracking`: what setup changed (`setup`), when it changed anything, and the file manifest (`snapshot`). |
+| `observe` | What changed since the last call (`diff`), when anything did. The client calls it every 2 s while the agent works. |
+| `observe {"final": true}` | The final records (`diff`, then `capture` with the changed artifacts), once the agent's access has ended. |
 
-A reply can carry up to **160 MiB**, since a final diff of 50 MiB plus base64 artifacts
-outgrows the control limit. Each record's name suffixes the observation's span name, so a
-`filetracking` diff becomes a `filetracking.diff` span.
+The server runs `observe` beside its read loop, like `tasks.start` and `tasks.grade`, so a
+slow diff never hides a hang-up, and a reply can carry up to **160 MiB**, since a final diff of
+50 MiB plus base64 artifacts outgrows the control limit. An observation whose source fails is
+logged and reports no more; the run goes on. The workspace that declares `filetracking` is
+also its source, so the declaration and what answers it have one owner.
 
 The session methods are independent of this TCP multiplexing rule. A transport
 with native streams could carry the same methods while expressing capability

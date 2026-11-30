@@ -11,19 +11,19 @@ from __future__ import annotations
 import asyncio
 import json
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, final
+from typing import TYPE_CHECKING, Any, TypeVar, final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hud.graders.base import grade_problems
+from hud.types import Observation
 
 if TYPE_CHECKING:
     from hud.runtime.dial import Streams
 
 
 CONTROL_FRAME_LIMIT_BYTES = 16 * 1024 * 1024
-# An observation's ``close`` reply can carry a 50 MiB diff plus base64 artifacts and JSON
-# escaping.
+# A final ``observe`` reply can carry a 50 MiB diff plus base64 artifacts and JSON escaping.
 OBSERVATION_FRAME_LIMIT_BYTES = 160 * 1024 * 1024
 
 
@@ -35,11 +35,8 @@ class Method(StrEnum):
     TASKS_LIST = "tasks.list"
     TASKS_START = "tasks.start"
     TASKS_GRADE = "tasks.grade"
+    OBSERVE = "observe"
     TUNNEL_OPEN = "tunnel.open"
-
-
-# The calls an observation's stream answers, each replying with an ``ObservationReply``.
-ObservationCall: TypeAlias = Literal["open", "poll", "close"]
 
 
 class HudProtocolError(RuntimeError):
@@ -89,16 +86,15 @@ class TaskGrade(BaseModel):
 
 @final
 class TunnelOpen(BaseModel):
-    """``tunnel.open`` params: the capability to reach, or the ``observation`` of it to read
-    instead. ``session_id`` routes it through that session's run, where a capability the
-    run's setup added lives; it is a route, not a credential, since whoever reaches the
-    control port is trusted and its transport authenticates them."""
+    """``tunnel.open`` params: the capability to reach. ``session_id`` routes it through that
+    session's run, where a capability the run's setup added lives; it is a route, not a
+    credential, since whoever reaches the control port is trusted and its transport
+    authenticates them."""
 
     model_config = ConfigDict(extra="forbid")
 
     capability: str
     session_id: str | None = None
-    observation: str | None = None
 
 
 @final
@@ -107,20 +103,21 @@ class TunnelOpened(BaseModel):
 
 
 @final
-class ObservationRecord(BaseModel):
-    """One record an observation reports; ``name`` suffixes the observation's span name."""
+class Observe(BaseModel):
+    """``observe`` params: ``final`` once the agent's access has ended, for each observation's
+    last records."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid")
 
-    name: str
-    payload: dict[str, Any]
+    final: bool = False
 
 
 @final
 class ObservationReply(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    """``observe``'s result: what every observation the session's capabilities declare
+    reported since the previous call, each record as its span."""
 
-    records: list[ObservationRecord]
+    records: list[Observation]
 
 
 Result = TypeVar("Result", bound=BaseModel)
@@ -195,7 +192,7 @@ def error(msg_id: int | str | None, code: int, message: str) -> dict[str, Any]:
 
 async def call(
     streams: Streams,
-    method: Method | ObservationCall,
+    method: Method,
     params: BaseModel | None,
     result: type[Result],
     *,

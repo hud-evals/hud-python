@@ -15,13 +15,24 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, TypeAlias
 
-from .wire import ObservationCall, ObservationRecord
-
 LOGGER = logging.getLogger("hud.environment.file_tracker")
 
 
 # The observation a tracking workspace's capability declares, and the persisted schema the
 # platform reads its ``filetracking.*`` spans under.
+# What the tracker is asked: ``open`` once a run's setup is done, ``poll`` while its agent
+# works, ``close`` once the agent's access has ended.
+ObservationCall: TypeAlias = Literal["open", "poll", "close"]
+
+
+@dataclass(frozen=True, slots=True)
+class ObservationRecord:
+    """One record a call reports; ``name`` suffixes the observation's span name."""
+
+    name: str
+    payload: dict[str, Any]
+
+
 OBSERVATION = "filetracking"
 SCHEMA = "hud.filetracking.v1"
 

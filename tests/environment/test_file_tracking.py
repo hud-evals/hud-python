@@ -1,5 +1,5 @@
-"""A served workspace's ``filetracking`` observation over its side channel: what a
-workspace with ``track_files=True`` reports about its files, what it tracks, the
+"""A served workspace's ``filetracking`` observation, read with ``observe`` on a session:
+what a workspace with ``track_files=True`` reports about its files, what it tracks, the
 deliverables it captures, and what never leaves the workspace."""
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from __future__ import annotations
 import base64
 import hashlib
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from hud import Environment
 from tests.conftest import write_files
@@ -32,19 +32,21 @@ def tracked(root: Path) -> Environment:
 
 @asynccontextmanager
 async def tracking(url: str) -> AsyncGenerator[Wire]:
-    """The workspace's ``filetracking`` observation, opened as a session opens it."""
+    """A session on the served workspace, whose ``observe`` reports its file tracking."""
     async with wire(url) as peer:
-        opened = await peer.call(
-            "tunnel.open", {"capability": "shell", "observation": "filetracking"}
-        )
-        assert "result" in opened, opened
+        hello = await peer.call("hello")
+        assert "result" in hello, hello
         yield peer
 
 
-async def observe(files: Wire, call: Literal["open", "poll", "close"]) -> dict[str, Any]:
-    """The records one call on the observation returns, by name."""
-    reply = await files.call(call)
-    return {record["name"]: record["payload"] for record in reply["result"]["records"]}
+async def observe(files: Wire, *, final: bool = False) -> dict[str, Any]:
+    """The ``filetracking`` records one ``observe`` returns, by record name: the first
+    call's baseline, later calls' changes, and the ``final`` call's changes and capture."""
+    reply = await files.call("observe", {"final": final})
+    return {
+        record["name"].removeprefix("filetracking."): record["payload"]
+        for record in reply["result"]["records"]
+    }
 
 
 async def test_a_snapshot_lists_the_files_it_tracks_leaving_out_what_is_not_the_work(
@@ -72,7 +74,7 @@ async def test_a_snapshot_lists_the_files_it_tracks_leaving_out_what_is_not_the_
         serving(env) as runtime,
         tracking(runtime.url) as files,
     ):
-        snapshot = (await observe(files, "open"))["snapshot"]
+        snapshot = (await observe(files))["snapshot"]
 
     files = {entry["path"]: entry["content_hash"] for entry in snapshot["files"]}
     assert sorted(files) == [".gitignore", "a.txt", "pkg/.gitignore", "pkg/data.txt"]
@@ -91,7 +93,7 @@ async def test_secrets_never_leave_in_a_diff(tmp_path: Path) -> None:
         serving(env) as runtime,
         tracking(runtime.url) as files,
     ):
-        await observe(files, "open")
+        await observe(files)
         write_files(
             root,
             {
@@ -100,7 +102,7 @@ async def test_secrets_never_leave_in_a_diff(tmp_path: Path) -> None:
                 ".git/config": "url = https://new-token@x/repo.git\n",
             },
         )
-        edited = (await observe(files, "poll"))["diff"]
+        edited = (await observe(files))["diff"]
 
     assert {patch["path"] for patch in edited["patches"]} == {".env", ".gitmodules"}
     for secret in ("supersecretvalue", "hunter2", "new-token"):
@@ -118,7 +120,7 @@ async def test_a_flush_diffs_the_deliverables_and_captures_the_documents_under_t
         serving(env) as runtime,
         tracking(runtime.url) as files,
     ):
-        await observe(files, "open")
+        await observe(files)
         write_files(
             root,
             {
@@ -129,7 +131,7 @@ async def test_a_flush_diffs_the_deliverables_and_captures_the_documents_under_t
                 "large.pdf": "%" * BIG_PDF,
             },
         )
-        flushed = await observe(files, "close")
+        flushed = await observe(files, final=True)
 
     assert {p["path"]: p["status"] for p in flushed["diff"]["patches"]} == {
         "analysis.py": "added",

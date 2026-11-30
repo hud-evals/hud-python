@@ -566,10 +566,10 @@ async with session.setup(task.id, task.args, observe=observe) as setup:
 ```
 
 `observe` is how a session records the run: each `Observation` it hands over (a name, a schema
-and a payload) becomes a span on the run's trace. HUD's session opens every observation the
-environment's capabilities declare (a tracked workspace declares `filetracking`) on its own
-stream, `tunnel.open` with `observation`: it opens the observation, polls it while the agent
-works, and closes it once the agent's access has ended. For files that is the setup changes and file manifest,
+and a payload) becomes a span on the run's trace. HUD's session reads every observation the
+run's capabilities declare (a tracked workspace declares `filetracking`) with `observe` on its
+control connection: once after setup for the baseline, every 2 s while the agent works, and a
+final time once the agent's access has ended. For files that is the setup changes and file manifest,
 then diffs, then the final diff and capture, all as `filetracking.*` spans.
 
 ```python hud/agents/base.py · Agent

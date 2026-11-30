@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import inspect
 import logging
@@ -12,6 +13,8 @@ from pydantic import TypeAdapter, ValidationError
 
 from hud.graders.base import Grade, grade_problems
 from hud.runtime.sessions import session_dir
+from hud.types import Observation
+from hud.utils.time import now_iso
 
 from .env import Answer, Setup, current_session_id
 from .wire import HudProtocolError
@@ -79,6 +82,10 @@ class Session:
         self.env = env
         self.session_id = "sess-" + secrets.token_hex(4)
         self._held: tuple[TaskTemplate[Any], AsyncGenerator[Any, Any], Setup] | None = None
+        # This run's observations, by (capability, observation): those opened, and those
+        # whose source failed, which report no more.
+        self._opened: set[tuple[str, str]] = set()
+        self._dropped: set[tuple[str, str]] = set()
 
     async def start_task(self, task_id: str, args: dict[str, Any]) -> Setup:
         """Start ``task_id``, replacing any task held here, and return its setup with every
@@ -91,6 +98,8 @@ class Session:
         if task is None:
             raise HudProtocolError(f"unknown task: {task_id!r}")
         await self.cancel()
+        self._opened.clear()
+        self._dropped.clear()
         try:
             task.sig.bind(**args)
         except TypeError as exc:
@@ -159,6 +168,33 @@ class Session:
             return Grade.model_validate(evaluation, by_name=False)
         except ValidationError as exc:
             raise ValueError(f"task {task.id!r} graded with {grade_problems(exc)}") from exc
+
+    async def observe(self, *, final: bool) -> list[Observation]:
+        """What every observation this session's capabilities declare reported since the last
+        call. An observation's first call opens it, its baseline; ``final`` closes each. One
+        whose source fails logs a warning and reports no more; the run goes on."""
+        capabilities = self._held[2].capabilities if self._held else self.env.capabilities
+        observed: list[Observation] = []
+        for capability in capabilities:
+            for name, schema in capability.observations.items():
+                key = (capability.name, name)
+                if key in self._dropped:
+                    continue
+                call = "open" if key not in self._opened else "close" if final else "poll"
+                started_at = now_iso()
+                try:
+                    source = self.env.observer(capability.name, name)
+                    records = await asyncio.to_thread(source, call)
+                except (OSError, ValueError) as exc:
+                    LOGGER.warning("observation %r of %r failed: %s", name, capability.name, exc)
+                    self._dropped.add(key)
+                    continue
+                self._opened.add(key)
+                observed.extend(
+                    Observation(f"{name}.{record.name}", schema, record.payload, started_at)
+                    for record in records
+                )
+        return observed
 
     async def cancel(self) -> None:
         """Tear down the task held here, if any."""
