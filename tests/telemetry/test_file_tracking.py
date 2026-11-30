@@ -158,8 +158,14 @@ async def test_a_tracker_that_cannot_be_reached_exports_nothing_and_the_run_goes
     tmp_path: Path,
 ) -> None:
     env = Environment("tracked")
+    # Declares an observation no workspace serves, so opening it is refused.
     env.add_capability(
-        Capability(name="filetracking", protocol="filetracking/1", url="tcp://127.0.0.1:9")
+        Capability(
+            name="shell",
+            protocol="ssh",
+            url="ssh://127.0.0.1:9",
+            observations={"filetracking": SCHEMA},
+        )
     )
 
     @env.template()

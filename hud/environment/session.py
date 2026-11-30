@@ -125,11 +125,6 @@ class Session:
         await env.open_session()
         return cls(env)
 
-    @property
-    def task_id(self) -> str | None:
-        """The id of the task this session holds suspended, if any."""
-        return None if self._held is None else self._held[0].id
-
     async def start_task(self, task_id: str, args: dict[str, Any]) -> Setup:
         """Start ``task_id``, replacing any task held here, and return its setup.
 

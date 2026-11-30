@@ -210,8 +210,6 @@ class _Connection:
                 # are concrete here.
                 result: dict[str, Any] = {
                     "session_id": self.session.session_id,
-                    "task": self.session.task_id,
-                    "env": {"name": env.name, "version": env.version},
                     "bindings": [c.to_manifest() for c in env.capabilities],
                 }
             elif method == "tasks.list":
@@ -261,10 +259,9 @@ class _Connection:
 
 
 async def _start(session: Session, task_id: str, args: dict[str, Any]) -> dict[str, Any]:
-    """The ``tasks.start`` reply: the run's setup, under its own key so no released
-    client mistakes it for the frame dict it parses."""
+    """The ``tasks.start`` reply: the run's ``Setup``."""
     setup = await session.start_task(task_id, args)
-    return {"setup": setup.model_dump(mode="json")}
+    return setup.model_dump(mode="json")
 
 
 async def _send_control_error(

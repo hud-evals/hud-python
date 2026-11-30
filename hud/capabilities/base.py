@@ -92,10 +92,7 @@ class Capability(Generic[ClientT_co]):
 
     @classmethod
     def from_manifest(cls, data: dict[str, Any]) -> Capability:
-        # Environments built on released SDKs publish versioned ids; each protocol now
-        # settles its version in its own handshake, so the id is the bare name.
-        released = {"ssh/2": "ssh", "mcp/2025-11-25": "mcp", "rfb/3.8": "rfb", "cdp/1.3": "cdp"}
-        protocol = released.get(data["protocol"], data["protocol"])
+        protocol = data["protocol"]
         url = data["url"]
         params = dict(data["params"]) if "params" in data and data["params"] is not None else {}
         if protocol == "mcp" and "transport" not in params:

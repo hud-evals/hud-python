@@ -1,6 +1,6 @@
 """A raw control-channel client, for speaking to a served environment byte for byte.
 
-The control channel, like ``filetracking/1``, is newline-delimited JSON-RPC over TCP.
+The control channel is newline-delimited JSON-RPC over TCP.
 """
 
 from __future__ import annotations

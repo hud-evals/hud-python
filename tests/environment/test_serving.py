@@ -118,7 +118,7 @@ async def test_a_serving_process_announces_its_port_and_runs_shutdown_hooks_on_a
             process.kill()
             await process.wait()
 
-    assert hello["result"]["env"]["name"] == served_name
+    assert "session_id" in hello["result"]
     assert code == exit_code
     assert [name for name in os.listdir(tree) if name.startswith("stopped-")] == [
         f"stopped-{served_name}"

@@ -58,10 +58,8 @@ async def test_start_arguments_arrive_as_their_annotated_types(
         started = await peer.call("tasks.start", {"id": "shout", "args": args})
 
     assert started["result"] == {
-        "setup": {
-            "prompt": [{"role": "user", "content": {"type": "text", "text": prompt}}],
-            "capabilities": [],
-        }
+        "prompt": [{"role": "user", "content": {"type": "text", "text": prompt}}],
+        "capabilities": [],
     }
 
 
@@ -132,7 +130,7 @@ async def test_a_declared_return_type_parses_the_answer_and_keeps_it_raw(
         (
             "tasks.start",
             {"id": "hold", "args": {"name": "second"}},
-            {"setup": Setup("holding second").model_dump(mode="json")},
+            Setup("holding second").model_dump(mode="json"),
         ),
     ],
     ids=["cancel", "bye", "grade", "a-new-start"],
@@ -218,7 +216,7 @@ async def test_a_request_at_the_frame_limit_reaches_its_task() -> None:
 
     data = frame["params"]["args"]["data"]
     assert started is not None
-    (prompt,) = started["result"]["setup"]["prompt"]
+    (prompt,) = started["result"]["prompt"]
     assert (prompt["content"]["text"], graded["result"]["score"]) == (
         f"{len(data)} {data[-8:]}",
         1.0,
@@ -365,7 +363,7 @@ async def test_malformed_frames_close_only_their_connection_without_a_traceback(
             assert await peer.read() is None
         async with wire(runtime.url) as healthy:
             response = await healthy.call("hello")
-            assert response["result"]["env"]["name"] == "malformed"
+            assert "session_id" in response["result"]
 
     warnings = [
         record

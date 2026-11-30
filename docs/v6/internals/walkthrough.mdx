@@ -470,16 +470,14 @@ async def hello(self):
     self._session_id, self._bindings = result["session_id"], bindings
 ```
 
-On the server, the `hello` branch binds the session's connections and answers with
-the env identity and its capabilities (a connection's first `hello` opens the session). Each branch produces a `result` that
+On the server, the `hello` branch answers with the session's id and the environment's
+capabilities (a connection's first `hello` opens the session). Each branch produces a `result` that
 the loop sends back as the reply:
 
 ```python hud/environment/server.py · _ControlChannel.handle (hello)
 if method == "hello":
     # ... the connection's first hello opens the session ...
     result = {"session_id": session.session_id,
-              "task": session.task_id,          # the task the session holds
-              "env": {"name": env.name, "version": env.version},
               "bindings": [c.to_manifest() for c in env.capabilities]}
 ```
 
@@ -511,10 +509,6 @@ async def setup(self, task_id, args):
         self._cut_routes()                          # the agent's access ends here
 ```
 
-An image built on a released SDK replies with the frame dict its template yielded; a private model
-reads its `prompt` and `bindings` (which refine the named capabilities' params), drops `data_files`,
-and refuses any other key.
-
 The frame reaches the server's `tasks.start` branch, which starts the task on this connection's
 `Session` (`hud/environment/session.py`):
 
@@ -536,7 +530,7 @@ async def start_task(self, task_id, args):
     gen = task.func(**_coerce_args(task.sig, args))   # make the generator
     setup = _setup(task.id, await gen.__anext__())  # run task fn to 1st yield
     self._held = (task, gen, setup)
-    return setup                                    # -> {"setup": ...} over the wire
+    return setup                                    # -> the Setup as JSON over the wire
 ```
 
 The setup travels back: `Session.start_task` -> server reply -> `HudClient.setup` -> the
@@ -576,9 +570,7 @@ async with session.setup(task.id, task.args, observe=observe) as setup:
 and a payload) becomes a span on the run's trace. HUD's session opens every observation the
 environment's capabilities declare (a tracked workspace declares `filetracking`) on its own
 stream, `tunnel.open` with `observation`: it opens the observation, polls it while the agent
-works, and closes it once the agent's access has ended.
-An image built on a released SDK publishes a `filetracking/1` capability instead, which the
-session reads as the same observation. For files that is the setup changes and file manifest,
+works, and closes it once the agent's access has ended. For files that is the setup changes and file manifest,
 then diffs, then the final diff and capture, all as `filetracking.*` spans.
 
 ```python hud/agents/base.py · Agent

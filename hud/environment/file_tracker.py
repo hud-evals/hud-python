@@ -11,13 +11,12 @@ import mimetypes
 import os
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, TypeAlias
 
 LOGGER = logging.getLogger("hud.environment.file_tracker")
 
-FileTrackingOp: TypeAlias = Literal["setup", "snapshot", "diff", "flush"]
 ObservationCall: TypeAlias = Literal["open", "poll", "close"]
 # One record an observation reports, as it goes on the wire: ``{"name": ..., "payload": {...}}``.
 WireRecord: TypeAlias = dict[str, Any]
@@ -30,30 +29,6 @@ SCHEMA = "hud.filetracking.v1"
 
 def _record(name: str, payload: dict[str, Any]) -> WireRecord:
     return {"name": name, "payload": payload}
-
-
-def opened(setup: dict[str, Any], snapshot: dict[str, Any]) -> list[WireRecord]:
-    """What setup changed, when it reported anything, and the file manifest."""
-    first = [_record("setup", setup)] if setup else []
-    return [*first, _record("snapshot", snapshot)]
-
-
-def polled(diff: dict[str, Any]) -> list[WireRecord]:
-    """The diff since the last poll, when anything changed."""
-    return [_record("diff", diff)] if diff.get("files_changed") else []
-
-
-def closed(flush: dict[str, Any]) -> list[WireRecord]:
-    """The final diff and the changed artifacts, each when it holds anything."""
-    capture = flush["capture"]
-    captured = any(
-        capture.get(key)
-        for key in ("files_captured", "files_skipped", "files_eligible", "truncated")
-    )
-    return [
-        *polled(flush["diff"]),
-        *([_record("capture", capture)] if captured else []),
-    ]
 
 
 # Noise paths excluded from tracking entirely (build output, caches, VCS internals).
@@ -184,7 +159,7 @@ ChangeStatus: TypeAlias = Literal["added", "modified", "deleted"]
 class PatchEntry:
     """A single file's diff between two snapshots."""
 
-    rel_path: str
+    path: str
     status: ChangeStatus
     patch: str  # unified diff text (placeholder for binary/redacted/over-limit)
     size_before: int = 0
@@ -203,33 +178,9 @@ class DiffResult:
     files_scanned: int
     files_changed: int
     truncated: bool = False  # True if the diff payload was capped by _MAX_DIFF_BYTES
-    # Paths dropped by the byte cap; never serialized. The tracker keeps them pending so
-    # a later poll re-diffs them.
+    # Paths dropped by the byte cap; not reported. The tracker keeps them pending so a
+    # later poll re-diffs them.
     skipped_paths: list[str] = field(default_factory=list)
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize for JSON transport (the filetracking/1 wire shape)."""
-        result: dict[str, Any] = {
-            "snapshot_timestamp": self.snapshot_timestamp,
-            "scan_duration_ms": round(self.scan_duration_ms, 2),
-            "files_scanned": self.files_scanned,
-            "files_changed": self.files_changed,
-            "patches": [
-                {
-                    "path": p.rel_path,
-                    "status": p.status,
-                    "patch": p.patch,
-                    "size_before": p.size_before,
-                    "size_after": p.size_after,
-                    "content_hash_before": p.content_hash_before,
-                    "content_hash_after": p.content_hash_after,
-                }
-                for p in self.patches
-            ],
-        }
-        if self.truncated:
-            result["truncated"] = True
-        return result
 
 
 class FileTracker:
@@ -323,61 +274,56 @@ class FileTracker:
     def observe(self, call: ObservationCall) -> list[WireRecord]:
         """Answer one call on the ``filetracking`` observation, one call at a time.
 
-        ``open`` reports setup's changes and the manifest, ``poll`` the changes since the
-        last call, ``close`` the final changes and the changed artifacts.
+        ``open`` reports setup's changes and the file manifest, and makes the current state
+        the baseline the agent's edits diff against; ``poll`` reports the changes since the
+        last call, when any; ``close`` the final changes and the changed artifacts.
         """
         with self._lock:
+            previous = self._previous_snapshot
+            if previous is None:
+                if call != "open":
+                    LOGGER.warning("No baseline snapshot; taking one now")
+                current = self.take_baseline()
+                diff = DiffResult(
+                    patches=[],
+                    snapshot_timestamp=current.timestamp,
+                    scan_duration_ms=current.scan_duration_ms,
+                    files_scanned=len(current.files),
+                    files_changed=0,
+                )
+            elif call == "open":
+                current = self._scan()
+                diff = self._diff(previous, current)
+                # Agent tracking starts from the full post-setup state, even when this
+                # diff is capped.
+                self._baseline_snapshot = current
+                self._previous_snapshot = current
+            else:
+                current = self._scan()
+                diff = self._diff_current(current)
+            payload = asdict(diff)
+            del payload["skipped_paths"]
             if call == "open":
-                return opened(self._call("setup"), self._call("snapshot"))
-            if call == "poll":
-                return polled(self._call("diff"))
-            return closed(self._call("flush"))
-
-    def _call(self, op: FileTrackingOp) -> dict[str, Any]:
-        """Run one tracking operation; the caller holds the lock.
-
-        ``setup`` reports the changes setup made and makes the current state the baseline
-        the agent's edits diff against; ``diff`` reports the changes since the last scan;
-        ``flush`` is a final ``diff`` plus the changed artifacts' contents; ``snapshot``
-        lists every tracked file.
-        """
-        if op == "snapshot":
-            latest = self._previous_snapshot or self._baseline_snapshot
-            files = (
-                [
+                files = [
                     {"path": e.rel_path, "size": e.size, "content_hash": e.content_hash}
-                    for e in sorted(latest.files.values(), key=lambda e: e.rel_path)
+                    for e in sorted(current.files.values(), key=lambda e: e.rel_path)
                     if not e.redacted
                 ]
-                if latest is not None
-                else []
-            )
-            return {"root": self._root.as_posix(), "files": files, "files_scanned": len(files)}
-        previous = self._previous_snapshot
-        if previous is None:
-            if op != "setup":
-                LOGGER.warning("No baseline snapshot; taking one now")
-            current = self.take_baseline()
-            diff = DiffResult(
-                patches=[],
-                snapshot_timestamp=current.timestamp,
-                scan_duration_ms=current.scan_duration_ms,
-                files_scanned=len(current.files),
-                files_changed=0,
-            )
-        elif op == "setup":
-            current = self._scan()
-            diff = self._diff(previous, current)
-            # Agent tracking starts from the full post-setup state, even when this
-            # diff is capped.
-            self._baseline_snapshot = current
-            self._previous_snapshot = current
-        else:
-            current = self._scan()
-            diff = self._diff_current(current)
-        if op == "flush":
-            return {"diff": diff.to_dict(), "capture": self._capture_artifacts(current)}
-        return diff.to_dict()
+                manifest = {
+                    "root": self._root.as_posix(),
+                    "files": files,
+                    "files_scanned": len(files),
+                }
+                return [_record("setup", payload), _record("snapshot", manifest)]
+            records = [_record("diff", payload)] if diff.files_changed else []
+            if call == "close":
+                capture = self._capture_artifacts(current)
+                if any(
+                    capture.get(key)
+                    for key in ("files_captured", "files_skipped", "files_eligible", "truncated")
+                ):
+                    records.append(_record("capture", capture))
+            return records
 
     def _capture_artifacts(self, current: Snapshot) -> dict[str, Any]:
         changed: list[tuple[ChangeStatus, FileEntry]] = []
@@ -698,7 +644,7 @@ class FileTracker:
             total_bytes += patch_bytes
             patches.append(
                 PatchEntry(
-                    rel_path=path,
+                    path=path,
                     status=status,
                     patch=patch_text,
                     size_before=size_before,

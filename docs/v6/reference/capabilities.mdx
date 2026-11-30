@@ -13,9 +13,7 @@ A **capability** is a connection the environment exposes; a harness attaches its
 | `rfb` | Full computer-use over VNC: screen + keyboard/mouse | `Xvfb` + TigerVNC | `RFBClient` |
 | `cdp` | Browser control over the Chrome DevTools Protocol | Chromium (`playwright`) | none: hand `url` to a CDP library |
 
-A protocol id is a bare name; each protocol settles its version in its own handshake. Environments
-built before 0.7 published versioned ids (`ssh/2`); `Capability.from_manifest` reads them as the
-bare name.
+A protocol id is a bare name; each protocol settles its version in its own handshake.
 
 ```python
 from hud.capabilities import Capability
