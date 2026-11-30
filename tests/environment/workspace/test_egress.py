@@ -752,3 +752,10 @@ def test_a_connection_relay_drops_process_credentials_the_connection_does_not_se
     assert received["authorization"] == "Bearer scoped-runtime-token"
     assert placeholder.casefold() not in received
     assert "model-visible" not in received.values()
+
+
+def test_a_peer_name_from_a_task_never_chooses_where_its_socket_lives() -> None:
+    with proxy(set()) as egress:
+        _, _, path = egress.add_peer(Peer("../../escaped", 8000))
+
+    assert Path(path).parent == egress.socket_dir

@@ -705,7 +705,10 @@ async def test_pi_records_each_model_call_with_its_token_usage(tmp_path: Path) -
     )
 
 
-async def test_pi_calls_the_environments_mcp_tools_with_their_token(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("agent_type", "cli"), [("pi", "pi"), ("codex_cli", "codex")])
+async def test_the_cli_calls_the_environments_mcp_tools_with_a_token_kept_out_of_its_argv(
+    agent_type: str, cli: str, tmp_path: Path
+) -> None:
     server = FastMCP(name="lookup")
 
     @server.tool
@@ -722,8 +725,8 @@ async def test_pi_calls_the_environments_mcp_tools_with_their_token(tmp_path: Pa
     inner = server.http_app(path="/mcp")
     stub = clis.Stub(
         tmp_path / "ws" / ".stub",
-        "pi",
-        stdout=clis.answer("pi", "done"),
+        cli,
+        stdout=clis.answer(cli, "done"),
         mcp=[{"name": "lookup", "tool": "lookup", "arguments": {"key": "k"}}],
     )
     stub.install()
@@ -738,7 +741,7 @@ async def test_pi_calls_the_environments_mcp_tools_with_their_token(tmp_path: Pa
                 ),
             ),
         )
-        (trace,) = (await task().run(PiAgent())).traces
+        (trace,) = (await task().run(AgentType(agent_type).cls())).traces
 
     (capture,) = stub.captures()
     assert trace.status == "completed"

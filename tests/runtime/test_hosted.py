@@ -201,6 +201,22 @@ async def test_a_hosted_rollout_past_its_deadline_is_cancelled_on_the_platform(
     assert services.bodies("api", "POST", CANCEL) == [{"trace_id": str(uuid.UUID(trace.trace_id))}]
 
 
+async def test_a_platform_that_refuses_the_cancel_still_leaves_the_run_timed_out(
+    services: FakeServices,
+) -> None:
+    services.route("api", "POST", SUBMIT, json={"status": "queued"})
+    services.route("api", "GET", POLL, json={"status": "running"})
+    services.route("api", "POST", CANCEL, Reply(status=500, json={"detail": "unavailable"}))
+
+    job = await Task(env="sums", id="add").run(
+        pi_agent(), runtime=HostedRuntime(poll_interval=0), rollout_timeout=1
+    )
+
+    (trace,) = job.traces
+    assert (trace.status, trace.stop_reason) == ("error", "timeout")
+    assert len(services.requests("api", "POST", CANCEL)) == 1
+
+
 async def test_cancelling_a_hosted_rollout_cancels_it_on_the_platform(
     services: FakeServices,
 ) -> None:

@@ -8,9 +8,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from hud import Environment, Task, Taskset
+from hud.agents import Agent
+from hud.agents.types import ToolStep
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from hud.telemetry import flush
+from hud.types import ImageContent, ToolCall, ToolResult
 from tests.conftest import ROOT, spans
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.services import Reply
@@ -18,7 +21,7 @@ from tests.fixtures.services import Reply
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from hud import Trace
+    from hud import Run, Trace
     from tests.conftest import HudEnv
     from tests.fixtures.services import FakeServices
 
@@ -80,6 +83,28 @@ async def test_the_old_trace_directory_setting_still_places_local_files(
     trace = await rollout(TASK, ScriptedAgent("ok"), runtime=LocalRuntime(spans_env()))
 
     assert spans(trace.trace_id, tmp_path / "old") != []
+
+
+async def test_a_recorded_tool_result_keeps_mcps_camel_case_field_names(
+    hud_env: HudEnv, tmp_path: Path
+) -> None:
+    class Looker(Agent):
+        async def __call__(self, run: Run) -> None:
+            image = ImageContent(type="image", data="aW1n", mimeType="image/png")
+            run.record(ToolStep(call=ToolCall(name="look"), result=ToolResult(content=[image])))
+            run.trace.content = "ok"
+
+    hud_env.set(HUD_TRACE_DIR=str(tmp_path / "spans"))
+
+    trace = await rollout(TASK, Looker(), runtime=LocalRuntime(spans_env()))
+
+    (result,) = [
+        span["attributes"]["hud.payload"]["result"]
+        for span in spans(trace.trace_id, tmp_path / "spans")
+        if span["name"] == "step.tool"
+    ]
+    assert result["isError"] is False
+    assert result["content"][0]["mimeType"] == "image/png"
 
 
 def upload_env() -> Environment:

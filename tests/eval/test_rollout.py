@@ -448,6 +448,21 @@ async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
     assert "during provisioning" in trace.error
 
 
+async def test_a_placement_failure_shows_the_notes_its_provider_attached() -> None:
+    @asynccontextmanager
+    async def fails_to_start(task: Task) -> AsyncGenerator[Runtime]:
+        error = RuntimeError("env exited")
+        error.add_note("env output: no module named sums")
+        raise error
+        yield Runtime("tcp://127.0.0.1:1")
+
+    job = await Task(env="checked", id="check").run(ScriptedAgent("yes"), runtime=fails_to_start)
+
+    (trace,) = job.traces
+    assert trace.error is not None
+    assert "env output: no module named sums" in trace.error
+
+
 async def test_a_limit_the_placed_runtime_applied_that_does_not_fit_errors_the_run() -> None:
     applied = RuntimeConfig(limits=RuntimeLimits(run_timeout_s=600))
     placed = Runtime("tcp://127.0.0.1:1", config=applied)

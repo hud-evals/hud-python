@@ -61,6 +61,14 @@ async def test_session_credentials_live_privately_outside_the_served_root(tmp_pa
     assert not credentials.exists()
 
 
+async def test_the_session_credentials_directory_does_not_name_hud(tmp_path: Path) -> None:
+    workspace = Workspace(tmp_path / "root")
+    credentials = workspace.ssh_client_key_path.parent
+    await workspace.stop()
+
+    assert not credentials.name.lower().startswith("hud")
+
+
 async def test_the_ssh_daemon_serves_no_sftp_subsystem(tmp_path: Path) -> None:
     async with shell(tmp_path / "root") as (_, client):
         with pytest.raises(asyncssh.ChannelOpenError):

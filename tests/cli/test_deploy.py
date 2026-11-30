@@ -128,7 +128,7 @@ def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
             "src/build/out.o": "",
             "keep.pyc": "",
             "drop.pyc": "",
-            ".dockerignore": "*.pyc\n!keep.pyc\n/build\n",
+            ".dockerignore": "*.pyc\n!keep.pyc\n/build\n!nested/.env.prod\n!.git\n",
         },
     )
 

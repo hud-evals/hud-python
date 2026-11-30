@@ -7,8 +7,10 @@ from urllib.parse import urlsplit
 import pytest
 
 from hud import Setup
+from hud.environment import HudProtocolError
 from hud.environment.client import connect
 from hud.runtime import Runtime
+from tests.conftest import eventually
 from tests.fixtures.control_peer import Action, control_peer
 
 HELLO = {"session_id": "s-1"}
@@ -78,6 +80,18 @@ async def test_an_env_that_keeps_hanging_up_is_given_up_on_at_the_runtimes_ready
                 pass
 
     assert loop.time() - started < 5
+
+
+async def test_a_hello_the_env_refuses_closes_the_connection_it_was_sent_on() -> None:
+    refused = Action("answer", error={"code": -32000, "message": "not serving sessions"})
+
+    async with control_peer([refused]) as peer:
+        with pytest.raises(HudProtocolError) as refusal:
+            async with connect(Runtime(peer.url, ready_timeout=10)):
+                pass
+        await eventually(lambda: not peer.handlers, within=5)
+
+    assert refusal.value.message == "not serving sessions"
 
 
 @pytest.mark.parametrize(
