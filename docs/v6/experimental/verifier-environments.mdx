@@ -71,13 +71,13 @@ sequenceDiagram
     participant Agent
     participant Judge as verifier host
     Engine->>Actor: provision + connect
-    Engine->>Actor: tasks.start(actor)
+    Engine->>Actor: tasks.setup(actor)
     Engine->>Agent: drive Run
     Agent-->>Engine: final answer in trace.content
     Engine->>Actor: tasks.grade(actor)
     Engine->>Actor: close connection + clean up
     Engine->>Judge: provision + connect
-    Engine->>Judge: tasks.start(verifier)
+    Engine->>Judge: tasks.setup(verifier)
     Engine->>Judge: tasks.grade(actor answer)
     Judge-->>Engine: authoritative evaluation
     Engine->>Judge: close connection + clean up

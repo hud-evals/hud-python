@@ -32,7 +32,7 @@ from .wire import (
     Observe,
     Result,
     TaskGrade,
-    TaskStart,
+    TaskSetup,
     TunnelOpen,
     error,
     read_frame,
@@ -136,7 +136,7 @@ class _Connection:
     awaits.
 
     The session lives as long as the connection: when it ends, even mid-call, ``close``
-    cancels the session's task and releases its capabilities. tasks.start and tasks.grade
+    cancels the session's task and releases its capabilities. tasks.setup and tasks.grade
     run the task's own code, which can take as long as it likes, so the connection awaits
     them beside its read loop: a hang-up still reaches the call, and any other request
     meanwhile is refused.
@@ -193,7 +193,7 @@ class _Connection:
                             request.id,
                             f"{request.method}: a task call is still running",
                         )
-                elif request.method in (Method.TASKS_START, Method.TASKS_GRADE, Method.OBSERVE):
+                elif request.method in (Method.TASKS_SETUP, Method.TASKS_GRADE, Method.OBSERVE):
                     self._work = asyncio.create_task(self._respond(request))
                 else:
                     await self._respond(request)
@@ -230,13 +230,13 @@ class _Connection:
                         tasks=[_task_entry(task) for task in self.env.tasks.values()],
                         capabilities=self.env.capabilities,
                     )
-                case Method.TASKS_START | Method.TASKS_GRADE:
+                case Method.TASKS_SETUP | Method.TASKS_GRADE:
                     if (session := self.session) is None:
                         raise HudProtocolError(f"{request.method}: send hello first")
                     call: Coroutine[Any, Any, Setup | Grade]
-                    if request.method == Method.TASKS_START:
-                        start = _params(TaskStart, request)
-                        call = session.start_task(start.id, start.args)
+                    if request.method == Method.TASKS_SETUP:
+                        params = _params(TaskSetup, request)
+                        call = session.setup(params.id, params.args)
                     else:
                         call = session.grade(_params(TaskGrade, request).answer)
                     self._call = running = asyncio.create_task(call)
@@ -260,7 +260,7 @@ class _Connection:
                     else CONTROL_FRAME_LIMIT_BYTES,
                 )
             except FrameTooLargeError:
-                if request.method == Method.TASKS_START and self.session is not None:
+                if request.method == Method.TASKS_SETUP and self.session is not None:
                     await self.session.cancel()  # its prompt never reaches the client
                 raise
         except HudProtocolError as exc:

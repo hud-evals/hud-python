@@ -238,7 +238,7 @@ SourceT_co = TypeVar("SourceT_co", covariant=True, default=StepSource)
 class TaskCall(BaseModel):
     """The task-lifecycle RPC a ``task`` step records.
 
-    ``setup`` is ``tasks.start`` (result carries the opening prompt payload);
+    ``setup`` is ``tasks.setup`` (result carries the opening prompt payload);
     ``evaluate`` is ``tasks.grade`` (result carries the evaluation dict).
     """
 

@@ -27,7 +27,7 @@ from .wire import (
     ObservationReply,
     Observe,
     TaskGrade,
-    TaskStart,
+    TaskSetup,
     TunnelOpen,
     TunnelOpened,
     call,
@@ -118,7 +118,7 @@ class HudClient:
         *,
         observe: Callable[[Observation], None] | None = None,
     ) -> AsyncGenerator[Setup]:
-        """Start ``task_id`` with ``args`` on this session (``tasks.start``) and yield the
+        """Start ``task_id`` with ``args`` on this session (``tasks.setup``) and yield the
         run's ``Setup``, its capabilities routed to this process; leaving the block cuts
         the routes, ending the agent's access.
 
@@ -126,7 +126,7 @@ class HudClient:
         it for the block: opened on entry, polled while the agent works, and closed
         once its access has ended.
         """
-        setup = await self._start(task_id, args)
+        setup = await self._set_up(task_id, args)
         async with contextlib.AsyncExitStack() as scope:
             if observe is not None and any(c.observations for c in setup.capabilities):
                 await scope.enter_async_context(self._observing(observe))
@@ -186,12 +186,12 @@ class HudClient:
             if live:
                 await report(final=True)
 
-    async def _start(self, task_id: str, args: dict[str, Any]) -> Setup:
+    async def _set_up(self, task_id: str, args: dict[str, Any]) -> Setup:
         """Start ``task_id``: the run's ``Setup``, every capability it holds at its
         environment-native address."""
         # The environment drops its held task before this setup can fail.
         self._task = None
-        setup = await self._call(Method.TASKS_START, TaskStart(id=task_id, args=args), Setup)
+        setup = await self._call(Method.TASKS_SETUP, TaskSetup(id=task_id, args=args), Setup)
         self._task = task_id
         return setup
 
@@ -240,7 +240,7 @@ class HudClient:
         if len(rollouts) != 1:
             raise ValueError(f"a HUD task grades one rollout at a time, got {len(rollouts)}")
         if self._task != task_id:
-            await self._start(task_id, args)
+            await self._set_up(task_id, args)
         self._task = None
         return [await self._call(Method.TASKS_GRADE, TaskGrade(answer=rollouts[0].content), Grade)]
 

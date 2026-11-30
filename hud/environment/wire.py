@@ -33,7 +33,7 @@ class Method(StrEnum):
 
     HELLO = "hello"
     TASKS_LIST = "tasks.list"
-    TASKS_START = "tasks.start"
+    TASKS_SETUP = "tasks.setup"
     TASKS_GRADE = "tasks.grade"
     OBSERVE = "observe"
     TUNNEL_OPEN = "tunnel.open"
@@ -65,8 +65,8 @@ class HelloResult(BaseModel):
 
 
 @final
-class TaskStart(BaseModel):
-    """``tasks.start`` params; the result is the run's ``Setup``, with every capability the
+class TaskSetup(BaseModel):
+    """``tasks.setup`` params; the result is the run's ``Setup``, with every capability the
     run holds: the environment's, and any its setup replaced or added."""
 
     model_config = ConfigDict(extra="forbid")

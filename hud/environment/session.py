@@ -87,7 +87,7 @@ class Session:
         self._opened: set[tuple[str, str]] = set()
         self._dropped: set[tuple[str, str]] = set()
 
-    async def start_task(self, task_id: str, args: dict[str, Any]) -> Setup:
+    async def setup(self, task_id: str, args: dict[str, Any]) -> Setup:
         """Start ``task_id``, replacing any task held here, and return its setup with every
         capability the run holds: the environment's, with those its setup returned replacing
         or joining them.

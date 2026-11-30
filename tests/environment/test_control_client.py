@@ -25,7 +25,7 @@ CAPABILITIES = [
 
 
 def started(capabilities: list[dict[str, str]]) -> Action:
-    """A ``tasks.start`` reply whose setup holds ``capabilities``."""
+    """A ``tasks.setup`` reply whose setup holds ``capabilities``."""
     return Action(
         "answer", result={**Setup("go").model_dump(mode="json"), "capabilities": capabilities}
     )

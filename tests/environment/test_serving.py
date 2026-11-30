@@ -110,7 +110,7 @@ async def test_a_serving_process_announces_its_port_and_runs_shutdown_hooks_on_a
         async with wire(f"tcp://127.0.0.1:{port}") as control:
             hello = await control.call("hello", {})
             if grading:
-                await control.call("tasks.start", {"id": "stall", "args": {}})
+                await control.call("tasks.setup", {"id": "stall", "args": {}})
                 await control.send("tasks.grade", {"answer": "x"})
             process.send_signal(stop)
             code = await asyncio.wait_for(process.wait(), timeout=10)

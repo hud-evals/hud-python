@@ -53,7 +53,7 @@ async def test_start_arguments_arrive_as_their_annotated_types(
         yield 1.0
 
     async with serving(env) as runtime, session(runtime.url) as peer:
-        started = await peer.call("tasks.start", {"id": "shout", "args": args})
+        started = await peer.call("tasks.setup", {"id": "shout", "args": args})
 
     assert started["result"] == {
         "prompt": [{"role": "user", "content": {"type": "text", "text": prompt}}],
@@ -113,7 +113,7 @@ async def test_a_declared_return_type_parses_the_answer_and_keeps_it_raw(
         serving(env) as runtime,
         session(runtime.url) as peer,
     ):
-        await peer.call("tasks.start", {"id": "point"})
+        await peer.call("tasks.setup", {"id": "point"})
         graded = (await peer.call("tasks.grade", {"answer": answer}))["result"]
 
     assert (graded["parsed"], graded["raw"]) == (content, answer)
@@ -124,7 +124,7 @@ async def test_a_declared_return_type_parses_the_answer_and_keeps_it_raw(
     [
         ("tasks.grade", {"answer": "x"}, {"score": 1.0}),
         (
-            "tasks.start",
+            "tasks.setup",
             {"id": "hold", "args": {"name": "second"}},
             Setup("holding second").model_dump(mode="json"),
         ),
@@ -146,7 +146,7 @@ async def test_ending_a_sessions_task_closes_its_template(
             events.append(f"closed {name}")
 
     async with serving(env) as runtime, session(runtime.url) as peer:
-        await peer.call("tasks.start", {"id": "hold", "args": {"name": "first"}})
+        await peer.call("tasks.setup", {"id": "hold", "args": {"name": "first"}})
         answered = await peer.call(method, params)
         closed = list(events)
 
@@ -172,7 +172,7 @@ async def test_a_grade_still_running_ends_with_its_session() -> None:
     events: list[str] = []
     async with serving(stalled(events)) as runtime:
         async with session(runtime.url) as peer:
-            await peer.call("tasks.start", {"id": "stall"})
+            await peer.call("tasks.setup", {"id": "stall"})
             await peer.send("tasks.grade", {"answer": "x"})
             await peer.hang_up()
         closed = list(events)
@@ -181,11 +181,11 @@ async def test_a_grade_still_running_ends_with_its_session() -> None:
 
 
 def start_of_size(size: int) -> dict[str, Any]:
-    """A ``tasks.start`` frame for ``echo`` of exactly ``size`` bytes, without its newline."""
+    """A ``tasks.setup`` frame for ``echo`` of exactly ``size`` bytes, without its newline."""
     frame: dict[str, Any] = {
         "jsonrpc": "2.0",
         "id": 1,
-        "method": "tasks.start",
+        "method": "tasks.setup",
         "params": {"id": "echo", "args": {"data": ""}},
     }
     frame["params"]["args"]["data"] = "x" * (size - (len(encode(frame)) - 1))
@@ -232,8 +232,8 @@ async def test_concurrent_sessions_each_grade_their_own_task() -> None:
         session(runtime.url) as a,
         session(runtime.url) as b,
     ):
-        await a.call("tasks.start", {"id": "echo", "args": {"tag": "a"}})
-        await b.call("tasks.start", {"id": "echo", "args": {"tag": "b"}})
+        await a.call("tasks.setup", {"id": "echo", "args": {"tag": "a"}})
+        await b.call("tasks.setup", {"id": "echo", "args": {"tag": "b"}})
         graded = [
             (await peer.call("tasks.grade", {"answer": "x"}))["result"]["tag"] for peer in (a, b)
         ]
@@ -248,7 +248,7 @@ async def test_a_connection_cannot_name_another_connections_session() -> None:
         wire(runtime.url) as b,
     ):
         session_id = (await a.call("hello", {}))["result"]["session_id"]
-        await a.call("tasks.start", {"id": "echo", "args": {"tag": "a"}})
+        await a.call("tasks.setup", {"id": "echo", "args": {"tag": "a"}})
         refused = await b.call("hello", {"session_id": session_id})
         graded = await a.call("tasks.grade", {"answer": "x"})
 

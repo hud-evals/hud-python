@@ -22,7 +22,7 @@ The channel contains two related contracts:
 
 | Concept | What it is |
 | --- | --- |
-| **Control session** | A framed JSON-RPC dialogue over one connection: `hello`, `tasks.start`, `tasks.grade`, and related methods. |
+| **Control session** | A framed JSON-RPC dialogue over one connection: `hello`, `tasks.setup`, `tasks.grade`, and related methods. |
 | **Capability stream** | A raw byte tunnel over a separate connection, splicing the client to a backing capability daemon. |
 | **Preface frame** | The first frame on a connection; it selects a control session or a capability stream. |
 
@@ -35,7 +35,7 @@ sequenceDiagram
     participant Caps as Capability daemons
     Agent->>Env: hello
     Env-->>Agent: session id
-    Agent->>Env: tasks.start
+    Agent->>Env: tasks.setup
     Env-->>Agent: setup: prompt + the run's capabilities
     rect rgb(238,238,238)
     Note over Agent,Caps: agent work uses separate capability streams
@@ -46,7 +46,7 @@ sequenceDiagram
     Env-->>Agent: evaluation
 ```
 
-`hello` opens a session and returns its id. `tasks.start` advances one task generator to
+`hello` opens a session and returns its id. `tasks.setup` advances one task generator to
 its first yield and returns the run's setup: its prompt and every capability the run holds,
 the environment's with any its setup replaced or added. The
 agent drives the run's capabilities while that generator remains suspended. `tasks.grade` sends the agent's answer into
@@ -64,7 +64,7 @@ A control session speaks JSON-RPC 2.0 for the connection's lifetime:
 | --- | --- |
 | `hello` | The id of the session the connection opened; a later `hello` on the same connection names the same session. It takes no params. |
 | `tasks.list` | The environment's manifest for introspection, without a session: its tasks (each with the JSON Schema of its args) and its `capabilities`, each with the `observations` it declares. |
-| `tasks.start` | The selected task's first yield as a `Setup`: `{"prompt": [...], "capabilities": [...]}`, with every capability the run holds. |
+| `tasks.setup` | The selected task's first yield as a `Setup`: `{"prompt": [...], "capabilities": [...]}`, with every capability the run holds. |
 | `tasks.grade` | The selected task's evaluation as a `Grade`, its reward under `score`. |
 | `observe` | What every observation the session's capabilities declare reported since the previous call; `{"final": true}` once the agent's access has ended. See [observations](#observations). |
 
@@ -111,11 +111,11 @@ observation (a `filetracking` diff is `filetracking.diff`).
 
 | Call | Records |
 | --- | --- |
-| first `observe` after `tasks.start` | The baseline. For `filetracking`: what setup changed (`setup`), when it changed anything, and the file manifest (`snapshot`). |
+| first `observe` after `tasks.setup` | The baseline. For `filetracking`: what setup changed (`setup`), when it changed anything, and the file manifest (`snapshot`). |
 | `observe` | What changed since the last call (`diff`), when anything did. The client calls it every 2 s while the agent works. |
 | `observe {"final": true}` | The final records (`diff`, then `capture` with the changed artifacts), once the agent's access has ended. |
 
-The server runs `observe` beside its read loop, like `tasks.start` and `tasks.grade`, so a
+The server runs `observe` beside its read loop, like `tasks.setup` and `tasks.grade`, so a
 slow diff never hides a hang-up, and a reply can carry up to **160 MiB**, since a final diff of
 50 MiB plus base64 artifacts outgrows the control limit. An observation whose source fails is
 logged and reports no more; the run goes on. The workspace that declares `filetracking` is
@@ -128,13 +128,13 @@ tunnels through its own stream or upgrade mechanism.
 ## The suspended task
 
 `bind` keeps the served environment's open `Session`s (`hud/environment/session.py`) by
-id, which `tunnel.open` routes through, and each session holds at most one suspended task: `tasks.start` replaces it,
+id, which `tunnel.open` routes through, and each session holds at most one suspended task: `tasks.setup` replaces it,
 `tasks.grade` consumes it, and closing the session tears it down.
 
 A session belongs to the connection whose first `hello` opened it and closes
 when that connection ends: its task is cancelled, even mid-start or mid-grade,
 and its capabilities released. The server keeps reading the connection while a
-`tasks.start` or `tasks.grade` runs, so it notices the connection ending even
+`tasks.setup` or `tasks.grade` runs, so it notices the connection ending even
 when that call never returns; any other request meanwhile is refused.
 
 ```python hud/environment/server.py · bind
@@ -156,7 +156,7 @@ sequenceDiagram
     participant Agent
     participant Ctl as Control port
     participant Sshd as sshd backing daemon
-    Agent->>Ctl: connection A: hello, tasks.start
+    Agent->>Ctl: connection A: hello, tasks.setup
     Agent->>Ctl: connection B: tunnel.open {capability: "shell"}
     Ctl->>Sshd: open backing connection
     Ctl-->>Agent: connection B reply
@@ -197,7 +197,7 @@ forwarders and cuts the open tunnels, so the agent's access ends with the setup 
 ```python hud/environment/client.py · HudClient.setup
 @asynccontextmanager
 async def setup(self, task_id, args):
-    setup = await self._start(task_id, args)
+    setup = await self._set_up(task_id, args)
     try:
         yield Setup(setup.prompt, capabilities=routed(setup.capabilities))  # local forwarders
     finally:
