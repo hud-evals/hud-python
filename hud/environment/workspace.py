@@ -15,8 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from abc import ABC, abstractmethod
-from dataclasses import KW_ONLY, dataclass, replace
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -364,99 +363,55 @@ def _is_root() -> bool:
     return sys.platform != "win32" and hasattr(os, "geteuid") and os.geteuid() == 0
 
 
+MountKind = Literal["ro", "rw", "tmpfs", "symlink", "proc", "dev"]
+
+
 @dataclass(slots=True, frozen=True)
-class MountContext:
-    """What the sandbox a mount renders into provides."""
-
-    bind_devices: bool = False
-    tmpfs_modes: bool = False
-
-
-class Mount(ABC):
+class Mount:
     """One bubblewrap mount in the workspace sandbox."""
 
-    __slots__ = ()
-
-    dst: str
-
-    @abstractmethod
-    def bwrap_args(self, context: MountContext) -> list[str]:
-        """The bubblewrap arguments that make this mount in ``context``."""
-
-
-@dataclass(slots=True, frozen=True)
-class Bind(Mount):
-    """A host path bound into the sandbox."""
-
-    src: str
-    dst: str
-    _: KW_ONLY
-    writable: bool = False
+    kind: MountKind
+    src: str = ""
+    dst: str = ""
     optional: bool = False
-
-    def bwrap_args(self, context: MountContext) -> list[str]:
-        flag = "--bind" if self.writable else "--ro-bind"
-        return [f"{flag}-try" if self.optional else flag, self.src, self.dst]
-
-
-@dataclass(slots=True, frozen=True)
-class Tmpfs(Mount):
-    """A fresh in-memory filesystem."""
-
-    dst: str
-    _: KW_ONLY
     mode: int | None = None
 
-    def bwrap_args(self, context: MountContext) -> list[str]:
-        if self.mode is not None and context.tmpfs_modes:
-            return ["--perms", f"{self.mode:04o}", "--tmpfs", self.dst]
-        return ["--tmpfs", self.dst]
+    def __post_init__(self) -> None:
+        if self.optional and self.kind not in ("ro", "rw"):
+            raise ValueError(f"optional applies to ro and rw mounts, not {self.kind!r}")
+        if self.mode is not None and self.kind != "tmpfs":
+            raise ValueError(f"mode applies to tmpfs mounts, not {self.kind!r}")
 
-
-@dataclass(slots=True, frozen=True)
-class Symlink(Mount):
-    """A symbolic link at ``dst`` pointing to ``target``."""
-
-    target: str
-    dst: str
-
-    def bwrap_args(self, context: MountContext) -> list[str]:
-        return ["--symlink", self.target, self.dst]
-
-
-@dataclass(slots=True, frozen=True)
-class Proc(Mount):
-    """A procfs of the sandbox's own processes."""
-
-    dst: str
-
-    def bwrap_args(self, context: MountContext) -> list[str]:
-        return ["--proc", self.dst]
-
-
-@dataclass(slots=True, frozen=True)
-class Dev(Mount):
-    """A device directory."""
-
-    dst: str
-
-    def bwrap_args(self, context: MountContext) -> list[str]:
-        if context.bind_devices:
-            return ["--dev-bind", "/dev", self.dst]
-        return ["--dev", self.dst]
+    def to_bwrap_args(self, *, bind_devices: bool = False, tmpfs_modes: bool = False) -> list[str]:
+        match self.kind:
+            case "ro" | "rw":
+                flag = "--ro-bind" if self.kind == "ro" else "--bind"
+                return [f"{flag}-try" if self.optional else flag, self.src, self.dst]
+            case "symlink":
+                return ["--symlink", self.src, self.dst]
+            case "tmpfs" if self.mode is not None and tmpfs_modes:
+                return ["--perms", f"{self.mode:04o}", "--tmpfs", self.dst]
+            case "tmpfs":
+                return ["--tmpfs", self.dst]
+            case "proc":
+                return ["--proc", self.dst]
+            case "dev" if bind_devices:
+                return ["--dev-bind", "/dev", self.dst]
+            case "dev":
+                return ["--dev", self.dst]
 
 
 # Slim distros merge ``/lib`` into ``/usr/lib`` with symlinks; the sandbox mirrors them.
 DEFAULT_SYSTEM_MOUNTS: tuple[Mount, ...] = (
-    Bind("/usr", "/usr"),
-    Bind("/etc", "/etc"),
-    Symlink("usr/lib", "/lib"),
-    Symlink("usr/lib64", "/lib64"),
-    Symlink("usr/bin", "/bin"),
-    Symlink("usr/sbin", "/sbin"),
-    Proc("/proc"),
-    Dev("/dev"),
-    Tmpfs(_SANDBOX_TMP, mode=0o1777),
+    Mount("ro", src="/usr", dst="/usr"),
+    Mount("ro", src="/etc", dst="/etc"),
+    Mount("symlink", src="usr/lib", dst="/lib"),
+    Mount("symlink", src="usr/lib64", dst="/lib64"),
+    Mount("symlink", src="usr/bin", dst="/bin"),
+    Mount("symlink", src="usr/sbin", dst="/sbin"),
+    Mount("proc", dst="/proc"),
+    Mount("dev", dst="/dev"),
+    Mount("tmpfs", dst=_SANDBOX_TMP, mode=0o1777),
 )
 
 
@@ -959,7 +914,7 @@ class Workspace:
                 if writable_hosts_path is not None:
                     command_mounts = [
                         *command_mounts,
-                        Bind(str(writable_hosts_path), "/etc/hosts", writable=True),
+                        Mount("rw", src=str(writable_hosts_path), dst="/etc/hosts"),
                     ]
                 async with self.visiting(allowed_hosts) as visitor_env:
                     process_env.update(visitor_env)
@@ -1094,18 +1049,20 @@ class Workspace:
         if owns_netns:
             argv.append("--unshare-net")
         bind_host_devices = not isolate_users if bind_devices is None else bind_devices
-        context = MountContext(bind_devices=bind_host_devices, tmpfs_modes=self._bwrap.tmpfs_modes)
+        tmpfs_modes = self._bwrap.tmpfs_modes
         for mount in self._system_mounts:
-            if session and isinstance(mount, Tmpfs):
+            if session and mount.kind == "tmpfs":
                 argv.extend(["--bind", str(self._shared_tmpfs(mount)), mount.dst])
                 continue
-            argv.extend(mount.bwrap_args(context))
+            argv.extend(
+                mount.to_bwrap_args(bind_devices=bind_host_devices, tmpfs_modes=tmpfs_modes)
+            )
         # Implicit bind-mount parents are root-only in bubblewrap.
         argv.extend(["--dir", str(PurePosixPath(self._guest_path).parent)])
         argv.extend(["--bind", str(self.root), self._guest_path])
         selected_mounts = self.mounts if mounts is None else mounts
         for m in selected_mounts:
-            argv.extend(m.bwrap_args(context))
+            argv.extend(m.to_bwrap_args(bind_devices=bind_host_devices, tmpfs_modes=tmpfs_modes))
         if (
             mount_hosts
             and self._hosts_path is not None
@@ -1114,7 +1071,7 @@ class Workspace:
             # Last, so it survives whatever the caller mounted over /etc: a
             # peer the task can address by port but not by name is not at the
             # address the task expects.
-            argv.extend(Bind(str(self._hosts_path), "/etc/hosts").bwrap_args(context))
+            argv.extend(Mount("ro", src=str(self._hosts_path), dst="/etc/hosts").to_bwrap_args())
         argv.extend(["--chdir", target_cwd, "--", *_SANDBOX_HOLDER])
         if staged_pid:
             assert self._bwrap.pid_unshare is not None
@@ -1352,13 +1309,13 @@ class Workspace:
                     path.chmod(0o700)
         shutil.rmtree(root)
 
-    def _shared_tmpfs(self, mount: Tmpfs) -> Path:
+    def _shared_tmpfs(self, mount: Mount) -> Path:
         return self._credentials_dir() / "tmpfs" / mount.dst.strip("/").replace("/", "-")
 
     def _create_shared_tmpfs(self) -> None:
         self._remove_shared_tmpfs()
         for mount in self._system_mounts:
-            if isinstance(mount, Tmpfs):
+            if mount.kind == "tmpfs":
                 directory = self._shared_tmpfs(mount)
                 directory.mkdir(parents=True)
                 directory.chmod(0o755 if mount.mode is None else mount.mode)
@@ -1629,7 +1586,7 @@ class Workspace:
                     bind_devices=True,
                     mounts=(
                         *self.mounts,
-                        Bind(str(guard.directory), sandbox_directory),
+                        Mount("ro", src=str(guard.directory), dst=sandbox_directory),
                     ),
                     session=True,
                 )

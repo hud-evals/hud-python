@@ -13,10 +13,10 @@ from typing import Any
 import pytest
 
 from hud import Environment, Task
-from hud.environment import Bind, Dev, Proc, Symlink, Tmpfs, Workspace
+from hud.environment import Mount, Workspace
 from hud.environment.client import connect
 from hud.environment.egress import Peer
-from hud.environment.workspace import usable_bwrap
+from hud.environment.workspace import MountKind, usable_bwrap
 from hud.runtime import LocalRuntime
 from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX
@@ -24,6 +24,18 @@ from tests.conftest import SANDBOX
 from .conftest import shell
 
 IDENTITY = "echo $(id -u) $(id -g) $(id -G)"
+
+
+@pytest.mark.parametrize(
+    ("kind", "option"),
+    [("tmpfs", {"optional": True}), ("symlink", {"optional": True}), ("ro", {"mode": 0o755})],
+    ids=["optional-tmpfs", "optional-symlink", "mode-on-a-bind"],
+)
+def test_a_mount_refuses_an_option_its_kind_ignores(
+    kind: MountKind, option: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match=f"not {kind!r}"):
+        Mount(kind, src="/src", dst="/dst", **option)
 
 
 def namespace(kind: str) -> str:
@@ -324,11 +336,11 @@ async def test_a_task_image_without_util_linux_runs_its_processes_dropped() -> N
             parent / "root",
             require_isolation=True,
             system_mounts=[
-                Bind(str(image / "usr"), "/usr"),
-                Symlink("usr/bin", "/bin"),
-                Proc("/proc"),
-                Dev("/dev"),
-                Tmpfs("/tmp", mode=0o1777),
+                Mount("ro", src=str(image / "usr"), dst="/usr"),
+                Mount("symlink", src="usr/bin", dst="/bin"),
+                Mount("proc", dst="/proc"),
+                Mount("dev", dst="/dev"),
+                Mount("tmpfs", dst="/tmp", mode=0o1777),
             ],
         ) as (workspace, _):
             launched = await (await workspace.launch(report, identity=(1000, 2000))).complete()
