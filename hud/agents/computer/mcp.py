@@ -12,7 +12,7 @@ import shlex
 import sys
 from contextlib import asynccontextmanager
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, final
 
 import asyncssh
 import fastmcp
@@ -25,7 +25,7 @@ from hud.agents.computer.screen import Screen
 from hud.capabilities.base import Capability
 from hud.capabilities.rfb import RFBClient, ScreenshotEncoding
 from hud.settings import HudSettings
-from hud.utils.process import inherited_environment
+from hud.utils.process import inherit_environment
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -86,6 +86,7 @@ def create_computer_mcp(rfb: RFBClient, screenshot_encoding: ScreenshotEncoding)
     return mcp
 
 
+@final
 class _BridgeSettings(HudSettings):
     """What ``bridge_computer_mcp`` hands its child process. The environment, not argv,
     carries it: a capability's params can hold credentials, and argv is visible to every
@@ -142,7 +143,7 @@ async def bridge_computer_mcp(
             detail = ready.decode("utf-8", "replace").strip()
             raise RuntimeError(detail or "computer MCP SSH bridge did not become ready")
 
-        environ = inherited_environment(
+        environ = inherit_environment(
             {
                 # The routed capability whole: the child dials its local address.
                 RFB_CAPABILITY_ENV: json.dumps(dataclasses.asdict(capability)),

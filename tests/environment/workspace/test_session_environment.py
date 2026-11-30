@@ -19,7 +19,7 @@ from hud.capabilities import Connection, SSHClient
 from hud.environment.client import connect
 from hud.environment.process_guard import process_connections_supported
 from hud.runtime import LocalRuntime
-from hud.utils.process import inherited_environment
+from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX
 from tests.fixtures.environments import scenario
 
@@ -167,7 +167,7 @@ async def test_hud_configuration_never_reaches_a_process_but_the_task_env_and_pa
     hud_env.set(
         HUD_API_KEY="super-secret",
         ORDINARY="kept",
-        PATH=f"/task/bin{os.pathsep}{inherited_environment()['PATH']}",
+        PATH=f"/task/bin{os.pathsep}{inherit_environment()['PATH']}",
     )
 
     seen = await entry(tmp_path / "root")

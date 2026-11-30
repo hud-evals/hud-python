@@ -255,28 +255,37 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             args.extend(
                 ["-c", f"model_reasoning_effort={json.dumps(self.config.reasoning_effort)}"]
             )
-        for index, cap in enumerate(tools):
-            if cap.params["transport"] != "streamable-http":
+        for index, capability in enumerate(tools):
+            if capability.params["transport"] != "streamable-http":
                 raise ValueError(
-                    f"MCP server {cap.name!r} uses transport {cap.params['transport']!r}; "
+                    f"MCP server {capability.name!r} uses transport "
+                    f"{capability.params['transport']!r}; "
                     "codex exec reaches only streamable-HTTP MCP servers"
                 )
-            if not _CODEX_SERVER_NAME.fullmatch(cap.name):
+            if not _CODEX_SERVER_NAME.fullmatch(capability.name):
                 raise ValueError(
-                    f"MCP server name {cap.name!r} cannot be a codex config key; "
+                    f"MCP server name {capability.name!r} cannot be a codex config key; "
                     "use letters, digits, '_' and '-'"
                 )
             # Codex runs inside the environment, where the server lives.
-            args.extend(["-c", f"mcp_servers.{cap.name}.url={json.dumps(cap.env_url)}"])
+            args.extend(
+                ["-c", f"mcp_servers.{capability.name}.url={json.dumps(capability.env_url)}"]
+            )
             if trace_headers := get_trace_headers():
                 args.extend(
-                    ["-c", f"mcp_servers.{cap.name}.http_headers={_toml_table(trace_headers)}"]
+                    [
+                        "-c",
+                        f"mcp_servers.{capability.name}.http_headers={_toml_table(trace_headers)}",
+                    ]
                 )
-            if token := cap.params.get("auth_token"):
+            if token := capability.params.get("auth_token"):
                 # Codex reads the bearer token from a variable, which keeps it out of argv.
                 env[f"HUD_MCP_TOKEN_{index}"] = token
                 args.extend(
-                    ["-c", f'mcp_servers.{cap.name}.bearer_token_env_var="HUD_MCP_TOKEN_{index}"']
+                    [
+                        "-c",
+                        f'mcp_servers.{capability.name}.bearer_token_env_var="HUD_MCP_TOKEN_{index}"',
+                    ]
                 )
 
         if endpoint is not None:

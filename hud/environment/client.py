@@ -9,7 +9,7 @@ import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, final
 from urllib.parse import urlsplit, urlunsplit
 
 from hud.graders.base import Grade
@@ -54,6 +54,7 @@ _HEARTBEAT_INTERVAL_SECONDS = 120.0
 _HEARTBEAT_TIMEOUT_SECONDS = 5.0
 
 
+@final
 class HudClient:
     """The session of a served environment: JSON-RPC over its control channel.
 
@@ -322,6 +323,7 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
 _OBSERVATION_ERRORS = (HudProtocolError, OSError, EOFError)
 
 
+@final
 @dataclass(slots=True)
 class _TunnelObservation:
     """An observation a capability declares, read over its side channel: a stream

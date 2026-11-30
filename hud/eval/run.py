@@ -286,26 +286,26 @@ async def rollout(
         actor = contextlib.AsyncExitStack()
         snapshot = contextlib.AsyncExitStack()
         try:
-            addr = await actor.enter_async_context(runtime(task))
-            trace.runtime = addr.url
+            actor_runtime = await actor.enter_async_context(runtime(task))
+            trace.runtime = actor_runtime.url
             _check_limits(
                 "actor",
-                addr.config,
+                actor_runtime.config,
                 agent_timeout=agent_timeout,
                 rollout_timeout=rollout_timeout,
             )
             shares = verifier is not None and (
                 task.shares_verifier_runtime
-                or (verifier.env == task.env and not addr.transports_sessions)
+                or (verifier.env == task.env and not actor_runtime.transports_sessions)
             )
             if shares and not task.shares_verifier_runtime:
                 logger.warning(
                     "verifier runtime_config ignored: %s cannot transport the actor's "
                     "session, so the verifier runs beside the actor",
-                    type(addr).__name__,
+                    type(actor_runtime).__name__,
                 )
             phase = "starting task"
-            async with connect(addr) as session:
+            async with connect(actor_runtime) as session:
                 started_at = now_iso()
                 async with session.setup(task.id, task.args, observe=observe) as setup:
                     recorded = setup.model_dump(mode="json")
@@ -352,22 +352,24 @@ async def rollout(
                 await _close_shielded(actor)
                 return
             phase = "snapshotting actor"
-            archive = await snapshot.enter_async_context(addr.snapshot_session(session.session_id))
+            archive = await snapshot.enter_async_context(
+                actor_runtime.snapshot_session(session.session_id)
+            )
             phase = "actor cleanup"
             await _close_shielded(actor)
             if abandoned:
                 return
             phase = "provisioning verifier"
-            async with runtime(verifier) as verifier_addr:
+            async with runtime(verifier) as verifier_runtime:
                 _check_limits(
                     "verifier",
-                    verifier_addr.config,
+                    verifier_runtime.config,
                     agent_timeout=None,
                     rollout_timeout=rollout_timeout,
                 )
-                async with connect(verifier_addr) as verifier_session:
+                async with connect(verifier_runtime) as verifier_session:
                     if archive is not None:
-                        await verifier_addr.restore_session(verifier_session.session_id, archive)
+                        await verifier_runtime.restore_session(verifier_session.session_id, archive)
                     phase = "verifying"
                     await _grade(run, verifier_session, verifier.id, verifier.args, phase)
                     phase = "cleanup"

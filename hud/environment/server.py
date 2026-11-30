@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
-from typing import TYPE_CHECKING, Any, Literal, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, final, get_args
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model
@@ -70,6 +70,7 @@ def default_serve_command(port: int = DEFAULT_PORT) -> str:
     return f'PATH="$PWD/.venv/bin:$PATH" hud serve env.py --host 0.0.0.0 --port {port}'
 
 
+@final
 class _ControlChannel:
     """The open sessions of one bound server, by id.
 
@@ -113,6 +114,7 @@ class _ControlChannel:
             await self.close_session(session)
 
 
+@final
 class _Request(BaseModel):
     """A JSON-RPC request; one without an ``id`` is a notification, which gets no reply."""
 
@@ -122,6 +124,7 @@ class _Request(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+@final
 class _TaskEntry(BaseModel):
     """One task in the ``tasks.list`` reply: ``args`` is the JSON Schema the platform
     validates a stored task's arguments against; ``input`` and ``returns`` are set only when
@@ -134,6 +137,7 @@ class _TaskEntry(BaseModel):
     returns: dict[str, Any] | None = None
 
 
+@final
 class _Manifest(BaseModel):
     """The ``tasks.list`` reply: the environment's tasks and its capabilities, at their
     environment-native addresses, for introspection without opening a session."""
@@ -172,6 +176,7 @@ async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, me
         await send_frame(writer, error(msg_id, -32000, str(exc)))
 
 
+@final
 class _Connection:
     """One control connection: the session its ``hello`` opened, and the task call it awaits.
 
@@ -337,20 +342,20 @@ async def _stream(
         tunnel = _params(TunnelOpen, request)
         name = tunnel.capability
         if tunnel.session_id is None:
-            cap = channel.env.capability(name)
+            capability = channel.env.capability(name)
         elif (session := channel.session(tunnel.session_id)) is None:
             raise ValueError(f"tunnel.open: unknown session {tunnel.session_id!r}")
         else:
-            cap = session.capability(name)
+            capability = session.capability(name)
         if tunnel.observation is not None:
-            if tunnel.observation not in cap.observations:
+            if tunnel.observation not in capability.observations:
                 raise ValueError(
                     f"tunnel.open: capability {name!r} declares no observation "
                     f"{tunnel.observation!r}"
                 )
             target: FileTracker | Streams = channel.env.file_tracker(name)
         else:
-            parts = urlsplit(cap.url)
+            parts = urlsplit(capability.url)
             if parts.hostname is None or parts.port is None:
                 raise ValueError(f"capability {name!r} has no host:port to tunnel to")
             target = await asyncio.open_connection(parts.hostname, parts.port)

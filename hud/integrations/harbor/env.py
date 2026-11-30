@@ -26,7 +26,7 @@ from hud.utils.process import (
     ProcessResult,
     create_process_group_exec,
     export_environment,
-    inherited_environment,
+    inherit_environment,
 )
 
 if TYPE_CHECKING:
@@ -58,7 +58,7 @@ def resolve_env_templates(env: dict[str, str]) -> dict[str, str]:
             resolved[key] = value
             continue
         name, default = match.group(1), match.group(2)
-        runtime_value = inherited_environment().get(name)
+        runtime_value = inherit_environment().get(name)
         if runtime_value is not None and (runtime_value or default is None):
             resolved[key] = runtime_value
         elif default is not None:

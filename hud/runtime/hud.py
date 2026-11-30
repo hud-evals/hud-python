@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx2
 
 from hud.telemetry.context import get_current_trace_id
-from hud.telemetry.exporter import reporting
+from hud.telemetry.exporter import is_reporting
 from hud.utils.platform import PlatformClient
 
 from .core import READY_TIMEOUT_SECONDS, Runtime
@@ -88,7 +88,7 @@ class HUDRuntime:
         payload: dict[str, Any] = {"environment": task.env}
         trace_id = get_current_trace_id()
         # Only a trace the platform has registered can own the session.
-        if trace_id is not None and reporting():
+        if trace_id is not None and is_reporting():
             with contextlib.suppress(ValueError):
                 payload["trace_id"] = str(uuid.UUID(trace_id))
         async with httpx2.AsyncClient(timeout=30.0) as client:

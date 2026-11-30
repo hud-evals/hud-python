@@ -73,24 +73,26 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
         connection = endpoint.connection if endpoint is not None else None
         async with AsyncExitStack() as resources:
             mcp_servers: dict[str, dict[str, Any]] = {}
-            for cap in (*tools, *screens):
-                if cap.protocol == "mcp":
-                    name = cap.name
+            for capability in (*tools, *screens):
+                if capability.protocol == "mcp":
+                    name = capability.name
                     headers = get_trace_headers()
-                    if token := cap.params.get("auth_token"):
+                    if token := capability.params.get("auth_token"):
                         headers["Authorization"] = f"Bearer {token}"
                     server: dict[str, Any] = {
-                        "type": _MCP_SERVER_TYPES[cap.params["transport"]],
+                        "type": _MCP_SERVER_TYPES[capability.params["transport"]],
                         # The CLI runs inside the environment, where the server lives.
-                        "url": cap.env_url,
+                        "url": capability.env_url,
                         "headers": headers,
                     }
                 else:
-                    name = "computer-use" if len(screens) == 1 else f"computer-use-{cap.name}"
+                    name = (
+                        "computer-use" if len(screens) == 1 else f"computer-use-{capability.name}"
+                    )
                     server = await resources.enter_async_context(
                         computer_mcp.bridge_computer_mcp(
                             ssh,
-                            cap,
+                            capability,
                             self.config.screenshot_encoding,
                             shell=shell,
                         )

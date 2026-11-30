@@ -34,7 +34,7 @@ from dotenv import dotenv_values
 
 from hud.telemetry import flush
 from hud.telemetry.exporter import trace_dir
-from hud.utils.process import inherited_environment
+from hud.utils.process import inherit_environment
 from tests.fixtures.models import Models
 from tests.fixtures.services import SERVICE_ENV, FakeServices
 
@@ -52,7 +52,7 @@ SANDBOX = (pytest.mark.e2e, pytest.mark.sandbox)
 
 # The developer's or CI's own environment, captured before any test isolates it.
 # Only tests that opt into a real account (``live``, ``modal``) read credentials from it.
-REAL_ENVIRONMENT = inherited_environment()
+REAL_ENVIRONMENT = inherit_environment()
 
 SERVICE_URL_VARIABLES = (
     "HUD_API_URL",
@@ -187,7 +187,7 @@ class Hud:
 
     def _env(self, extra: dict[str, str] | None) -> dict[str, str]:
         terminal = {"COLUMNS": str(self.columns), "NO_COLOR": "1", "TERM": "dumb"}
-        return inherited_environment({**terminal, **(extra or {})})
+        return inherit_environment({**terminal, **(extra or {})})
 
 
 class Uv:
@@ -212,7 +212,7 @@ class Uv:
         completed = subprocess.run(
             [self.executable, *args],
             cwd=cwd,
-            env=inherited_environment({**self.env, **(env or {})}),
+            env=inherit_environment({**self.env, **(env or {})}),
             capture_output=True,
             text=True,
             check=False,

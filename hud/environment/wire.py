@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypeVar, final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -60,12 +60,14 @@ class FrameTooLargeError(ValueError):
     """An encoded JSON-RPC frame exceeds its channel's byte limit."""
 
 
+@final
 class HelloResult(BaseModel):
     """``hello``'s result: the id of the session the connection opened."""
 
     session_id: str
 
 
+@final
 class TaskStart(BaseModel):
     """``tasks.start`` params; the result is the run's ``Setup``, with every capability the
     run holds: the environment's, and any its setup replaced or added."""
@@ -76,6 +78,7 @@ class TaskStart(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
+@final
 class TaskGrade(BaseModel):
     """``tasks.grade`` params: the agent's answer; the result is its ``Grade``."""
 
@@ -84,6 +87,7 @@ class TaskGrade(BaseModel):
     answer: Any = None
 
 
+@final
 class TunnelOpen(BaseModel):
     """``tunnel.open`` params: the capability to reach, or the ``observation`` of it to read
     instead. ``session_id`` routes it through that session's run, where a capability the
@@ -97,10 +101,12 @@ class TunnelOpen(BaseModel):
     observation: str | None = None
 
 
+@final
 class TunnelOpened(BaseModel):
     """``tunnel.open``'s result: the stream is open; it carries nothing else."""
 
 
+@final
 class ObservationRecord(BaseModel):
     """One record an observation reports; ``name`` suffixes the observation's span name."""
 
@@ -110,6 +116,7 @@ class ObservationRecord(BaseModel):
     payload: dict[str, Any]
 
 
+@final
 class ObservationReply(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -119,10 +126,10 @@ class ObservationReply(BaseModel):
 Result = TypeVar("Result", bound=BaseModel)
 
 
-def _encode(msg: dict[str, Any], *, max_bytes: int | None) -> bytes:
-    data = json.dumps(msg, separators=(",", ":")).encode("utf-8")
+def _encode(frame: dict[str, Any], *, max_bytes: int | None) -> bytes:
+    data = json.dumps(frame, separators=(",", ":")).encode("utf-8")
     if max_bytes is not None and len(data) > max_bytes:
-        described = f"{msg['method']!r} request" if "method" in msg else "response"
+        described = f"{frame['method']!r} request" if "method" in frame else "response"
         raise FrameTooLargeError(
             f"Control-channel {described} is {len(data)} bytes; limit is {max_bytes} bytes "
             "(excluding the newline). Reduce inline JSON; pass large task data by file ID "
@@ -172,12 +179,12 @@ async def read_frame(
     if not line:
         return None
     try:
-        msg = json.loads(line)
+        frame = json.loads(line)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise InvalidFrameError("frame is not valid JSON") from exc
-    if not isinstance(msg, dict):
+    if not isinstance(frame, dict):
         raise InvalidFrameError("frame must be a JSON object")
-    return msg
+    return frame
 
 
 def reply(msg_id: int | str, result: dict[str, Any]) -> dict[str, Any]:

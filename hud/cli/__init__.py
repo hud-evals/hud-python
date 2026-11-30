@@ -9,7 +9,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, final
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -144,6 +144,7 @@ class DirectoryState:
         return stored
 
 
+@final
 class CLISettings(HudSettings):
     """What the CLI itself reads: the default Project, analytics, and its environment."""
 

@@ -20,7 +20,7 @@ import pytest
 from hud import Environment, Task
 from hud.environment.client import connect
 from hud.runtime import LocalRuntime
-from hud.utils.process import inherited_environment
+from hud.utils.process import inherit_environment
 from tests.environment.conftest import wire
 
 if TYPE_CHECKING:
@@ -103,7 +103,7 @@ async def test_a_serving_process_announces_its_port_and_runs_shutdown_hooks_on_a
         cwd=tree,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env=inherited_environment({"NO_COLOR": "1"}),
+        env=inherit_environment({"NO_COLOR": "1"}),
     )
     try:
         port = await announced_port(process)

@@ -6,7 +6,7 @@ import contextlib
 import inspect
 import logging
 import secrets
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, final
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -98,6 +98,7 @@ def _build_answer(return_type: Any, raw_text: Any) -> Any:
     )
 
 
+@final
 class Session:
     """One session of an environment and the task it holds suspended between start and grade.
 

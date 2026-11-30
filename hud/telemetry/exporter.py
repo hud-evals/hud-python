@@ -10,7 +10,7 @@ import threading
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, final
 
 import httpx2
 from pydantic import AliasChoices, Field, field_validator
@@ -81,6 +81,7 @@ def export(
     )
 
 
+@final
 class _TelemetrySettings(HudSettings):
     telemetry_enabled: bool = Field(
         default=True,
@@ -99,14 +100,14 @@ class _TelemetrySettings(HudSettings):
         return None if value == "" else value
 
     @property
-    def reporting(self) -> bool:
+    def is_reporting(self) -> bool:
         """Whether runs and spans reach the HUD platform: telemetry is on and signed in."""
         return self.telemetry_enabled and PlatformClient.from_settings().api_key is not None
 
 
-def reporting() -> bool:
+def is_reporting() -> bool:
     """Whether runs and spans reach the HUD platform: telemetry is on and an API key is set."""
-    return _TelemetrySettings().reporting
+    return _TelemetrySettings().is_reporting
 
 
 def trace_dir() -> Path | None:
@@ -121,7 +122,7 @@ def export_span(span: Span) -> None:
     """
     telemetry = _TelemetrySettings()
     _write_local(span, telemetry.trace_dir)
-    if telemetry.reporting:
+    if telemetry.is_reporting:
         _UPLOADER.put(span.model_dump(mode="json"))
 
 
@@ -153,6 +154,7 @@ def flush(timeout: float = 10.0) -> bool:
     return _UPLOADER.flush(timeout)
 
 
+@final
 class _Uploader:
     """Batches queued spans and uploads them per trace, on daemon threads that run for the
     process's life. The intake thread owns the batching state; ``lock`` guards the threads,

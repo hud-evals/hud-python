@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from hud.graders.base import Grade
-from hud.telemetry.exporter import export, reporting
+from hud.telemetry.exporter import export, is_reporting
 from hud.telemetry.span import TRACE_SCHEMA
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
@@ -64,7 +64,7 @@ class Job:
 
 
 async def job_enter(job_id: str, *, name: str, group: int, taskset_id: str | None = None) -> None:
-    if not reporting():
+    if not is_reporting():
         return
     await _report(
         f"/trace/job/{job_id}/enter",
@@ -82,7 +82,7 @@ async def trace_enter(
     model: str | None = None,
     parent_trace_id: str | None = None,
 ) -> None:
-    if not reporting():
+    if not is_reporting():
         return
     await _report(
         f"/trace/{trace_id}/enter",
@@ -129,7 +129,7 @@ async def trace_exit(
         started_at=started_at,
         error=error,
     )
-    if reporting():
+    if is_reporting():
         await _report(f"/trace/{trace.trace_id}/exit", outcome)
 
 

@@ -41,7 +41,7 @@ from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import Page, PlatformClient
-from hud.utils.process import inherited_environment, run_until_terminated
+from hud.utils.process import inherit_environment, run_until_terminated
 
 hud_console = HUDConsole()
 
@@ -429,7 +429,7 @@ def deploy_command(
             raise ValueError(f"Invalid --secret format: {secret_spec} (missing id=)")
         if "env" in spec:
             env_name = spec["env"]
-            value = inherited_environment().get(env_name)
+            value = inherit_environment().get(env_name)
             if value is None:
                 raise ValueError(
                     f"Secret '{secret_id}': environment variable '{env_name}' is not set"

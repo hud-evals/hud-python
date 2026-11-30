@@ -98,9 +98,9 @@ class EvalConfig(BaseModel):
         )
 
 
-def _taskset(source: str, cfg: EvalConfig) -> Taskset:
-    """The rows an eval of ``source`` runs: its tasks, narrowed to ``cfg.task_ids``, or to
-    the first unless ``cfg.all``."""
+def _taskset(source: str, config: EvalConfig) -> Taskset:
+    """The rows an eval of ``source`` runs: its tasks, narrowed to ``config.task_ids``, or to
+    the first unless ``config.all``."""
     if Path(source).exists():
         hud_console.info(f"Loading tasks from: {source}")
         taskset = Taskset.from_file(source)
@@ -112,17 +112,17 @@ def _taskset(source: str, cfg: EvalConfig) -> Taskset:
             f"No runnable Tasks found in {source}. Define a `hud.Environment` with "
             "`@env.template` and expose Tasks (for example, `t = my_task(arg=...)`)."
         )
-    if cfg.task_ids:
-        wanted = set(cfg.task_ids)
+    if config.task_ids:
+        wanted = set(config.task_ids)
         taskset = taskset.filter(
             slug
             for index, (slug, task) in enumerate(taskset.items())
             if slug in wanted or task.id in wanted or str(index) in wanted
         )
         if not taskset:
-            raise ValueError(f"No tasks matching: {', '.join(cfg.task_ids)}")
+            raise ValueError(f"No tasks matching: {', '.join(config.task_ids)}")
         hud_console.info(f"Filtered to {len(taskset)} task(s)")
-    elif not cfg.all:
+    elif not config.all:
         total = len(taskset)
         taskset = taskset.filter([next(iter(taskset.tasks))])
         if total > 1:

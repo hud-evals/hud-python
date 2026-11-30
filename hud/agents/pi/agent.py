@@ -244,28 +244,31 @@ class PiAgent(CLIAgent[PiConfig]):
 
         async with AsyncExitStack() as bridges:
             mcp_servers: dict[str, dict[str, Any]] = {}
-            for cap in (*tools, *screens):
-                if cap.protocol == "mcp":
-                    name = cap.name
-                    if cap.params.get("transport") != "streamable-http":
+            for capability in (*tools, *screens):
+                if capability.protocol == "mcp":
+                    name = capability.name
+                    if capability.params.get("transport") != "streamable-http":
                         raise ValueError(
-                            f"MCP server {name!r} uses transport {cap.params.get('transport')!r}; "
+                            f"MCP server {name!r} uses transport "
+                            f"{capability.params.get('transport')!r}; "
                             "pi reaches only streamable-HTTP MCP servers"
                         )
                     headers = get_trace_headers()
-                    if token := cap.params.get("auth_token"):
+                    if token := capability.params.get("auth_token"):
                         # Pi expands the variable, so the token stays out of the config file.
                         variable = f"HUD_MCP_TOKEN_{len(mcp_servers)}"
                         env[variable] = token
                         headers["Authorization"] = f"Bearer ${{{variable}}}"
                     # Pi runs inside the environment, where the server lives.
-                    server: dict[str, Any] = {"url": cap.env_url, "headers": headers}
+                    server: dict[str, Any] = {"url": capability.env_url, "headers": headers}
                 else:
-                    name = "computer-use" if len(screens) == 1 else f"computer-use-{cap.name}"
+                    name = (
+                        "computer-use" if len(screens) == 1 else f"computer-use-{capability.name}"
+                    )
                     server = await bridges.enter_async_context(
                         computer_mcp.bridge_computer_mcp(
                             ssh,
-                            cap,
+                            capability,
                             self.config.screenshot_encoding,
                             shell=shell,
                         )

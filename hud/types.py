@@ -6,7 +6,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias, final
 
 from pydantic import (
     AnyUrl,
@@ -284,6 +284,7 @@ StopReason: TypeAlias = Literal["done", "max_steps", "length", "timeout", "malfo
 StopCondition: TypeAlias = Literal["length", "malformed_tool_call"]
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Observation:
     """One schema-tagged record a session makes of a run, such as a workspace diff; the

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Generic, TypeVar, overload
+from typing import Any, Generic, TypeVar, final, overload
 from urllib.parse import urlencode
 
 from pydantic import BaseModel, Field
@@ -22,6 +22,7 @@ class Page(BaseModel, Generic[T]):
     total: int
 
 
+@final
 class _PlatformSettings(HudSettings):
     api_key: str | None = Field(
         default=None,

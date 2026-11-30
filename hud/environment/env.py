@@ -13,7 +13,7 @@ import inspect
 import logging
 import types
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, TypeVar, cast, final
 
 from pydantic import (
     BaseModel,
@@ -67,6 +67,7 @@ class Answer(BaseModel, Generic[T]):
     raw: str = Field(default="", description="Original answer string before parsing")
 
 
+@final
 class Setup(BaseModel):
     """What a run's setup hands it: the prompt and the run's capabilities.
 

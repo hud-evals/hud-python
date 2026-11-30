@@ -212,24 +212,24 @@ class CapabilityClient(ABC):
 
     @classmethod
     @asynccontextmanager
-    async def open(cls, cap: Capability) -> AsyncGenerator[Self]:
-        """A connected client for ``cap``, closed on exit.
+    async def open(cls, capability: Capability) -> AsyncGenerator[Self]:
+        """A connected client for ``capability``, closed on exit.
 
         Connecting retries while the capability's server comes up.
         """
-        if cap.protocol != cls.protocol:
+        if capability.protocol != cls.protocol:
             raise ValueError(
                 f"{cls.__name__} speaks {cls.protocol!r}; "
-                f"capability {cap.name!r} is {cap.protocol!r}"
+                f"capability {capability.name!r} is {capability.protocol!r}"
             )
         for attempt in range(_CONNECT_ATTEMPTS - 1):
             try:
-                client = await cls.connect(cap)
+                client = await cls.connect(capability)
                 break
             except ConnectionError:
                 await asyncio.sleep(_CONNECT_BASE_DELAY_SECONDS * 2**attempt)
         else:
-            client = await cls.connect(cap)
+            client = await cls.connect(capability)
         try:
             yield client
         finally:
@@ -237,4 +237,6 @@ class CapabilityClient(ABC):
                 await client.close()
             except Exception:
                 # Logged, not raised over whatever ended the block.
-                LOGGER.exception("closing %s for capability %r failed", cls.__name__, cap.name)
+                LOGGER.exception(
+                    "closing %s for capability %r failed", cls.__name__, capability.name
+                )

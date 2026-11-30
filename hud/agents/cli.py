@@ -11,7 +11,7 @@ import shlex
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import ClassVar, Literal, cast
+from typing import ClassVar, Literal, cast, final
 
 import asyncssh
 from pydantic import Field, field_validator
@@ -30,6 +30,7 @@ WINDOWS_SHELLS = ("cmd", "powershell")
 PROCESS_CLOSE_TIMEOUT_S = 5.0
 
 
+@final
 class _ProviderSettings(HudSettings):
     anthropic_api_key: str | None = Field(
         default=None,
@@ -60,6 +61,7 @@ class _ProviderSettings(HudSettings):
         return value
 
 
+@final
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelEndpoint:
     """Where a CLI calls its model: the base ``url``, the ``key`` and ``headers`` it sends,
@@ -73,6 +75,7 @@ class ModelEndpoint:
     connection: Connection | None = None
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class CLILaunch:
     """One CLI run: its ``command``, the ``stdin`` it reads, and how its JSON-lines output
