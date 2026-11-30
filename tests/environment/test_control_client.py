@@ -15,14 +15,20 @@ from hud.environment.client import connect
 from hud.runtime import Runtime
 from tests.fixtures.control_peer import Action, control_peer
 
-HELLO = {"session_id": "s-1", "env": {"name": "stub", "version": "1.0"}, "bindings": []}
-BINDINGS = [
+HELLO = {"session_id": "s-1"}
+CAPABILITIES = [
     {"name": "shell", "protocol": "ssh", "url": "ssh://agent@environment:22"},
     {"name": "screen-0", "protocol": "rfb", "url": "rfb://environment:5900"},
     {"name": "screen-1", "protocol": "rfb", "url": "rfb://environment:5901"},
     {"name": "custom", "protocol": "custom", "url": "tcp://environment:7000"},
 ]
-STARTED = Action("answer", result=Setup("go").model_dump(mode="json"))
+
+
+def started(capabilities: list[dict[str, str]]) -> Action:
+    """A ``tasks.start`` reply whose setup holds ``capabilities``."""
+    return Action(
+        "answer", result={**Setup("go").model_dump(mode="json"), "capabilities": capabilities}
+    )
 
 
 @pytest.mark.parametrize("immediately", [True, False], ids=["on-accept", "during-hello"])
@@ -84,7 +90,7 @@ async def test_an_env_that_keeps_hanging_up_is_given_up_on_at_the_runtimes_ready
     [("shell", "ssh"), ("screen-1", "rfb")],
     ids=["only-of-its-protocol", "second-of-its-protocol"],
 )
-async def test_each_binding_resolves_to_its_own_local_tunnel(name: str, scheme: str) -> None:
+async def test_each_capability_resolves_to_its_own_local_tunnel(name: str, scheme: str) -> None:
     async def announcer(name: str) -> asyncio.Server:
         async def announce(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             writer.write(name.encode())
@@ -93,11 +99,11 @@ async def test_each_binding_resolves_to_its_own_local_tunnel(name: str, scheme: 
 
         return await asyncio.start_server(announce, "127.0.0.1", 0)
 
-    upstreams = {binding["name"]: await announcer(binding["name"]) for binding in BINDINGS}
+    upstreams = {cap["name"]: await announcer(cap["name"]) for cap in CAPABILITIES}
     try:
         async with (
             control_peer(
-                [Action("answer", result={**HELLO, "bindings": BINDINGS}), STARTED],
+                [Action("answer", result=HELLO), started(CAPABILITIES)],
                 upstreams={
                     name: ("127.0.0.1", server.sockets[0].getsockname()[1])
                     for name, server in upstreams.items()
@@ -119,9 +125,7 @@ async def test_each_binding_resolves_to_its_own_local_tunnel(name: str, scheme: 
 
 async def test_a_stream_the_env_refuses_ends_the_local_connection() -> None:
     async with (
-        control_peer(
-            [Action("answer", result={**HELLO, "bindings": BINDINGS[:1]}), STARTED]
-        ) as peer,
+        control_peer([Action("answer", result=HELLO), started(CAPABILITIES[:1])]) as peer,
         connect(Runtime(peer.url)) as client,
         client.setup("task", {}) as setup,
     ):

@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, TypeAlias
 
-from .utils import ObservationCall, ObservationRecord
+from .wire import ObservationCall, ObservationRecord
 
 LOGGER = logging.getLogger("hud.environment.file_tracker")
 

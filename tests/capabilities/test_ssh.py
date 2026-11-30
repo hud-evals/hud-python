@@ -1,6 +1,6 @@
 """``SSHClient`` against a real ``env.workspace`` served on loopback.
 
-Most tests connect to the workspace's ``ssh`` binding through
+Most tests connect to the workspace's ``ssh`` capability through
 ``relayed`` (``tests/capabilities/conftest.py``), which can sever the connection
 mid-command, refuse reconnects, or stall a handshake.
 """
@@ -37,7 +37,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the workspace s
 
 @asynccontextmanager
 async def shell(tmp_path: Path) -> AsyncGenerator[tuple[SSHClient, FlakyRelay, Path]]:
-    """A client connected to a served workspace's ``ssh`` binding through a relay."""
+    """A client connected to a served workspace's ``ssh`` capability through a relay."""
     root = tmp_path / "workspace"
     root.mkdir()
     environment = Environment("ssh-faults")
@@ -127,17 +127,16 @@ async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with
         connect(runtime) as workspace,
         workspace.setup(task.id, task.args) as setup,
     ):
-        shell_binding = next(cap for cap in setup.capabilities if cap.name == "shell")
-        address = urlsplit(shell_binding.url)
+        served = next(cap for cap in setup.capabilities if cap.name == "shell")
+        address = urlsplit(served.url)
         assert address.hostname is not None and address.port is not None
         async with relay(address.hostname, address.port) as flaky:
             flaky.refuse(2)
-            binding = {**to_jsonable_python(shell_binding), "url": "ssh://agent@environment:22"}
-            hello = {"session_id": "s-1", "env": {"name": "stub", "version": "1.0"}}
+            published = {**to_jsonable_python(served), "url": "ssh://agent@environment:22"}
             async with control_peer(
                 [
-                    Action("answer", result={**hello, "bindings": [binding]}),
-                    Action("answer", result={"prompt": "go"}),
+                    Action("answer", result={"session_id": "s-1"}),
+                    Action("answer", result={"prompt": "go", "capabilities": [published]}),
                 ],
                 upstreams={"shell": ("127.0.0.1", flaky.port)},
             ) as peer:

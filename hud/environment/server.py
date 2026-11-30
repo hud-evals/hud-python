@@ -7,34 +7,41 @@ import asyncio
 import contextlib
 import inspect
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, TypeAdapter, create_model
-from pydantic_core import to_jsonable_python
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model
 
+from hud.capabilities.base import Capability
 from hud.environment import load_environment
+from hud.graders.base import grade_problems
 from hud.utils.futures import settle
 from hud.utils.process import run_until_terminated
 
 from .session import Session
-from .utils import (
+from .streams import splice
+from .wire import (
     CONTROL_FRAME_LIMIT_BYTES,
     OBSERVATION_FRAME_LIMIT_BYTES,
     FrameTooLargeError,
+    HelloResult,
     HudProtocolError,
     InvalidFrameError,
+    Method,
+    ObservationCall,
     ObservationReply,
-    encode_frame,
+    Result,
+    TaskGrade,
+    TaskStart,
+    TunnelOpen,
     error,
     read_frame,
     reply,
     send_frame,
-    splice,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Coroutine
 
     from hud.graders.base import Grade
     from hud.runtime.dial import Streams
@@ -43,6 +50,7 @@ if TYPE_CHECKING:
     from .file_tracker import FileTracker
 
 LOGGER = logging.getLogger("hud.environment.server")
+
 
 # Line a serving process prints once its control channel is bound; runtimes that
 # spawn the server read it from stdout.
@@ -66,8 +74,8 @@ class _ControlChannel:
     """The open sessions of one bound server, by id.
 
     A connection's first ``hello`` opens a session, which lives as long as that
-    connection: when it ends, even mid-call, or says ``bye``, the session closes,
-    cancelling its task and releasing its bindings.
+    connection: when it ends, even mid-call, the session closes, cancelling its task and
+    releasing its capabilities.
     """
 
     def __init__(self, env: Environment) -> None:
@@ -105,26 +113,82 @@ class _ControlChannel:
             await self.close_session(session)
 
 
+class _Request(BaseModel):
+    """A JSON-RPC request; one without an ``id`` is a notification, which gets no reply."""
+
+    jsonrpc: Literal["2.0"] = "2.0"
+    id: int | str | None = None
+    method: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class _TaskEntry(BaseModel):
+    """One task in the ``tasks.list`` reply: ``args`` is the JSON Schema the platform
+    validates a stored task's arguments against; ``input`` and ``returns`` are set only when
+    the task declares the agent's types."""
+
+    id: str
+    description: str | None
+    args: dict[str, Any]
+    input: dict[str, Any] | None = None
+    returns: dict[str, Any] | None = None
+
+
+class _Manifest(BaseModel):
+    """The ``tasks.list`` reply: the environment's tasks and its capabilities, at their
+    environment-native addresses, for introspection without opening a session."""
+
+    tasks: list[_TaskEntry]
+    capabilities: list[Capability]
+
+
+async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
+    """The next request on ``reader``; None on EOF."""
+    frame = await read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
+    if frame is None:
+        return None
+    try:
+        return _Request.model_validate(frame)
+    except ValidationError as exc:
+        raise InvalidFrameError(f"frame is not a request: {grade_problems(exc)}") from exc
+
+
+def _params(model: type[Result], request: _Request) -> Result:
+    """``request``'s params as ``model``; invalid ones refuse the request."""
+    try:
+        return model.model_validate(request.params)
+    except ValidationError as exc:
+        raise HudProtocolError(f"{request.method}: {grade_problems(exc)}") from exc
+
+
+async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, message: str) -> None:
+    """Answer request ``msg_id`` (None when it could not be read) with an error; one whose
+    message outgrows the control limit reports that instead."""
+    try:
+        await send_frame(
+            writer, error(msg_id, -32000, message), max_bytes=CONTROL_FRAME_LIMIT_BYTES
+        )
+    except FrameTooLargeError as exc:
+        await send_frame(writer, error(msg_id, -32000, str(exc)))
+
+
 class _Connection:
-    """One control connection: the session it speaks for, and the task call it awaits.
+    """One control connection: the session its ``hello`` opened, and the task call it awaits.
 
     tasks.start and tasks.grade run the task's own code, which can take as long as it
-    likes, so the connection awaits them beside its read loop: a cancel or a bye still
-    reaches the call, and any other request meanwhile is refused.
+    likes, so the connection awaits them beside its read loop: a hang-up still reaches the
+    call, and any other request meanwhile is refused.
     """
 
     def __init__(self, channel: _ControlChannel, writer: asyncio.StreamWriter) -> None:
         self.channel = channel
         self.writer = writer
         self.session: Session | None = None
-        self._work: asyncio.Task[bool] | None = None
-        self._work_id: int | str | None = None
+        self._work: asyncio.Task[None] | None = None
 
-    async def serve(self, first: dict[str, Any], reader: asyncio.StreamReader) -> None:
+    async def serve(self, first: _Request, reader: asyncio.StreamReader) -> None:
         # The first frame is already read.
-        next_frame: asyncio.Future[dict[str, Any] | None] = (
-            asyncio.get_running_loop().create_future()
-        )
+        next_frame: asyncio.Future[_Request | None] = asyncio.get_running_loop().create_future()
         next_frame.set_result(first)
         try:
             while True:
@@ -138,40 +202,24 @@ class _Connection:
                     finished.result()
                 if next_frame not in done:
                     continue
-                msg = next_frame.result()
-                if msg is None:
+                request = next_frame.result()
+                if request is None:
                     return
-                next_frame = asyncio.ensure_future(
-                    read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-                )
-                if not await self._receive(msg):
-                    return
+                next_frame = asyncio.ensure_future(_read_request(reader))
+                if self._work is not None:
+                    if request.id is not None:
+                        await _send_error(
+                            self.writer,
+                            request.id,
+                            f"{request.method}: a task call is still running",
+                        )
+                elif request.method in (Method.TASKS_START, Method.TASKS_GRADE):
+                    self._work = asyncio.create_task(self._respond(request))
+                else:
+                    await self._respond(request)
         finally:
             next_frame.cancel()
             await self._stop_work()
-
-    async def _receive(self, msg: dict[str, Any]) -> bool:
-        """Act on one frame; False once the peer has said goodbye."""
-        method = msg.get("method", "")
-        msg_id = msg.get("id")
-        if method in ("tasks.cancel", "bye"):
-            if self._work is not None:
-                await self._stop_work()
-                if self._work_id is not None:
-                    await _send_control_error(
-                        self.writer, self._work_id, -32000, f"{method} interrupted the task"
-                    )
-        elif self._work is not None:
-            if msg_id is not None:
-                await _send_control_error(
-                    self.writer, msg_id, -32600, f"{method}: a task call is still running"
-                )
-            return True
-        elif method in ("tasks.start", "tasks.grade"):
-            self._work = asyncio.create_task(self._respond(msg))
-            self._work_id = msg_id
-            return True
-        return await self._respond(msg)
 
     async def _stop_work(self) -> None:
         """Stop awaiting the call; the call itself stays with the session."""
@@ -182,92 +230,61 @@ class _Connection:
         with contextlib.suppress(asyncio.CancelledError):
             await stopping
 
-    async def _respond(self, msg: dict[str, Any]) -> bool:
-        """Answer one request; False once it closed the session with ``bye``."""
-        env = self.channel.env
-        method = msg.get("method", "")
-        params = msg.get("params") or {}
-        msg_id = msg.get("id")
+    async def _respond(self, request: _Request) -> None:
+        """Answer one request: a notification runs without a reply."""
         try:
-            if method == "hello":
-                requested = params.get("session_id")
-                if self.session is None and requested is not None:
-                    raise HudProtocolError(
-                        -32600,
-                        f"hello: cannot attach to session {requested!r}; a session lives only "
-                        "as long as the connection that opened it",
+            result: BaseModel
+            match request.method:
+                case Method.HELLO:
+                    if request.params:
+                        raise HudProtocolError(
+                            f"hello takes no params, got {sorted(request.params)}"
+                        )
+                    if self.session is None:
+                        self.session = await self.channel.open_session()
+                    result = HelloResult(session_id=self.session.session_id)
+                case Method.TASKS_LIST:
+                    env = self.channel.env
+                    # env.start() ran before serving, so hook-published capabilities are
+                    # concrete here.
+                    result = _Manifest(
+                        tasks=[_task_entry(task) for task in env.tasks.values()],
+                        capabilities=env.capabilities,
                     )
-                if self.session is None:
-                    self.session = await self.channel.open_session()
-                elif requested not in (None, self.session.session_id):
-                    raise HudProtocolError(-32600, "this connection already has a session")
-                # env.start() ran before serving, so hook-published capabilities
-                # are concrete here.
-                result: dict[str, Any] = {
-                    "session_id": self.session.session_id,
-                    "bindings": to_jsonable_python(env.capabilities),
-                }
-            elif method == "tasks.list":
-                result = {
-                    "tasks": [
-                        _task_entry(t).model_dump(mode="json", exclude_unset=True)
-                        for t in env.tasks.values()
-                    ]
-                }
-            elif method not in ("tasks.start", "tasks.grade", "tasks.cancel", "bye"):
-                raise HudProtocolError(-32601, f"method not found: {method}")
-            elif (session := self.session) is None:
-                raise HudProtocolError(-32600, f"{method}: send hello first")
-            elif method in ("tasks.start", "tasks.grade"):
-                if method == "tasks.start":
-                    task_id, args = params.get("id"), params.get("args") or {}
-                    if not isinstance(task_id, str):
-                        raise HudProtocolError(-32602, "tasks.start: 'id' must be a string")
-                    if not isinstance(args, dict):
-                        raise HudProtocolError(-32602, "tasks.start: 'args' must be an object")
-                    task_call = asyncio.create_task(session.start_task(task_id, args))
-                else:
-                    task_call = asyncio.create_task(session.grade(params))
-                self.channel.running[session.session_id] = task_call
-                # Shielded: the connection can stop waiting while the call runs on.
-                result = (await asyncio.shield(task_call)).model_dump(mode="json")
-            elif method == "tasks.cancel":
-                await self.channel.stop_call(session)
-                await session.cancel()
-                result = {"cancelled": True}
-            else:
-                await self.channel.close_session(session)
-                self.session = None
-                result = {"goodbye": True}
-            if msg_id is not None:
-                try:
-                    await send_frame(
-                        self.writer, reply(msg_id, result), max_bytes=CONTROL_FRAME_LIMIT_BYTES
-                    )
-                except FrameTooLargeError:
-                    if method == "tasks.start" and self.session is not None:
-                        await self.session.cancel()  # its prompt never reaches the client
-                    raise
+                case Method.TASKS_START | Method.TASKS_GRADE:
+                    if (session := self.session) is None:
+                        raise HudProtocolError(f"{request.method}: send hello first")
+                    call: Coroutine[Any, Any, Setup | Grade]
+                    if request.method == Method.TASKS_START:
+                        start = _params(TaskStart, request)
+                        call = session.start_task(start.id, start.args)
+                    else:
+                        call = session.grade(_params(TaskGrade, request).answer)
+                    running = asyncio.create_task(call)
+                    self.channel.running[session.session_id] = running
+                    # Shielded: the connection can stop waiting while the call runs on.
+                    result = await asyncio.shield(running)
+                case _:
+                    raise HudProtocolError(f"method not found: {request.method}")
+            if request.id is None:
+                return
+            try:
+                await send_frame(
+                    self.writer,
+                    reply(request.id, result.model_dump(mode="json")),
+                    max_bytes=CONTROL_FRAME_LIMIT_BYTES,
+                )
+            except FrameTooLargeError:
+                if request.method == Method.TASKS_START and self.session is not None:
+                    await self.session.cancel()  # its prompt never reaches the client
+                raise
         except HudProtocolError as exc:
-            if msg_id is not None:
-                await _send_control_error(self.writer, msg_id, exc.code, exc.message)
+            if request.id is not None:
+                await _send_error(self.writer, request.id, exc.message)
         except Exception as exc:
-            LOGGER.exception("error handling %s", method)
-            if msg_id is not None:
-                await _send_control_error(self.writer, msg_id, -32000, str(exc))
-        return method != "bye" or self.session is not None
-
-
-class _TaskEntry(BaseModel):
-    """One task in the ``tasks.list`` reply: ``args`` is the JSON Schema the platform
-    validates a stored task's arguments against; ``input`` and ``returns`` appear only when
-    the task declares the agent's types."""
-
-    id: str
-    description: str | None
-    args: dict[str, Any]
-    input: dict[str, Any] | None = None
-    returns: dict[str, Any] | None = None
+            LOGGER.exception("error handling %s", request.method)
+            if request.id is not None:
+                await _send_error(self.writer, request.id, str(exc))
 
 
 def _task_entry(task: TaskTemplate[Any]) -> _TaskEntry:
@@ -304,25 +321,9 @@ def _args_json_schema(sig: inspect.Signature) -> dict[str, Any]:
     return schema
 
 
-async def _send_control_error(
-    writer: asyncio.StreamWriter, msg_id: int | str | None, code: int, message: str
-) -> None:
-    try:
-        frame = encode_frame(error(msg_id, code, message), max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-    except FrameTooLargeError as exc:
-        try:
-            frame = encode_frame(
-                error(msg_id, -32000, str(exc)), max_bytes=CONTROL_FRAME_LIMIT_BYTES
-            )
-        except FrameTooLargeError:
-            frame = encode_frame(error(None, -32000, str(exc)), max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-    writer.write(frame)
-    await writer.drain()
-
-
 async def _stream(
     channel: _ControlChannel,
-    msg: dict[str, Any],
+    request: _Request,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
@@ -332,28 +333,20 @@ async def _stream(
     With a ``session_id`` the capability resolves through that session's run, so a
     capability its setup added is reachable only while the run holds it.
     """
-    msg_id = msg.get("id")
     try:
-        params = msg.get("params") or {}
-        name, session_id = params.get("capability"), params.get("session_id")
-        observation = params.get("observation")
-        if not isinstance(name, str):
-            raise ValueError("tunnel.open: 'capability' must be a string")
-        if session_id is None:
+        tunnel = _params(TunnelOpen, request)
+        name = tunnel.capability
+        if tunnel.session_id is None:
             cap = channel.env.capability(name)
-        elif (session := channel.session(session_id)) is None:
-            raise ValueError(f"tunnel.open: unknown session {session_id!r}")
+        elif (session := channel.session(tunnel.session_id)) is None:
+            raise ValueError(f"tunnel.open: unknown session {tunnel.session_id!r}")
         else:
             cap = session.capability(name)
-        response = (
-            encode_frame(reply(msg_id, {"capability": name}), max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-            if msg_id is not None
-            else None
-        )
-        if observation is not None:
-            if observation not in cap.observations:
+        if tunnel.observation is not None:
+            if tunnel.observation not in cap.observations:
                 raise ValueError(
-                    f"tunnel.open: capability {name!r} declares no observation {observation!r}"
+                    f"tunnel.open: capability {name!r} declares no observation "
+                    f"{tunnel.observation!r}"
                 )
             target: FileTracker | Streams = channel.env.file_tracker(name)
         else:
@@ -361,16 +354,15 @@ async def _stream(
             if parts.hostname is None or parts.port is None:
                 raise ValueError(f"capability {name!r} has no host:port to tunnel to")
             target = await asyncio.open_connection(parts.hostname, parts.port)
-    except (KeyError, ValueError, OSError) as exc:
-        LOGGER.warning("refusing capability stream: %s", exc)
-        if msg_id is not None:
-            code = -32602 if isinstance(exc, ValueError) else -32000
-            await _send_control_error(writer, msg_id, code, str(exc))
+    except (HudProtocolError, KeyError, ValueError, OSError) as exc:
+        refusal = exc.message if isinstance(exc, HudProtocolError) else str(exc)
+        LOGGER.warning("refusing capability stream: %s", refusal)
+        if request.id is not None:
+            await _send_error(writer, request.id, refusal)
         return
     try:
-        if response is not None:
-            writer.write(response)
-            await writer.drain()
+        if request.id is not None:
+            await send_frame(writer, reply(request.id, {}), max_bytes=CONTROL_FRAME_LIMIT_BYTES)
         if isinstance(target, tuple):
             await splice((reader, writer), target)
         else:
@@ -387,22 +379,25 @@ async def _observe(
 ) -> None:
     """Answer ``open``, ``poll`` and ``close`` on one observation's stream until ``close``
     or the session hangs up."""
-    while (msg := await read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)) is not None:
-        msg_id, call = msg.get("id"), msg.get("method")
-        if msg_id is None:
-            await send_frame(writer, error(None, -32600, "observation calls take an id"))
+    while (request := await _read_request(reader)) is not None:
+        if request.id is None:
+            await _send_error(writer, None, "observation calls take an id")
             continue
-        if call not in ("open", "poll", "close"):
-            await send_frame(writer, error(msg_id, -32601, f"observation: no call {call!r}"))
+        if request.method not in get_args(ObservationCall):
+            await _send_error(writer, request.id, f"observation: no call {request.method!r}")
             continue
+        call = cast("ObservationCall", request.method)
         try:
             records = await asyncio.to_thread(tracker.observe, call)
         except OSError as exc:
             LOGGER.warning("observation %r failed: %s", call, exc)
-            await send_frame(writer, error(msg_id, -32000, f"observation {call!r}: {exc}"))
+            await _send_error(writer, request.id, f"observation {call!r}: {exc}")
             continue
-        result = ObservationReply(records=records).model_dump(mode="json")
-        await send_frame(writer, reply(msg_id, result), max_bytes=OBSERVATION_FRAME_LIMIT_BYTES)
+        await send_frame(
+            writer,
+            reply(request.id, ObservationReply(records=records).model_dump(mode="json")),
+            max_bytes=OBSERVATION_FRAME_LIMIT_BYTES,
+        )
         if call == "close":
             return
 
@@ -428,10 +423,10 @@ async def bind(
         handlers.add(task)
         task.add_done_callback(handlers.discard)
         try:
-            first = await read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
+            first = await _read_request(reader)
             if first is None:
                 return
-            if first.get("method") == "tunnel.open":
+            if first.method == Method.TUNNEL_OPEN:
                 await _stream(channel, first, reader, writer)
             else:
                 connection = _Connection(channel, writer)
@@ -443,7 +438,7 @@ async def bind(
         except InvalidFrameError as exc:
             LOGGER.warning("rejecting control frame: %s", exc)
         except FrameTooLargeError as exc:
-            await _send_control_error(writer, None, -32000, str(exc))
+            await _send_error(writer, None, str(exc))
         finally:
             writer.close()
             with contextlib.suppress(OSError):

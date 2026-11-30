@@ -22,8 +22,6 @@ from tests.serving import serving
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-BAD_STATE = -32600
-
 
 class Point(BaseModel):
     x: int
@@ -86,7 +84,7 @@ async def test_a_session_refuses_the_same_way_in_process_and_served(placement: s
             refusals.append((refused.value.code, refused.value.message))
 
     assert refusals == [
-        (-32602, "unknown task: 'missing'"),
+        (-32000, "unknown task: 'missing'"),
         (-32000, "no fixture data"),
     ]
 
@@ -124,8 +122,6 @@ async def test_a_declared_return_type_parses_the_answer_and_keeps_it_raw(
 @pytest.mark.parametrize(
     ("method", "params", "reply"),
     [
-        ("tasks.cancel", None, {"cancelled": True}),
-        ("bye", None, {"goodbye": True}),
         ("tasks.grade", {"answer": "x"}, {"score": 1.0}),
         (
             "tasks.start",
@@ -133,10 +129,10 @@ async def test_a_declared_return_type_parses_the_answer_and_keeps_it_raw(
             Setup("holding second").model_dump(mode="json"),
         ),
     ],
-    ids=["cancel", "bye", "grade", "a-new-start"],
+    ids=["grade", "a-new-start"],
 )
 async def test_ending_a_sessions_task_closes_its_template(
-    method: str, params: dict[str, Any] | None, reply: dict[str, Any]
+    method: str, params: dict[str, Any], reply: dict[str, Any]
 ) -> None:
     events = []
     env = Environment("held")
@@ -172,17 +168,13 @@ def stalled(events: list[str]) -> Environment:
     return env
 
 
-@pytest.mark.parametrize("ending", ["cancel", "hang-up"])
-async def test_a_grade_still_running_ends_with_its_session(ending: str) -> None:
+async def test_a_grade_still_running_ends_with_its_session() -> None:
     events: list[str] = []
     async with serving(stalled(events)) as runtime:
         async with session(runtime.url) as peer:
             await peer.call("tasks.start", {"id": "stall"})
             await peer.send("tasks.grade", {"answer": "x"})
-            if ending == "cancel":
-                await peer.call("tasks.cancel")
-            else:
-                await peer.hang_up()
+            await peer.hang_up()
         closed = list(events)
 
     assert closed == ["closed"]
@@ -249,7 +241,7 @@ async def test_concurrent_sessions_each_grade_their_own_task() -> None:
     assert graded == ["a", "b"]
 
 
-async def test_another_connection_cannot_attach_to_a_session() -> None:
+async def test_a_connection_cannot_name_another_connections_session() -> None:
     async with (
         serving(tagged()) as runtime,
         wire(runtime.url) as a,
@@ -260,7 +252,7 @@ async def test_another_connection_cannot_attach_to_a_session() -> None:
         refused = await b.call("hello", {"session_id": session_id})
         graded = await a.call("tasks.grade", {"answer": "x"})
 
-    assert refused["error"]["code"] == BAD_STATE
+    assert "hello takes no params" in refused["error"]["message"]
     assert graded["result"]["tag"] == "a"
 
 
@@ -345,7 +337,7 @@ async def test_raw_bytes_sent_with_the_preface_reach_the_daemon(
         opened = await stream.read()
         echoed = await asyncio.wait_for(stream.reader.readexactly(9), timeout=30)
 
-    assert opened == {"jsonrpc": "2.0", "id": 1, "result": {"capability": "echo"}}
+    assert opened == {"jsonrpc": "2.0", "id": 1, "result": {}}
     assert echoed == b"raw bytes"
 
 

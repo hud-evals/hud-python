@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import asyncssh
 
-from hud.environment.utils import forward_output, splice
+from hud.environment.streams import forward_output, splice
 from hud.utils.process import ProcessGroup, ProcessOutput, ProcessResult, create_process_group_exec
 
 if TYPE_CHECKING:

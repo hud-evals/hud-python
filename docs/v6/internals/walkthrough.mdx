@@ -458,30 +458,28 @@ async def connect(runtime):
         await client.close()
 ```
 
-`hello()` sends the frame and keeps the session id and the env's bindings from the reply. Routing
-them waits for a run's setup, which is the only time an agent reaches them. The session lives as long
-as this connection; the [suspended task](/v6/internals/control-channel#the-suspended-task) section
+`hello()` sends the frame and keeps the session id from the reply. Capabilities come with a run's
+setup, which is the only time an agent reaches them. The session lives as long as this connection; the [suspended task](/v6/internals/control-channel#the-suspended-task) section
 describes how it ends.
 
 ```python hud/environment/client.py · HudClient.hello
 async def hello(self):
-    result = await self._call("hello", {})          # -> server session
-    bindings = [Capability(**b) for b in result["bindings"]]
-    self._session_id, self._bindings = result["session_id"], bindings
+    hello = await self._call(Method.HELLO, None, HelloResult)   # -> server session
+    self._session_id = hello.session_id
 ```
 
-On the server, the `hello` branch answers with the session's id and the environment's
-capabilities (a connection's first `hello` opens the session). Each branch produces a `result` that
-the loop sends back as the reply:
+On the server, the connection looks the method up in its handler table, and the `hello` handler
+answers with the session's id (a connection's first `hello` opens the session). Each handler
+returns its method's result model, which the connection sends back as the reply:
 
-```python hud/environment/server.py · _ControlChannel.handle (hello)
-if method == "hello":
-    # ... the connection's first hello opens the session ...
-    result = {"session_id": session.session_id,
-              "bindings": to_jsonable_python(env.capabilities)}
+```python hud/environment/server.py · _Connection._hello
+async def _hello(self, request):
+    if self.session is None:
+        self.session = await self.channel.open_session()
+    return HelloResult(session_id=self.session.session_id)
 ```
 
-The heartbeat re-sends that `hello` on the open session. Then `rollout` starts the task.
+The heartbeat re-sends that `hello`, which names the same session. Then `rollout` starts the task.
 
 ## Starting the task
 
@@ -656,9 +654,9 @@ Every hop above, in order:
 2. `rollout` - run its body as one task under the deadline: provider, then connect, then start, agent and grade.
 3. `runtime(task)` - bring the env up in its host: `SubprocessRuntime` spawns the serve entry point and reads its announced port; `LocalRuntime` starts the env in this process and serves it on a loopback port.
 4. `serve` (in the host) - `env.start()` (initialize hooks), `bind()` a TCP server, `serve_forever()`; the provider yields a `Runtime(url)`.
-5. `connect(addr)` - retry until ready, `HudClient.hello()` -> server returns the `manifest`.
+5. `connect(addr)` - retry until ready, `HudClient.hello()` -> server opens the session and returns its id.
 6. `session.setup` - `tasks.start` -> `Session.start_task` runs the generator to the first yield -> the run's `Setup` back, its capabilities routed for the block and resolved into the agent's arguments.
-7. **Checkpoint** - `run` holds the routed capabilities and the prompt; the client holds the manifest and the server's `Session` the suspended task.
+7. **Checkpoint** - `run` holds the routed capabilities and the prompt; the client holds the session id and the server's `Session` the suspended task.
 8. `await agent(run)` - agent opens capabilities with their protocol's client, loops, fills `run.trace` (answer on `trace.content`); the session then cuts its routes.
 9. `session.grade` - `tasks.grade` -> `Session.grade` resumes the generator to the second yield -> provisional `score` -> `trace.grade.reward`.
 10. Optional verifier - reuse the live session, or snapshot it, finish actor cleanup and restore into the verifier host; `session.grade` with the verifier task, graded on the agent's answer; replace the actor grade.
@@ -679,7 +677,7 @@ sequenceDiagram
     Prov-->>Roll: Runtime(url)
     Roll->>Cli: connect(addr)
     Cli->>Env: hello (retry until ready)
-    Env-->>Cli: manifest (bindings)
+    Env-->>Cli: session id
     Roll->>Env: tasks.start (session.setup)
     Env->>Env: Session.start_task -> 1st yield
     Env-->>Roll: prompt
@@ -714,9 +712,8 @@ This reading path exposes the boundaries encoded by the rollout engine.
   hooks share the caller's event loop and blocking env code stalls concurrent rollouts;
   `SubprocessRuntime` and `DockerRuntime` move the env to its own host, where hooks run
   isolated from the caller.
-- **Every capability is concrete by `hello` time.** `env.start()` runs all initialize hooks before
-  serving, and the manifest is negotiated once. A capability published later will not appear in an
-  already-connected client.
+- **Every capability is concrete before the first connection.** `env.start()` runs all initialize
+  hooks before serving, so `tasks.list` and each run's setup see the same environment capabilities.
 - **A template generator is single-use per start.** `grade` closes it after the second yield, so
   one start grades exactly once; re-running the task means a fresh `tasks.start`.
 - **Placement is chosen once per batch.** `Taskset.run` resolves one provider for all rows. Per-row

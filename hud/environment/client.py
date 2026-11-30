@@ -12,34 +12,39 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import ValidationError
-
-from hud.capabilities.base import Capability
-from hud.graders.base import Grade, grade_problems
+from hud.graders.base import Grade
 from hud.runtime.dial import dialer
 from hud.types import Observation
 from hud.utils.futures import settle
 from hud.utils.time import now_iso
 
 from .env import Setup
-from .utils import (
+from .streams import splice
+from .wire import (
     CONTROL_FRAME_LIMIT_BYTES,
     OBSERVATION_FRAME_LIMIT_BYTES,
+    HelloResult,
     HudProtocolError,
-    ObservationRecord,
+    Method,
     ObservationReply,
+    TaskGrade,
+    TaskStart,
+    TunnelOpen,
+    TunnelOpened,
     call,
-    splice,
 )
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
+    from pydantic import BaseModel
+
+    from hud.capabilities.base import Capability
     from hud.runtime.core import Runtime
     from hud.runtime.dial import Streams
     from hud.types import Trace
 
-    from .utils import ObservationCall
+    from .wire import ObservationCall, ObservationRecord, Result
 
 LOGGER = logging.getLogger("hud.environment.client")
 _CONNECT_RETRY_SECONDS = 0.5
@@ -70,8 +75,6 @@ class HudClient:
         self._call_lock = asyncio.Lock()
         self._closed = False
         self._session_id: str | None = None
-        # The environment's capabilities at their environment-native addresses.
-        self._bindings: list[Capability] = []
         self._forwarders: list[asyncio.Server] = []
         self._tunnels: set[asyncio.Task[None]] = set()
         # The task this session holds suspended, which ``grade`` resumes.
@@ -109,9 +112,8 @@ class HudClient:
 
     async def hello(self) -> None:
         """Open this connection's session, which closes with the connection."""
-        result = await self._call("hello", {})
-        self._session_id = result["session_id"]
-        self._bindings = [Capability(**binding) for binding in result["bindings"]]
+        hello = await self._call(Method.HELLO, None, HelloResult)
+        self._session_id = hello.session_id
 
     @asynccontextmanager
     async def setup(
@@ -125,8 +127,8 @@ class HudClient:
         run's ``Setup``, its capabilities routed to this process; leaving the block cuts
         the routes, ending the agent's access.
 
-        With ``observe``, every observation the environment's capabilities declare reports
-        through it for the block: opened on entry, polled while the agent works, and closed
+        With ``observe``, every observation the run's capabilities declare reports through
+        it for the block: opened on entry, polled while the agent works, and closed
         once its access has ended.
         """
         setup = await self._start(task_id, args)
@@ -134,7 +136,7 @@ class HudClient:
             if observe is not None:
                 observations = [
                     _TunnelObservation(self._tunnel, capability.name, name, schema)
-                    for capability in self._bindings
+                    for capability in setup.capabilities
                     for name, schema in capability.observations.items()
                 ]
                 await scope.enter_async_context(_observing(observations, observe))
@@ -142,19 +144,13 @@ class HudClient:
             yield Setup(setup.prompt, capabilities=await self._route(setup.capabilities))
 
     async def _start(self, task_id: str, args: dict[str, Any]) -> Setup:
-        """Start ``task_id``: the run's ``Setup`` at environment-native addresses, the
-        environment's capabilities with the run's replacing or joining them."""
+        """Start ``task_id``: the run's ``Setup``, every capability it holds at its
+        environment-native address."""
         # The environment drops its held task before this setup can fail.
         self._task = None
-        frame = await self._call("tasks.start", {"id": task_id, "args": args})
+        setup = await self._call(Method.TASKS_START, TaskStart(id=task_id, args=args), Setup)
         self._task = task_id
-        try:
-            setup = Setup.model_validate(frame)
-        except ValidationError as exc:
-            raise HudProtocolError(-32603, f"tasks.start: {exc}") from exc
-        run = {capability.name: capability for capability in setup.capabilities}
-        merged = [run.pop(capability.name, capability) for capability in self._bindings]
-        return Setup(setup.prompt, capabilities=[*merged, *run.values()])
+        return setup
 
     async def _route(self, capabilities: Sequence[Capability]) -> list[Capability]:
         """``capabilities`` at local addresses that tunnel to them through this session."""
@@ -179,7 +175,7 @@ class HudClient:
         self._tunnels.add(task)
         try:
             try:
-                upstream = await self._tunnel({"capability": name})
+                upstream = await self._tunnel(TunnelOpen(capability=name))
             except (OSError, EOFError, HudProtocolError) as exc:
                 LOGGER.warning("tunnel to capability %r failed: %s", name, exc)
                 writer.close()
@@ -188,15 +184,16 @@ class HudClient:
         finally:
             self._tunnels.discard(task)
 
-    async def _tunnel(self, params: dict[str, Any]) -> Streams:
-        """A stream to what ``params`` names, through this session (``tunnel.open``)."""
+    async def _tunnel(self, tunnel: TunnelOpen) -> Streams:
+        """A stream to what ``tunnel`` names, through this session (``tunnel.open``)."""
         reader, writer = await self._dial()
         try:
             await call(
                 (reader, writer),
-                1,
-                "tunnel.open",
-                {**params, "session_id": self.session_id},
+                Method.TUNNEL_OPEN,
+                tunnel.model_copy(update={"session_id": self.session_id}),
+                TunnelOpened,
+                msg_id=1,
                 max_bytes=CONTROL_FRAME_LIMIT_BYTES,
             )
         except BaseException:
@@ -217,31 +214,30 @@ class HudClient:
         if self._task != task_id:
             await self._start(task_id, args)
         self._task = None
-        frame = await self._call("tasks.grade", {"answer": rollouts[0].content})
-        try:
-            return [Grade.model_validate(frame, by_name=False)]
-        except ValidationError as exc:
-            raise HudProtocolError(-32603, f"tasks.grade: {grade_problems(exc)}") from exc
+        return [await self._call(Method.TASKS_GRADE, TaskGrade(answer=rollouts[0].content), Grade)]
 
     async def ping(self, *, reply_timeout: float) -> None:
-        """Re-send this session's ``hello`` to probe the connection."""
-        await self._call("hello", {"session_id": self.session_id}, reply_timeout=reply_timeout)
+        """Re-send ``hello``, which names the session the connection already opened, to probe
+        the connection."""
+        await self._call(Method.HELLO, None, HelloResult, reply_timeout=reply_timeout)
 
     async def _call(
         self,
-        method: str,
-        params: dict[str, Any],
+        method: Method,
+        params: BaseModel | None,
+        result: type[Result],
         *,
         reply_timeout: float | None = None,
-    ) -> dict[str, Any]:
+    ) -> Result:
         async with self._call_lock:
             try:
                 async with asyncio.timeout(reply_timeout):
                     return await call(
                         (self._reader, self._writer),
-                        next(self._ids),
                         method,
                         params,
+                        result,
+                        msg_id=next(self._ids),
                         max_bytes=CONTROL_FRAME_LIMIT_BYTES,
                     )
             except HudProtocolError:
@@ -339,7 +335,7 @@ class _TunnelObservation:
     ``poll`` and ``close`` each return its records."""
 
     # Opens a ``tunnel.open`` stream through the session.
-    tunnel: Callable[[dict[str, Any]], Awaitable[Streams]]
+    tunnel: Callable[[TunnelOpen], Awaitable[Streams]]
     capability: str
     name: str
     schema: str
@@ -347,7 +343,9 @@ class _TunnelObservation:
     ids: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
 
     async def open(self) -> list[ObservationRecord]:
-        self.streams = await self.tunnel({"capability": self.capability, "observation": self.name})
+        self.streams = await self.tunnel(
+            TunnelOpen(capability=self.capability, observation=self.name)
+        )
         return await self._call("open")
 
     async def poll(self) -> list[ObservationRecord]:
@@ -365,13 +363,15 @@ class _TunnelObservation:
 
     async def _call(self, method: ObservationCall) -> list[ObservationRecord]:
         assert self.streams is not None
-        result = await call(
-            self.streams, next(self.ids), method, {}, max_bytes=OBSERVATION_FRAME_LIMIT_BYTES
+        reply = await call(
+            self.streams,
+            method,
+            None,
+            ObservationReply,
+            msg_id=next(self.ids),
+            max_bytes=OBSERVATION_FRAME_LIMIT_BYTES,
         )
-        try:
-            return ObservationReply.model_validate(result).records
-        except ValidationError as exc:
-            raise HudProtocolError(-32603, f"observation {method!r}: {exc}") from exc
+        return reply.records
 
 
 @asynccontextmanager

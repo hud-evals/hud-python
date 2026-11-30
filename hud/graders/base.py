@@ -126,7 +126,8 @@ class Grade(BaseModel):
 
 
 def grade_problems(error: ValidationError) -> str:
-    """One line per invalid ``Grade`` field: its frame key, the problem and the input."""
+    """One line per invalid field of a frame, a grade's or a call's: its key, the problem
+    and the input."""
     return "; ".join(
         f"{'.'.join(map(str, item['loc']))!r}: {item['msg']}, got {item['input']!r}"
         for item in error.errors()

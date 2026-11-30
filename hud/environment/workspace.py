@@ -45,7 +45,7 @@ from hud.environment.namespace import (
     unshare,
 )
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
-from hud.environment.utils import forward_output
+from hud.environment.streams import forward_output
 from hud.utils.process import (
     ProcessGroup,
     ProcessOutput,

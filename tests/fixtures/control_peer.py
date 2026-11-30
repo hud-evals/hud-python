@@ -113,13 +113,11 @@ class ControlPeer:
         name = opened.get("params", {}).get("capability")
         upstream = self.upstreams.get(name)
         if upstream is None:
-            error = {"code": -32602, "message": f"unknown capability: {name!r}"}
+            error = {"code": -32000, "message": f"unknown capability: {name!r}"}
             await _write(writer, {"jsonrpc": "2.0", "id": opened.get("id"), "error": error})
             return
         up_reader, up_writer = await asyncio.open_connection(*upstream)
-        await _write(
-            writer, {"jsonrpc": "2.0", "id": opened.get("id"), "result": {"capability": name}}
-        )
+        await _write(writer, {"jsonrpc": "2.0", "id": opened.get("id"), "result": {}})
         try:
             await asyncio.gather(_pipe(reader, up_writer), _pipe(up_reader, writer))
         finally:

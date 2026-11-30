@@ -14,7 +14,7 @@ from hud.graders.base import Grade, grade_problems
 from hud.runtime.sessions import session_dir
 
 from .env import Answer, Setup, current_session_id
-from .utils import HudProtocolError
+from .wire import HudProtocolError
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -79,11 +79,10 @@ def _setup(task_id: str, first: Any) -> Setup:
             )
 
 
-def _build_answer(return_type: Any, payload: dict[str, Any]) -> Any:
+def _build_answer(return_type: Any, raw_text: Any) -> Any:
     if return_type is None:
-        return payload.get("answer")
+        return raw_text
 
-    raw_text = payload.get("answer", "")
     adapter = TypeAdapter(return_type)
     try:
         content = (
@@ -114,13 +113,15 @@ class Session:
         self._held: tuple[TaskTemplate[Any], AsyncGenerator[Any, Any], Setup] | None = None
 
     async def start_task(self, task_id: str, args: dict[str, Any]) -> Setup:
-        """Start ``task_id``, replacing any task held here, and return its setup.
+        """Start ``task_id``, replacing any task held here, and return its setup with every
+        capability the run holds: the environment's, with those its setup returned replacing
+        or joining them.
 
         A start that fails tears its task down.
         """
         task = self.env.tasks.get(task_id)
         if task is None:
-            raise HudProtocolError(-32602, f"unknown task: {task_id!r}")
+            raise HudProtocolError(f"unknown task: {task_id!r}")
         await self.cancel()
         try:
             task.sig.bind(**args)
@@ -134,27 +135,30 @@ class Session:
             except BaseException:
                 await self._teardown(gen)
                 raise
+        run = {capability.name: capability for capability in setup.capabilities}
+        held = [run.pop(capability.name, capability) for capability in self.env.capabilities]
+        setup = Setup(setup.prompt, capabilities=[*held, *run.values()])
         self._held = (task, gen, setup)
         return setup
 
     def capability(self, name: str) -> Capability:
-        """The capability ``name`` as the run held here sees it: its own, else the
-        environment's."""
+        """The capability ``name`` as the run held here sees it, or the environment's when no
+        run is held."""
         if self._held is not None:
             for capability in self._held[2].capabilities:
                 if capability.name == name:
                     return capability
         return self.env.capability(name)
 
-    async def grade(self, payload: dict[str, Any]) -> Grade:
-        """Send ``payload``'s answer to the task held here and return its grade."""
+    async def grade(self, answer: Any) -> Grade:
+        """Send ``answer`` to the task held here and return its grade."""
         held, self._held = self._held, None
         if held is None:
-            raise HudProtocolError(-32600, "no task in progress")
+            raise HudProtocolError("no task in progress")
         task, gen, _ = held
         with self._current():
             try:
-                evaluation = await gen.asend(_build_answer(task.return_type, payload))
+                evaluation = await gen.asend(_build_answer(task.return_type, answer))
             except StopAsyncIteration:
                 evaluation = Grade(
                     content=f"task {task.id!r} ended without yielding a reward", is_error=True
