@@ -96,6 +96,8 @@ cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true 
 target-version = "py311"
 line-length = 100
 lint.select = [
+    "BLE001",
+    "PLW0603",
     "I",
     "F",
     "ANN",
@@ -147,6 +149,16 @@ lint.ignore = [
 "hud/eval/task.py" = ["PLC0415"]
 # Imports inside functions: Windows-only modules.
 "hud/environment/workspace.py" = ["PLC0415"]
+# Blind excepts and module globals not yet removed from these modules.
+"hud/environment/namespace.py" = ["BLE001"]
+"hud/environment/process_guard.py" = ["BLE001", "PLW0603"]
+"hud/eval/job.py" = ["BLE001"]
+"hud/runtime/dial.py" = ["BLE001"]
+"hud/telemetry/exporter.py" = ["BLE001", "PLW0603"]
+"hud/utils/exceptions.py" = ["BLE001"]
+"hud/utils/process.py" = ["BLE001"]
+"hud/utils/requests.py" = ["BLE001"]
+"hud/utils/serialization.py" = ["BLE001"]
 "*.ipynb" = ["ALL"]
 "**/cookbooks/**/*.py" = ["ALL"]
 

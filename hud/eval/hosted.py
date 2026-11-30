@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING, Any, NotRequired, cast
 from typing_extensions import TypedDict
 
 from hud.environment.client import parse_grade
+from hud.environment.utils import HudProtocolError
 from hud.types import AgentType, Grade, Step, Trace
+from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 
 from .run import parent_trace, validate_rollout_timeouts
@@ -88,7 +90,7 @@ async def hosted_rollout(
         logger.warning(detail)
         trace = Trace.failed(detail)
         trace.stop_reason = "timeout"
-    except Exception as exc:
+    except (HudException, HudProtocolError, ValueError) as exc:
         logger.warning("hosted rollout failed: %s", exc)
         trace = Trace.failed(str(exc))
     trace.trace_id = trace_id
@@ -192,5 +194,5 @@ async def _cancel(trace_id: str) -> None:
             await PlatformClient.from_settings().apost(
                 "/rollouts/cancel", json={"trace_id": str(uuid.UUID(trace_id))}
             )
-    except Exception as exc:
+    except (HudException, TimeoutError) as exc:
         logger.warning("hosted rollout %s cancel failed: %s", trace_id, exc)

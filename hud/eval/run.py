@@ -348,7 +348,8 @@ async def rollout(
                                 )
                             )
                         else:
-                            _record_failure(trace, phase, exc, launched=True)
+                            logger.warning("rollout failed (%s)", phase, exc_info=True)
+                            _record_failure(trace, phase, exc)
                 phase = "grading"
                 await _grade(trace, session, task.id, task.args, phase)
                 if verifier is not None:
@@ -415,7 +416,8 @@ async def rollout(
             raise
         if done:
             if (exc := driver.exception()) is not None:
-                _record_failure(trace, phase, exc, launched=live)
+                logger.warning("rollout failed (%s)", phase, exc_info=exc)
+                _record_failure(trace, phase, exc)
         else:
             abandoned = True
             detail = f"rollout timed out after {rollout_timeout:g}s during {phase}"
@@ -440,7 +442,8 @@ async def _grade(
     try:
         (grade,) = await session.grade(task_id, args, [trace])
     except Exception as exc:
-        _record_failure(trace, phase, exc, launched=True)
+        logger.warning("rollout failed (%s)", phase, exc_info=True)
+        _record_failure(trace, phase, exc)
         return
     trace.grade = grade
     # What the trace view shows for the grade call: the answer it graded, as on released SDKs.
@@ -463,12 +466,11 @@ async def _grade(
         trace.status = "completed"
 
 
-def _record_failure(trace: Trace, phase: str, exc: BaseException, *, launched: bool) -> None:
-    """Error ``trace`` with ``exc``, recorded under the phase it interrupted."""
+def _record_failure(trace: Trace, phase: str, exc: BaseException) -> None:
+    """Error ``trace`` with ``exc``, recorded under the phase it interrupted; the caller
+    logs its traceback."""
     # Unlike str(exc), this keeps the __notes__ providers attach (e.g. env output).
     detail = "".join(traceback.format_exception_only(exc)).strip()
-    # Before launch nothing else on the trace explains it, so keep the traceback in the log.
-    logger.warning("rollout failed (%s): %s", phase, detail, exc_info=not launched)
     trace.status = "error"
     _record(trace, Step(source="system", error=f"[{phase}] {detail}"))
 

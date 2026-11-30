@@ -352,7 +352,7 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
             except HudProtocolError as exc:
                 LOGGER.warning("control heartbeat failed: %s", exc)
                 return
-            except Exception as exc:
+            except (OSError, EOFError) as exc:
                 LOGGER.warning("control heartbeat failed: %s", exc)
                 heartbeat_error = exc
                 owner.cancel()
@@ -364,8 +364,10 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
             yield client
         finally:
             heartbeat_task.cancel()
-            await asyncio.gather(heartbeat_task, return_exceptions=True)
+            await asyncio.wait([heartbeat_task])
             await client.close()
+            if not heartbeat_task.cancelled() and (failure := heartbeat_task.exception()):
+                raise failure
     except asyncio.CancelledError:
         if heartbeat_error is not None:
             raise heartbeat_error from None

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ctypes
+import functools
 import json
 import logging
 import os
@@ -256,25 +257,28 @@ class Bubblewrap:
     tmpfs_modes: bool = False
 
 
-# Cached probe of this host: a ``Bubblewrap`` launch mode, or the failure reason
-# when none works.
-_bwrap_usable: Bubblewrap | str | None = None
-
-
 def usable_bwrap() -> Bubblewrap | None:
     """A working bubblewrap launch mode for this host, if one exists."""
-    global _bwrap_usable
-    if isinstance(_bwrap_usable, Bubblewrap):
-        return _bwrap_usable
-    if isinstance(_bwrap_usable, str):
-        return None
+    probe = _probe_bwrap()
+    return probe if isinstance(probe, Bubblewrap) else None
 
+
+@functools.cache
+def _probe_bwrap() -> Bubblewrap | str:
+    """This host's bubblewrap launch mode, or why none works; probed once per process."""
     path = shutil.which("bwrap")
     if path is None:
-        return None
+        if sys.platform != "win32":
+            # On macOS no bubblewrap exists, so it is an expected state there.
+            log = LOGGER.warning if sys.platform == "linux" else LOGGER.info
+            log(
+                "bwrap not on PATH; SSH sessions will run WITHOUT isolation. "
+                "Install bubblewrap, or run inside a Linux container that has it.",
+            )
+        return "bwrap is not on PATH"
     probe_binary = shutil.which("true")
     if probe_binary is None:
-        return None
+        return "`true` is not on PATH to probe bwrap with"
 
     direct = Bubblewrap(path)
     launches = [
@@ -334,28 +338,25 @@ def usable_bwrap() -> Bubblewrap | None:
                     timeout=15,
                     check=False,
                 )
-                _bwrap_usable = replace(launch, tmpfs_modes=modes.returncode == 0)
-                if not _bwrap_usable.tmpfs_modes:
+                usable = replace(launch, tmpfs_modes=modes.returncode == 0)
+                if not usable.tmpfs_modes:
                     LOGGER.warning(
                         "bwrap cannot set tmpfs modes (bubblewrap 0.5+ is required); "
                         "the /tmp of commands the environment runs is not writable by "
                         "unprivileged users."
                     )
-                return _bwrap_usable
+                return usable
             detail = probe.stderr.decode("utf-8", "replace").strip()[:120]
             failures.append(f"{mode} exited with code {probe.returncode}: {detail}")
         except (OSError, subprocess.SubprocessError) as exc:
             failures.append(f"{mode}: {type(exc).__name__}: {str(exc)[:120]}")
 
-    _bwrap_usable = "; ".join(failures)
+    reason = "; ".join(failures)
     LOGGER.warning(
         "bwrap is installed but cannot sandbox here (%s); sessions will run WITHOUT isolation.",
-        _bwrap_usable,
+        reason,
     )
-    return None
-
-
-_warned_no_bwrap = False
+    return reason
 
 
 def _is_root() -> bool:
@@ -802,18 +803,6 @@ class Workspace:
                 "shell_uid is set and the server is root, but privileges can only be "
                 "dropped on Linux. Refusing to serve agent shells as root."
             )
-        if self._bwrap is None and sys.platform != "win32" and shutil.which("bwrap") is None:
-            # Once per process: repeating this for every Workspace is noise, and
-            # on macOS (no bubblewrap exists) it is an expected state. The
-            # present-but-unusable case is diagnosed by usable_bwrap itself.
-            global _warned_no_bwrap
-            if not _warned_no_bwrap:
-                _warned_no_bwrap = True
-                log = LOGGER.warning if sys.platform == "linux" else LOGGER.info
-                log(
-                    "bwrap not on PATH; SSH sessions will run WITHOUT isolation. "
-                    "Install bubblewrap, or run inside a Linux container that has it.",
-                )
         self.root.mkdir(parents=True, exist_ok=True)
         if (identity := self._shell_identity()) is not None and self._hand_over_root:
             # The root only, never recursively: this runs before the control port
@@ -843,7 +832,8 @@ class Workspace:
         Returns only after every published workspace service is accepting clients.
         """
         if self._require_isolation and self._bwrap is None:
-            detail = f" Probe failures: {_bwrap_usable}" if isinstance(_bwrap_usable, str) else ""
+            probe = _probe_bwrap()
+            detail = f" Probe failures: {probe}" if isinstance(probe, str) else ""
             raise RuntimeError(
                 "isolation was required but bwrap cannot sandbox here: it needs "
                 "bubblewrap installed, unprivileged user namespaces, and a container "
@@ -1753,7 +1743,7 @@ class Workspace:
         except Exception as exc:
             if guard is not None:
                 guard.close()
-            LOGGER.warning("workspace session setup failed: %s", exc)
+            LOGGER.exception("workspace session setup failed")
             if not process.channel.is_closing():
                 process.stderr.write(f"workspace: cannot prepare shell: {exc}\n".encode())
                 process.exit(1)

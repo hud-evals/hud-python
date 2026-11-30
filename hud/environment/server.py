@@ -321,7 +321,7 @@ async def _stream(
             if parts.hostname is None or parts.port is None:
                 raise ValueError(f"capability {name!r} has no host:port to tunnel to")
             target = await asyncio.open_connection(parts.hostname, parts.port)
-    except Exception as exc:
+    except (KeyError, ValueError, OSError) as exc:
         LOGGER.warning("refusing capability stream: %s", exc)
         if msg_id is not None:
             code = -32602 if isinstance(exc, ValueError) else -32000

@@ -465,7 +465,7 @@ async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
             session = Path(session_state_dir())
             try:
                 await collect(task, session)
-            except Exception as error:
+            except (RuntimeError, OSError) as error:
                 collected = Grade(is_error=True, content=str(error))
             else:
                 collected = Grade()
