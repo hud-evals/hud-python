@@ -2,7 +2,7 @@
 
 Most tests connect to the workspace's ``ssh`` capability through
 ``relayed`` (``tests/capabilities/conftest.py``), which can sever the connection
-mid-command, refuse reconnects, or stall a handshake.
+mid-command or stall a handshake.
 """
 
 from __future__ import annotations
@@ -114,7 +114,7 @@ async def test_a_command_timeout_covers_a_stalled_reconnect(tmp_path: Path) -> N
     assert result.stdout == "back\n"
 
 
-async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with_its_block(
+async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_closes_with_its_block(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "workspace"
@@ -131,7 +131,6 @@ async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with
         address = urlsplit(served.url)
         assert address.hostname is not None and address.port is not None
         async with relay(address.hostname, address.port) as flaky:
-            flaky.refuse(2)
             published = {**to_jsonable_python(served), "url": "ssh://agent@environment:22"}
             async with control_peer(
                 [
@@ -154,7 +153,7 @@ async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with
                 await eventually(lambda: flaky.open == 0)
 
     assert result.stdout == "through the tunnel\n"
-    assert (flaky.accepted, peer.tunnels) == (3, 3)
+    assert (flaky.accepted, peer.tunnels) == (1, 1)
 
 
 async def ended(client: SSHClient, pid_file: str) -> bool:

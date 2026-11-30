@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import re
@@ -24,8 +23,6 @@ if TYPE_CHECKING:
     from .ssh import SSHClient
 
 LOGGER = logging.getLogger("hud.capabilities")
-_CONNECT_ATTEMPTS = 3
-_CONNECT_BASE_DELAY_SECONDS = 0.25
 ClientT_co = TypeVar(
     "ClientT_co", bound="CapabilityClient", covariant=True, default="CapabilityClient"
 )
@@ -213,23 +210,13 @@ class CapabilityClient(ABC):
     @classmethod
     @asynccontextmanager
     async def open(cls, capability: Capability) -> AsyncGenerator[Self]:
-        """A connected client for ``capability``, closed on exit.
-
-        Connecting retries while the capability's server comes up.
-        """
+        """A connected client for ``capability``, closed on exit."""
         if capability.protocol != cls.protocol:
             raise ValueError(
                 f"{cls.__name__} speaks {cls.protocol!r}; "
                 f"capability {capability.name!r} is {capability.protocol!r}"
             )
-        for attempt in range(_CONNECT_ATTEMPTS - 1):
-            try:
-                client = await cls.connect(capability)
-                break
-            except ConnectionError:
-                await asyncio.sleep(_CONNECT_BASE_DELAY_SECONDS * 2**attempt)
-        else:
-            client = await cls.connect(capability)
+        client = await cls.connect(capability)
         try:
             yield client
         finally:

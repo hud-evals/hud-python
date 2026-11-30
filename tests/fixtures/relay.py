@@ -1,11 +1,10 @@
-"""A TCP relay in front of one upstream that can sever, refuse and stall connections.
+"""A TCP relay in front of one upstream that can sever and stall connections.
 
 Clients that reconnect (``SSHClient``, the control-channel tunnels) are driven
 through ``relay`` to fake an unreliable network between them and a real
-server: ``FlakyRelay.sever`` drops every relayed connection,
-``FlakyRelay.refuse`` closes the next connections as soon as they are
-accepted, and ``FlakyRelay.stall`` holds new connections without
-forwarding them until ``FlakyRelay.release``.
+server: ``FlakyRelay.sever`` drops every relayed connection, and
+``FlakyRelay.stall`` holds new connections without forwarding them until
+``FlakyRelay.release``.
 """
 
 from __future__ import annotations
@@ -25,9 +24,8 @@ class FlakyRelay:
     def __init__(self, upstream: tuple[str, int]) -> None:
         self.upstream = upstream
         self.port = 0
-        # Connections accepted so far, refused and stalled ones included.
+        # Connections accepted so far, stalled ones included.
         self.accepted = 0
-        self._refusals = 0
         self._released = asyncio.Event()
         self._released.set()
         self._changed = asyncio.Condition()
@@ -49,10 +47,6 @@ class FlakyRelay:
         """Drop every connection the relay holds, as a network failure would."""
         for writer in list(self._writers):
             writer.transport.abort()
-
-    def refuse(self, count: int) -> None:
-        """Close each of the next ``count`` connections as soon as it is accepted."""
-        self._refusals = count
 
     def stall(self) -> None:
         """Hold new connections open without forwarding them until ``release``."""
@@ -85,10 +79,6 @@ class FlakyRelay:
         self._writers.add(writer)
         self.accepted += 1
         try:
-            if self._refusals:
-                self._refusals -= 1
-                await self._notify()
-                return
             if not self._released.is_set():
                 self._stalled += 1
                 await self._notify()

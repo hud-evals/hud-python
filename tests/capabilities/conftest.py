@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 @asynccontextmanager
 async def relayed(binding: Capability) -> AsyncGenerator[tuple[Capability, FlakyRelay]]:
-    """``binding``, reached through a relay that can sever, refuse, and stall its connections."""
+    """``binding``, reached through a relay that can sever and stall its connections."""
     parts = urlsplit(binding.url)
     assert parts.hostname is not None and parts.port is not None
     async with relay(parts.hostname, parts.port) as flaky:
