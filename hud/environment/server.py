@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_mode
 
 from hud.capabilities.base import Capability
 from hud.environment import load_environment
-from hud.graders.base import grade_problems
 from hud.utils.futures import settle
 from hud.utils.process import run_until_terminated
 
@@ -28,6 +27,7 @@ from .wire import (
     Method,
     ObservationReply,
     Observe,
+    Problem,
     Result,
     TaskGrade,
     TaskSetup,
@@ -39,7 +39,7 @@ from .wire import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Coroutine
+    from collections.abc import AsyncGenerator, Coroutine, Sequence
 
     from hud.graders.base import Grade
 
@@ -87,20 +87,28 @@ async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
     try:
         return _Request.model_validate(frame)
     except ValidationError as exc:
-        raise InvalidFrameError(f"frame is not a request: {grade_problems(exc)}") from exc
+        problems = "; ".join(map(str, Problem.all_in(exc)))
+        raise InvalidFrameError(f"frame is not a request: {problems}") from exc
 
 
 def _params(model: type[Result], request: _Request) -> Result:
     try:
         return model.model_validate(request.params)
     except ValidationError as exc:
-        raise HudProtocolError(f"{request.method}: {grade_problems(exc)}") from exc
+        raise HudProtocolError(
+            f"{request.method}: invalid params", problems=Problem.all_in(exc)
+        ) from exc
 
 
-async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, message: str) -> None:
+async def _send_error(
+    writer: asyncio.StreamWriter,
+    msg_id: int | str | None,
+    message: str,
+    problems: Sequence[Problem] = (),
+) -> None:
     try:
         await send_frame(
-            writer, error(msg_id, -32000, message), max_bytes=CONTROL_FRAME_LIMIT_BYTES
+            writer, error(msg_id, -32000, message, problems), max_bytes=CONTROL_FRAME_LIMIT_BYTES
         )
     except FrameTooLargeError as exc:
         await send_frame(writer, error(msg_id, -32000, str(exc)))
@@ -225,7 +233,7 @@ class _Connection:
                 raise
         except HudProtocolError as exc:
             if request.id is not None:
-                await _send_error(self.writer, request.id, exc.message)
+                await _send_error(self.writer, request.id, exc.message, exc.problems)
         except Exception as exc:
             LOGGER.exception("error handling %s", request.method)
             if request.id is not None:
@@ -277,9 +285,10 @@ async def _stream(
         target = await asyncio.open_connection(parts.hostname, parts.port)
     except (HudProtocolError, KeyError, ValueError, OSError) as exc:
         refusal = exc.message if isinstance(exc, HudProtocolError) else str(exc)
-        LOGGER.warning("refusing capability stream: %s", refusal)
+        problems = exc.problems if isinstance(exc, HudProtocolError) else ()
+        LOGGER.warning("refusing capability stream: %s", exc)
         if request.id is not None:
-            await _send_error(writer, request.id, refusal)
+            await _send_error(writer, request.id, refusal, problems)
         return
     try:
         if request.id is not None:

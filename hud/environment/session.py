@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING, Any, final
 
 from pydantic import TypeAdapter, ValidationError
 
-from hud.graders.base import Grade, grade_problems
+from hud.graders.base import Grade
 from hud.runtime.sessions import session_dir
 from hud.types import Observation
 from hud.utils.time import now_iso
 
 from .env import Answer, Setup, current_session_id
-from .wire import HudProtocolError
+from .wire import HudProtocolError, Problem
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -52,7 +52,9 @@ def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]
         try:
             coerced[name] = TypeAdapter(annotation).validate_python(value)
         except ValidationError as exc:
-            raise TypeError(f"argument {name!r}: {grade_problems(exc)}") from exc
+            raise HudProtocolError(
+                f"argument {name!r} is invalid", problems=Problem.all_in(exc)
+            ) from exc
     return coerced
 
 
@@ -139,7 +141,9 @@ class Session:
         try:
             return Grade.model_validate(evaluation, by_name=False)
         except ValidationError as exc:
-            raise ValueError(f"task {task.id!r} graded with {grade_problems(exc)}") from exc
+            raise HudProtocolError(
+                f"task {task.id!r} yielded an invalid grade", problems=Problem.all_in(exc)
+            ) from exc
 
     async def observe(self, *, final: bool) -> list[Observation]:
         capabilities = self._held[2].capabilities if self._held else self.env.capabilities

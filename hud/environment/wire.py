@@ -5,12 +5,14 @@ import json
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, TypeVar, final
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic_core import to_jsonable_python
 
-from hud.graders.base import grade_problems
 from hud.types import Observation
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from hud.runtime.dial import Streams
 
 
@@ -30,13 +32,42 @@ class Method(StrEnum):
     TUNNEL_OPEN = "tunnel.open"
 
 
+@final
+class Problem(BaseModel):
+    """One value that failed validation: where it is, what is wrong, and what was given."""
+
+    model_config = ConfigDict(frozen=True)
+
+    loc: tuple[str | int, ...]
+    msg: str
+    input: JsonValue
+
+    @classmethod
+    def all_in(cls, error: ValidationError) -> tuple[Problem, ...]:
+        """The problems ``error`` reports."""
+        return tuple(
+            cls(
+                loc=item["loc"],
+                msg=item["msg"],
+                input=to_jsonable_python(item["input"], fallback=repr),
+            )
+            for item in error.errors(include_url=False)
+        )
+
+    def __str__(self) -> str:
+        return f"{'.'.join(map(str, self.loc))!r}: {self.msg}, got {self.input!r}"
+
+
 class HudProtocolError(RuntimeError):
     """A JSON-RPC error reply, or a reply that is not its method's result."""
 
-    def __init__(self, message: str, *, code: int = -32000) -> None:
-        super().__init__(f"hud rpc error {code}: {message}")
+    def __init__(
+        self, message: str, *, code: int = -32000, problems: Sequence[Problem] = ()
+    ) -> None:
         self.code = code
         self.message = message
+        self.problems = tuple(problems)
+        super().__init__("; ".join([f"hud rpc error {code}: {message}", *map(str, self.problems)]))
 
 
 class InvalidFrameError(ValueError): ...
@@ -156,9 +187,26 @@ def reply(msg_id: int | str, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
 
-def error(msg_id: int | str | None, code: int, message: str) -> dict[str, Any]:
+@final
+class _ErrorData(BaseModel):
+    problems: tuple[Problem, ...] = ()
+
+
+@final
+class _ErrorReply(BaseModel):
+    code: int = -32000
+    message: str = ""
+    data: _ErrorData | None = None
+
+
+def error(
+    msg_id: int | str | None, code: int, message: str, problems: Sequence[Problem] = ()
+) -> dict[str, Any]:
     """A JSON-RPC 2.0 error response."""
-    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+    failure: dict[str, Any] = {"code": code, "message": message}
+    if problems:
+        failure["data"] = _ErrorData(problems=tuple(problems)).model_dump(mode="json")
+    return {"jsonrpc": "2.0", "id": msg_id, "error": failure}
 
 
 async def call(
@@ -188,12 +236,22 @@ async def call(
     if answer is None:
         raise EOFError(f"the peer closed the stream during {name!r}")
     if (failure := answer.get("error")) is not None:
+        try:
+            refused = _ErrorReply.model_validate(failure)
+        except ValidationError as exc:
+            raise HudProtocolError(
+                f"{name!r}: the error reply is malformed", problems=Problem.all_in(exc)
+            ) from exc
         raise HudProtocolError(
-            str(failure.get("message", "")), code=int(failure.get("code", -32000))
+            refused.message,
+            code=refused.code,
+            problems=refused.data.problems if refused.data is not None else (),
         )
     if answer.get("id") != msg_id:
         raise InvalidFrameError(f"{name!r}: the reply answers request {answer.get('id')!r}")
     try:
         return result.model_validate(answer.get("result"), by_name=False)
     except ValidationError as exc:
-        raise HudProtocolError(f"{name!r}: {grade_problems(exc)}") from exc
+        raise HudProtocolError(
+            f"{name!r}: the reply is not its result", problems=Problem.all_in(exc)
+        ) from exc

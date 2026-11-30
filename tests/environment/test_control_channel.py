@@ -282,6 +282,23 @@ async def test_grading_other_args_than_the_held_run_grades_a_run_of_those_args()
     assert grade.model_extra == {"tag": "b"}
 
 
+async def test_an_argument_that_does_not_validate_is_refused_with_its_problem() -> None:
+    env = Environment("typed")
+
+    @env.template()
+    async def count(times: int):
+        yield f"count to {times}"
+        yield 1.0
+
+    async with serving(env) as runtime, connect(runtime) as client:
+        with pytest.raises(HudProtocolError) as refused:
+            async with client.setup("count", {"times": "many"}):
+                pass
+
+    problems = [(problem.loc, problem.input) for problem in refused.value.problems]
+    assert (refused.value.message, problems) == ("argument 'times' is invalid", [((), "many")])
+
+
 async def test_grading_the_held_run_after_a_failed_setup_sets_it_up_again() -> None:
     async with serving(tagged()) as runtime, connect(runtime) as client:
         async with client.setup("echo", {"tag": "a"}):
@@ -406,6 +423,18 @@ async def test_raw_bytes_sent_with_the_preface_reach_the_daemon(
 
     assert opened == {"jsonrpc": "2.0", "id": 1, "result": {}}
     assert echoed == b"raw bytes"
+
+
+async def test_a_tunnel_open_whose_params_do_not_validate_is_refused_with_its_problem(
+    echo_port: int,
+) -> None:
+    async with serving(echo_env(echo_port)) as runtime, wire(runtime.url) as stream:
+        refused = await stream.call("tunnel.open", {})
+
+    problems = refused["error"]["data"]["problems"]
+    assert [(problem["loc"], problem["msg"]) for problem in problems] == [
+        (["capability"], "Field required")
+    ]
 
 
 async def test_a_tunneled_stream_its_client_resets_ends_at_the_daemon() -> None:

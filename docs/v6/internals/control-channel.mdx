@@ -71,7 +71,8 @@ A control session speaks JSON-RPC 2.0 for the connection's lifetime:
 Each request and response is one newline-delimited JSON frame. Calls on a
 `HudClient` are serialized, and reply ids must match the corresponding request.
 An unknown method or invalid params receive a JSON-RPC error frame, whose message says what
-was wrong; a frame that is not a request ends its connection. A rollout that gives up on its task closes the connection,
+was wrong; when a value failed validation, the error's `data.problems` lists each one as
+`{loc, msg, input}`, and the client raises `HudProtocolError` with them in `problems`; a frame that is not a request ends its connection. A rollout that gives up on its task closes the connection,
 which cancels the task even while a call is in flight.
 
 Control requests and responses support up to **16 MiB (16,777,216 bytes)** of
