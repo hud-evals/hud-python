@@ -25,7 +25,7 @@ from .tools import (
     ReadTool,
     WriteTool,
 )
-from .tools.base import format_chat_result
+from .tools.base import format_chat_result, limit_image_turns
 
 if TYPE_CHECKING:
     import mcp.types as mcp_types
@@ -151,12 +151,13 @@ class OpenAIChatAgent(ToolAgent[ChatCompletionMessageParam, OpenAIChatConfig]):
         if return_token_ids:
             request_kwargs.setdefault("logprobs", True)
 
+        request_messages = limit_image_turns(messages, self.config.image_turns)
         response: ChatCompletion = await self.oai.chat.completions.create(
             model=self.config.model,
             messages=(
-                [{"role": "system", "content": system_prompt}, *messages]
+                [{"role": "system", "content": system_prompt}, *request_messages]
                 if system_prompt is not None
-                else messages
+                else request_messages
             ),
             stream=False,
             **request_kwargs,
