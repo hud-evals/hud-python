@@ -80,6 +80,8 @@ def main() -> None:
     for option in values:
         if option == "--enter":
             kind, _, path = next(values).partition("=")
+            if kind not in (*_NAMESPACES, "user", "cwd"):
+                raise SystemExit(f"hud-enter: unknown namespace {kind}")
             descriptors[kind] = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
         elif option == "--drop-capabilities":
             drop_capabilities = True
