@@ -329,7 +329,7 @@ async def test_in_a_sandbox_the_cli_is_handed_the_relay_and_never_the_hud_key(
 @pytest.mark.e2e
 @pytest.mark.sandbox
 @EVERY_CLI
-async def test_cli_rollouts_one_after_another_on_a_shared_sandbox_are_each_handed_the_relay(
+async def test_cli_rollouts_one_after_another_on_a_shared_sandbox_get_the_relay_and_no_old_home(
     agent_type: str, cli: str, tmp_path: Path
 ) -> None:
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
@@ -347,9 +347,11 @@ async def test_cli_rollouts_one_after_another_on_a_shared_sandbox_are_each_hande
         traces = [await rollout(task(), agent, runtime=runtime) for _ in range(2)]
 
     assert [trace.status for trace in traces] == ["completed", "completed"]
-    assert [capture["env"][MODEL_KEY[cli]] for capture in stub.captures()] == [
+    first, second = stub.captures()
+    assert [first["env"][MODEL_KEY[cli]], second["env"][MODEL_KEY[cli]]] == [
         "hud-process-bound"
     ] * 2
+    assert Path(first["env"][CONFIG_HOME[cli]]).name not in second["temp"]
 
 
 @pytest.mark.e2e

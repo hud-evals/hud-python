@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
 """
 
 STUB = """#!/usr/bin/env python3
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, tempfile, time
 
 behavior = json.load(open({behavior!r}))
 record = {{
@@ -55,6 +55,7 @@ record = {{
         name: open(name).read() for name in sorted(os.listdir(".")) if name.startswith(".hud_")
     }},
     "pid": os.getpid(),
+    "temp": sorted(os.listdir(tempfile.gettempdir())),
 }}
 # Pi reads its model, endpoint and request settings from models.json in its agent directory.
 _pi_home = os.environ.get("PI_CODING_AGENT_DIR")

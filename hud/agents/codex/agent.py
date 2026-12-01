@@ -223,6 +223,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,
+        home: str | None,
         prompt: str,
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
@@ -279,6 +280,8 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                     ]
                 )
 
+        if home is not None:
+            env["CODEX_HOME"] = home
         if endpoint is not None:
             env["INFERENCE_API_KEY"] = endpoint.key
             overrides = {
@@ -305,37 +308,12 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                 *(f"$env:{key}={powershell_quote(value)}" for key, value in env.items()),
                 invocation,
             ]
-            if endpoint is not None:
-                statements = [
-                    "$codexHome=Join-Path ([System.IO.Path]::GetTempPath()) "
-                    "('hud-codex-' + [System.Guid]::NewGuid())",
-                    "New-Item -ItemType Directory -Force -Path $codexHome | Out-Null",
-                    "$env:CODEX_HOME=$codexHome",
-                    *statements[:-1],
-                    f"try {{ {invocation} }} finally {{ Remove-Item -Recurse -Force $codexHome }}",
-                ]
             command = powershell(";".join([*statements, "exit $hudExitCode"]))
         else:
             env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
             cli = " ".join(shlex.quote(arg) for arg in args)
-            statements = ['export PATH="$HOME/.local/bin:$PATH"', f"{env_prefix} {cli}".strip()]
-            if connection is not None:
-                # A guarded connection is bound to the launched process, so exec the CLI itself;
-                # the sandbox is discarded after the rollout, so its CODEX_HOME needs no trap.
-                statements = [
-                    'codex_home=$(mktemp -d "${TMPDIR:-/tmp}/hud-codex.XXXXXX") || exit 1',
-                    'export CODEX_HOME="$codex_home"',
-                    statements[0],
-                    f"exec env {env_prefix} {cli}",
-                ]
-            elif endpoint is not None:
-                statements = [
-                    'codex_home=$(mktemp -d "${TMPDIR:-/tmp}/hud-codex.XXXXXX") || exit 1',
-                    "trap 'rm -rf -- \"$codex_home\"' EXIT",
-                    'export CODEX_HOME="$codex_home"',
-                    *statements,
-                ]
-            command = "; ".join(statements)
+            exec_ = "exec env " if connection is not None else ""
+            command = f'export PATH="$HOME/.local/bin:$PATH"; {exec_}{env_prefix} {cli}'
 
         events = CodexEvents(run, model=self.config.model, started_at=now_iso())
         yield CLILaunch(command, prompt, events.consume, events.finish)

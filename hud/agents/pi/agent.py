@@ -197,6 +197,7 @@ class PiAgent(CLIAgent[PiConfig]):
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,
+        home: str | None,
         prompt: str,
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
@@ -208,6 +209,7 @@ class PiAgent(CLIAgent[PiConfig]):
             )
         if (shell := ssh.capability.params.get("shell", "bash")) in WINDOWS_SHELLS:
             raise RuntimeError(f"pi runs only in POSIX workspaces, not a {shell} shell")
+        assert home is not None
         env = {"INFERENCE_API_KEY": endpoint.key}
         model: dict[str, Any] = {**self.config.model_info, "id": self.config.model}
         if body := self.config.request_body:
@@ -289,17 +291,12 @@ class PiAgent(CLIAgent[PiConfig]):
             if mcp_servers:
                 files["mcp.json"] = json.dumps({"mcpServers": mcp_servers})
 
-            statements = ['pi_home=$(mktemp -d "${TMPDIR:-/tmp}/hud-pi.XXXXXX") || exit 1']
-            if connection is None:
-                statements.append("trap 'rm -rf -- \"$pi_home\"' EXIT")
-            statements.append('export PI_CODING_AGENT_DIR="$pi_home"')
+            statements = [f"pi_home={shlex.quote(home)}", 'export PI_CODING_AGENT_DIR="$pi_home"']
             statements.append('mkdir "$pi_home/extensions"')
             statements.extend(
                 f'printf %s {shlex.quote(body)} > "$pi_home/{name}"' for name, body in files.items()
             )
             statements.append('export PATH="$HOME/.local/bin:$PATH"')
-            # A guarded connection is bound to the launched process, so exec the CLI itself; the
-            # sandbox is discarded after the rollout, so its agent directory needs no trap.
             exec_ = "exec env " if connection is not None else ""
             env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
             statements.append(f"{exec_}{env_prefix} {cli}")

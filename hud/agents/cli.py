@@ -100,7 +100,7 @@ class CLIAgent(Agent[ConfigT_co]):
         endpoint = resolve_model_endpoint(shell, self.provider, gateway=self.config.gateway)
         connection = endpoint.connection if endpoint is not None else None
         kind = shell.params.get("shell", "bash")
-        async with SSHClient.open(shell) as ssh:
+        async with SSHClient.open(shell) as ssh, contextlib.AsyncExitStack() as cleanup:
             executable = await resolve_executable(ssh, self.executable, self.managed_paths)
             if connection is not None and kind not in WINDOWS_SHELLS:
                 # A launcher script (a Node shim) runs the real client as a child, which a
@@ -114,11 +114,32 @@ class CLIAgent(Agent[ConfigT_co]):
                         f"connection only reaches the launched process; put the native "
                         f"{self.executable} binary on PATH or provide the managed runtime bundle"
                     )
+            home = None
+            if endpoint is not None:
+                windows = kind in WINDOWS_SHELLS
+                make = (
+                    powershell(
+                        "(New-Item -ItemType Directory -Path (Join-Path "
+                        "([System.IO.Path]::GetTempPath()) "
+                        "([System.IO.Path]::GetRandomFileName()))).FullName"
+                    )
+                    if windows
+                    else "mktemp -d"
+                )
+                made = await ssh.run(make, check=True, encoding=None)
+                home = cast("bytes", made.stdout).decode().strip()
+                remove = (
+                    powershell(f"Remove-Item -Recurse -Force -LiteralPath {powershell_quote(home)}")
+                    if windows
+                    else f"rm -rf -- {shlex.quote(home)}"
+                )
+                cleanup.push_async_callback(ssh.run, remove, check=True)
             async with self.launch(
                 run,
                 ssh=ssh,
                 executable=executable,
                 endpoint=endpoint,
+                home=home,
                 prompt=prompt,
                 tools=tools,
                 screens=screens,
@@ -142,6 +163,7 @@ class CLIAgent(Agent[ConfigT_co]):
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,
+        home: str | None,
         prompt: str,
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
