@@ -253,10 +253,7 @@ class Step(BaseModel, Generic[SourceT_co]):
     model_config = ConfigDict(extra="forbid")
 
 
-TraceStatus: TypeAlias = Literal["completed", "error", "cancelled"]
-
-# Why the rollout stopped; anything but "done" means a limit cut it off.
-StopReason: TypeAlias = Literal["done", "max_steps", "length", "timeout", "malformed_tool_call"]
+TraceStatus: TypeAlias = Literal["completed", "error", "cancelled", "timeout"]
 
 
 @final
@@ -274,7 +271,6 @@ class Trace(BaseModel):
     steps: list[SerializeAsAny[Step]] = Field(default_factory=list[Step])
 
     status: TraceStatus | None = None
-    stop_reason: StopReason | None = None
     content: str | None = Field(default=None)
     grade: Grade = Field(default_factory=Grade.ungraded)
 
@@ -310,7 +306,7 @@ class Trace(BaseModel):
 
     @property
     def is_error(self) -> bool:
-        return self.status == "error"
+        return self.status in ("error", "timeout")
 
     @property
     def error(self) -> str | None:

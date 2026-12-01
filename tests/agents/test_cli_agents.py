@@ -105,7 +105,7 @@ async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_li
         (capture,) = hung.captures()
         exited = clis.process_exited(capture["pid"])
 
-    assert (trace.status, trace.stop_reason, exited) == ("error", "timeout", True)
+    assert (trace.status, exited) == ("timeout", True)
 
 
 WRITE = clis.claude_assistant(
@@ -810,7 +810,8 @@ async def test_a_pi_answer_cut_off_at_the_output_limit_stops_for_length(tmp_path
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
     (trace,) = (await task().run(PiAgent())).traces
 
-    assert (trace.status, trace.stop_reason, trace.content) == ("completed", "length", "par")
+    last = trace.final(lambda step: step.finish_reason if isinstance(step, AgentStep) else None)
+    assert (trace.status, last, trace.content) == ("completed", "length", "par")
 
 
 @pytest.mark.parametrize(

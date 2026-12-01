@@ -61,7 +61,6 @@ class PiEvents:
         self.aborted = False
         self.pending_calls: dict[str, tuple[ToolCall, str]] = {}
         self.settled = False
-        self.stop_reason: str | None = None
         self.error: str | None = None
 
     def consume(self, line: str) -> None:
@@ -130,7 +129,7 @@ class PiEvents:
                         ToolCall(id=block["id"], name=block["name"], arguments=block["arguments"])
                     )
         usage = message["usage"]
-        stop_reason = self.stop_reason = message["stopReason"]
+        stop_reason = message["stopReason"]
         content = "".join(texts) or None
         self.run.record(
             AgentStep(
@@ -169,8 +168,6 @@ class PiEvents:
             error = error or stderr.strip() or f"pi CLI exited with return code {returncode}"
         elif error is None and not self.settled:
             error = "pi CLI exited without an agent_settled event"
-        elif error is None and self.stop_reason == "length":
-            trace.stop_reason = "length"
 
         if error is not None and stderr:
             trace.extra["stderr"] = stderr

@@ -127,6 +127,7 @@ def get_command(
 
 
 _STEP_SCHEMA_V1 = "hud.step.v1"
+_TRACE_ROOT_SCHEMA_V1 = "hud.trace.v1"
 _UNREAD_V1_STEP_FIELDS = frozenset({"done", "stop_reason", "finish_reason"})
 
 
@@ -151,10 +152,11 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
         if not isinstance(payload, dict):
             continue
         schema = attrs.get(SCHEMA_ATTRIBUTE)
-        if schema == TRACE_ROOT_SCHEMA:
+        if schema in (TRACE_ROOT_SCHEMA, _TRACE_ROOT_SCHEMA_V1):
+            timed_out = schema == _TRACE_ROOT_SCHEMA_V1 and payload.get("stop_reason") == "timeout"
             outcome = {
                 "kind": "outcome",
-                "status": payload.get("status"),
+                "status": "timeout" if timed_out else payload.get("status"),
                 "reward": payload.get("reward"),
                 "error": payload.get("error"),
             }

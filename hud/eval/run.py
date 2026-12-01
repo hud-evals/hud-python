@@ -292,8 +292,7 @@ async def rollout(
                     except Exception as exc:
                         if isinstance(exc, TimeoutError) and deadline.expired():
                             logger.warning("agent timed out after %gs", agent_timeout)
-                            trace.status = "error"
-                            trace.stop_reason = "timeout"
+                            trace.status = "timeout"
                             run.record(
                                 Step(
                                     source="system",
@@ -373,11 +372,10 @@ async def rollout(
             abandoned = True
             detail = f"rollout timed out after {rollout_timeout:g}s during {phase}"
             logger.warning(detail)
-            trace.stop_reason = "timeout"
             if phase not in {"actor cleanup", "cleanup"}:
                 driver.cancel()
             driver.add_done_callback(report_failure)
-            trace.status = "error"
+            trace.status = "timeout"
             run.record(Step(source="system", error=detail))
         await report()
     return trace
@@ -415,7 +413,8 @@ async def _grade(
 
 def _record_failure(run: Run, phase: str, exc: BaseException) -> None:
     detail = "".join(traceback.format_exception_only(exc)).strip()
-    run.trace.status = "error"
+    if run.trace.status != "timeout":
+        run.trace.status = "error"
     run.record(Step(source="system", error=f"[{phase}] {detail}"))
 
 

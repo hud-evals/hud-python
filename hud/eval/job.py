@@ -102,7 +102,6 @@ async def trace_exit(
         "evaluation_result": (
             None if trace.grade == Grade.ungraded() else trace.grade.to_summary()
         ),
-        "stop_reason": trace.stop_reason,
         "metadata": trace.extra or None,
     }
     root: JsonObject = {

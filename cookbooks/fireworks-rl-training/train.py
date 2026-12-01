@@ -253,7 +253,6 @@ class FireworksAgent(Agent):
             )
         )
         run.trace.content = content
-        run.trace.stop_reason = "done"
 
 
 def _sample(trace: Trace) -> Sample | None:

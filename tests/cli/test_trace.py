@@ -10,7 +10,7 @@ from hud import Environment, Task
 from hud.agents import PiAgent
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
-from hud.telemetry.span import PAYLOAD_ATTRIBUTE, SCHEMA_ATTRIBUTE
+from hud.telemetry.span import PAYLOAD_ATTRIBUTE, SCHEMA_ATTRIBUTE, TRACE_ROOT_SCHEMA
 from hud.types import STEP_SCHEMA
 from tests.fixtures import clis
 
@@ -128,6 +128,9 @@ def written_by_0_6(spans: Path) -> None:
     for record in records:
         attributes = record["attributes"]
         payload = attributes.get(PAYLOAD_ATTRIBUTE)
+        if attributes.get(SCHEMA_ATTRIBUTE) == TRACE_ROOT_SCHEMA:
+            attributes[SCHEMA_ATTRIBUTE] = "hud.trace.v1"
+            payload.update(status="error", stop_reason="timeout")
         if attributes.get(SCHEMA_ATTRIBUTE) == STEP_SCHEMA:
             attributes[SCHEMA_ATTRIBUTE] = "hud.step.v1"
             if payload.get("source") == "agent":
@@ -156,6 +159,7 @@ async def test_a_local_trace_written_by_0_6_renders(
         (None, "toolUse"),
         ("Wrote it.", "stop"),
     ]
+    assert result.json[-1]["status"] == "timeout"
 
 
 async def test_a_local_trace_renders_despite_a_record_cut_short(

@@ -26,5 +26,5 @@ async def test_a_real_model_takes_the_workspace_fixture_to_its_reward(
 
     (trace,) = job.traces
     assert (trace.reward, trace.error) == (1.0, None), (
-        f"answered {trace.content!r}, stopped {trace.stop_reason!r}"
+        f"answered {trace.content!r}, ended {trace.status!r}"
     )
