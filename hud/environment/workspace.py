@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import weakref
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
@@ -113,6 +114,14 @@ def _guarded_process_argv(
         "--",
         *argv,
     ]
+
+
+class _TrackedServer(asyncssh.SSHServer):
+    def __init__(self, connections: weakref.WeakSet[asyncssh.SSHServerConnection]) -> None:
+        self._connections = connections
+
+    def connection_made(self, conn: asyncssh.SSHServerConnection) -> None:
+        self._connections.add(conn)
 
 
 class _WindowsJob:
@@ -581,6 +590,7 @@ class Workspace:
         self._hand_over_root = hand_over_root
         self._require_isolation = require_isolation
         self._acceptor: asyncssh.SSHAcceptor | None = None
+        self._connections: weakref.WeakSet[asyncssh.SSHServerConnection] = weakref.WeakSet()
         self._client_key_path: Path | None = None
         self._host_key: asyncssh.SSHKey | None = None
         self._host_pubkey_str: str | None = None
@@ -768,6 +778,7 @@ class Workspace:
                     sock=self._sock,
                     server_host_keys=[self._host_key],
                     authorized_client_keys=str(self._authorized_keys_path),
+                    server_factory=functools.partial(_TrackedServer, self._connections),
                     process_factory=self._handle_process,
                     line_editor=False,
                     keepalive_interval=30,
@@ -785,19 +796,18 @@ class Workspace:
         self._file_tracker = tracker
 
     async def stop(self) -> None:
-        """Stop accepting SSH sessions and release the socket."""
-        await self.discard_sandbox()
-        self._file_tracker = None
+        """End every SSH session, then tear down the sandbox and release the socket."""
         if self._acceptor is not None:
             self._acceptor.close()
-            # close() initiates shutdown; wait_closed() can hang on Windows when a
-            # client connection lingers, so bound it rather than block teardown.
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(self._acceptor.wait_closed(), 5.0)
+            for connection in list(self._connections):
+                connection.close()
+            await self._acceptor.wait_closed()
             self._acceptor = None
         elif self._sock is not None:
             self._sock.close()
         self._sock = None
+        await self.discard_sandbox()
+        self._file_tracker = None
         self._bound_host = None
         self._bound_port = None
         if self._hosts_path is not None:
