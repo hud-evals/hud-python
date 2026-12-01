@@ -1,0 +1,7 @@
+# A robot wire is accepted next to the mcp control the agent acts through.
+base = "demo"
+
+[folders.solve-4080368a]
+task = "solve"
+args = { n = 2, prompt = "what's next?" }
+prompt = "solve 2: what's next?"
