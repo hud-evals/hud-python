@@ -288,9 +288,31 @@ async def test_the_agent_timeout_stops_the_agent_and_still_grades(
     job = await task.run(agent, runtime=LocalRuntime(checked()))
 
     (trace,) = job.traces
-    assert (trace.reward, trace.status, trace.stop_reason) == (1.0, "error", "timeout")
+    assert (trace.reward, trace.status) == (1.0, "timeout")
     assert trace.error is not None
     assert "agent timed out" in trace.error
+
+
+async def test_a_timed_out_run_whose_grading_then_fails_stays_timed_out() -> None:
+    env = Environment("late")
+
+    @env.template()
+    async def fails_to_grade():
+        yield "go"
+        raise RuntimeError("grader exploded")
+
+    class Waits(Agent):
+        async def __call__(self, run: Run) -> None:
+            await asyncio.sleep(30)
+
+    job = await Task(env="late", id="fails_to_grade").run(
+        Waits(AgentConfig(timeout_seconds=0.3)), runtime=LocalRuntime(env)
+    )
+
+    (trace,) = job.traces
+    assert trace.status == "timeout"
+    assert trace.error is not None
+    assert "grader exploded" in trace.error
 
 
 async def test_a_grader_that_raises_leaves_the_run_ungraded() -> None:
@@ -357,9 +379,8 @@ async def test_the_rollout_timeout_ends_the_run_naming_its_phase_and_stops_the_e
     )
 
     (trace,) = job.traces
-    assert (trace.reward, trace.status, trace.stop_reason, trace.error) == (
+    assert (trace.reward, trace.status, trace.error) == (
         0.0,
-        "error",
         "timeout",
         f"rollout timed out after 2s during {phase}",
     )
@@ -428,7 +449,7 @@ async def test_a_rollout_timed_out_on_an_env_served_elsewhere_closes_its_task_th
 
         await eventually(lambda: events == ["task closed"])
     (trace,) = job.traces
-    assert (trace.stop_reason, trace.runtime) == ("timeout", served.url)
+    assert (trace.status, trace.runtime) == ("timeout", served.url)
 
 
 async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
@@ -441,7 +462,7 @@ async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
     job = await task.run(ScriptedAgent("yes"), runtime=never_ready, rollout_timeout=0.3)
 
     (trace,) = job.traces
-    assert (trace.status, trace.stop_reason, trace.runtime) == ("error", "timeout", None)
+    assert (trace.status, trace.runtime) == ("timeout", None)
     assert trace.error is not None
     assert "during provisioning" in trace.error
 
@@ -494,7 +515,7 @@ async def test_a_rollout_timeout_in_teardown_keeps_the_grade_and_lets_teardown_f
     release.set()
 
     (trace,) = job.traces
-    assert (trace.reward, trace.stop_reason) == (1.0, "timeout")
+    assert (trace.reward, trace.status) == (1.0, "timeout")
     assert trace.error is not None
     assert "during actor cleanup" in trace.error
     await eventually(lambda: events == ["torn down"])

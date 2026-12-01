@@ -249,7 +249,7 @@ async def test_a_rollout_timeout_in_teardown_returns_and_lets_teardown_finish(
     release.set()
 
     (trace,) = job.traces
-    assert (trace.reward, trace.stop_reason, trace.error) == (reward, "timeout", error)
+    assert (trace.reward, trace.status, trace.error) == (reward, "timeout", error)
     await eventually(lambda: seen == events)
 
 

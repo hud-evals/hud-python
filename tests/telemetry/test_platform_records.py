@@ -135,7 +135,7 @@ async def test_a_graded_rollout_reports_its_reward_evaluation_and_metadata(
         span["attributes"]["hud.payload"]["task_call"]["result"]
         for request in reporting.requests("telemetry", "POST", "/trace/{id}/telemetry-upload")
         for span in request.json["telemetry"]
-        if span["attributes"].get("hud.schema") == "hud.step.v1"
+        if span["attributes"].get("hud.schema") == "hud.step.v2"
         and span["attributes"]["hud.payload"].get("task_call", {}).get("phase") == "evaluate"
     ]
     assert graded["info"] == {"stdout": stdout}

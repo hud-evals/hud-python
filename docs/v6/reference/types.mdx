@@ -87,8 +87,7 @@ streams to the platform as one schema-tagged span.
 | Member | Type | Description |
 |--------|------|-------------|
 | `steps` | `list[Step]` | The ordered trajectory. |
-| `status` | `"completed" \| "error" \| "cancelled" \| None` | How the rollout ended (`trace.is_error` reads it). |
-| `stop_reason` | `"done" \| "max_steps" \| "length" \| "timeout" \| "malformed_tool_call" \| None` | Why the rollout stopped: anything but `"done"` means a limit cut it off. |
+| `status` | `"completed" \| "error" \| "cancelled" \| "timeout" \| None` | How the rollout ended; `trace.is_error` is true for `"error"` and `"timeout"`. A timed-out rollout stays `"timeout"` whatever fails after it. |
 | `content` | `str \| None` | The final answer (graded). |
 | `grade` | `Grade` | The environment's verdict; an error ("not graded") until graded. |
 | `reward` | `float` | Property: the graded reward (`grade.reward`). |
@@ -105,7 +104,7 @@ setup and prompt once started, partial steps mid-run.
 `messages` and `task_call` lifecycle RPCs). The tool-agent family subclasses it in `hud.agents.types`,
 flat on the skeleton:
 
-- **`AgentStep`** - the model's turn: `content`, `reasoning`, `tool_calls`, `done`, plus `model`,
+- **`AgentStep`** - the model's turn: `content`, `reasoning`, `tool_calls`, `finish_reason` (`"stop"`, `"length"`, `"tool_calls"`, `"refusal"` or `"error"`, whichever provider ran it), plus `model`,
   `usage`, and token-level `sample` when the backend is trainable.
 - **`ToolStep`** - one tool round-trip: the `ToolCall` paired with its `ToolResult`.
 - **`SubagentStep`** - a nested rollout's `Trace`, embedded whole.

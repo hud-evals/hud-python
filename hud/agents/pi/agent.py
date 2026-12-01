@@ -16,7 +16,7 @@ from hud.agents.cli import (
     ModelEndpoint,
 )
 from hud.agents.computer import mcp as computer_mcp
-from hud.agents.types import AgentStep, PiConfig, ToolStep, Usage
+from hud.agents.types import AgentStep, FinishReason, PiConfig, ToolStep, Usage
 from hud.telemetry.context import get_trace_headers
 from hud.types import (
     ContentBlock,
@@ -39,6 +39,21 @@ logger = logging.getLogger(__name__)
 _PI_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
+_FINISH_REASONS: dict[str, FinishReason] = {
+    "stop": "stop",
+    "length": "length",
+    "toolUse": "tool_calls",
+    "error": "error",
+    "aborted": "error",
+}
+
+
+def _finish_reason(stop_reason: str) -> FinishReason:
+    if stop_reason not in _FINISH_REASONS:
+        raise ValueError(f"pi reported an unknown stopReason {stop_reason!r}")
+    return _FINISH_REASONS[stop_reason]
+
+
 class PiEvents:
     def __init__(self, run: Run, *, started_at: str) -> None:
         self.run = run
@@ -46,7 +61,6 @@ class PiEvents:
         self.aborted = False
         self.pending_calls: dict[str, tuple[ToolCall, str]] = {}
         self.settled = False
-        self.stop_reason: str | None = None
         self.error: str | None = None
 
     def consume(self, line: str) -> None:
@@ -115,14 +129,14 @@ class PiEvents:
                         ToolCall(id=block["id"], name=block["name"], arguments=block["arguments"])
                     )
         usage = message["usage"]
-        stop_reason = self.stop_reason = message["stopReason"]
+        stop_reason = message["stopReason"]
         content = "".join(texts) or None
         self.run.record(
             AgentStep(
                 content=content,
                 reasoning="\n".join(thoughts) or None,
                 tool_calls=calls,
-                finish_reason=stop_reason,
+                finish_reason=_finish_reason(stop_reason),
                 model=message.get("responseModel") or message["model"],
                 usage=Usage(
                     prompt_tokens=usage["input"] + usage["cacheRead"] + usage["cacheWrite"],
@@ -154,8 +168,6 @@ class PiEvents:
             error = error or stderr.strip() or f"pi CLI exited with return code {returncode}"
         elif error is None and not self.settled:
             error = "pi CLI exited without an agent_settled event"
-        elif error is None and self.stop_reason == "length":
-            trace.stop_reason = "length"
 
         if error is not None and stderr:
             trace.extra["stderr"] = stderr

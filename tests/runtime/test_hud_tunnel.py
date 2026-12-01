@@ -97,7 +97,7 @@ async def test_a_tunnel_that_keeps_dropping_ends_at_the_deadline_and_releases_th
     )
 
     (trace,) = job.traces
-    assert trace.stop_reason == "timeout"
+    assert trace.status == "timeout"
     assert trace.error is not None
     assert "during starting task" in trace.error
     await eventually(lambda: len(services.requests("runtime", "DELETE", SESSION)) == 1)

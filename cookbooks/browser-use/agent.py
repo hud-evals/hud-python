@@ -53,4 +53,4 @@ class BrowserUseAgent(Agent[BrowserUseConfig]):
                 "urls": history.urls(),
             }
         )
-        run.record(AgentStep(content=run.trace.content, done=history.is_done()))
+        run.record(AgentStep(content=run.trace.content))

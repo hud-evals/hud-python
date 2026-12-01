@@ -158,8 +158,6 @@ class ToolCall(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     annotation: str | None = None
     provider_name: str | None = None
-    # Whether the call's text and PDF results go back to Claude as citable documents.
-    citations_enabled: bool = False
 
     def __str__(self) -> str:
         args_str = ""
@@ -213,7 +211,7 @@ class ToolResult(BaseModel):
             return f"✓ {content_summary}"
 
 
-STEP_SCHEMA = "hud.step.v1"
+STEP_SCHEMA = "hud.step.v2"
 
 StepSource: TypeAlias = Literal["user", "agent", "tool", "task", "subagent", "system"]
 SourceT_co = TypeVar("SourceT_co", covariant=True, default=StepSource)
@@ -255,12 +253,7 @@ class Step(BaseModel, Generic[SourceT_co]):
     model_config = ConfigDict(extra="forbid")
 
 
-TraceStatus: TypeAlias = Literal["completed", "error", "cancelled"]
-
-# Why the rollout stopped; anything but "done" means a limit cut it off.
-StopReason: TypeAlias = Literal["done", "max_steps", "length", "timeout", "malformed_tool_call"]
-
-StopCondition: TypeAlias = Literal["length", "malformed_tool_call"]
+TraceStatus: TypeAlias = Literal["completed", "error", "cancelled", "timeout"]
 
 
 @final
@@ -278,7 +271,6 @@ class Trace(BaseModel):
     steps: list[SerializeAsAny[Step]] = Field(default_factory=list[Step])
 
     status: TraceStatus | None = None
-    stop_reason: StopReason | None = None
     content: str | None = Field(default=None)
     grade: Grade = Field(default_factory=Grade.ungraded)
 
@@ -314,7 +306,7 @@ class Trace(BaseModel):
 
     @property
     def is_error(self) -> bool:
-        return self.status == "error"
+        return self.status in ("error", "timeout")
 
     @property
     def error(self) -> str | None:

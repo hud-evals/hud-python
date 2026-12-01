@@ -196,7 +196,7 @@ async def test_a_hosted_rollout_past_its_deadline_is_cancelled_on_the_platform(
     )
 
     (trace,) = job.traces
-    assert (trace.status, trace.stop_reason) == ("error", "timeout")
+    assert trace.status == "timeout"
     await eventually(lambda: len(services.requests("api", "POST", CANCEL)) == 1, within=10)
     assert services.bodies("api", "POST", CANCEL) == [{"trace_id": str(uuid.UUID(trace.trace_id))}]
 
@@ -213,7 +213,7 @@ async def test_a_platform_that_refuses_the_cancel_still_leaves_the_run_timed_out
     )
 
     (trace,) = job.traces
-    assert (trace.status, trace.stop_reason) == ("error", "timeout")
+    assert trace.status == "timeout"
     assert len(services.requests("api", "POST", CANCEL)) == 1
 
 

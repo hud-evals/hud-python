@@ -126,6 +126,11 @@ def get_command(
     return events
 
 
+_STEP_SCHEMA_V1 = "hud.step.v1"
+_TRACE_ROOT_SCHEMA_V1 = "hud.trace.v1"
+_UNREAD_V1_STEP_FIELDS = frozenset({"done", "stop_reason", "finish_reason"})
+
+
 def _local_events(path: Path) -> list[dict[str, Any]]:
     spans: list[dict[str, Any]] = []
     incomplete = 0
@@ -147,14 +152,19 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
         if not isinstance(payload, dict):
             continue
         schema = attrs.get(SCHEMA_ATTRIBUTE)
-        if schema == TRACE_ROOT_SCHEMA:
+        if schema in (TRACE_ROOT_SCHEMA, _TRACE_ROOT_SCHEMA_V1):
+            timed_out = schema == _TRACE_ROOT_SCHEMA_V1 and payload.get("stop_reason") == "timeout"
             outcome = {
                 "kind": "outcome",
-                "status": payload.get("status"),
+                "status": "timeout" if timed_out else payload.get("status"),
                 "reward": payload.get("reward"),
                 "error": payload.get("error"),
             }
-        elif schema == STEP_SCHEMA and (event := _step_event(payload, span.get("name"))):
+        elif schema in (STEP_SCHEMA, _STEP_SCHEMA_V1) and (
+            event := (_step_event if schema == STEP_SCHEMA else _step_from_v1)(
+                payload, span.get("name")
+            )
+        ):
             events.append(
                 {
                     "id": span.get("span_id"),
@@ -164,6 +174,14 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
                 }
             )
     return [*events, outcome] if outcome is not None else events
+
+
+def _step_from_v1(payload: dict[str, Any], span_name: str | None) -> dict[str, Any] | None:
+    step = {key: value for key, value in payload.items() if key not in _UNREAD_V1_STEP_FIELDS}
+    event = _step_event(step, span_name)
+    if event is not None and event["kind"] == "agent_message":
+        event["finish_reason"] = payload.get("finish_reason")
+    return event
 
 
 def _step_event(payload: dict[str, Any], span_name: str | None) -> dict[str, Any] | None:

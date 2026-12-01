@@ -199,7 +199,7 @@ def write_files(root: Path, files: Mapping[str, bytes | str]) -> None:
             path.write_bytes(content)
 
 
-STEP_SCHEMA = "hud.step.v1"
+STEP_SCHEMA = "hud.step.v2"
 
 
 def spans(trace_id: str | None, span_dir: Path | None = None) -> list[dict[str, Any]]:

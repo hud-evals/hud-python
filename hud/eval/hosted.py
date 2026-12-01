@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("hud.eval")
 
-_TERMINAL_TRACE_STATUSES = frozenset({"completed", "error", "cancelled"})
+_TERMINAL_TRACE_STATUSES = frozenset({"completed", "error", "cancelled", "timeout"})
 _CANCEL_TIMEOUT_SECONDS = 5.0
 
 
@@ -79,7 +79,7 @@ async def hosted_rollout(
         detail = f"hosted rollout {trace_id} did not finish within {rollout_timeout:g}s"
         logger.warning(detail)
         trace = Trace.failed(detail)
-        trace.stop_reason = "timeout"
+        trace.status = "timeout"
     except (HudException, ValueError) as exc:
         logger.warning("hosted rollout failed: %s", exc)
         trace = Trace.failed(str(exc))
@@ -144,6 +144,7 @@ def _fold(state: _TraceState, trace_id: str) -> Trace:
         grade_error = {
             "cancelled": "rollout was cancelled before grading",
             "error": "rollout failed before grading",
+            "timeout": "rollout timed out before grading",
         }.get(trace.status, "rollout finished without a grade")
     evaluation_result = state.get("evaluation_result")
     trace.grade = (
