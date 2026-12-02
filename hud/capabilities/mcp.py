@@ -51,10 +51,7 @@ class MCPClient(CapabilityClient):
 
     async def _reconnect_if_dead(self) -> None:
         async with self._reconnect_lock:
-            if self._closing:
-                raise ConnectionError(
-                    f"MCP client for {self.capability.url} is closed; connect a new one"
-                )
+            self._raise_if_closing()
             if not self._client.is_connected():
                 try:
                     await self._exit_stack.aclose()
@@ -62,7 +59,14 @@ class MCPClient(CapabilityClient):
                     LOGGER.warning(
                         "MCP session to %s died (%r); reconnecting", self.capability.url, exc
                     )
+                self._raise_if_closing()
                 await self._exit_stack.enter_async_context(self._client)
+
+    def _raise_if_closing(self) -> None:
+        if self._closing:
+            raise ConnectionError(
+                f"MCP client for {self.capability.url} is closed; connect a new one"
+            )
 
     async def list_tools(self) -> list[Tool]:
         await self._reconnect_if_dead()
