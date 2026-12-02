@@ -239,7 +239,7 @@ def png(colour: str) -> mcp_types.ImageContent:
     buffer = io.BytesIO()
     Image.new("RGB", (8, 8), colour).save(buffer, format="PNG")
     return mcp_types.ImageContent(
-        type="image", data=base64.b64encode(buffer.getvalue()).decode(), mimeType="image/png"
+        type="image", data=base64.b64encode(buffer.getvalue()).decode(), mime_type="image/png"
     )
 
 
