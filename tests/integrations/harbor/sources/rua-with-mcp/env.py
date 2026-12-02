@@ -6,7 +6,8 @@ from hud import Environment
 from hud.capabilities import Capability
 
 env = Environment("demo")
-env.add_capability(Capability(name="robot", protocol="openpi/0", url="ws://127.0.0.1:8000"))
+env.add_capability(Capability(name="robot", protocol="rua/0", url="ws://127.0.0.1:8000"))
+env.add_capability(Capability.mcp(name="control", url="http://127.0.0.1:8001/mcp"))
 markers = os.environ.get("EXPORT_TEST_MARKERS")
 
 

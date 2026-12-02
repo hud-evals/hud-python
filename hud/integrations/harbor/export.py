@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from hud.eval.task import Task
 
 ALLOWED_PROTOCOLS = ("ssh", "mcp")
-ROBOT_WIRE_PROTOCOLS = ("openpi",)
+ROBOT_WIRE_PROTOCOLS = ("rua",)
 DEFAULT_ANSWER_FILE = "/workspace/answer.txt"
 BUILD_CONTEXT_IGNORE = shutil.ignore_patterns(
     "__pycache__", "*.pyc", ".git", ".venv", "venv", "*.egg-info", ".pytest_cache"

@@ -215,7 +215,7 @@ same-container verifier; exported `task.toml` files do not declare
 `[verifier.environment]`.
 
 Only environments exposing `ssh` or `mcp` capabilities are exportable. A robot
-wire capability (`openpi`) is accepted when the environment also exposes `mcp`, which
+wire capability (`rua`) is accepted when the environment also exposes `mcp`, which
 is what the Harbor agent acts through. The
 task's setup executes once while exporting `instruction.md` and once when the
 container starts the graded task, so setup must be deterministic for its

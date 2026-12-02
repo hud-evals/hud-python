@@ -1,0 +1,3 @@
+# A robot wire alone leaves the Harbor agent nothing to act through.
+base = "demo"
+refusal = { type = "ValueError", message = "declares non-Harbor capabilities ['rua/0']", started = true }
