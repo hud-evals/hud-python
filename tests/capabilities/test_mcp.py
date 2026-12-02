@@ -249,6 +249,24 @@ async def test_a_tool_call_after_the_server_closes_a_reused_connection_reconnect
     assert {tool.name for tool in listed} == {"add", "refuse"}
 
 
+async def test_a_call_after_close_raises_instead_of_reconnecting() -> None:
+    async with (
+        mcp_server(tools()) as served,
+        relayed(served) as (capability, flaky),
+    ):
+        client = await MCPClient.connect(capability)
+        await client.call_tool("add", {"a": 2, "b": 3})
+        await client.close()
+        accepted = flaky.accepted
+
+        with pytest.raises(ConnectionError, match="is closed"):
+            await client.call_tool("add", {"a": 2, "b": 3})
+        with pytest.raises(ConnectionError, match="is closed"):
+            await client.list_tools()
+
+    assert flaky.accepted == accepted
+
+
 async def test_a_cancelled_and_a_timed_out_tool_call_end_and_the_next_one_runs() -> None:
     started: list[str] = []
     server = tools()

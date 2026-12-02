@@ -32,6 +32,7 @@ class MCPClient(CapabilityClient):
         self._client = client
         self._exit_stack = exit_stack
         self._reconnect_lock = asyncio.Lock()
+        self._closing = False
 
     @classmethod
     async def connect(cls, cap: Capability) -> Self:
@@ -50,6 +51,10 @@ class MCPClient(CapabilityClient):
 
     async def _reconnect_if_dead(self) -> None:
         async with self._reconnect_lock:
+            if self._closing:
+                raise ConnectionError(
+                    f"MCP client for {self.capability.url} is closed; connect a new one"
+                )
             if not self._client.is_connected():
                 try:
                     await self._exit_stack.aclose()
@@ -82,4 +87,6 @@ class MCPClient(CapabilityClient):
         return ToolResult.model_validate(raw.model_dump(mode="json", by_alias=True))
 
     async def close(self) -> None:
-        await self._exit_stack.aclose()
+        self._closing = True
+        async with self._reconnect_lock:
+            await self._exit_stack.aclose()
