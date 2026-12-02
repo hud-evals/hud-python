@@ -84,7 +84,7 @@ dev = [
     "pytest-xdist",
     "pytest-timeout",
     "dirty-equals",
-    "ty==0.0.108",
+    "ty==0.0.115",
 ]
 
 [tool.uv]
