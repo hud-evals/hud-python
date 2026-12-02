@@ -1,20 +1,16 @@
 ---
 title: "Environments"
-description: "Reference for the HUD Environment object: registering tasks, capabilities, and lifecycle hooks, plus serving an environment over the wire protocol."
+description: "Reference for hud.Environment: registering task templates, capabilities, and lifecycle hooks, and serving over the control channel."
 icon: "cube"
 ---
 
-An **environment** is the world an agent acts in - a shell, a browser, a desktop, a simulator.
-The `Environment` object is the wire-protocol control handle for one: it holds the capabilities and
-tasks registered against it and answers an agent harness over the [control channel](/v6/internals/control-channel).
-Authoring an `env.py` lives in [creating an environment](/v6/guides/creating-an-environment); this
-page is the object and its serving API.
+An **environment** is the container an agent acts inside, such as a shell, a desktop, or a simulator. The `Environment` object holds the capabilities, lifecycle hooks, and task templates registered against it, and serves them over the [control channel](/v6/internals/control-channel).
+
+To author `env.py` step by step, read [creating environments](/v6/guides/creating-an-environment). This page documents the `Environment` class and serving helpers.
 
 ## The `Environment` object
 
-`hud.Environment` is the lightweight control object the whole file hangs off. When
-served, it acts as the *server* an agent harness connects to: it answers `hello` with its
-capabilities and runs its tasks on request.
+`hud.Environment` is the control handle that an `env.py` module declares. When served, it answers `hello` with its manifest and runs tasks on request.
 
 ```python
 from hud import Environment
@@ -23,51 +19,50 @@ env = Environment(name="environment", version="0.0.1", capabilities=None)
 ```
 
 | Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `name` | `str` | `"environment"` | Environment identity (used as the env-ref name). |
-| `version` | `str` | `"0.0.1"` | Version string surfaced in the manifest. |
-| `capabilities` | `list[Capability] \| None` | `None` | Wire data for services that already exist; see [Capabilities](/v6/reference/capabilities). |
+| --- | --- | --- | --- |
+| `name` | `str` | `"environment"` | Environment name used in task references and deployment. |
+| `version` | `str` | `"0.0.1"` | Version string returned in the manifest. Keyword-only. |
+| `capabilities` | `Sequence[Capability] \| None` | `None` | Wire data for services that already exist. Keyword-only. See [Capabilities](/v6/reference/capabilities). |
+
 ## Methods
 
-You register capabilities, lifecycle hooks, and tasks against the object with these methods. Each
-becomes part of what the environment advertises when it serves.
+Register capabilities, lifecycle hooks, and task templates with these methods. Everything registered becomes part of what the environment serves.
 
 | Method | Description |
-|--------|-------------|
-| `env.template(*, id=None, description="", input=None, returns=None)` | Register a **task template** (an async generator that yields a prompt, then a reward). Returns a `TaskTemplate`; calling it mints a [`Task`](/v6/reference/tasks). |
-| `env.initialize` / `env.shutdown` | Decorators registering hooks run once before serving / on teardown (shutdown runs in reverse order). |
-| `env.task_teardown` | Decorator registering a hook run each time a task session ends: cancelled, closed or graded. A hook that fails is logged and the rest still run. |
-| `env.add_capability(cap)` | Publish concrete wire data, replacing any same-named entry. Call it from an `@env.initialize` hook once a daemon the env runs is up. |
-| `env.capability(name)` | Look up a published [capability](/v6/reference/capabilities) by name. |
-| `env.workspace(root, *, name="shell", track_files=True, **kwargs)` | Attach a [`Workspace`](/v6/reference/capabilities#workspace) serving `name` over `ssh`, wiring its start, publish, and stop lifecycle. File tracking runs unless `track_files=False`. |
-| `await env.end_task()` | Run the `@env.task_teardown` hooks directly; one that fails is logged and the rest still run. |
-| `env.start()` / `env.stop()` | Run the `@env.initialize` / `@env.shutdown` hooks directly (`start` is idempotent until `stop`). |
-| `env.tasks` | The registered templates by id. |
+| --- | --- |
+| `env.template(*, id=None, description="", input=None, returns=None)` | Register a **task template** (an async generator that yields a prompt and then a reward). Calling the returned `TaskTemplate` creates a [`Task`](/v6/reference/tasks). |
+| `env.initialize` | Decorator that registers a startup hook run once before serving. |
+| `env.shutdown` | Decorator that registers a teardown hook run on stop in reverse registration order. |
+| `env.task_teardown` | Decorator that registers a hook run whenever a task session ends (cancelled, closed, or graded). Failing hooks are logged and remaining hooks still run. |
+| `env.add_capability(cap)` | Publish wire data for a capability, replacing any entry with the same name. Call from `@env.initialize` after a daemon binds. |
+| `env.capability(name)` | Return a published [capability](/v6/reference/capabilities) by name. |
+| `env.workspace(root, *, name="shell", track_files=True, **kwargs)` | Attach a [`Workspace`](/v6/reference/capabilities#workspace) serving `name` over `ssh`, including its start, publish, and stop hooks. Enables file tracking unless `track_files=False`. |
+| `await env.end_task()` | Run registered `@env.task_teardown` hooks directly. Failing hooks are logged and remaining hooks still run. |
+| `await env.start()` | Run `@env.initialize` hooks directly. Idempotent until `stop()` runs. |
+| `await env.stop()` | Run `@env.shutdown` hooks directly in reverse order. |
+| `env.tasks` | Dictionary of registered task templates keyed by ID. |
 
-The `@env.template()` decorator takes optional arguments:
+`@env.template()` accepts four optional keyword arguments:
 
 | Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | `str \| None` | Task id (defaults to the function name). |
-| `description` | `str` | Human-readable description, surfaced in the manifest. |
-| `input` | `Any` | Optional type for the agent's input (JSON schema in the manifest). |
-| `returns` | `Any` | Optional type the agent must produce; the answer arrives as an `Answer[T]`. See [Types](/v6/reference/types). |
+| --- | --- | --- |
+| `id` | `str \| None` | Task ID registered on the environment. Defaults to the function name. |
+| `description` | `str` | Human-readable summary published in the manifest. |
+| `input` | `Any` | Optional type for the agent's input, published as JSON schema in the manifest. |
+| `returns` | `Any` | Optional type the agent must produce. The answer arrives as an `Answer[T]`. See [Types](/v6/reference/types). |
 
-Grading and collecting tasks into tasksets are their own topics: see [graders](/v6/reference/graders)
-and [Tasks & Tasksets](/v6/reference/tasks).
+See [Graders](/v6/reference/graders) for grading helpers and [Tasks and Tasksets](/v6/reference/tasks) for task collections.
 
 ## Serving
 
-You rarely serve by hand - `hud eval`, [`task.run()`](/v6/reference/tasks), and `Taskset.run()` bring
-the environment up for you, and the [runtime](/v6/reference/runtime) you pass decides where. To serve one
-yourself, while you iterate or as a container CMD, run `hud serve`:
+`hud eval`, [`task.run()`](/v6/reference/tasks), and `Taskset.run()` start and stop the environment automatically using the selected [runtime](/v6/reference/runtime). To serve an environment manually during development or as a container `CMD`, run `hud serve`:
 
 ```bash
-hud serve env.py                               # tcp://127.0.0.1:8765 while you iterate
-hud serve env.py --host 0.0.0.0 --port 8765    # a container CMD
+hud serve env.py
+hud serve env.py --host 0.0.0.0 --port 8765
 ```
 
-`hud serve` loads the environment and serves it. To do the same from your own code:
+To serve from Python code, load the environment and pass it to `serve`:
 
 ```python
 from hud.environment import load_environment
@@ -77,28 +72,22 @@ await serve(load_environment("env.py"), host="0.0.0.0", port=8765)
 ```
 
 | Function | Description |
-|----------|-------------|
-| `await serve(env, host="127.0.0.1", port=0)` | Start daemons and serve the control channel until cancelled (blocks). |
-| `async with bind(env, host="127.0.0.1", port=0) as server` | Bind the control-channel socket and yield its `asyncio.Server`; leaving the block closes it and cancels its sessions' suspended tasks. Does not start daemons. |
-| `load_environment(path, *, name=None)` | Return the one `Environment` defined at `path` (a `.py` file or directory); `name` selects among several. |
+| --- | --- |
+| `await serve(env, host="127.0.0.1", port=0)` | Start lifecycle hooks and serve the control channel until cancelled. |
+| `async with bind(env, host="127.0.0.1", port=0) as server` | Bind the control-channel socket and yield its `asyncio.Server`. Exiting closes the socket and cancels suspended tasks. Does not run `@env.initialize` hooks. |
+| `load_environment(target, *, name=None, args=None)` | Return the `Environment` defined at `target` (a `.py` file or directory). Pass `name` to select when multiple environments exist. |
 
-A process that talks to the environment over its control channel, such as a simulator the
-environment drives, frames each message with the same helpers the server uses. They are exported from
-`hud.environment`:
+Processes that speak the control channel directly use these framing helpers from `hud.environment`:
 
 | Function | Description |
-|----------|-------------|
-| `await read_frame(reader, *, max_bytes=None)` | Read one newline-delimited JSON frame from an `asyncio.StreamReader`; `None` at EOF. Raises `ValueError` for a frame that is not a JSON object or is larger than `max_bytes`; close the connection after a frame that is too large. |
+| --- | --- |
+| `await read_frame(reader, *, max_bytes=None)` | Read one newline-delimited JSON frame from an `asyncio.StreamReader`, returning `None` at EOF. Raises `ValueError` if the frame is not a JSON object or exceeds `max_bytes`. Close the connection after an oversized frame. |
 | `await send_frame(writer, msg, *, max_bytes=None)` | Write one frame to an `asyncio.StreamWriter` and drain it. |
-| `reply(msg_id, result)` | A JSON-RPC 2.0 success response. |
-| `error(msg_id, code, message)` | A JSON-RPC 2.0 error response. |
+| `reply(msg_id, result)` | Build a JSON-RPC 2.0 success response. |
+| `error(msg_id, code, message)` | Build a JSON-RPC 2.0 error response. |
 
 <Note>
-A dependency that must **own the process main thread** (e.g. Isaac Sim / Omniverse) can't run under
-`hud serve`, which runs the asyncio loop on main. Run `serve(env, host, port)` on a worker thread
-instead and keep the main thread for the dependency.
+A dependency that must own the process main thread (such as Isaac Sim or Omniverse) cannot run under `hud serve`, because `hud serve` runs the asyncio event loop on the main thread. Run `serve(env, host, port)` on a worker thread and reserve the main thread for that dependency.
 </Note>
 
-See [creating an environment](/v6/guides/creating-an-environment) to author one,
-[capabilities](/v6/reference/capabilities) for the access it exposes, and [runtime](/v6/reference/runtime)
-for where it runs.
+Read [creating environments](/v6/guides/creating-an-environment) to build an environment, [Capabilities](/v6/reference/capabilities) to publish protocols, and [Runtimes](/v6/reference/runtime) to control placement.

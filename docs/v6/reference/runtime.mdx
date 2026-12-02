@@ -1,78 +1,67 @@
 ---
 title: "Runtimes"
-description: "Reference for HUD runtimes: local Docker, remote workers, and the platform runtime that decides where each rollout's environment is started and executed."
+description: "Reference for HUD runtimes: LocalRuntime, SubprocessRuntime, DockerRuntime, ModalRuntime, HUDRuntime, HostedRuntime, Shared, and custom providers."
 icon: "rocket"
 ---
 
-A **runtime** chooses where each rollout's environment runs. You pass it to `task.run` /
-`taskset.run` at execution time, and the same task and the same `env.py` run anywhere - only the
-runtime changes.
+A **runtime** decides where each rollout's environment executes. Pass it to `task.run` or `taskset.run` to switch between local processes, containers, cloud sandboxes, and HUD infrastructure without editing `env.py` or your tasks.
 
 ```python
 from hud.runtime import LocalRuntime
 
-await taskset.run(agent, runtime=LocalRuntime("env.py"))   # run env.py's tasks in this process
+await taskset.run(agent, runtime=LocalRuntime("env.py"))
 ```
 
 ## Built-in runtimes
 
-| Runtime | Where the env runs | When to reach for it |
-|---------|--------------------|----------------------|
-| `LocalRuntime("env.py")` | This process, loading your source per rollout | Fastest iteration; local development |
-| `SubprocessRuntime("env.py")` | A child process from your source | Local runs isolated from your process |
-| `DockerRuntime("my-env")` | A fresh local container per rollout | Reproducibility and parity with production |
-| `ModalRuntime("my-env")` | A fresh [Modal](https://modal.com/) sandbox per rollout | Cloud scale, no infra to manage |
-| `Runtime("tcp://host:8765")` | A host you already started | Attaching to a long-lived container or sandbox you own |
-| `Shared(inner, width=N)` | One host from `inner` per environment and runtime config, shared by up to N concurrent connections | Multi-agent evals - agents that share, compete, or coordinate over one live environment |
-| `HUDRuntime()` | A HUD-hosted env, leased by name and tunneled | Local agent loop against a deployed env |
-| `HostedRuntime()` | The whole rollout managed by HUD | Agent and env execute remotely together |
+| Runtime | Where the environment runs | Best used for |
+| --- | --- | --- |
+| `LocalRuntime("env.py")` | In the current Python process | Fast local iteration |
+| `SubprocessRuntime("env.py")` | In a fresh child process per rollout | Process-isolated local runs |
+| `DockerRuntime("my-env")` | In a fresh local container per rollout | Reproducibility and container parity |
+| `ModalRuntime("my-env")` | In a fresh [Modal](https://modal.com/) sandbox per rollout | Cloud scale without managing hosts |
+| `Runtime("tcp://host:8765")` | On a server you started yourself | Attaching to a long-lived host you own |
+| `Shared(inner, width=N)` | On one shared host per environment and config, up to `N` concurrent sessions | Multi-agent evaluations that share one live environment |
+| `HUDRuntime()` | On HUD hosted infrastructure, leased by name and tunneled | Local agent loop against a deployed environment |
+| `HostedRuntime()` | On HUD hosted infrastructure for both agent and environment | Remote end-to-end rollouts |
 
-Every runtime imports from `hud.runtime` (`from hud.runtime import LocalRuntime, DockerRuntime,
-HUDRuntime, HostedRuntime, ModalRuntime, Runtime`). Placing a task yourself with
-`DockerRuntime` or `ModalRuntime` yields a `DockerEndpoint` (with its `container` id) or a
-`ModalEndpoint` (with its `sandbox`), both also in `hud.runtime`.
+All runtimes import from `hud.runtime` (`LocalRuntime`, `SubprocessRuntime`, `DockerRuntime`, `ModalRuntime`, `HUDRuntime`, `HostedRuntime`, `Shared`, `Runtime`). Calling `DockerRuntime` or `ModalRuntime` directly yields a `DockerEndpoint` (with `.container`) or a `ModalEndpoint` (with `.sandbox`), both exported from `hud.runtime`.
 
 <Note>
-**You can usually omit `runtime=`.** A run without one uses its known placement:
+You can often omit `runtime=`. When omitted, HUD infers placement per row:
 
-- a platform taskset (`Taskset.from_api`) runs against its deployed environment over the HUD tunnel (`HUDRuntime`), with the agent loop in this process
-- a row whose `runtime_config` names an image or Compose project starts it under `DockerRuntime`
-- a task created by `@env.template` runs against that environment, in this process
+- A platform taskset (`Taskset.from_api`) runs against its deployed environment over `HUDRuntime`, with the agent loop local.
+- A row whose `runtime_config` sets `image` or `compose` starts under `DockerRuntime`.
+- A task created by `@env.template` runs against that in-process `Environment`.
 
-When none of these apply, `run` raises and lists the runtimes you can pass — it never silently picks
-one. For example, a JSON row with no image needs `runtime=LocalRuntime(env)` or another runtime.
+If none of these rules match (for example, a JSON row with no image), `run` raises `ValueError` and lists the runtimes you can pass.
 </Note>
 
-To deploy an environment to the platform and run against it, see
-[running an eval](/v6/guides/running-an-eval) and
-[deploying to the platform](/v6/guides/creating-an-environment#deploying-to-the-platform).
+See [evaluating agents](/v6/guides/running-an-eval) and [deploying to the platform](/v6/guides/creating-an-environment#deploying-to-the-platform) for hosted workflows.
 
 ## RuntimeConfig
 
-`RuntimeConfig` carries the typed construction input a container-based runtime needs: an image or
-Compose project, hardware, and timeouts. Set it on the runtime (`runtime_config=`) or per row on
-[`Task.runtime_config`](/v6/reference/tasks#task); the runtime merges the two and applies what it
-supports.
+`RuntimeConfig` specifies container launch settings: an image or Compose project, hardware resources, and timeouts. Set it on the runtime (`runtime_config=`) or per row on [`Task.runtime_config`](/v6/reference/tasks#task). The runtime merges both, with task values overriding runtime defaults.
 
 ```python
 from hud.runtime import (
-    ComposeProject,
-    RuntimeConfig,
-    RuntimeGPU,
-    RuntimeLimits,
-    RuntimeResources,
-    RuntimeTPU,
+	ComposeProject,
+	RuntimeConfig,
+	RuntimeGPU,
+	RuntimeLimits,
+	RuntimeResources,
+	RuntimeTPU,
 )
 
 RuntimeConfig(
-    image="my-env",
-    resources=RuntimeResources(
-        cpu=4,
-        memory_mb=8192,
-        storage_mb=32768,
-        gpu=RuntimeGPU(type=["H100", "A100"], count=1),
-    ),
-    limits=RuntimeLimits(startup_timeout_s=300, run_timeout_s=1800),
+	image="my-env",
+	resources=RuntimeResources(
+		cpu=4,
+		memory_mb=8192,
+		storage_mb=32768,
+		gpu=RuntimeGPU(type=["H100", "A100"], count=1),
+	),
+	limits=RuntimeLimits(startup_timeout_s=300, run_timeout_s=1800),
 )
 
 RuntimeConfig(compose=ComposeProject(document="./compose.yaml"))
@@ -80,44 +69,30 @@ RuntimeConfig(resources=RuntimeResources(tpu=RuntimeTPU(type="v5", topology="2x2
 ```
 
 | Field | Description |
-|-------|-------------|
-| `image` | Image to run. |
+| --- | --- |
+| `image` | Container image to run. Mutually exclusive with `compose`. |
 | `compose` | `ComposeProject(document, root, service_access)`. Mutually exclusive with `image`. |
-| `resources` | Placement requests: CPU, memory, disk, acceptable GPU types and count, OS, or TPU slice. |
+| `resources` | Hardware requests: `cpu`, `memory_mb`, `storage_mb`, `gpu`, `os`, or `tpu`. |
 | `limits` | `RuntimeLimits(startup_timeout_s, run_timeout_s)`. |
 
-Support differs per runtime. Providers reject unsupported requirements except `storage_mb`, which
-is best effort: `DockerRuntime` admits against available disk, while providers without disk
-sizing proceed with their default capacity.
-`HUDRuntime` proceeds on the deployed environment's defaults and warns when it ignores CPU, memory,
-or storage requirements; it rejects GPU, OS, TPU, and `limits`. Modal accepts one GPU type.
-Docker and Modal apply `startup_timeout_s` to starting the environment and to waiting for it to
-answer; without it, every runtime waits up to 300 seconds for the environment to answer.
-Docker and Modal tear the environment down after `run_timeout_s`. `LocalRuntime` rejects a
-per-task `runtime_config`.
+Each provider enforces what it supports and rejects unsupported fields, with two exceptions:
 
-`run_timeout_s` bounds the lifetime of the provisioned environment, not the complete rollout.
-Without one, `DockerRuntime` sets no lifetime bound, while `ModalRuntime` and HUD-hosted Modal
-rollouts allow the task's agent timeout (`agent_config.timeout_seconds`) plus 3600 seconds for
-startup, grading, and teardown.
-The optional `rollout_timeout` passed to `Task.run` or `Taskset.run` is the execution deadline
-through grading, including submission, queueing, and provisioning. It is not an upper bound on
-method-return latency: cancellation and trace reporting still run after expiry, and `Taskset.run`
-then flushes telemetry. Once a runtime is placed, the limits it applied are checked: `startup_timeout_s` and
-`run_timeout_s` must be less than `rollout_timeout`, and the agent timeout less than the actor's
-`run_timeout_s`. A limit that does not fit ends the rollout as an error trace naming it. Only
-the agent timeout against `rollout_timeout` is checked before anything starts. When `rollout_timeout` is omitted, the
-SDK adds no overall deadline; configured phase limits and limits imposed by the selected runtime
-still apply.
+- `storage_mb` is best effort. `DockerRuntime` checks available free disk, while providers without disk sizing continue with default storage.
+- `HUDRuntime` uses the deployed environment's defaults and warns when it ignores `cpu`, `memory_mb`, or `storage_mb`. It rejects `gpu`, `os`, `tpu`, and `limits`.
 
-When the SDK owns the environment process, its output is part of the local eval:
-`SubprocessRuntime`, Docker image and Compose runtimes, and Modal image and Compose sandboxes
-stream stdout and stderr directly to the terminal without reformatting them. `LocalRuntime` already shares the eval process's terminal. HUD-hosted
-runtimes retain environment output on the hosted trace instead.
+Additional runtime rules:
+
+- `ModalRuntime` accepts only one GPU type.
+- `DockerRuntime` and `ModalRuntime` apply `startup_timeout_s` to starting the environment and waiting for it to answer. Without it, every runtime waits up to 300 seconds. Both tear down the environment after `run_timeout_s`.
+- `LocalRuntime` rejects per-task `runtime_config`.
+
+`run_timeout_s` bounds the provisioned environment's lifetime rather than the entire rollout. When omitted, `DockerRuntime` sets no lifetime cap, while `ModalRuntime` and HUD-hosted Modal rollouts allow `agent_config.timeout_seconds` plus 3600 seconds for startup, grading, and teardown.
+
+The optional `rollout_timeout` on `Task.run` or `Taskset.run` sets an execution deadline from submission through grading. It does not strictly bound method return latency because cancellation, trace reporting, and telemetry flushing still run after expiry. After placement, HUD verifies that `startup_timeout_s` and `run_timeout_s` are less than `rollout_timeout`, and that the agent timeout is less than the actor's `run_timeout_s`. If any limit violates those bounds, the rollout ends as an error trace naming the failing limit. Only the agent timeout against `rollout_timeout` is checked before placement. When `rollout_timeout` is omitted, configured phase limits and provider limits still apply.
+
+When the SDK owns the environment process (`SubprocessRuntime`, `DockerRuntime`, and `ModalRuntime`), it streams environment stdout and stderr directly to your terminal. `LocalRuntime` shares your process terminal directly. HUD-hosted runtimes attach environment output to the hosted trace instead.
 
 ## Runtime directory
-
-The constructor for each built-in runtime:
 
 ### `LocalRuntime`
 
@@ -125,24 +100,17 @@ The constructor for each built-in runtime:
 LocalRuntime(source, *, env=None, ready_timeout=300.0)
 ```
 
-Runs an environment in the current Python process. The rollout drives its tasks directly, with no
-control channel or tunnels: the agent reaches each capability at the address the environment
-published. `source` can be:
+Runs an environment in the current Python process and serves its control channel on a loopback port. `source` accepts three forms:
 
-- **A `.py` file or directory:** load the environment from that source.
-- **An `Environment`:** reuse that instance.
-- **A `(task) -> Environment` function:** call it for each rollout.
+- A `.py` file or directory to load the environment from.
+- An existing `Environment` instance.
+- A callable `(task) -> Environment` invoked per rollout.
 
-`env` selects an environment by name when loading a source; it defaults to the task's
-environment. `ready_timeout` limits how long initialization can take.
+`env` selects an environment by name when loading from a file or directory, defaulting to `task.env`. `ready_timeout` limits startup wait time in seconds.
 
-Rollouts using the same environment instance run one at a time, including when a
-source or function returns a cached instance. Distinct instances can run concurrently.
+Rollouts targeting the same `Environment` instance serialize automatically, including when a source or callable returns a cached instance. Separate instances run concurrently.
 
-Imported modules share state between runs. Loading a second copy of a package from
-another directory, or a source whose sibling modules (such as its `env.py`) another
-directory's source already imported, raises an error. Use `SubprocessRuntime` for
-separate Python processes.
+Imported modules share Python module state across runs. Loading a second copy of a package from another directory, or a source whose sibling module name collides with an already-imported directory, raises an error. Use `SubprocessRuntime` when you need separate Python processes.
 
 ### `SubprocessRuntime`
 
@@ -150,16 +118,13 @@ separate Python processes.
 SubprocessRuntime(source, *, env=None, ready_timeout=300.0)
 ```
 
-Starts a new process for each rollout and stops it afterward.
+Starts a fresh child process for each rollout and terminates it afterward.
 
-- **`source`** - a `.py` file or directory exporting environments or tasks created by
-  `@env.template`. The source must import all templates and hooks needed for the run.
-- **`env`** - the environment name to serve. Defaults to the task's environment.
-- **`ready_timeout`** - seconds to wait for the process to start serving.
+- `source`: a `.py` file, a directory exporting environments or templates, or an `Environment` whose templates live in one file.
+- `env`: environment name to serve. Defaults to `task.env`.
+- `ready_timeout`: seconds to wait for the process to start serving.
 
-You can also pass an `Environment` whose templates all live in one file; the runtime
-serves that file. Each process runs from its source directory and shares host files
-and ports.
+Each child process runs with its working directory set to the source directory and shares the host filesystem and ports.
 
 ### `DockerRuntime`
 
@@ -167,20 +132,15 @@ and ports.
 DockerRuntime(image=None, *, port=8765, run_args=(), bind_mounts=(), compose_service_socket=None, runtime_config=None, env_vars=None)
 ```
 
-- **`image`** - image name to run; shorthand for `runtime_config.image`.
-- **`port`** - port the image's CMD serves inside the container (the scaffolded `Dockerfile.hud` serves `8765`).
-- **`run_args`** - extra `docker run` flags, e.g. `["--gpus", "all"]` or `["-e", "KEY=VAL"]`. Image environments only.
-- **`bind_mounts`** - `DockerBindMount(source, target, read_only=True)` host paths to mount into the environment (the `main` service of a Compose environment).
-- **`compose_service_socket`** - the host Docker socket to hand a Compose environment that declares `service_access`. Defaults to the local daemon's socket; required when the daemon is remote.
-- **`runtime_config`** - a `RuntimeConfig` (image or Compose file, resources) for finer control.
-- **`env_vars`** - environment variables set in the environment (the `main` service of a Compose environment).
+- `image`: image name to run. Shorthand for `runtime_config.image`.
+- `port`: container control-channel port (`Dockerfile.hud` defaults to `8765`).
+- `run_args`: extra `docker run` flags, such as `["--gpus", "all"]`. Image environments only.
+- `bind_mounts`: sequence of `DockerBindMount(source, target, read_only=True)` host mounts into the environment (the `main` service in Compose).
+- `compose_service_socket`: host Docker socket passed to a Compose environment that declares `service_access`. Defaults to the local daemon socket, and is required when the daemon is remote.
+- `runtime_config`: `RuntimeConfig` specifying an image or Compose project, resources, and limits.
+- `env_vars`: environment variables injected into the environment (the `main` service in Compose).
 
-For Compose environments, the service named `main` must serve HUD's control
-channel on `port`. `DockerRuntime` starts the project and publishes that
-service's control port. Constructor-level `image` is shorthand for
-`runtime_config.image`. Project structure, build hooks, service access, and the
-security override are documented in
-[Compose environments](/v6/experimental/compose#runtime-behavior).
+For Compose environments, the `main` service must serve the HUD control channel on `port`. Read [Compose environments](/v6/experimental/compose#runtime-behavior) for build hooks, service access, and security overrides.
 
 ### `ModalRuntime`
 
@@ -188,15 +148,16 @@ security override are documented in
 ModalRuntime(image_name=None, *, image=None, command=None, app=None, app_name=None, workdir=None, port=8765, runtime_config=None, env_vars=None, sandbox_secrets=None, registry_secret=None)
 ```
 
-- **`image_name`** - published Modal image name (the preferred durable handle), e.g. `ModalRuntime("hud-libero-env")`.
-- **`image`** - an `Image` to build lazily on first use, as an escape hatch.
-- **`command`** - override the serving command (defaults to the scaffolded `hud serve` entrypoint).
-- **`workdir`** - working directory inside the sandbox. Left unset, Modal keeps the image's `WORKDIR`.
-- **`app`** - an already-running, caller-owned Modal app. `ModalRuntime` does not manage its lifecycle.
-- **`app_name`** - a Modal app to look up. Defaults to `hud-envs` when `app` is not supplied; `app` and `app_name` are mutually exclusive.
-- **`port`** / **`env_vars`** - in-sandbox serving port and extra environment variables.
-- **`sandbox_secrets`** - Modal `Secret` objects to attach to the sandbox. Resolve named secrets with `modal.Secret.from_name(...)`; their values never pass through the local process. Sandbox secrets require an image runtime and are rejected for Docker-in-Docker Compose because attaching them to the outer sandbox would not expose them to `main`.
-- **`registry_secret`** - optional Modal `Secret` for pulling a private registry image (`REGISTRY_USERNAME` / `REGISTRY_PASSWORD`). Unused for `modal://` images and Compose.
+- `image_name`: published Modal image name, such as `ModalRuntime("hud-libero-env")`.
+- `image`: `modal.Image` built lazily on first use.
+- `command`: custom serve command overriding the default `hud serve` entrypoint.
+- `workdir`: working directory inside the sandbox. When omitted, Modal keeps the image `WORKDIR`.
+- `app`: already-running, caller-owned Modal app whose lifecycle `ModalRuntime` does not manage.
+- `app_name`: Modal app name to look up. Defaults to `"hud-envs"` when `app` is omitted. Mutually exclusive with `app`.
+- `port`: in-sandbox control-channel port.
+- `env_vars`: extra environment variables for the sandbox.
+- `sandbox_secrets`: Modal `Secret` objects resolved with `modal.Secret.from_name(...)` so values never pass through the local process. Supported for image runtimes only and rejected for Compose.
+- `registry_secret`: optional Modal `Secret` for pulling private registry images (`REGISTRY_USERNAME` and `REGISTRY_PASSWORD`). Ignored for `modal://` images and Compose.
 
 <Accordion title="Running a private Docker image">
 
@@ -205,21 +166,17 @@ import modal
 from hud.runtime import ModalRuntime, RuntimeConfig
 
 ModalRuntime(
-    runtime_config=RuntimeConfig(image="ghcr.io/org/private:tag"),
-    registry_secret=modal.Secret.from_name("registry-creds"),
-    sandbox_secrets=[modal.Secret.from_name("hf-token")],
+	runtime_config=RuntimeConfig(image="ghcr.io/org/private:tag"),
+	registry_secret=modal.Secret.from_name("registry-creds"),
+	sandbox_secrets=[modal.Secret.from_name("hf-token")],
 )
 ```
 
 </Accordion>
 
-For Compose input, `ModalRuntime` runs the project in a Docker-in-Docker
-sandbox in your Modal account and merges `env_vars` into `main` at acquisition
-time. GPU requests require a plain or platform-materialized image; Modal Compose
-rejects them because its nested Docker daemon cannot receive the sandbox GPU.
-See [Compose environments](/v6/experimental/compose#runtime-behavior).
+For Compose projects, `ModalRuntime` runs Docker-in-Docker inside your Modal sandbox and merges `env_vars` into `main` at startup. GPU requests require a plain or materialized image because Modal Compose cannot pass the sandbox GPU into the nested Docker daemon. See [Compose environments](/v6/experimental/compose#runtime-behavior).
 
-Requires the `modal` extra and a configured token.
+`ModalRuntime` requires the `modal` extra (`pip install "hud[modal]"`) and a configured Modal token.
 
 ### `HUDRuntime`
 
@@ -227,7 +184,7 @@ Requires the `modal` extra and a configured token.
 HUDRuntime()
 ```
 
-The SDK leases your deployed env by name and tunnels to its control channel; the agent loop runs local.
+Leases your deployed environment on HUD by name and tunnels to its control channel while your agent loop runs locally.
 
 ### `HostedRuntime`
 
@@ -235,41 +192,26 @@ The SDK leases your deployed env by name and tunnels to its control channel; the
 HostedRuntime(*, poll_interval=5.0)
 ```
 
-- **`poll_interval`** - seconds between trace-status polls while the rollout runs remotely.
+- `poll_interval`: seconds between trace-status polls while the rollout executes remotely.
 
-For example, a task with `RuntimeLimits(run_timeout_s=18_000)` can omit `rollout_timeout` to avoid
-adding an SDK-wide cap. To add one, pass a larger value such as
-`task.run(agent, runtime=HostedRuntime(), rollout_timeout=18_600)`, leaving time for queueing and
-provisioning.
+`HostedRuntime` runs both the environment and the agent remotely on HUD. Your local process submits the rollout and polls the trace until completion.
 
-Where `HUDRuntime` runs the agent loop locally against a tunneled env, `HostedRuntime` runs the
-**whole rollout** remotely, with the agent running alongside the task environment. This process
-only submits the rollout and polls its trace to completion. It supports registered built-in agents;
-[`create_agent`](/v6/reference/agents#create-agent) supplies the gateway-backed ones. Agents with a
-custom `model_client` must use `HUDRuntime` or `LocalRuntime`.
+For long tasks (such as `RuntimeLimits(run_timeout_s=18_000)`), omit `rollout_timeout` or set it above `run_timeout_s` (for example, `rollout_timeout=18_600`) to leave headroom for queueing and provisioning.
+
+`HostedRuntime` supports the registered built-in agents (`claude_cli`, `codex_cli`, and `pi`), which [`create_agent`](/v6/reference/agents#create-agent) returns. Custom `Agent` subclasses run locally against `HUDRuntime`, `LocalRuntime`, `DockerRuntime`, or `ModalRuntime`.
 
 ### `Runtime`
 
 ```python
-Runtime(url, ready_timeout=300, config=None, headers={})
+Runtime(url, config=None, *, ready_timeout=300.0, headers={})
 ```
 
-- **`url`** - control-channel address of an already-running host: `tcp://host:8765`, `tls://host:443` (the same stream inside TLS), or `ws://` / `wss://` (a WebSocket whose binary messages carry it).
-- **`ready_timeout`** - seconds to keep retrying until the environment answers; a forwarded port
-  can accept before the environment behind it serves.
-- **`config`** - the `RuntimeConfig` its provider applied, when known.
-- **`headers`** - sent with a WebSocket address's handshake, e.g. an `Authorization` header.
+- `url`: control-channel address of a running server (`tcp://host:8765`, `tls://host:443`, `ws://...`, or `wss://...`).
+- `config`: the `RuntimeConfig` applied by the provider, when known.
+- `ready_timeout`: seconds to retry connecting until the environment answers. Keyword-only.
+- `headers`: HTTP headers sent on WebSocket handshakes, such as `Authorization`. Keyword-only.
 
-Provisioned runtimes expose `snapshot_session(session_id)` and
-`restore_session(session_id, archive)` for transferring session files to an
-independent verifier. The base runtime is a no-op; providers such as Docker and
-Modal implement the transfer directly on their provisioned endpoint.
-
-The files transferred are the session's directory, `/runtime/sessions/<session id>`
-(`hud.runtime.sessions.session_dir`), where task code writes what a verifier placed elsewhere
-needs. A provider that implements the transfer mounts `SESSION_STATE_ROOT` where every process of
-the environment sees it, archives the directory from the actor's host, and restores it at the same
-path on the verifier's.
+Provisioned endpoints implement `snapshot_session(session_id)` and `restore_session(session_id, source)` to copy session state to a separate verifier environment. The base `Runtime` treats both as no-ops. `DockerRuntime` and `ModalRuntime` archive `/runtime/sessions/<session id>` (`hud.runtime.sessions.session_dir`) from the actor host and restore it at the same path on the verifier host.
 
 ### `Shared`
 
@@ -277,33 +219,24 @@ path on the verifier's.
 Shared(inner, *, width)
 ```
 
-- **`inner`** - the `Provider` that boots each shared host, e.g. `DockerRuntime("my-env")`.
-- **`width`** - how many concurrent connections each host accepts.
+- `inner`: `Provider` that boots each shared host, such as `DockerRuntime("my-env")`.
+- `width`: maximum concurrent sessions allowed per host.
 
-A lease pool with one host per environment and runtime config: a host boots through `inner` on the
-first lease for its key and lives for the enclosing `async with` scope, or until its run timeout,
-when the next lease boots a fresh one. Every rollout of one environment and config in that scope is
-handed the same address - agents
-that need to share, compete, or coordinate in the same environment (the slots of a vectorized
-simulator are one case). Lease
-`width + 1` waits for a slot to free instead of erroring, so `group` and `max_concurrent` keep
-their ordinary meanings. `Taskset.run` scopes a context-manager placement to the call, so a bare
-`runtime=Shared(...)` boots once per `run(...)`; open the scope yourself to keep the host
-warm across several calls:
+`Shared` maintains one host per environment and runtime config. The first lease boots the host through `inner` and keeps it alive for the enclosing `async with` scope (or until its `run_timeout_s`), handing every rollout in that scope the same control-channel address. Requests beyond `width` wait for a slot instead of failing, so `group` and `max_concurrent` work normally.
+
+`Taskset.run` scopes a bare `Shared(...)` instance to that single call. Enter `async with Shared(...)` yourself to keep the host warm across multiple `run()` calls:
 
 ```python
 async with Shared(DockerRuntime("hud-isaac-env"), width=8) as rt:
-    await taskset.run(agent, runtime=rt, group=8)
-    await taskset.run(agent, runtime=rt, group=8)  # same live sim
+	await taskset.run(agent, runtime=rt, group=8)
+	await taskset.run(agent, runtime=rt, group=8)
 ```
 
-`Runtime(url)` needs no wrapping since every caller already dials the same address.
+`Runtime(url)` does not need `Shared` because every caller already connects to the same address.
 
-## Run on your own infra
+## Run on your own infrastructure
 
-A **runtime is just a function**: given a task, start a container somewhere and yield its
-control-channel URL. That one function is the whole integration surface for any provider - Modal, E2B,
-Runloop, your own Kubernetes:
+A custom runtime is an async context manager function that takes a `Task`, starts a container or sandbox, yields a `Runtime` pointing at its control-channel URL, and tears down the sandbox on exit:
 
 ```python run.py
 from contextlib import asynccontextmanager
@@ -311,24 +244,15 @@ from hud.runtime import Runtime
 
 @asynccontextmanager
 async def my_runtime(task):
-    sandbox = await start_my_sandbox(image="my-env")   # your infra brings it up
-    try:
-        yield Runtime(f"tcp://{sandbox.host}:{sandbox.port}")
-    finally:
-        await sandbox.terminate()                       # ...and tears it down
+	sandbox = await start_my_sandbox(image="my-env")
+	try:
+		yield Runtime(f"tcp://{sandbox.host}:{sandbox.port}")
+	finally:
+		await sandbox.terminate()
 
 await taskset.run(agent, runtime=my_runtime)
 ```
 
-`DockerRuntime` and the rest are just built-in versions of this. Anything that starts your image and
-hands back a URL plugs in with no change to the environment or the task - that's what "run anywhere"
-means concretely. Constructed directly, `Runtime(url)` yields itself with a no-op lifecycle, since
-whoever provisioned the host owns teardown.
+`DockerRuntime` and `ModalRuntime` follow this same provider contract. Because the provider receives each `Task`, one function can inspect `task.runtime_config` and route heavier tasks to larger hosts.
 
-Placement can also vary per task: a runtime is called once per rollout with the task row being placed,
-so one callable can route heavier rows to heavier hosts.
-
-The [Daytona cookbook](/v6/cookbooks/daytona) is a complete provider in one file: it builds a
-snapshot from the environment's Dockerfile, creates a sandbox per rollout, reaches the control channel
-over an SSH forward, and deletes the sandbox when the rollout ends. It refuses a task's
-`runtime_config` it does not honor rather than dropping it.
+See the [Daytona cookbook](/v6/cookbooks/daytona) for a complete single-file provider that builds snapshots, opens SSH tunnels to the control channel, cleans up sandboxes, and rejects unsupported `runtime_config` fields.

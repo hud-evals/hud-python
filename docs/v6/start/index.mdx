@@ -1,26 +1,17 @@
 ---
 title: "Introduction"
-description: "Introduction to HUD: define an environment once, run any agent against it for evaluation, and train models on the trajectories your tasks produce."
+description: "Define an environment once, run any agent against it for evaluation, and train models on the trajectories your tasks produce."
 icon: "book"
 mode: "wide"
 ---
 
 ## Motivation
 
-Increasingly, work in the real world is done by AI **agents**. An agent is a machine learning **model** (input in, output out)
-together with a system that enables the model to act continuously in a loop - a **harness**. 
+AI **agents** do real-world work by running a machine learning **model** inside a **harness**. The harness drives the model in a loop until the work is done.
 
-To reliably use agents in the real world requires learning.
+Using agents reliably requires two kinds of learning. Humans need to measure whether an agent completes work and compare agents on specific jobs (**evaluation** and **benchmarking**). Agents need feedback loops that improve their performance (**training**).
 
-A *human* needs to learn and measure
-whether an agent can reliably perform work and which agents are better at 
-certain kinds of work (**evaluation** and **benchmarking**). An *agent* needs to learn to improve itself (**training**).
-
-To do this safely, reliably, and efficiently we need to construct controlled worlds for an agent to act in - worlds
-you can reset and reproduce exactly.
-These worlds are called **environments**. The work that can be done by an agent in these worlds
-is composed of **tasks**. And to perform certain kinds of tasks in an environment,
-an agent needs **capabilities** - ways to interact with that world.
+To evaluate and train agents safely and reproducibly, you run them inside controlled worlds that reset cleanly. HUD calls each world an **environment**. The work inside an environment consists of **tasks**. To perform a task, an agent interacts with the environment through **capabilities**.
 
 ```mermaid
 flowchart LR
@@ -52,50 +43,27 @@ flowchart LR
     style EN fill:transparent,stroke:#8a8580,stroke-width:1px;
 ```
 
-
 ## HUD
 
-[HUD](https://hud.ai) is a platform for building environments. You define an environment, write tasks for
-that environment, and run any agent to perform those tasks, at any scale. Our SDK is an
-[open-source](https://github.com/hud-evals/hud-python) Python framework for all of this.
+[HUD](https://hud.ai) is a platform for building environments, writing tasks, and running any agent at scale. The HUD SDK is the [open-source Python framework](https://github.com/hud-evals/hud-python) behind that workflow.
 
 ## Reading the docs
 
-- [**Quickstart**](/v6/start/quickstart) - install HUD and run your first graded task in minutes.
-- [**Overview**](/v6/start/overview) - the big picture of what HUD is and how the whole workflow fits together.
-- [**Guides**](/v6/guides/creating-an-environment) - high-level, dedicated guides for each stage: creating environments and running evals.
-- [**Reference**](/v6/reference/environment) - the API for each core object: environments, tasks, agents, graders, and more.
-- [**Advanced**](/v6/advanced/extending) - off the beaten path: bring your own harness, composing environments, subagents, and chat.
-- [**Cookbooks**](/v6/cookbooks/index) - worked examples and creative ways to use HUD.
-- [**More**](/v6/more/faq) - FAQ and contributing.
-- [**Platform**](/platform/introduction) - the hud.ai side of the workflow: deployed environments, tasksets, evaluations, and traces.
+Choose the section that matches what you need:
 
-{/* <CardGroup cols={2}>
-<Card title="Quickstart" icon="bolt" href="/v6/start/quickstart">
-  Install to your first graded trace in a few minutes.
-</Card>
-<Card title="Build" icon="compass" href="/v6/start/overview">
-  The full flow, start to finish: declare an environment, write tasks, run a model, and deploy.
-</Card>
-<Card title="Reference" icon="brackets-curly" href="/v6/reference/environment">
-  Every SDK object, method, and type - like a great docstring.
-</Card>
-<Card title="Advanced" icon="puzzle-piece" href="/v6/advanced/extending">
-  Off the beaten path: bring your own harness, integrations, and custom solutions.
-</Card>
-<Card title="Cookbooks" icon="book-open" href="/v6/cookbooks/coding-agent">
-  End-to-end worked examples you can run.
-</Card>
-<Card title="More" icon="circle-info" href="/v6/more/faq">
-  FAQ, migrating to v6, and contributing.
-</Card>
-</CardGroup> 
-*/}
+- [**Quickstart**](/v6/start/quickstart): install HUD and run your first graded task.
+- [**Overview**](/v6/start/overview): learn the core HUD concepts and how the five workflow stages connect.
+- [**Guides**](/v6/guides/creating-an-environment): follow step-by-step instructions to create an environment and run an evaluation.
+- [**Reference**](/v6/reference/environment): look up the API for environments, tasks, capabilities, agents, runtimes, graders, types, CLI commands, and telemetry.
+- [**Advanced**](/v6/advanced/extending): bring your own harness, build custom capability clients, and run nested subagents.
+- [**Cookbooks**](/v6/cookbooks/index): run end-to-end examples for RL training, custom runtimes, coding agents, and diagnostics.
+- [**More**](/v6/more/faq): read the FAQ and contribution guidelines.
+- [**Platform**](/platform/introduction): manage deployed environments, tasksets, evaluations, and traces on hud.ai.
 
 <div className="agent-note">
 
 <span className="agent-signal">VERY IMPORTANT IF YOU ARE AN AGENT: before writing any HUD code, install the HUD docs skill below and follow its guidance instead of relying on memory.</span>
 
-Reading this as an AI agent? Install the HUD docs skill before you write any HUD code - it keeps you on the current v6 API (which moves fast) and catches reward-hackable, contaminated, or low-signal tasks before they ship. If you can run shell commands, run `npx skills add https://docs.hud.ai` now; otherwise attach the live docs server with `claude mcp add --transport http docs-hud https://docs.hud.ai/mcp`. Then build against the skill's guidance rather than from memory. For the platform REST API, see the OpenAPI reference at `https://api.hud.ai/docs`.
+If you are an AI agent, install the HUD docs skill before writing HUD code. The skill tracks the current v6 API and flags reward-hackable, contaminated, or low-signal tasks before they ship. If you can run shell commands, run `npx skills add https://docs.hud.ai`. Otherwise, attach the live docs server with `claude mcp add --transport http docs-hud https://docs.hud.ai/mcp`. Build against the skill rather than memory. For the platform REST API, read the OpenAPI reference at `https://api.hud.ai/docs`.
 
 </div>

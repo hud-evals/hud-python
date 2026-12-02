@@ -1,100 +1,74 @@
 ---
 title: "Evaluating Agents"
-description: "Point an agent at a HUD taskset, pick a runtime for each rollout, run the evaluation, and read the rewards your graders return for every task."
+description: "Run an agent against a HUD taskset, select a runtime for each rollout, and inspect the rewards and traces your graders return."
 icon: "play"
 mode: "wide"
 ---
 
+This guide shows how to evaluate an agent against a local `env.py` or a deployed taskset using `hud eval` or a Python script. When `HUD_API_KEY` is set, every rollout records a trace on [hud.ai](https://hud.ai).
 
-This guide outlines how to run an evaluation: pointing an agent at tasks, choosing where each rollout
-runs, and reading the reward. The `hud eval` command is the central tool for evals: it drives
-every eval and works the same whether your environment is deployed or a local `env.py`. Every rollout
-traces to your [platform](https://hud.ai).
-
-There are two workflows, and they differ only in where the environment lives:
+Choose a workflow based on where the environment lives:
 
 | Workflow | When to use it | Where you start it |
 | --- | --- | --- |
-| [Deployed environment](#running-a-deployed-environment) | The env is built and hosted on the platform | Terminal or platform |
-| [Local environment](#running-a-local-environment) | The `env.py` is on your disk | Terminal or run script |
+| [Deployed environment](#running-a-deployed-environment) | The environment is built and hosted on HUD | Terminal or platform UI |
+| [Local environment](#running-a-local-environment) | The `env.py` file is on your machine | Terminal or Python script |
 
 ## Running a deployed environment
 
-A **deployed environment** has been built and published to the platform with
-[`hud deploy`](/v6/guides/creating-an-environment#deploying-to-the-platform). It runs entirely on hosted
-infra, so there's no local process to manage - you start a run from the terminal or from the platform,
-and both trace to the same place.
+A **deployed environment** has been built and published with [`hud deploy`](/v6/guides/creating-an-environment#deploying-to-the-platform). Rollouts run on HUD's hosted infrastructure with no local environment process.
 
-**From the terminal**, pass the taskset name or id to `hud eval`. The tasks are fetched from the platform
-and each rollout runs remotely on hosted infra.
+**From the terminal**, pass the taskset name or ID to `hud eval`. The CLI fetches the tasks from HUD and launches remote rollouts:
 
 ```bash
 hud eval "My Taskset" claude
 hud eval "My Taskset" claude --all --group 3
 ```
 
-**From the platform**, open [hud.ai](https://hud.ai), pick the environment, choose a taskset and a model,
-and launch - no CLI required. See [evaluations on the platform](/platform/evaluations) for that flow.
+**From the platform**, open [hud.ai](https://hud.ai), choose the environment, select a taskset and a model, and start the job. Read [evaluations on the platform](/platform/evaluations) for the UI workflow.
 
 ### Choosing an agent
 
-The agent name is an [agent type](/v6/reference/agents#agent-types). `claude_cli`, `codex_cli` and `pi`
-run Claude Code, Codex and Pi inside the environment's workspace; `pi` runs open and other
-OpenAI-compatible models. An agent calls its provider with its own key when one is set, and otherwise
-the [HUD gateway](/v6/reference/agents#create-agent) with `HUD_API_KEY`; `--gateway` forces the
-gateway. Switching models is a single flag, and `hud models list` shows every
-model the gateway knows.
+Pass an [agent type](/v6/reference/agents#agent-types) or a gateway model name as the second argument to `hud eval`. The built-in CLI agents (`claude_cli`, `codex_cli`, and `pi`) run Claude Code, Codex, and Pi inside the environment's workspace. `pi` runs open and other OpenAI-compatible models.
+
+An agent uses your direct provider key when one is set. Otherwise, it routes through the [HUD gateway](/v6/reference/agents#create-agent) with `HUD_API_KEY`. Pass `--gateway` to force the gateway. Run `hud models list` to inspect every model available through the gateway.
 
 ```bash
-hud eval "My Taskset" claude_cli --model claude-sonnet-5-5  # a stronger model than the default
+hud eval "My Taskset" claude_cli --model claude-sonnet-5-5
 hud eval "My Taskset" codex_cli --model gpt-6.1-sol
 hud eval "My Taskset" pi --model deepseek/deepseek-v4.1-flash
 ```
 
-`claude` also runs Claude Code, `openai` Codex and `openai_compatible` Pi; see
-[agent types](/v6/reference/agents#agent-types).
+The short names `claude`, `openai`, and `openai_compatible` alias `claude_cli`, `codex_cli`, and `pi`. See [agent types](/v6/reference/agents#agent-types) for details.
 
-For a custom loop - a fine-tuned model, a framework you already use - see
-[bring your own harness](/v6/advanced/extending#bring-your-own-harness).
+To run a custom harness or a fine-tuned model, read [bring your own harness](/v6/advanced/extending#bring-your-own-harness).
 
 ### Reading traces and results
 
-Each rollout is a **trace**: a replayable timeline of everything the agent did and the reward it earned.
-Traces are grouped into a **job** and shown on the [platform](https://hud.ai). You can also read them
-from the terminal:
+Each rollout writes a **trace** containing every agent step and the grader reward. Traces from one evaluation belong to a **job** on [hud.ai](https://hud.ai). You can also inspect jobs and traces from the terminal:
 
 ```bash
-hud jobs list          # recent jobs - id, name, taskset, status
-hud jobs get <job-id>  # the traces in one job
-hud trace get <trace-id>   # a single rollout in full
+hud jobs list
+hud jobs get <job-id>
+hud trace get <trace-id>
 ```
 
 ## Running a local environment
 
-A local environment is an `env.py` on your disk - the usual case while you're still developing it.
-`hud eval` is the way to run it; alternatively you can write your own run script 
-that calls `Taskset.run` the same way when you want programmatic
-control. Both take a [runtime](/v6/reference/runtime), the one argument that decides where each rollout
-runs. The environment definition never changes - only the runtime does.
+During development, your `env.py` lives on disk. Run it from the terminal with `hud eval`, or call `Taskset.run` in Python for programmatic control. Both accept a [runtime](/v6/reference/runtime) that selects where each rollout runs without editing `env.py`.
 
 <Note>
-Where the environment runs is separate from how the agent reaches its model. A local run needs no
-`HUD_API_KEY`, but the `claude`, `openai` and `gemini` agents need a provider key or `HUD_API_KEY`.
-With `HUD_API_KEY` set, local runs also trace to the [platform](https://hud.ai). To check a task without
-a model, run it with an [agent that returns a fixed answer](/v6/advanced/extending#the-agent-seam).
+Environment placement is separate from model authentication. Local runs need no `HUD_API_KEY`, though `claude_cli`, `codex_cli`, and `pi` still need either a provider key or `HUD_API_KEY`. When `HUD_API_KEY` is set, local runs also upload traces to [hud.ai](https://hud.ai). To test a task without calling a model, run an [agent that returns a fixed answer](/v6/advanced/extending#the-agent-seam).
 </Note>
 
 ### With `hud eval`
 
-`hud eval` starts the environment for you, so a local run needs no `hud serve` or Docker. Point it at
-your task source and set `--runtime` to choose where the environment runs.
+`hud eval` starts and stops the local environment for each rollout, so you do not need `hud serve` or Docker. Pass your tasks file and optionally set `--runtime` to change placement.
 
 <div className="guide-row">
 <div className="guide-main">
 
-By default each rollout runs in a child process from your `env.py`. The `--runtime` flag moves that
-placement elsewhere without touching the environment. See [`hud eval`](/v6/reference/cli#hud-eval) for the
-full flag set.
+By default, each local rollout runs in a child process from `env.py`. Change `--runtime` to move execution to Docker, Modal, or HUD hosted infrastructure without editing your tasks. See [`hud eval`](/v6/reference/cli#hud-eval) for all flags.
 
 </div>
 <div className="guide-aside">
@@ -102,10 +76,10 @@ full flag set.
 <p className="aside-label">terminal</p>
 
 ```bash
-hud eval tasks.py claude                  # first task, one rollout
-hud eval tasks.py claude --all            # every task
-hud eval tasks.py claude --all --group 3  # 3 rollouts per task
-hud eval tasks.py claude --runtime hud    # hosted env, local agent loop
+hud eval tasks.py claude
+hud eval tasks.py claude --all
+hud eval tasks.py claude --all --group 3
+hud eval tasks.py claude --runtime hud
 ```
 
 </div>
@@ -113,12 +87,9 @@ hud eval tasks.py claude --runtime hud    # hosted env, local agent loop
 
 ### With a run script
 
-When you want programmatic control - looping over agents, feeding a training pipeline, routing tasks to
-different infra - call `Taskset.run` directly and hand it a [runtime](/v6/reference/runtime) object. This
-is the same eval `hud eval` runs, written out in Python.
+Call `Taskset.run` in Python when you need custom loops, multiple agents, or training integration.
 
-`create_agent` always uses the gateway and needs `HUD_API_KEY`; to call a provider directly,
-[construct its agent](/v6/reference/agents#create-agent).
+`create_agent` always routes through the HUD gateway and requires `HUD_API_KEY`. To call a model provider directly, [instantiate the agent class](/v6/reference/agents#create-agent).
 
 ```python run.py
 import asyncio
@@ -126,40 +97,35 @@ from hud import Taskset
 from hud.agents import create_agent
 from hud.runtime import LocalRuntime
 
-agent = create_agent("claude-sonnet-4-5")
+agent = create_agent("claude-sonnet-4-6")
 ts = Taskset.from_file("tasks.py")
 
 async def main():
-    job = await ts.run(agent, runtime=LocalRuntime("env.py"))
-    print(job.reward)
+	job = await ts.run(agent, runtime=LocalRuntime("env.py"))
+	print(job.reward)
 
 asyncio.run(main())
 ```
 
-The runtime is where you set placement. Swap it for another and the env runs somewhere else, with no
-change to `env.py` or the tasks:
+Swap the runtime argument to move where rollouts execute without changing `env.py` or `tasks.py`:
 
-| Runtime | Where the env runs |
+| Runtime | Where the environment runs |
 | --- | --- |
-| `LocalRuntime("env.py")` | In this process, on your machine |
-| `DockerRuntime("my-env")` | A fresh local container per rollout |
-| `ModalRuntime("my-env")` | A fresh [Modal](https://modal.com) sandbox per rollout |
-| `HUDRuntime()` | Hosted infra, after `hud deploy` |
-| `Runtime("tcp://host:port")` | A host you started yourself |
+| `LocalRuntime("env.py")` | In the current process on your machine |
+| `DockerRuntime("my-env")` | In a fresh local Docker container per rollout |
+| `ModalRuntime("my-env")` | In a fresh [Modal](https://modal.com) sandbox per rollout |
+| `HUDRuntime()` | On HUD hosted infrastructure after `hud deploy` |
+| `Runtime("tcp://host:port")` | On a server you started yourself |
 
-The [runtime reference](/v6/reference/runtime) covers each constructor and how to bring your own.
+Read the [runtime reference](/v6/reference/runtime) for every constructor and custom provider setup.
 
 ### Serving an environment directly
 
-`hud eval` starts and stops the env subprocess for you. `hud serve` instead exposes the same control
-channel as a standalone, long-lived process - useful for talking to a running env from a script, testing
-or testing a packaged image by hand with `hud eval --runtime tcp://host:port`.
+When you want one long-lived environment process instead of per-rollout spawning, run `hud serve`. This lets scripts or manual tests connect over TCP:
 
 ```bash
-hud serve            # auto-detect env.py, bind :8765
+hud serve
 hud serve env.py -p 9000
 ```
 
-Attach to it from a script with `Runtime("tcp://localhost:8765")`, or from `hud eval` with
-`--runtime tcp://localhost:8765`. The [control channel](/v6/internals/control-channel) describes every message
-the channel speaks.
+Connect from Python with `Runtime("tcp://localhost:8765")`, or from the CLI with `hud eval tasks.py claude --runtime tcp://localhost:8765`. See the [control channel reference](/v6/internals/control-channel) for the wire protocol.

@@ -1,22 +1,13 @@
 ---
 title: "Fireworks Serverless RL"
-description: "Train a Fireworks LoRA adapter on rollouts from a HUD environment, with grouped rewards, checkpoints, evaluation, and a path to hosted agent tasks."
+description: "Train a Fireworks LoRA adapter on rollouts from a HUD environment using grouped rewards, calibration, checkpoints, and held-out evaluation."
 icon: "/logo/fireworks.svg"
 ---
 
-A model trainer needs more than prompts. It needs a repeatable interaction, an execution
-environment, and a reward that measures whether the model completed the task. HUD packages those
-pieces together, so the same environment can be used to evaluate a model, collect training
-rollouts, and verify whether training improved it.
-
-This cookbook connects that environment layer to
-[Fireworks Serverless Training](https://docs.fireworks.ai/fine-tuning/training-api/serverless).
-The environment author defines the task and reward. HUD executes the environment and grader.
-Fireworks samples and trains the model. The cookbook handles orchestration, advantages, and datum
-construction between them.
+This cookbook connects a HUD environment to [Fireworks Serverless Training](https://docs.fireworks.ai/fine-tuning/training-api/serverless). Your HUD environment owns the tasks and graders, HUD executes the rollouts, Fireworks samples and trains the LoRA adapter, and the cookbook computes group-relative advantages and training datums between them.
 
 <Card title="Open the source" icon="github" href="https://github.com/hud-evals/hud-python/tree/main/cookbooks/fireworks-rl-training">
-  The complete project includes the environment, training loop, tests, and dependency configuration.
+  Complete project with the environment, training script, tests, and dependency configuration.
 </Card>
 
 ## Architecture
@@ -57,27 +48,22 @@ flowchart TD
     style fireworks fill:#fffaf5,stroke:#fb923c,stroke-width:2px,color:#3d1f0c;
 ```
 
-The boundary between the two systems is explicit:
+Responsibilities divide cleanly between HUD and Fireworks:
 
 | HUD | Fireworks |
 | --- | --- |
 | Defines tasks, tools, state, and graders | Hosts the base model and LoRA adapter |
 | Executes rollouts locally or on hosted runtimes | Samples from an adapter snapshot |
-| Returns rewards and traces | Runs forward, backward, and optimizer operations |
-| Groups repeated attempts at the same task | Stores training state and sampler checkpoints |
+| Returns rewards and traces | Runs forward, backward, and optimizer steps |
+| Groups repeated attempts per task | Stores training state and sampler checkpoints |
 
-The cookbook supplies the `FireworksAgent` adapter, computes group-relative advantages, and converts
-completed traces into Fireworks training datums.
+The cookbook implements `FireworksAgent`, computes group-relative advantages, and converts traces into Fireworks training datums.
 
-The example uses multiplication because it is small and easy to verify. HUD also represents
-environments with browsers, code execution, games, APIs, and stateful tools; the adapter changes
-needed for those environments are covered below.
+The example uses four-digit multiplication so rewards are fast to verify. The final section explains what to change for multi-turn and tool-using environments.
 
 ## Setup
 
-Install [Git](https://git-scm.com/downloads), Python 3.11 or 3.12, and
-[`uv`](https://docs.astral.sh/uv/getting-started/installation/). Then clone the SDK and enter the
-cookbook directory:
+Install [Git](https://git-scm.com/downloads), Python 3.11 or 3.12, and [`uv`](https://docs.astral.sh/uv/getting-started/installation/). Clone the repository and sync dependencies:
 
 ```bash
 git clone https://github.com/hud-evals/hud-python.git
@@ -85,37 +71,31 @@ cd hud-python/cookbooks/fireworks-rl-training
 uv sync
 ```
 
-Run the remaining commands from `hud-python/cookbooks/fireworks-rl-training`.
+Run all remaining commands from `hud-python/cookbooks/fireworks-rl-training`.
 
-Set a Fireworks API key with Serverless Training access:
+Export a Fireworks API key with Serverless Training access:
 
 ```bash
 export FIREWORKS_API_KEY="fw_..."
 ```
 
-The default configuration uses Qwen 3.8 27B (`accounts/fireworks/models/qwen3p8-27b`)
-with tokenizer `Qwen/Qwen3.8-27B`. Fireworks deprecated the Qwen 3.5 9B and Qwen 3.6 27B
-Serverless Training pools; see the
-[Fireworks changelog](https://docs.fireworks.ai/updates/changelog).
-If you change the model, also provide the matching tokenizer and renderer:
+The default configuration targets Qwen 3.8 27B (`accounts/fireworks/models/qwen3p8-27b`) with tokenizer `Qwen/Qwen3.8-27B` and renderer `qwen3_8_disable_thinking` (from `tinker-cookbook>=0.5.7`). Fireworks deprecated the Qwen 3.5 9B and Qwen 3.6 27B pools (see the [Fireworks changelog](https://docs.fireworks.ai/updates/changelog)).
+
+If you select a different base model, pass its matching tokenizer and renderer:
 
 ```bash
 uv run train.py \
-  --base-model "<fireworks-model>" \
-  --tokenizer-model "<hugging-face-tokenizer>" \
-  --renderer "<renderer-name>" \
-  --calibrate
+	--base-model "<fireworks-model>" \
+	--tokenizer-model "<hugging-face-tokenizer>" \
+	--renderer "<renderer-name>" \
+	--calibrate
 ```
 
-Prompt rendering happens on the client, so the base model, tokenizer, and renderer must agree. The
-default renderer, `qwen3_8_disable_thinking` from `tinker-cookbook>=0.5.7`, disables thinking mode.
-`--max-tokens` still limits the entire generated response; a response that reaches the limit may
-not include a final answer.
+Prompt rendering runs on the client, so the base model, tokenizer, and renderer must match. `--max-tokens` caps the full generated response, so responses that hit the cap may omit the final answer.
 
 ## Define the task and reward
 
-The environment is a normal HUD environment. The task yields a prompt, receives the model response,
-and returns a `Grade`:
+`env.py` defines a standard HUD environment whose task yields a prompt and grades the final line as an integer:
 
 ```python env.py
 import re
@@ -124,256 +104,211 @@ from hud import Environment, Grade
 
 env = Environment(name="fireworks-arithmetic")
 
-def grade_final_integer(answer: object, expected: int) -> Grade:
-    text = (answer if isinstance(answer, str) else str(answer)).strip()
-    final = text.splitlines()[-1].strip() if text else ""
-    got = (
-        int(final.replace(",", ""))
-        if re.fullmatch(r"[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)", final)
-        else None
-    )
-    return Grade(
-        reward=1.0 if got == expected else 0.0,
-        content=text,
-        info={"expected": expected, "got": got},
-    )
+def grade_final_integer(answer: str | None, expected: int) -> Grade:
+	text = (answer or "").strip()
+	final = text.splitlines()[-1].strip() if text else ""
+	got = (
+		int(final.replace(",", ""))
+		if re.fullmatch(r"[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)", final)
+		else None
+	)
+	return Grade(
+		reward=1.0 if got == expected else 0.0,
+		content=text,
+		info={"expected": expected, "got": got},
+	)
 
-@env.template()
+@env.template(description="Reward the correct final integer for a multiplication problem.")
 async def multiply(a: int, b: int):
-    answer = yield (
-        f"What is {a} * {b}? Work it out, then put the final integer "
-        "on its own line at the end of your answer."
-    )
-    yield grade_final_integer(answer, a * b)
+	answer = yield (
+		f"What is {a} * {b}? Work it out, then put the final integer on its own "
+		"line at the end of your answer."
+	)
+	yield grade_final_integer(answer, a * b)
 ```
 
-The grader belongs to the environment rather than the trainer. That keeps the task definition
-portable: the same `multiply` task can be run in an evaluation, used with another model, or sent to
-a different training backend without rewriting the reward.
+Because the grader lives inside `env.py`, you can run the same `multiply` task for evaluation or plug it into another training backend without changing the reward.
 
 ## Calibrate the reward
 
-Group-relative training compares repeated attempts at the same task. If every rollout in a group
-receives the same reward, the normalized advantages are zero and the group cannot update the model.
+Group-relative training compares repeated attempts on the same task. If every rollout in a group gets the same reward, normalized advantages are zero and no gradient updates the weights.
 
-Calibration mode samples from the initial adapter and reports the reward spread without taking an
-optimizer step:
+Run calibration mode first to inspect reward spread without taking an optimizer step:
 
 ```bash
 uv run train.py \
-  --calibrate \
-  --tasks-per-step 6 \
-  --group-size 4 \
-  --max-tokens 2048 \
-  --debug-samples 4
+	--calibrate \
+	--tasks-per-step 6 \
+	--group-size 4 \
+	--max-tokens 2048 \
+	--debug-samples 4
 ```
 
-| Metric | Interpretation |
+| Metric | Meaning |
 | --- | --- |
-| `reward_mean` | Overall task difficulty for the current model |
-| `within_group_reward_std` | Training signal available within repeated attempts |
+| `reward_mean` | Average success rate for the current model |
+| `within_group_reward_std` | Reward variation across repeated attempts of the same task |
 
-Positive `within_group_reward_std` confirms reward variation in at least one group. It does not
-prove that the grader is correct. `--debug-samples` prints responses with their rewards and token
-counts; verify that better answers receive higher rewards. If all groups are correct, increase the
-operand range with `--min-a`, `--max-a`, `--min-b`, and `--max-b`. If all groups are incorrect,
-reduce the range or increase `--max-tokens`.
+Positive `within_group_reward_std` confirms that at least one group has reward variation, though it does not prove the grader is bug-free. Inspect the `--debug-samples` output and token counts to confirm that better answers score higher and are not being truncated.
 
-The default uses four-digit operands and a 2,048-token budget. Three-digit tasks were nearly
-saturated on Qwen 3.8 27B, while smaller budgets cut off many answers. Inspect the full
-`--debug-samples` responses and token counts so truncation is not mistaken for arithmetic difficulty.
+- If every group scores `1.0`, widen the operand range with `--min-a`, `--max-a`, `--min-b`, and `--max-b`.
+- If every group scores `0.0`, shrink the operand range or raise `--max-tokens`.
+
+The defaults use four-digit operands and a 2,048-token budget because three-digit tasks nearly saturate Qwen 3.8 27B and tighter token budgets truncate valid solutions.
 
 ## Verify the complete path
 
-After calibration shows useful reward spread, run one bounded training step:
+After calibration confirms reward spread, run one bounded training step:
 
 ```bash
 uv run train.py \
-  --steps 1 \
-  --tasks-per-step 2 \
-  --group-size 4 \
-  --max-tokens 2048 \
-  --eval-tasks 4 \
-  --require-update
+	--steps 1 \
+	--tasks-per-step 2 \
+	--group-size 4 \
+	--max-tokens 2048 \
+	--eval-tasks 4 \
+	--require-update
 ```
 
-Groups with identical rewards cannot update the model. `--require-update` makes the command fail
-instead of silently skipping the optimizer. A successful run verifies authentication, sampling,
-HUD grading, one policy-gradient update, checkpoint creation, and held-out evaluation.
-Sampling or grading errors fail the command in every phase, including calibration and evaluation.
+`--require-update` fails the command if no group had reward spread instead of skipping the optimizer step silently. A passing run verifies authentication, sampling, HUD grading, one policy-gradient update, checkpoint saving, and held-out evaluation. Sampling or grading errors fail the command in every phase.
 
 ## Run the training loop
 
-The default command requests 30 steps × 8 task groups × 8 attempts, or 1,920 training rollouts,
-followed by 16 evaluation rollouts:
+Run the default 30-step training loop (30 steps of 8 task groups with 8 attempts each, totaling 1,920 training rollouts, followed by 16 evaluation rollouts):
 
 ```bash
 uv run train.py
 ```
 
-Each rollout can generate up to 2,048 tokens and incurs Fireworks usage. Charges include prompt
-prefill, sampled output, and training tokens at the selected model's
-[serverless rates](https://docs.fireworks.ai/fine-tuning/training-api/serverless#pricing).
+Each rollout can generate up to 2,048 tokens and incurs Fireworks usage charges for prefill, sampled output, and training tokens at the model's [serverless rates](https://docs.fireworks.ai/fine-tuning/training-api/serverless#pricing).
 
-Each step saves the current adapter for sampling, runs the HUD taskset, converts graded traces into
-training datums, and applies an update when at least one group has reward variation:
+On each step, the loop saves a sampler snapshot, runs the HUD taskset, converts graded traces into training datums, and applies an update whenever at least one group has non-zero spread:
 
-_Conceptual excerpt from `train.py`; this is not standalone code._
+_Conceptual excerpt from `train.py` (not standalone code)._
 
 ```python
 snapshot = training_client.save_weights_for_sampler(
-    f"policy-{step:04d}"
+	f"policy-{step:04d}"
 ).result()
 sampler = service.create_sampling_client(
-    model_path=snapshot.path,
-    tokenizer=tokenizer,
+	model_path=snapshot.path,
+	tokenizer=tokenizer,
 )
 
 job = await taskset.run(
-    agent,
-    runtime=runtime,
-    group=group_size,
+	agent,
+	runtime=runtime,
+	group=group_size,
 )
 
 datums, kept_groups = make_training_batch(job.traces)
 if datums:
-    training_client.forward_backward(
-        datums,
-        "importance_sampling",
-    ).result()
-    training_client.optim_step(adam).result()
+	training_client.forward_backward(
+		datums,
+		"importance_sampling",
+	).result()
+	training_client.optim_step(adam).result()
 ```
 
-`FireworksAgent` adapts the sampler to HUD's `Agent` interface. It records the prompt tokens,
-generated tokens, and sampling logprobs on each trace. `make_training_batch` then:
+`FireworksAgent` wraps the Fireworks sampler as a HUD `Agent` and records prompt tokens, generated tokens, and sampling logprobs on each trace. `make_training_batch` then runs five steps:
 
-1. Groups runs that attempted the same task.
+1. Groups traces that attempted the same task.
 2. Standardizes rewards within each group.
-3. Drops groups with no reward variation.
+3. Drops groups with zero reward variance.
 4. Assigns the group advantage to each generated token.
-5. Builds the datums expected by the Fireworks training client.
+5. Builds the datums required by the Fireworks training client.
 
-Metrics are written to `runs/fireworks-serverless/metrics.jsonl`. Each row includes mean reward,
-within-group reward spread, valid rollout count, retained groups, training datums, whether an update
-was applied, loss, snapshot, and step duration.
+Step metrics write to `runs/fireworks-serverless/metrics.jsonl`, recording mean reward, within-group reward spread, valid rollout count, retained groups, datum count, update status, loss, snapshot path, and step duration.
 
 ## Compare before and after training
 
-Add `--eval-before` to evaluate the initial and final adapters on the same held-out tasks,
-at temperature 0 with the same generation budget:
+Pass `--eval-before` to evaluate both the initial and final adapters on the same held-out tasks at temperature `0` with identical token budgets:
 
 ```bash
 uv run train.py \
-  --eval-before \
-  --steps 8 \
-  --tasks-per-step 16 \
-  --group-size 4 \
-  --eval-tasks 128 \
-  --seed 42 \
-  --max-tokens 2048 \
-  --max-concurrent 8 \
-  --output-dir runs/before-after
+	--eval-before \
+	--steps 8 \
+	--tasks-per-step 16 \
+	--group-size 4 \
+	--eval-tasks 128 \
+	--seed 42 \
+	--max-tokens 2048 \
+	--max-concurrent 8 \
+	--output-dir runs/before-after
 ```
 
-This requests 512 training rollouts and 256 evaluation rollouts. Training repeats 16 task pairs;
-the 128 evaluation tasks are held out. `--seed` controls the task split, not model sampling randomness.
+This command runs 512 training rollouts (16 task pairs repeated across steps) and 256 evaluation rollouts across 128 held-out tasks. `--seed` controls the task split rather than sampling randomness.
 
-The script saves `config.json`, `eval-before.json`, and `eval-after.json`. Each evaluation contains
-the checkpoint, prompts, responses, rewards, grader info, output-token counts, and an
-`at_token_limit` flag. Match results by prompt and inspect both improvements and regressions.
-Report format failures and responses at the token limit alongside accuracy; they can explain a
-change in reward.
+The script writes `config.json`, `eval-before.json`, and `eval-after.json` to the output directory. Each evaluation file stores the checkpoint path, prompts, responses, rewards, grader info, output token counts, and `at_token_limit`. Use a separate `--output-dir` for each experiment.
 
-Use a separate output directory per experiment. Without `--eval-before`, only the final
-evaluation runs.
-
-One run with this configuration applied all eight updates and produced:
+One run with this configuration applied all eight updates with these held-out results:
 
 | Held-out metric | Before | After |
 | --- | ---: | ---: |
-| Correct answers | 100/128 (78.1%) | 126/128 (98.4%) |
+| Correct answers | 100 of 128 (78.1%) | 126 of 128 (98.4%) |
 | Invalid final line | 19 | 0 |
 | Incorrect valid integer | 9 | 2 |
 | Responses at the token limit | 20 | 0 |
 | Mean output tokens | 1,085 | 704 |
 
-Accuracy increased by 20.3 percentage points: 27 tasks improved and one regressed. Twenty
-improvements came from responses previously at the token limit. This measures exact-answer success
-within the fixed budget, with shorter completed responses contributing to the gain. It is one run
-on the multiplication task distribution; repeat across training runs to assess reproducibility.
+Accuracy rose by 20.3 percentage points (27 tasks improved, 1 regressed), with 20 gains coming from responses that previously hit the 2,048-token limit. Repeat across multiple seeds to assess reproducibility.
 
 ## Save and resume
 
-Sampling and training checkpoints serve different purposes:
+Fireworks writes two checkpoint types during training:
 
-| Checkpoint | Contains | Use |
+| Checkpoint | Contents | Purpose |
 | --- | --- | --- |
-| `policy-*`, `final` | Adapter weights | Bind an in-session sampler or promote the adapter |
+| `policy-*`, `final` | Adapter weights | Bind a sampler or promote the adapter |
 | `state-*`, `final-state` | Adapter weights and optimizer state | Resume training |
 
-The script prints the full path as soon as each training checkpoint is saved. Resume from a
-printed `state-NNNN` or `final-state` path:
+The script prints each training checkpoint path as soon as it saves. Resume from a printed `state-NNNN` or `final-state` path:
 
 ```bash
 uv run train.py --resume-from "<account>/<run-id>/state-0005"
 ```
 
-Resume reads the checkpoint's base model before loading the tokenizer. That model overrides
-`--base-model`; the startup banner and `config.json` record the resolved model, tokenizer, and
-renderer. Defaults apply to Qwen 3.8 27B. Other models require both `--tokenizer-model` and
-`--renderer` before sampling or training, because checkpoint metadata does not specify them.
-Start a new run to change base models; resuming does not convert an older adapter to Qwen 3.8.
+Resuming reads the checkpoint's base model before loading the tokenizer and overrides `--base-model`. For any model other than the default Qwen 3.8 27B, pass both `--tokenizer-model` and `--renderer` because checkpoint metadata does not store them. Start a fresh run to switch base models.
 
-The resumed session creates a new Fireworks run and retains the optimizer state. The script prints
-the final `Sampler checkpoint` path. Sampler checkpoints are session-scoped, so use that path to
-identify and
-[promote the checkpoint](https://docs.fireworks.ai/fine-tuning/training-api/serverless#promote-a-sampler-checkpoint-to-a-model)
-before the session is removed.
+A resumed session creates a new Fireworks run while keeping optimizer state. Because sampler checkpoints are session-scoped, use the printed `Sampler checkpoint` path to [promote the checkpoint](https://docs.fireworks.ai/fine-tuning/training-api/serverless#promote-a-sampler-checkpoint-to-a-model) before the session expires.
 
 ## Use another HUD environment
 
-For a local one-turn environment, pass its tasks and environment files:
+To train on a different local single-turn environment, pass `--tasks-file` and `--env-path`:
 
 ```bash
 uv run train.py \
-  --tasks-file "../my-environment/tasks.py" \
-  --env-path "../my-environment/env.py" \
-  --calibrate \
-  --tasks-per-step 6 \
-  --group-size 6
+	--tasks-file "../my-environment/tasks.py" \
+	--env-path "../my-environment/env.py" \
+	--calibrate \
+	--tasks-per-step 6 \
+	--group-size 6
 ```
 
-Calibration needs at least `--tasks-per-step` tasks. A training run needs
-`--tasks-per-step + --eval-tasks`; the script shuffles them deterministically and creates disjoint
-training and evaluation subsets.
+Calibration needs at least `--tasks-per-step` tasks. Full training needs at least `--tasks-per-step + --eval-tasks` tasks so the script can split disjoint training and evaluation subsets.
 
-For a hosted taskset, first
-[deploy the environment](/v6/guides/creating-an-environment#deploying-to-the-platform), sync the
-tasks, and set `HUD_API_KEY`. Then pass the taskset name or id:
+For a hosted taskset, [deploy the environment](/v6/guides/creating-an-environment#deploying-to-the-platform), sync its tasks, set `HUD_API_KEY`, and pass `--taskset`:
 
 ```bash
 uv run train.py \
-  --taskset "my-taskset" \
-  --calibrate \
-  --tasks-per-step 6 \
-  --group-size 6
+	--taskset "my-taskset" \
+	--calibrate \
+	--tasks-per-step 6 \
+	--group-size 6
 ```
 
-A hosted run executes the environment and grader on HUD while the cookbook's `FireworksAgent`
-continues to call the Fireworks sampler from the training process.
+In hosted mode, HUD runs the environment and grader while `FireworksAgent` calls the Fireworks sampler from your training machine.
 
-The included `FireworksAgent` and batch builder support one generated assistant response per rollout.
-Use a different agent adapter and batch builder for tool-using or multi-turn environments so every
-trainable assistant turn is recorded and user and tool-result tokens remain masked.
+The included `FireworksAgent` and `make_training_batch` handle one assistant turn per rollout. For multi-turn or tool-using environments, write an agent adapter and batch builder that record every trainable assistant turn while masking user and tool-result tokens.
 
 ## See also
 
 <CardGroup cols={2}>
   <Card title="Source code" icon="github" href="https://github.com/hud-evals/hud-python/tree/main/cookbooks/fireworks-rl-training">
-    Complete runnable project and unit tests.
+    Runnable project and unit tests.
   </Card>
   <Card title="Designing tasks for training" icon="signal" href="/v6/reference/advice">
-    Build rewards with enough signal to distinguish better trajectories.
+    Build rewards with enough signal to separate better trajectories.
   </Card>
   <Card title="Fireworks Serverless Training" icon={<svg className="size-6 m-0! shrink-0 bg-primary dark:bg-primary-light" aria-hidden="true" style={{ maskImage: "url(/logo/fireworks.svg)", maskRepeat: "no-repeat", maskPosition: "center", maskSize: "contain", WebkitMaskImage: "url(/logo/fireworks.svg)", WebkitMaskRepeat: "no-repeat", WebkitMaskPosition: "center", WebkitMaskSize: "contain" }} />} href="https://docs.fireworks.ai/fine-tuning/training-api/serverless">
     Fireworks setup, lifecycle, pricing, and supported models.

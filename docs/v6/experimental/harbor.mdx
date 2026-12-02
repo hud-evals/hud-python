@@ -1,27 +1,17 @@
 ---
 title: "Harbor interoperability"
-description: "Adapt Harbor tasks into runnable HUD tasksets and Compose artifacts, or import Harbor tasks and job runs into HUD."
+description: "Adapt Harbor task directories into runnable HUD tasksets and Compose artifacts, or import Harbor tasks and job runs into HUD."
 icon: "ship"
 tag: "Experimental"
 ---
 
-Its behavior is part of the SDK contract; its documentation path, naming, and organization may
-change without a major version.
+Harbor interoperability is supported as part of the SDK contract, though its module path, naming, and documentation layout may change without a major version bump.
 
-The **Harbor adapter** (`hud/integrations/harbor/`) translates between Harbor
-task directories and HUD's native `Environment`, `Task`, and `Taskset`
-contracts. `adapt()` packages Harbor tasks without publishing
-images.
-`hud harbor import` brings Harbor tasks and the runs Harbor recorded into a HUD
-taskset, to browse and compare them on the platform without running them again.
+The **Harbor adapter** (`hud/integrations/harbor/`) converts Harbor task directories into HUD `Environment`, `Task`, and `Taskset` objects. `harbor.adapt()` packages Harbor tasks locally without pushing images. `hud harbor import` uploads Harbor tasks and recorded runs into a HUD taskset so you can browse and compare them on the platform without re-running them.
 
 ## Adapt Harbor tasks
 
-A Harbor source is either one task directory or a dataset directory containing
-task directories. Each task contains `task.toml` and `instruction.md`, plus an
-environment image or build recipe and a `tests/` verifier.
-Multi-container sources use Harbor's `environment/docker-compose.yaml` recipe
-name; other Compose-like filenames remain ordinary environment files.
+Pass either one Harbor task directory or a dataset directory containing multiple task directories. Each task directory contains `task.toml`, `instruction.md`, an environment image or build recipe, and a `tests/` verifier. Multi-container tasks use `environment/docker-compose.yaml`. Other Compose-like filenames remain ordinary environment files.
 
 ```python
 from hud.integrations import harbor
@@ -31,22 +21,13 @@ result = harbor.adapt("./terminal-bench")
 job = await result.taskset.run(agent, runtime=DockerRuntime())
 ```
 
-Each returned row carries its instruction and grading configuration in `args`,
-Harbor metadata in `columns`, resource requirements in `runtime_config`, and,
-when declared, a [`Task.verifier`](/v6/experimental/verifier-environments).
-The row's Compose path points into a generated project under `.hud-adapt/`.
-Tasks that cannot be adapted appear in `result.failures`, with every detectable
-finding classified by a stable code. Other tasks in the dataset are still
-packaged.
+Each adapted row stores its instruction and grading configuration in `args`, Harbor metadata in `columns`, resource requirements in `runtime_config`, and an optional [`Task.verifier`](/v6/experimental/verifier-environments). Its Compose path points into a generated project under `.hud-adapt/`.
 
-`AdaptResult.taskset` contains the successfully adapted rows. `AdaptResult.failures` is a tuple of
-`AdaptFailure(task, path, findings)` records, where each finding is an
-`AdaptFinding(code, kind, message)` and `kind` is `contract` or `invalid`. `adapt()` raises
-`ValueError` when the source contains no Harbor task directories.
+`AdaptResult.taskset` holds all adapted rows. `AdaptResult.failures` holds a tuple of `AdaptFailure(task, path, findings)` records for tasks that failed adaptation, where each `AdaptFinding(code, kind, message)` has `kind` set to `"contract"` or `"invalid"`. Valid tasks in the dataset still package when other tasks fail. `adapt()` raises `ValueError` if the directory contains no Harbor tasks.
 
 ```text
 .hud-adapt/<environment>/
-├── compose.yaml               # the Compose project the task rows and `hud deploy` run
+├── compose.yaml               # Compose project run by task rows and hud deploy
 ├── env.py                     # deploy identity
 ├── tasks.json
 └── compose-project/
@@ -56,150 +37,96 @@ packaged.
     └── verifier/              # verifier-environment build context, when declared
 ```
 
-Adaptation requires a Docker-compatible builder when an authored image must be
-built or pulled. Images build for the builder's own platform, and a verifier
-environment builds for the same platform as the task's image. Tasks authored for
-`linux/amd64` often pin dependencies that publish no wheels elsewhere, so adapt
-them with `DOCKER_DEFAULT_PLATFORM=linux/amd64` on an arm64 host.
+Adaptation requires a Docker-compatible builder whenever an authored image must be built or pulled. Images build for the builder's target platform, and verifier environments build for the same platform as the task image. For `linux/amd64` tasks that pin dependencies without arm64 wheels, set `DOCKER_DEFAULT_PLATFORM=linux/amd64` on arm64 hosts.
 
-The artifact is self-contained. Authored build contexts and Compose-relative
-paths are rebased beneath `compose-project/`; task instructions remain in
-`tasks.json`; inline tests remain outside the environment image and are mounted
-read-only for the selected task. Build-only base and verifier services stay in
-the Compose model with `scale: 0` and feed the `main` build through named
-`service:` contexts. The full recipe is covered in
-[Compose environments](/v6/experimental/compose).
+Generated artifacts are self-contained. Authored build contexts and relative paths rebase under `compose-project/`. Task instructions stay in `tasks.json`, and inline `tests/` directories stay outside the environment image and mount read-only per task. Build-only base and verifier services remain in `compose.yaml` with `scale: 0` and feed `main` through `service:` named contexts. See [Compose environments](/v6/experimental/compose) for the full structure.
 
-Tasks with identical environment and phase configuration share one generated
-environment. A task with a verifier environment forms its own group because its
-verifier image and artifact contract are task-specific. Pass `name` to name the
-environment of a single task folder.
+Tasks with identical environment and phase settings share one generated environment. A task with a separate verifier environment gets its own generated environment because its verifier image and artifact contract are task-specific. Pass `name=` when adapting a single task folder to choose its environment name.
 
 ### Run locally
 
-`DockerRuntime()` reads the Compose project from each task row, starts the
-`main` service and its sidecars, and applies the workspace security profile
-automatically.
+`DockerRuntime()` reads the Compose project from each task row, starts `main` and its sidecars, and applies the workspace security profile automatically.
 
-The generated task data is independent from the environment build. Editing an
-instruction, verifier timeout, or inline `tests/` content updates `tasks.json`
-or the mounted test tree without changing the environment image identity.
+Task data stays separate from the environment image. Editing an instruction, verifier timeout, or inline `tests/` script updates `tasks.json` or the mounted test directory without rebuilding the environment image.
 
 ### Deploy and sync
 
-Save the Compose configuration as `runtime.json` in the generated project root:
+Write `runtime.json` in the generated project directory:
 
 ```json
 {"compose": {"document": "compose.yaml", "root": "."}}
 ```
 
-Each generated environment is deployed separately, followed by its task rows:
+Deploy each generated environment and sync its task rows:
 
 ```bash
 hud deploy .hud-adapt/<environment>/env.py --runtime-config .hud-adapt/<environment>/runtime.json
 hud sync tasks my-harbor-tasks .hud-adapt/<environment>/tasks.json
 ```
 
-Hosted deploys build the project privately from the uploaded root; any registry
-image the project uses must be pullable by the hosted builder. The generated
-project can also be built with `docker compose build` and published on owned
-infrastructure; see
-[Build on owned infrastructure](/v6/experimental/compose#build-on-owned-infrastructure).
+Hosted deploys build privately from the uploaded root, so any external registry image referenced by the project must be pullable by the hosted builder. You can also build with `docker compose build` on your own infrastructure (see [Build on owned infrastructure](/v6/experimental/compose#build-on-owned-infrastructure)).
 
 ### Verifier environments
 
-Harbor's `environment_mode = "separate"` and `[verifier.environment]`
-declarations map to an authoritative verifier task. The adapter requires
-`tests/Dockerfile`, builds its filesystem as a build-only service, and preserves
-the agent/verifier phase boundary. Artifact collection, phase ordering, and
-runtime isolation are described in
-[Verifier environments](/v6/experimental/verifier-environments#harbor-verifier-environments).
+Harbor's `environment_mode = "separate"` and `[verifier.environment]` settings map to an authoritative verifier task. The adapter requires `tests/Dockerfile`, builds its root filesystem as a build-only service, and enforces the phase boundary between actor and verifier. See [Harbor verifier environments](/v6/experimental/verifier-environments#harbor-verifier-environments) for artifact collection and isolation details.
 
 ## Supported Harbor surface
 
-The adapter handles:
+The adapter supports:
 
-- an `environment/Dockerfile`, an `environment.docker_image`, or a Compose
-  project; when authored Compose omits `main`, the environment recipe supplies
-  that agent service;
-- the Compose variables Harbor defines (`CONTEXT_DIR`, `MAIN_IMAGE_NAME`,
-  `CPUS`, `MEMORY`, `PREBUILT_IMAGE_NAME`) and literal
-  `[environment.env]` values, which take precedence over the project `.env`;
-- Compose sidecars, including ones that expose no TCP ports;
-- HTTP MCP servers (`sse` and `streamable-http`), healthchecks, network modes,
-  allowlists, phase users, environment variables, and placement requirements;
-- inline verifier scripts and separate verifier Dockerfiles;
-- verifier collect hooks, which run before a shared or a separate verifier, and
-  declared artifact paths from `main` or a sidecar, including directory
-  exclusions and host-side destinations; `/logs/artifacts` starts empty in each
-  run and reaches the verifier in both modes.
+- `environment/Dockerfile`, `environment.docker_image`, or a Compose project (if authored Compose omits `main`, the environment recipe supplies it).
+- Harbor Compose variables (`CONTEXT_DIR`, `MAIN_IMAGE_NAME`, `CPUS`, `MEMORY`, `PREBUILT_IMAGE_NAME`) and literal `[environment.env]` entries, which override `.env`.
+- Compose sidecars, including sidecars that expose no TCP ports.
+- HTTP MCP servers (`sse` and `streamable-http`), healthchecks, network modes, allowlists, phase users, environment variables, and placement requirements.
+- Inline verifier scripts and separate verifier Dockerfiles.
+- Verifier `collect` hooks (run before either a shared or separate verifier) and declared artifact paths from `main` or sidecars, including directory exclusions and host destinations. `/logs/artifacts` starts empty in each run and reaches the verifier in both modes.
 
-Placement requirements are copied to the task that declares them: the main
-environment configures the actor task, and a separate verifier environment can
-configure its verifier task independently. The selected runtime decides whether
-it can provision those requirements.
+Placement requirements attach to the task that declares them: main requirements go on the actor task, and separate verifier requirements go on the verifier task. The runtime enforces what it supports.
 
-stdio MCP servers and skills directories configure Harbor's own agents; the
-adapter accepts them and does not expose them to HUD agents.
+The adapter accepts stdio MCP servers and skills directories (which configure Harbor's own agents) without exposing them to HUD agents.
 
-Unsupported declarations fail during adaptation with a finding of kind
-`contract`: multi-step tasks (`harbor.unsupported.multi_step`), Compose
-variables only the host environment could supply
-(`harbor.unsupported.host_compose_variable`), and Compose `include` and
-`extends` (`harbor.unsupported.compose_include_extends`). Malformed tasks fail
-with findings of kind `invalid`, such as a project whose main service has
-neither an image nor a valid build recipe.
+Unsupported features fail adaptation with `kind="contract"`:
+
+- Multi-step tasks (`harbor.unsupported.multi_step`).
+- Compose variables that only a host environment could supply (`harbor.unsupported.host_compose_variable`).
+- Compose `include` and `extends` (`harbor.unsupported.compose_include_extends`).
+
+Malformed tasks fail with `kind="invalid"`, such as a project whose `main` service has neither an image nor a valid build recipe.
 
 ## Import into HUD
 
-`hud harbor import` copies Harbor task folders and job runs into a taskset, the way
-`harbor publish` and `harbor upload` send them to Harbor Hub:
+`hud harbor import` uploads Harbor task folders and job runs into a HUD taskset, matching `harbor publish` and `harbor upload`:
 
 | Harbor | HUD |
 | --- | --- |
 | `harbor publish ./tasks` | `hud harbor import ./tasks --taskset <name>` |
 | `harbor upload ./jobs/<job>` | `hud harbor import ./jobs/<job> --taskset <name>` |
 
-One import can take both:
+You can import tasks and jobs in one command:
 
 ```bash
 hud harbor import ./terminal-bench ./jobs/2026-10-01__12-00 --taskset tb2
 ```
 
-The command zips the folders it is given (or takes one prepared zip), checks the zip
-against the 1 GiB limit, uploads it to your team's data store, and imports it into the
-taskset. It follows the import until it ends and prints a report of every task, job,
-and trial, with the reason for anything skipped or failed. `--no-wait` returns once the
-import starts; `hud harbor imports` lists imports, `hud harbor report <import-id>` prints
-a report later, and `hud harbor cancel <import-id>` stops a running import. The
-[`hud harbor` reference](/v6/reference/cli#hud-harbor) covers taskset selection and
-every option.
+`hud harbor import` zips the folders (or accepts a prepared `.zip`), enforces the 1 GiB limit, uploads the archive to your team's data store, and imports it into the taskset. It waits for completion and prints a report covering every task, job, and trial with reasons for any skipped or failed items.
 
-`hud harbor import` exits `1` when the import did not complete (stopped, failed, or
-cancelled). Skipped and failed items are listed in the report and do not fail the
-command; `--json` returns the import and the full report for scripts.
+Pass `--no-wait` to return immediately after starting the import. Use `hud harbor imports` to list imports, `hud harbor report <import-id>` to view a report later, and `hud harbor cancel <import-id>` to stop a running import. See the [`hud harbor` reference](/v6/reference/cli#hud-harbor) for all options.
 
-[Harbor import](/platform/harbor-import) describes the zip layout, what an import
-creates, the report, reruns, and limits. The web app's **Import from Harbor** takes the
-same zip, and the taskset's **Imports** tab lists the same imports.
+`hud harbor import` exits `1` if the import stops, fails, or is cancelled. Skipped or failed individual items appear in the report without failing the command. Pass `--json` to read the import status and report in scripts.
 
-Imported tasks are for browsing and comparing runs; HUD cannot run them. To run Harbor
-tasks on HUD, [adapt](#adapt-harbor-tasks) and deploy them.
+Read [Harbor import](/platform/harbor-import) for zip layout, created resources, reruns, and limits. The platform web app's **Import from Harbor** action accepts the same zip archive, and the taskset's **Imports** tab displays the same import records.
+
+Imported tasks are read-only for browsing and comparing runs. To execute Harbor tasks on HUD, [adapt](#adapt-harbor-tasks) and deploy them.
 
 ## Validate the mapping
 
-Run each Harbor task's `solution/solve.sh` against the adapted artifact before
-evaluating a model. The reference solution should exercise the same environment
-and verifier path and produce the expected reward. The generated prompt,
-artifact declarations, and verifier should also be reviewed for answer leakage
-and reward-hacking paths; [Designing tasks for signal](/v6/reference/advice)
-covers that review.
+Run each Harbor task's `solution/solve.sh` against the adapted artifact before evaluating a model. Confirm that the reference solution exercises the environment and verifier path and earns the expected reward. Also review the prompt, artifact declarations, and verifier for leakage or reward shortcuts (see [Designing tasks](/v6/reference/advice)).
 
 ## API surface
 
 | Function | Contract |
 | --- | --- |
-| `harbor.adapt(path, *, hud_requirement=f"hud=={hud.__version__}", name=None) -> AdaptResult` | Package valid tasks as generated Compose environments and native task rows, and return structured failures for the rest. `hud_requirement` installs the controller each image serves (`hud.integrations.harbor.env`); pass a wheel path when adapting from an unreleased checkout. `name` names the generated environment instead of `<dataset>-<digest>`, and then `path` must be one task folder. Raises `ValueError` when no task directories exist. |
+| `harbor.adapt(path, *, hud_requirement=f"hud=={hud.__version__}", name=None) -> AdaptResult` | Package valid tasks as generated Compose environments and `Task` rows, returning structured failures for invalid or unsupported tasks. `hud_requirement` installs the controller (`hud.integrations.harbor.env`) in each image (pass a wheel path from an unreleased checkout). `name` sets the environment name when `path` is a single task folder, replacing `<dataset>-<digest>`. Raises `ValueError` if no task directories exist. |
 
 <CardGroup cols={2}>
 <Card title="Compose environments" icon="cubes" href="/v6/experimental/compose" />

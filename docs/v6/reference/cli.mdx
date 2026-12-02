@@ -1,6 +1,6 @@
 ---
 title: "CLI"
-description: "Reference for the hud command-line interface: init, deploy, projects, sync, eval, and other commands across the HUD lifecycle."
+description: "Reference for the hud command-line interface: init, serve, deploy, eval, project, sync, harbor, qa, jobs, trace, and utility commands."
 icon: "terminal"
 ---
 
@@ -8,84 +8,76 @@ Install the CLI with `uv tool install hud --python 3.12`.
 
 ## Authentication
 
-Get your API key from [hud.ai/project/api-keys](https://hud.ai/project/api-keys), then save it locally:
+Create an API key at [hud.ai/project/api-keys](https://hud.ai/project/api-keys) and save it to `~/.hud/.env`:
 
 ```bash
 hud set HUD_API_KEY=your-key-here
 ```
 
-This stores the key in `~/.hud/.env`. For CI, set `HUD_API_KEY` in the process environment.
+In CI, set `HUD_API_KEY` as an environment variable instead.
 
-The key's team owns what you deploy and sync. `hud whoami` shows the API URL, user, team, and
-role the configured key acts as (`--json` for the full identity).
+The key's team owns everything you deploy and sync. Run `hud whoami` to print the API URL, user, team, and role for the active key (`--json` prints the full object).
 
 ## Flags and output
 
-List, get, create, and status commands accept `--json`. JSON is written to **stdout**; progress and warnings go to **stderr**. With `--json`, a failure is one JSON object on stdout: `{"error": "not_found", "message": "...", "input": {...}, "suggestion": "..."}`. List commands also accept `--quiet` / `-q` for one identifier per line.
+List, get, create, and status commands accept `--json`. JSON goes to **stdout**, and progress messages and warnings go to **stderr**. With `--json`, errors write one JSON object to stdout: `{"error": "not_found", "message": "...", "input": {...}, "suggestion": "..."}`. List commands also accept `--quiet` (`-q`) to print one identifier per line.
 
 | Exit code | Meaning |
-|-----------|---------|
+| --- | --- |
 | `0` | Success |
 | `1` | Failure |
-| `2` | Usage error (bad arguments, or a prompt needed in a non-interactive terminal) |
+| `2` | Usage error (invalid arguments, or confirmation needed in a non-interactive terminal) |
 
-Every command that changes platform state takes `--dry-run`, which previews the action without sending or writing anything, and asks for confirmation before it acts. Pass `--yes` / `-y` to skip the confirmation; without it, the command exits `2` in a non-interactive terminal. For deployment, select local secrets with `--env-file` or skip them with `--no-env`.
+Every command that mutates platform state accepts `--dry-run` (prints the planned action without sending requests or writing files) and prompts for confirmation before acting. Pass `--yes` (`-y`) to confirm non-interactively. Without `--yes`, mutating commands exit with code `2` when stdin is not a TTY. On `hud deploy`, select local secrets with `--env-file` or skip them with `--no-env`.
 
-If the HUD API deprecates a route that `hud` calls, `hud` prints a warning to stderr with the route's sunset date and replacement. Upgrade `hud` when you see one. SDK code receives it as `hud.utils.exceptions.HudDeprecationWarning`, a `FutureWarning`.
+When the HUD API deprecates a route that `hud` calls, the CLI prints a warning to stderr naming the sunset date and replacement. SDK callers receive `hud.utils.exceptions.HudDeprecationWarning` (a `FutureWarning`).
 
-Resource commands use noun-verb grammar (`hud jobs list`, `hud models list`).
+Resource commands follow noun-verb order (such as `hud jobs list` and `hud models list`).
 
-## Build & iterate
+## Build and iterate
 
 ### `hud init`
 
-Start a new environment package in a fresh `<name>` directory. HUD provides example environments from the SDK
-repository; a named non-interactive run uses `coding` by default. In a source checkout, `hud init`
-copies the matching `environments/` directory. An installed release
-fetches the matching SDK tag and extracts that same directory, so the example always matches the
-installed SDK rather than `main`.
+Create a new environment package in `<name>` from one of the built-in examples. In a source checkout, `hud init` copies the matching `environments/` folder. In an installed release, it downloads the matching SDK release tag so the scaffold matches your installed SDK version.
 
 ```bash
-hud init                              # choose an example interactively
-hud init my-env                       # coding → ./my-env
-hud init my-env --template cua        # computer use → ./my-env
-hud init my-env --template blank      # minimal scaffold → ./my-env
-hud init my-env --dir envs            # coding → ./envs/my-env
+hud init
+hud init my-env
+hud init my-env --template cua
+hud init my-env --template blank
+hud init my-env --dir envs
 ```
 
 | Option | Description |
-|--------|-------------|
-| `--template`, `-t` | Example environment to use: `coding`, `cua`, `blank`, or `argument-hints`. Omit for the interactive picker; a named non-interactive run uses `coding`. |
+| --- | --- |
+| `--template`, `-t` | Example environment: `coding`, `cua`, `blank`, or `argument-hints`. Omit for an interactive picker. Non-interactive runs with a name default to `coding`. |
 | `--dir`, `-d` | Parent directory (default `.`). |
 | `--force`, `-f` | Overwrite existing files. |
-| `--json` | Structured result on stdout. |
-| `--dry-run` | Print the planned scaffold without writing files. |
+| `--json` | Write structured JSON to stdout. |
+| `--dry-run` | Print the planned scaffold without creating files. |
 
 ### `hud serve`
 
-Serve an environment's control channel locally (tcp JSON-RPC).
+Serve an environment's TCP JSON-RPC control channel locally.
 
 ```bash
-hud serve                                   # auto-detect env.py
-hud serve env:env                           # explicit module:attribute
+hud serve
+hud serve env:env
 hud serve env.py -p 9000
-hud serve pkg.mod:make_env --arg name=demo  # call a factory that returns the Environment
+hud serve pkg.mod:make_env --arg name=demo
 ```
 
 | Option | Default | Description |
-|--------|---------|-------------|
-| `--port`, `-p` | `8765` | Port to serve on. |
-| `--host` | `127.0.0.1` | Interface to bind (use `0.0.0.0` inside containers). |
-| `--arg` | - | `key=value` passed to a factory target (repeatable). |
-| `--verbose`, `-v` | - | Detailed logs. |
-| `--json` | - | Structured output on stdout. |
+| --- | --- | --- |
+| `--port`, `-p` | `8765` | Port to bind. |
+| `--host` | `127.0.0.1` | Interface to bind (`0.0.0.0` inside containers). |
+| `--arg` | None | `key=value` passed to a factory target (repeatable). |
+| `--verbose`, `-v` | `False` | Enable detailed logs. |
+| `--json` | `False` | Write structured JSON to stdout. |
 
 ### `hud deploy`
 
-Build **and** publish to HUD infra in one step. The environment's name comes
-from the `Environment(...)` declaration in code; deploying the same name again
-rebuilds that environment. Use `--name` to select the registry identity.
-Separately configure the image's entrypoint to serve that environment.
+Build and publish an environment image to HUD. The environment name comes from the `Environment(...)` declaration in your code. Re-deploying the same name rebuilds that environment. Pass `--name` to select one environment when multiple declarations exist, and configure your image entrypoint to serve that environment.
 
 ```bash
 hud deploy
@@ -94,196 +86,159 @@ hud deploy --project <name-or-id>
 ```
 
 | Option | Description |
-|--------|-------------|
-| `--name` | Which `Environment(...)` name to register when the directory's `.py` files (searched recursively, skipping `.venv`, `node_modules`, caches) declare more than one. |
-| `--env`, `-e` | Env var `KEY=VALUE` (repeatable). Upserts registry secrets. |
-| `--env-file` | Upsert registry secrets from this file. Keys omitted from the file are kept. |
-| `--no-env` | Skip seeding from a local `.env` on first deploy. Rebuilds already skip `.env` unless `--env-file` is passed. |
-| `--build-arg` | Docker build arg `KEY=VALUE` (repeatable). Omit on a rebuild to keep the registry's stored args. |
-| `--secret` | Docker build secret for this build only, e.g. `--secret id=GITHUB_TOKEN,env=GITHUB_TOKEN` (`src=` also works). |
-| `--no-cache` | Disable the remote build cache. |
-| `--project` | One-command Project override by name or ID. Falls back to the directory Project, `HUD_DEFAULT_PROJECT`, then the team default. |
-| `--runtime` | Persist a registry default runtime for tasks that do not specify one: `hud` or `modal`. |
-| `--runtime-config` | JSON `RuntimeConfig` to persist as the registry default (compose, resources, limits). Must set at least one field. |
-| `--json` | Structured result on stdout. |
+| --- | --- |
+| `--name` | `Environment(...)` name to register when `.py` files in the tree (excluding `.venv`, `node_modules`, and caches) declare more than one. |
+| `--env`, `-e` | Secret `KEY=VALUE` (repeatable). Upserts onto stored registry secrets. |
+| `--env-file` | Upsert registry secrets from a file. Keys absent from the file remain stored. |
+| `--no-env` | Skip seeding secrets from a local `.env` on first deploy. Rebuilds already ignore `.env` unless `--env-file` is passed. |
+| `--build-arg` | Docker build argument `KEY=VALUE` (repeatable). Omit on rebuild to keep stored build args. |
+| `--secret` | Build-time Docker secret for this build only, such as `--secret id=GITHUB_TOKEN,env=GITHUB_TOKEN` (`src=` is also supported). |
+| `--no-cache` | Disable the remote Docker build cache. |
+| `--project` | One-command Project override by name or ID. Falls back to the directory Project, `HUD_DEFAULT_PROJECT`, and then the team default. |
+| `--runtime` | Persist a default registry runtime (`hud` or `modal`) for tasks that do not specify one. |
+| `--runtime-config` | Path to a JSON `RuntimeConfig` file to persist as the registry default (compose, resources, limits). Must set at least one field. |
+| `--json` | Write structured JSON to stdout. |
 | `--dry-run` | Print the deploy plan without uploading or prompting. A first deploy with an unresolved `.env` reports `dotenv_pending`. |
 | `--yes`, `-y` | Skip the deploy confirmation (required when stdin is not a TTY). |
 
-`--env` / `--env-file` upsert onto the registry's existing secrets. Omitting them on a rebuild keeps whatever is already stored. A first deploy that finds a local `.env` prompts once for that invocation (or needs `--env-file` / `--no-env` when stdin is not a TTY).
+`--env` and `--env-file` upsert onto existing registry secrets. Omitting them on a rebuild preserves stored secrets. On a first deploy that finds a local `.env`, `hud deploy` prompts once interactively, or requires `--env-file` or `--no-env` when stdin is not a TTY.
 
 ## Evaluate
 
 ### `hud eval`
 
-Run and grade tasks from a Python file, a directory, JSON/JSONL, or a platform taskset.
+Run and grade tasks from a Python file, directory, JSON or JSONL file, or platform taskset.
 
 ```bash
 # Split layout (hud init): templates in env.py, task rows in tasks.py
 hud eval tasks.py claude
 hud eval tasks.py claude --all --group 3
 
-# Single-file layout: env + tasks list in one file
+# Single-file layout: environment and tasks in one file
 hud eval env.py claude
-hud eval env.py claude --model claude-haiku-4-5   # cheaper model for fast iteration
-hud eval env.py claude --all                      # every task, not just the first
+hud eval env.py claude --model claude-haiku-4-5
+hud eval env.py claude --all
 ```
 
-Local Python environments run in a new process for each rollout:
+Local Python environments spawn a fresh subprocess per rollout:
 
 | Task source | Environment served |
-|-------------|--------------------|
+| --- | --- |
 | Python tasks created by `@env.template` | The original task file or directory |
-| JSON/JSONL or Python rows that only name an environment | The task source's directory |
+| JSON, JSONL, or Python rows naming an environment | The task source's parent directory |
 
-Python sources can export environments directly or through their tasks. Import
-all templates and hooks needed by those tasks. Environment names must be unique
-within the source being loaded; re-exporting the same environment is fine.
-To choose another source, use `hud serve path` with `--runtime tcp://host:port`, or
-[`SubprocessRuntime(path)`](/v6/reference/runtime#subprocessruntime) in Python.
+Python sources can export environments directly or through their tasks. Import all templates and hooks those tasks require. Environment names must be unique within the loaded source (re-exporting the same instance is allowed). To serve a different source, run `hud serve <path>` with `--runtime tcp://host:port`, or use [`SubprocessRuntime(path)`](/v6/reference/runtime#subprocessruntime) in Python.
 
-Each process runs from its source directory and shares host files and ports.
-Use separate workspaces and ports for concurrent runs. Tasks configured with an
-image or Compose project run in Docker.
+Each local subprocess runs in its source directory and shares host files and ports, so isolate workspaces and ports for concurrent runs. Tasks with an image or Compose configuration run in Docker.
 
-Use a HUD API key for gateway inference and platform reporting, or a direct
-provider key with HUD telemetry uploads disabled.
+Set `HUD_API_KEY` for HUD gateway inference and platform trace uploads, or use a direct provider key with telemetry disabled.
 
-Platform tasksets run remotely by default: `hud eval "My Tasks" claude`. To run
-them locally, pass `--runtime local`; each task and any verifier running in its
-own environment must include an image or Compose configuration.
+Platform tasksets run hosted by default (`hud eval "My Tasks" claude`). To run a platform taskset locally, pass `--runtime local`. Every task (and any separate verifier) must declare an image or Compose configuration.
 
-To see what a source defines without running it, `hud eval tasks.py --all --dry-run` prints each
-row's slug, task id, and args.
+To inspect which rows a source contains without running them, run `hud eval tasks.py --all --dry-run`.
 
-**Single-task runs** show step-by-step progress (step number + tool calls). Multi-task batches are silent unless `--verbose` is passed.
+Single-task runs print step-by-step progress (step number and tool calls). Multi-task runs stay quiet unless you pass `--verbose`.
 
-`hud eval` exits `1` when no run ended with a valid grade (each hit a grading
-error, a grader exception, or a failure before grading), and `0` otherwise,
-whatever the rewards. With `--json`, the result document is printed either way:
-`error_count` and each run's `is_error` mark the errored runs, and `mean_reward`
-excludes them. A run that failed mid-run, such as on a model provider error or a
-timeout, is still graded when it can be; its `trace_error` says what failed.
+`hud eval` exits `1` if zero runs produced a valid grade (every run hit a grading error, grader exception, or pre-grading failure) and `0` otherwise, regardless of reward values. With `--json`, stdout always receives the result JSON: `error_count` and each run's `is_error` mark failed grades, and `mean_reward` excludes them. A rollout that fails mid-run (for example, on a timeout or provider error) still grades when possible and reports the failure in `trace_error`.
 
 | Option | Description |
-|--------|-------------|
-| `--all` | Run every task instead of just the first. |
-| `--model`, `-m` | Model id. |
-| `--gateway`, `-g` | Force LLM calls through the HUD gateway. Agents use a provider key when one is set and the gateway otherwise; pass this to use the gateway even when a provider key is present. |
-| `--group` | Runs per task - a group of repeats whose reward spread you can inspect. |
-| `--max-concurrent` | Cap parallel rollouts. |
-| `--task-ids` | Comma-separated slugs or 0-based indices. |
-| `--config`, `-c` | Agent config `key=value` (repeatable). The value is read as JSON when it parses (`5`, `true`, `{"temperature": 0.2}`) and as text otherwise; quote a string that is valid JSON (`system_prompt='"null"'`). `claude.max_tokens=1` targets one agent. |
-| `--verbose`, `-v` | Show agent logs (step progress, tool calls) for batch runs too. |
-| `--very-verbose`, `-vv` | Debug-level logs. |
-| `--runtime` | `local`: a Python process or Docker container per rollout. `hud`: local agent, deployed environment. `hosted`: agent and environment on HUD. `docker`, `modal`: run using the task's container configuration. `tcp://host:port`: connect to a running environment. Defaults to `local` for files and `hosted` for platform tasksets. |
+| --- | --- |
+| `--all` | Run all tasks instead of only the first. |
+| `--model`, `-m` | Model ID. |
+| `--gateway`, `-g` | Force model calls through the HUD gateway even when a direct provider key is set. |
+| `--group` | Number of rollouts per task. |
+| `--max-concurrent` | Maximum parallel rollouts. |
+| `--task-ids` | Comma-separated task slugs or 0-based indices. |
+| `--config`, `-c` | Agent config `key=value` (repeatable). Values parse as JSON when valid (`5`, `true`, `{"temperature": 0.2}`) and as text otherwise. Quote strings that parse as JSON (for example, `system_prompt='"null"'`). Prefix with an agent name (such as `claude.max_tokens=1`) to target one agent. |
+| `--verbose`, `-v` | Show agent step logs for batch runs. |
+| `--very-verbose`, `-vv` | Enable debug logging. |
+| `--runtime` | Placement: `local` (subprocess or Docker per row), `hud` (local agent against deployed environment), `hosted` (agent and environment on HUD), `docker`, `modal`, or `tcp://host:port`. Defaults to `local` for files and `hosted` for platform tasksets. |
 | `--yes`, `-y` | Skip confirmation prompt (required when stdin is not a TTY). |
-| `--json` | Structured results on stdout. |
-| `--dry-run` | Print the rows the eval would run (one line each: slug, task id, args) and its plan, without running. An agent is optional; add `--all` to list every row. |
+| `--json` | Write structured results to stdout. |
+| `--dry-run` | Print planned task rows (slug, task ID, args) and config without running. The agent argument is optional. Add `--all` to list every row. |
 
 ## Platform
 
 ### `hud project`
 
-Show and choose the [HUD Project](/v6/reference/projects) where new environments and tasksets are
-created.
+Inspect and select the [HUD Project](/v6/reference/projects) where new environments and tasksets are created.
 
 ```bash
-hud project                              # resolved Project for the current directory
-hud project list                         # visible Projects and access
-hud project create browser-evals         # create and use a Project (team admins)
+hud project
+hud project list
+hud project create browser-evals
 hud project create browser-evals --no-use
-hud project use browser-evals           # name or ID; save project_id to .hud/config.json
+hud project use browser-evals
 hud project -C ./my-env use browser-evals
 ```
 
 | Command or option | Description |
-|-------------------|-------------|
-| `hud project [--directory PATH]` | Show where new resources from a directory will be created. `-C` is an alias. |
+| --- | --- |
+| `hud project [--directory PATH]` | Show the resolved Project for a directory (`-C` is an alias). |
 | `hud project list` | List visible Projects, marking the team default and read-only entries. |
-| `hud project create <name>` | Create and pin a Project. Accepts `--description`, `--no-use`, `--dry-run`, and `--yes`. |
-| `hud project use <name-or-id>` | Pin a directory to an existing writable Project. Names are normalized (`My Project` = `my-project`). |
+| `hud project create <name>` | Create and link a Project (team admins). Accepts `--description`, `--no-use`, `--dry-run`, and `--yes`. |
+| `hud project use <name-or-id>` | Link a directory to a writable Project. Names normalize (`My Project` matches `my-project`). |
 
 #### Project selection
 
-`hud deploy`, `hud sync tasks`, and `hud harbor import` (for a taskset it creates) resolve their
-destination in this order:
+`hud deploy`, `hud sync tasks`, and `hud harbor import` (when creating a new taskset) resolve the target Project in this order:
 
 | Priority | Source | Scope |
-|----------|--------|-------|
+| --- | --- | --- |
 | 1 | `--project <name-or-id>` | Current command |
-| 2 | `.hud/config.json` → `project_id` | Current directory |
+| 2 | `.hud/config.json` (`project_id`) | Current directory |
 | 3 | `HUD_DEFAULT_PROJECT` | Machine-wide fallback |
 | 4 | Team default Project | Zero-configuration fallback |
 
-`--project` does not change `.hud/config.json`. Use `hud project use <name-or-id>` when later deploys
-and task syncs from the directory should use that Project. Set a fallback for unconfigured
-directories with `hud set HUD_DEFAULT_PROJECT=<name-or-id>`.
+`--project` never edits `.hud/config.json`. Run `hud project use <name-or-id>` to persist a directory choice, or run `hud set HUD_DEFAULT_PROJECT=<name-or-id>` to set a machine-wide fallback.
 
-`.hud/config.json` is CLI-owned workspace state (gitignored). It stores the Project, environment, and
-taskset ids for this working copy, plus the API origin, user, and team that created the link.
-A worktree or copy of the directory keeps the file; credentials that do not match the stored
-scope fail instead of using the ids. Existing resources remain in their original Project.
+`.hud/config.json` is CLI-owned, gitignored workspace state. It stores the linked Project, environment, and taskset IDs alongside the API origin, user, and team that created the link. If you run commands with credentials that do not match the stored scope, the CLI fails instead of reusing those IDs. Switch credentials or delete `.hud/config.json` to relink. Existing resources stay in their original Project.
 
-A config written under *different* credentials fails instead of being imported; switch
-credentials or delete the file. The first
-successful task upload records its canonical ID; later explicit targets only replace it with `--link`.
-
-Credentials remain in `~/.hud/.env`, cache in `~/.hud/.cache`, and authored source remains in the
-project.
+Credentials live in `~/.hud/.env`, caches live in `~/.hud/.cache`, and source code stays in your repository.
 
 ### `hud sync`
 
-Publish task definitions or link a local directory to a deployed environment:
+Upload local task definitions to HUD or link a local directory to a deployed environment:
 
 ```bash
-hud sync tasks my-taskset                          # publish using resolved Project
-hud sync tasks my-taskset --project browser-evals  # override the Project (name or ID)
-hud sync tasks my-taskset --link                   # also make my-taskset this directory's default
-hud sync tasks my-taskset tasks/                   # sync from a file, directory, or JSON/JSONL
-hud sync tasks my-taskset --task fix-bug           # sync only the task with this slug
-hud sync tasks my-taskset --force                  # upload every task, changed or not
-hud sync tasks my-taskset --export tasks.csv       # export the remote tasks (.json, .jsonl, .csv)
-hud sync env                                       # pick a deployed environment to link
-hud sync env my-env                                # link by environment name or ID
-hud sync env my-env ./my-env                       # link a directory other than the current one
+hud sync tasks my-taskset
+hud sync tasks my-taskset --project browser-evals
+hud sync tasks my-taskset --link
+hud sync tasks my-taskset tasks/
+hud sync tasks my-taskset --task fix-bug
+hud sync tasks my-taskset --force
+hud sync tasks my-taskset --export tasks.csv
+hud sync env
+hud sync env my-env
+hud sync env my-env ./my-env
 ```
 
-`hud sync tasks [taskset] [source]` collects tasks from `source` (default: the current directory)
-and uploads only what differs from the remote taskset; without `taskset` it uses the one stored in
-`.hud/config.json`.
+`hud sync tasks [taskset] [source]` reads tasks from `source` (default `.`) and uploads only rows that changed compared to the remote taskset. Omit `taskset` to use the taskset saved in `.hud/config.json`.
 
-`hud sync tasks --project` is a one-command override, like `hud deploy --project`. Existing resources
-remain in their original Project. The first upload from a directory records the taskset in
-`.hud/config.json`; later explicit targets only replace it with `--link`. See
-[Projects](/v6/reference/projects) for the conceptual overview.
+The first upload from a directory records the canonical taskset ID in `.hud/config.json`. Later uploads to another taskset replace that default only when you pass `--link`. `--project` overrides the Project for that command without editing `.hud/config.json`. See [Projects](/v6/reference/projects) for details.
 
-External benchmark formats can be adapted into runnable `Taskset`s through the
-experimental [Harbor integration](/v6/experimental/harbor).
+To adapt external benchmarks into HUD tasksets, see the experimental [Harbor integration](/v6/experimental/harbor).
 
 ### `hud harbor`
 
-Import Harbor task folders and the job runs Harbor recorded into a taskset:
+Import Harbor task folders and recorded job runs into a HUD taskset:
 
 ```bash
-hud harbor import ./tasks ./jobs/2026-10-01__12-00 --taskset tb2  # tasks and their runs
-hud harbor import ./jobs/2026-10-02__09-00                        # into the directory's taskset
-hud harbor import bundle.zip --taskset tb2 --no-wait --json       # a prepared zip; return at once
-hud harbor imports --taskset tb2 --limit 50                       # past imports (default 20)
-hud harbor report <import-id> --wait                              # follow one, then show its report
+hud harbor import ./tasks ./jobs/2026-10-01__12-00 --taskset tb2
+hud harbor import ./jobs/2026-10-02__09-00
+hud harbor import bundle.zip --taskset tb2 --no-wait --json
+hud harbor imports --taskset tb2 --limit 50
+hud harbor report <import-id> --wait
 hud harbor cancel <import-id> --yes
 ```
 
-`hud harbor import` zips the folders, uploads the zip, imports it into the taskset, and prints what became of each task, job, and trial. `--taskset` takes a name or ID; a name
-is normalized as HUD normalizes taskset names (`TB2 Sample` is `tb2-sample`), and a name no
-taskset has creates one, while an ID has to name an existing taskset. Without it, the directory's
-taskset is used, then a taskset named after the first folder. A created taskset goes to the Project
-chosen as in
-[Project selection](#project-selection). `--link` saves the taskset as the directory's default.
-Exit code `1` means the import did not complete; tasks or trials it skipped are listed in the report
-without failing the command. See [Harbor import](/platform/harbor-import) for the zip layout, what
-an import creates, the report, and limits.
+`hud harbor import` zips the specified folders (or uploads an existing `.zip`), imports them into the taskset, and prints a report for every task, job, and trial. `--taskset` accepts a name or ID. A new name creates a taskset (normalized so `TB2 Sample` becomes `tb2-sample`), while an ID must reference an existing taskset. If you omit `--taskset`, HUD uses the directory's linked taskset or falls back to a name derived from the first folder.
+
+New tasksets use [Project selection](#project-selection). Pass `--link` to save the taskset as the directory default. Exit code `1` indicates the import did not finish (skipped tasks or trials appear in the report without failing the command). Read [Harbor import](/platform/harbor-import) for zip layout and limits.
 
 ### QA checks
+
+Run automated QA checks against completed traces or tasks:
 
 ```bash
 hud qa list
@@ -295,79 +250,60 @@ hud qa results <trace-id>
 hud qa results --level task <task-id>
 ```
 
-Each QA check runs at one level: `trace` checks judge one completed evaluation
-trace, and `task` checks judge one task's current version.
+Each check runs at one level: `trace` checks inspect completed evaluation traces, and `task` checks inspect a task's current version.
 
-`hud qa list` lists HUD's QA checks: key, level, title, and the question each
-one answers. `--level trace` or `--level task` lists only the checks at that
-level.
-
-`hud qa run` runs one check, or several separated by commas, on up to 100
-traces or tasks as a single run, then waits until every check has finished on
-every one. The checks decide what the IDs are: trace-level checks take
-completed trace IDs, task-level checks take task IDs. Trace-level and
-task-level checks can't be mixed in one run. Where a check's current result is
-completed or still running, it is kept rather than run again; pass
-`--overwrite` to run it anyway. `--timeout` caps the wait in seconds (default
-900). Pass `--no-wait` to return after launch, `--yes`
-to skip the confirmation, or `--json` for machine-readable output. Exit code `1` means a check did not pass
-or the SDK could not complete the command.
-
-`hud qa results` prints the result in effect for every check on the given
-traces, or on tasks with `--level task`: its verdict (`passed`, `failed`, or
-`unknown`), summary, and numbered findings. A task's result in effect is the
-latest one on its current version. `--history` lists every result, newest
-first, including results on a task's earlier versions. A check passed on reward
-alone shows source `skipped`; a reviewer's verdict shows source `manual` with
-its note. `--json` prints the raw results.
+- `hud qa list` prints check keys, levels, titles, and questions. Pass `--level trace` or `--level task` to filter.
+- `hud qa run <checks> <ids...>` runs one or more comma-separated checks on up to 100 trace UUIDs or task UUIDs and waits until all checks finish. Trace-level and task-level checks cannot be mixed in one command. Existing completed or running results are reused unless you pass `--overwrite`. Pass `--timeout` (default `900` seconds), `--no-wait`, `--yes`, `--dry-run`, or `--json`. Exit code `1` means a check failed or the command could not finish.
+- `hud qa results <ids...>` prints the active result per check (verdict `passed`, `failed`, or `unknown`, summary, and findings). Pass `--level task` for tasks, `--history` to include earlier task versions and historical runs, and `--json` for raw output. Reward-settled skips show source `skipped`, and reviewer overrides show source `manual` with a note.
 
 ## Inspect
 
 ### `hud jobs`
 
+List, inspect, and cancel platform jobs:
+
 ```bash
-hud jobs list                 # recent jobs
-hud jobs list --json          # raw JSON array on stdout
-hud jobs list --quiet         # job ids, one per line
-hud jobs get <job-id>         # traces for one job
+hud jobs list
+hud jobs list --json
+hud jobs list --quiet
+hud jobs get <job-id>
 hud jobs cancel <job-id> --yes
-hud jobs cancel <job-id> --trace-id <trace-id> --yes  # one trace in the job
-hud jobs cancel --all --yes   # every active job on your account
+hud jobs cancel <job-id> --trace-id <trace-id> --yes
+hud jobs cancel --all --yes
 ```
 
 | Option | Description |
-|--------|-------------|
-| `--json` | Structured stdout. |
-| `--quiet`, `-q` | Bare ids, one per line. |
-| `--limit`, `-n` | Max rows (default 20). |
-| `--trace-id`, `-t` | With `cancel`: cancel one trace in the job. |
-| `--all`, `-a` | With `cancel`: cancel every active job on your account. |
+| --- | --- |
+| `--json` | Write structured JSON to stdout. |
+| `--quiet`, `-q` | Print bare IDs, one per line. |
+| `--limit`, `-n` | Maximum rows to return (default `20`). |
+| `--trace-id`, `-t` | With `cancel`: cancel one trace inside the job. |
+| `--all`, `-a` | With `cancel`: cancel all active jobs on your account. |
 | `--yes`, `-y` | Skip cancel confirmation. |
 | `--dry-run` | Print the cancel plan without calling the API. |
 
 ### `hud trace`
 
-Inspect a single rollout. Reads the local trace file (`HUD_TRACE_DIR`, `~/.hud/traces` by
-default), else the platform API. See [Telemetry](/v6/reference/telemetry).
+Inspect one rollout. `hud trace get` reads the local trace file (`HUD_TRACE_DIR`, default `~/.hud/traces`) first and falls back to the HUD platform API. See [Telemetry](/v6/reference/telemetry).
 
 ```bash
-hud trace get <trace-id>          # rendered view: agent turns, tool calls, tool results, outcome
-hud trace get <trace-id> --json   # raw event list
+hud trace get <trace-id>
+hud trace get <trace-id> --json
 ```
 
 ## Other commands
 
 | Command | Description |
-|---------|-------------|
-| `hud set KEY=VALUE` | Persist credentials/vars to `~/.hud/.env`. |
-| `hud whoami` | Show the API URL, user, team, and role the configured key acts as (`--json`). |
-| `hud models list` | List gateway models (`--json`, `--quiet`). |
-| `hud jobs cancel` | Cancel a running job, one of its traces, or every active job (`--trace-id`, `--all`, `--yes`, `--dry-run`, `--json`). |
-| `hud version` | Show the CLI version (`--json`). |
+| --- | --- |
+| `hud set KEY=VALUE` | Save credentials or variables to `~/.hud/.env`. |
+| `hud whoami` | Print the API URL, user, team, and role for the active key (`--json`). |
+| `hud models list` | List models available on the HUD gateway (`--json`, `--quiet`). |
+| `hud jobs cancel` | Cancel a job, one trace, or all active jobs (`--trace-id`, `--all`, `--yes`, `--dry-run`, `--json`). |
+| `hud version` | Print the installed CLI version (`--json`). |
 
 ## See also
 
 <CardGroup cols={2}>
 <Card title="Quickstart" icon="bolt" href="/v6/start/quickstart" />
-<Card title="Run & deploy" icon="rocket" href="/v6/reference/runtime" />
+<Card title="Runtimes" icon="rocket" href="/v6/reference/runtime" />
 </CardGroup>

@@ -1,28 +1,21 @@
 ---
 title: "Compose environments"
-description: "Declare a multi-service environment as a standard Compose project and run it unchanged locally, hosted, or on owned infrastructure."
+description: "Package a multi-service HUD environment as a standard Compose project and run it locally, on HUD, or on your own infrastructure."
 icon: "cubes"
 tag: "Experimental"
 ---
 
-Its behavior is part of the SDK contract; its documentation path, naming, and organization may
-change without a major version.
+Compose environments are supported as part of the SDK contract, though their module path, naming, and documentation layout may change without a major version bump.
 
-An environment is rarely one process. A task worth grading tends to be a small world - a database
-the agent may write, an application it may only reach over the network, services with their own
-lifecycles and users. A **Compose environment** declares that world as a standard Compose project:
-the service named `main` runs `hud serve` and carries the control channel (normally port 8765), and
-every other service is exactly what Compose says it is. The boundaries you would otherwise
-hand-build inside one container - privilege drops, hidden paths, scrubbed process environments,
-supervised startup order - are the container boundaries and `depends_on` conditions of the project.
+Many realistic tasks involve more than one process, such as a database the agent can modify alongside an application reachable only over the network. A **Compose environment** expresses that multi-service setup as a standard Compose project. The service named `main` runs `hud serve` on the control channel (port `8765` by default), and sibling services run as standard Compose containers with their own lifecycles and `depends_on` ordering.
 
 | Concept | What it is |
 | --- | --- |
-| **`main`** | The service that runs `hud serve`; the only service whose control port HUD publishes. |
-| **Compose document** | The parsed recipe; `RuntimeConfig.compose.document` selects it. |
-| **Project root** | The directory serialized and uploaded when the project leaves the machine; `RuntimeConfig.compose.root` names it. |
-| **Build-only service** | A service with `scale: 0` that exists as a build input, never a container. |
-| **Named context** | A `build.additional_contexts` entry - `service:<name>` for a build-only image, a path for a local payload. |
+| **`main`** | The service running `hud serve`. HUD publishes only this service's control port. |
+| **Compose document** | The Compose YAML file selected by `RuntimeConfig.compose.document`. |
+| **Project root** | The directory serialized and uploaded on remote builds, set by `RuntimeConfig.compose.root`. |
+| **Build-only service** | A service with `scale: 0` used only as a build input, never started as a container. |
+| **Named context** | A `build.additional_contexts` entry (`service:<name>` for a build-only image, or a relative path for local files). |
 
 ## The recipe
 
@@ -31,14 +24,11 @@ supervised startup order - are the container boundaries and `depends_on` conditi
 
 <div className="part-label">1 · The document is the contract</div>
 
-A Compose row selects its document and project root with `RuntimeConfig.compose`. The project root
-travels when the project is serialized and uploaded. Everything the build needs - contexts,
-bind mounts, `env_file`, configs, secrets - must live under that root. Interpolation resolves from
-the `.env` beside the Compose file and from defaults in the document; HUD does not read values from
-the process environment, so an unbound variable is rejected. `include` and `extends` are not part
-of the serialized contract: the document that uploads is the document that runs.
+Select the Compose document and project root with `RuntimeConfig.compose`. Every file referenced by the build (contexts, bind mounts, `env_file`, configs, and secrets) must live under `root` because HUD uploads `root` for remote execution.
 
-Every runnable service has an `image`, a `build`, or both; paths are relative to the project.
+Variable interpolation reads only the `.env` file beside the Compose document and inline defaults in the YAML. HUD does not read variables from the host process environment, and unbound variables fail validation. `include` and `extends` are not supported so that the uploaded file is identical to the file that runs.
+
+Every runnable service requires an `image`, a `build`, or both, with paths relative to the project.
 
 </div>
 <div className="guide-aside">
@@ -52,11 +42,11 @@ from hud import Task
 from hud.runtime import ComposeProject, DockerRuntime, RuntimeConfig
 
 task = Task(
-    env="full-stack",
-    id="repair",
-    runtime_config=RuntimeConfig(
-        compose=ComposeProject(document=Path("compose.yaml"), root=Path(".")),
-    ),
+	env="full-stack",
+	id="repair",
+	runtime_config=RuntimeConfig(
+		compose=ComposeProject(document=Path("compose.yaml"), root=Path(".")),
+	),
 )
 job = await task.run(agent, runtime=DockerRuntime())
 ```
@@ -69,12 +59,7 @@ job = await task.run(agent, runtime=DockerRuntime())
 
 <div className="part-label">2 · Build-only services</div>
 
-A project can build a base image without ever starting a base container. `scale: 0` keeps the
-service in the Compose model - so the build graph can see it - while `up` starts no container for
-it. Another service consumes the built image through a `service:` named context, and its Dockerfile
-uses it as an ordinary stage. `docker compose build` builds the base because the graph names it,
-not because it runs. The Harbor adapter uses exactly this pattern for `hud-base` and
-`hud-verifier`.
+To build a base image without starting a base container, set `scale: 0` on that service. Compose keeps it in the build graph while `docker compose up` starts no container for it. Another service references the image through a `service:` named context and consumes it in its Dockerfile with `FROM`. The Harbor adapter uses this pattern for `hud-base` and `hud-verifier`.
 
 </div>
 <div className="guide-aside">
@@ -108,10 +93,7 @@ FROM hud-base AS application
 
 <div className="part-label">3 · Local named contexts</div>
 
-A path-valued named context injects a payload into a build without placing files inside the
-authored context - the consuming Dockerfile reads it with standard BuildKit `COPY --from` syntax.
-This is how generated projects keep SDK payload files out of the authored environment directory:
-nothing is copied into your tree, and your `.dockerignore` rules are never rewritten.
+A path-valued named context injects files into a build without copying them into the authored build context. The consuming Dockerfile copies them with `COPY --from=<context>`. Generated projects use this to inject SDK payloads without modifying your source tree or `.dockerignore`.
 
 </div>
 <div className="guide-aside">
@@ -136,81 +118,55 @@ COPY --from=hud packages /controller/packages
 </div>
 </div>
 
-Two consequences do most of the work:
+This design gives you two structural guarantees:
 
 <div className="step-list">
 
-- **The boundary is the container.** The agent's shell lives in `main`'s workspace; sibling
-  services exist for it only as network endpoints. A service the agent may only `curl` needs no
-  permission tricks - its filesystem is simply not there. Access levels inside a reachable service
-  (a database role, an API credential) are that service's own configuration.
-- **The build graph is part of the model.** Base images, verifier filesystems, and injected
-  payloads are all expressed inside the document as build-only services and named contexts, so one
-  `docker compose build` reproduces every image on any BuildKit-capable machine - there is no
-  out-of-band build step to keep in sync.
+- **The container is the isolation boundary.** The agent's shell runs inside `main`'s workspace, so sibling services are reachable only over the network. A service the agent should access only over HTTP needs no local filesystem tricks because its files do not exist inside `main`.
+- **The Compose document owns the full build graph.** Base images, verifier filesystems, and injected payloads live inside the YAML as build-only services and named contexts, so a single `docker compose build` reproduces every image on any BuildKit host.
 
 </div>
 
 ## Runtime behavior
 
-**Local `DockerRuntime`** (`hud/runtime/docker.py`) stages override files for `main`'s security
-options, resources, and an ephemeral host port, starts the project with `docker compose up --build`,
-returns the published control-channel address, and removes the project and its volumes when the
-rollout ends.
+**Local `DockerRuntime`** (`hud/runtime/docker.py`) writes override files for `main`'s security options, hardware resources, and an ephemeral host port. It starts the project with `docker compose up --build`, returns the published control-channel address, and removes the project and its volumes when the rollout ends.
 
-Startup is not complete until every service that declares a healthcheck reports healthy. Only
-services `up` starts by default are awaited - not ones gated by `profiles` or held at `scale: 0` -
-and an unhealthy service fails startup. Services without a healthcheck count as ready once
-started, so one-shot services may exit. The wait shares the runtime's startup timeout
-(`RuntimeLimits.startup_timeout_s`). Hosted execution starts projects the same way.
+Startup waits until every started service with a healthcheck reports healthy. Services gated by `profiles` or set to `scale: 0` are skipped, and an unhealthy service fails startup. Services without a healthcheck are treated as ready once started, allowing one-shot init containers to exit cleanly. The healthcheck wait shares `RuntimeLimits.startup_timeout_s`. Hosted execution starts Compose projects the same way.
 
-**Hosted execution** uses `HostedRuntime`. Pass a JSON `RuntimeConfig` containing the Compose
-project with `hud deploy --runtime-config runtime.json`. The command uploads the project root and supplies the
-configuration to the builder. See the [Harbor deployment example](/v6/experimental/harbor#deploy-and-sync)
-for a file-backed Compose configuration. Declared `RuntimeResources` apply.
+**Hosted execution** runs under `HostedRuntime`. Pass a JSON `RuntimeConfig` file referencing the Compose project via `hud deploy --runtime-config runtime.json`. `hud deploy` uploads the project root and applies declared `RuntimeResources`. See the [Harbor deploy and sync section](/v6/experimental/harbor#deploy-and-sync) for an example.
 
-`RuntimeConfig.compose.service_access=True` mounts a Docker socket at `/media/hud/docker.sock` in
-`main`. It is an explicit capability for environment code that must inspect or copy from sibling
-service containers, and what it grants differs by placement:
+Setting `RuntimeConfig.compose.service_access=True` mounts a Docker socket at `/media/hud/docker.sock` inside `main` so environment code can inspect or copy files from sibling containers.
 
 <Warning>
-Under local `DockerRuntime`, the mounted socket is the **host's own Docker daemon** (remote Docker
-endpoints are rejected). Code in `main` can then control every container on the machine - grant
-this only to environment code you trust. Under hosted execution, the daemon is private to the
-rollout.
+Under local `DockerRuntime`, `service_access=True` mounts the **host's own Docker daemon** (remote Docker endpoints are rejected). Code inside `main` can control every container on your machine, so enable this only for trusted environment code. Under hosted execution, the mounted daemon is private to the rollout.
 </Warning>
 
 ## Build on owned infrastructure
 
-A Compose project builds with the Compose CLI:
+Build a Compose project on any BuildKit-capable host with:
 
 ```bash
 docker compose build
 ```
 
-Build-only services referenced through `service:` additional contexts require the Compose build
-graph and a Docker builder with BuildKit named context support.
+Build-only services referenced through `service:` additional contexts require Docker Compose and a builder with BuildKit named context support.
 
 ## Run an image directly
 
-`DockerRuntime` and its Compose override apply the workspace permissions automatically. A direct
-`docker run` must supply the same seccomp profile, system-path, and AppArmor settings:
+`DockerRuntime` applies the workspace security flags automatically. If you launch an environment image directly with `docker run`, pass the HUD seccomp profile, `systempaths=unconfined`, and `apparmor=unconfined`:
 
 ```bash
 HUD_SECCOMP=/path/to/site-packages/hud/runtime/docker-seccomp.json
 docker run \
-  --rm \
-  --publish 8765:8765 \
-  --security-opt "seccomp=$HUD_SECCOMP" \
-  --security-opt systempaths=unconfined \
-  --security-opt apparmor=unconfined \
-  registry.example/acme/task:tag
+	--rm \
+	--publish 8765:8765 \
+	--security-opt "seccomp=$HUD_SECCOMP" \
+	--security-opt systempaths=unconfined \
+	--security-opt apparmor=unconfined \
+	registry.example/acme/task:tag
 ```
 
-The seccomp profile is default-allow for Docker compatibility and permits the namespace and mount
-syscalls used by HUD's inner `Workspace` sandbox. The `systempaths=unconfined` option lets that
-sandbox replace its own `/proc` and `/dev` mounts, and `apparmor=unconfined` runs the container
-without Docker's default AppArmor profile.
+The seccomp profile permits the namespace and mount syscalls required by HUD's inner `Workspace` sandbox. `systempaths=unconfined` lets the sandbox mount its own `/proc` and `/dev`, and `apparmor=unconfined` disables Docker's default AppArmor profile.
 
 ## See also
 

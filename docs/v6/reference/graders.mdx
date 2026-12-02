@@ -1,10 +1,10 @@
 ---
 title: "Graders"
-description: "Native HUD graders and the native grade combiner for scoring agent runs, with patterns for partial credit and multi-step tasks."
+description: "Reference for HUD graders (BashGrader, LLMJudgeGrader, Grader, SubScore, and combine) for scoring agent rollouts."
 icon: "scale-balanced"
 ---
 
-Graders turn an agent's answer into a reward. HUD ships reusable ones so you don't hand-build common scoring logic. Yield the result (a `float` or a `Grade`) as the task's second yield.
+Graders score an agent's output or workspace state and return a reward. Yield a `float` or a [`Grade`](/v6/reference/types#grade) from the second `yield` of a task template.
 
 ```python
 from hud import Grade
@@ -13,108 +13,100 @@ from hud.graders import BashGrader, Grader, LLMJudgeGrader, SubScore, combine
 
 ## What grading scores
 
-Grading decides *what* the reward measures. Two framings cover most tasks:
+Most tasks use one of two grading approaches:
 
-- **Grade the answer** - compute a float from what the agent said.
-- **Grade the world** - score the state the agent left behind: tests passing, a file written, a
-  service responding. Because the agent acts on a real system through its
-  [capabilities](/v6/reference/capabilities), this is **outcome verification**: the rigor of a test
-  suite with no fixed protocol the agent has to follow.
+- **Grade the answer:** compute a score directly from the text the agent returned.
+- **Grade the world:** inspect the state left in the environment, such as passing tests, modified files, or a running service. Outcome verification lets the agent use any strategy through its [capabilities](/v6/reference/capabilities) while holding the final result to a test suite.
 
 ## Approaches
 
-Three approaches cover grading, in increasing power. Each produces the `float` or
-[`Grade`](/v6/reference/types#grade) yielded as the task's second yield.
+Choose one of three grading styles, each returning a `float` or [`Grade`](/v6/reference/types#grade):
 
-| Approach | When to reach for it | Example |
-|----------|----------------------|---------|
-| **Plain Python** | A reward you compute from the answer | `yield 1.0 if answer.strip() == "3" else 0.0` |
-| **Async grader** | Score a command's exit code or an LLM's judgment of the answer | `yield (await BashGrader.grade(weight=1.0, command="pytest -q")).value` |
-| **Composed** | Weight several graders into one reward, each subscore kept in the trace | `yield await combine(BashGrader.grade(...), LLMJudgeGrader.grade(...))` |
+| Approach | When to use it | Example |
+| --- | --- | --- |
+| **Plain Python** | Compute the score inline from `answer` | `yield 1.0 if answer.strip() == "3" else 0.0` |
+| **Async grader** | Score a shell command exit code or an LLM rubric judgment | `yield (await BashGrader.grade(weight=1.0, command="pytest -q")).value` |
+| **Composed** | Combine multiple weighted graders and record every subscore in the trace | `yield await combine(BashGrader.grade(...), LLMJudgeGrader.grade(...))` |
 
 ## Plain Python
 
-Compare the answer in the task itself, with the rule that fits what the task asks for. A free-form
-answer is better scored by `LLMJudgeGrader`, and a structured one by `@env.template(returns=...)`.
+Score exact answers directly inside the task generator. For free-form text, use `LLMJudgeGrader`. For structured output, declare `returns=` on `@env.template`.
 
 ```python
 @env.template()
 async def capital(country: str = "France"):
-    answer = yield f"What is the capital of {country}? Reply with the city name only."
-    yield 1.0 if answer.strip().lower() == "paris" else 0.0
+	answer = yield f"What is the capital of {country}? Reply with the city name only."
+	yield 1.0 if answer.strip().lower() == "paris" else 0.0
 ```
 
 ## `BashGrader`
 
-Runs a shell command via `/bin/bash -lc` and scores by exit code (`1.0` if it exits `0`). Async; returns a `SubScore`. Needs `/bin/bash`: macOS, Linux, WSL, or a built image.
+`BashGrader` runs a command with `/bin/bash -lc` and returns a `SubScore` (`1.0` if exit code is `0`, `0.0` otherwise). It requires `/bin/bash` (Linux, macOS, WSL, or a Linux container).
 
 ```python
 @env.template()
 async def fix_tests():
-    answer = yield "Make the tests pass."
-    result = await BashGrader.grade(weight=1.0, command="pytest -q", cwd="/workspace")
-    yield result.value
+	answer = yield "Make the tests pass."
+	result = await BashGrader.grade(weight=1.0, command="pytest -q", cwd="/workspace")
+	yield result.value
 ```
 
-`cwd` is the host directory to run in - for a workspace-backed task, pass the workspace root so the grader sees the same files the agent edited.
+Pass the workspace root as `cwd` so the command inspects the files the agent edited.
 
 | Parameter | Default | Description |
-|-----------|---------|-------------|
-| `weight` | - | Weight in a composed grade. |
-| `command` | - | Shell command to run. |
-| `cwd` | `None` | Working directory. |
-| `timeout_seconds` | `600` | Kill + score `0.0` on timeout. |
+| --- | --- | --- |
+| `weight` | Required | Weight in a composed grade. |
+| `command` | Required | Shell command passed to `/bin/bash -lc`. |
+| `cwd` | `None` | Working directory for the command. |
+| `timeout_seconds` | `600` | Kills the process and scores `0.0` after this many seconds. |
 
 ## `LLMJudgeGrader`
 
-Scores an answer against weighted criteria with an LLM judge (uses the HUD gateway). Each criterion is graded `MET`/`UNMET` in parallel and combined by weight; no extra install needed.
+`LLMJudgeGrader` grades an answer against weighted rubric criteria through the HUD gateway. Each criterion runs in parallel, receives a `MET` or `UNMET` verdict, and combines by weight. No extra packages are required.
 
 ```python
 result = await LLMJudgeGrader.grade(
-    weight=1.0,
-    answer=answer,
-    criteria=["Correct", ("Well-reasoned", 2.0)],
-    question=prompt,
-    model="claude-sonnet-5-5",
+	weight=1.0,
+	answer=answer,
+	criteria=["Correct", ("Well-reasoned", 2.0)],
+	question=prompt,
+	model="claude-sonnet-5-5",
 )
 ```
 
-The default model is `claude-sonnet-5-5`. Pass `model` to use a different judge.
+`model` defaults to `"claude-sonnet-5-5"`. Pass `model=` to select another judge model.
 
-`criteria` items are strings, or `(requirement, weight)` tuples with a weight of 0 or more. An
-empty rubric or a negative weight is a grading error; grade a penalty as its own negative-weight
-subscore in `combine`.
+Each entry in `criteria` is a string (weight `1.0`) or a `(requirement, weight)` tuple with weight `>= 0`. Passing an empty rubric or a negative weight raises a grading error. To apply a penalty, add a separate negative-weight `SubScore` inside `combine`.
 
-The returned `SubScore` has one child per criterion: `name` is the requirement, `value` is
-`1.0`/`0.0` for the verdict, and `info["reason"]` is the judge's justification. The rubric value
-is the weighted mean of the verdicts: `sum(value * weight)` over the total weight. A judge reply
-without a `MET` or `UNMET` verdict is a grading error.
+The returned `SubScore` stores one child per criterion: `name` is the requirement, `value` is `1.0` for `MET` or `0.0` for `UNMET`, and `info["reason"]` holds the judge explanation. The parent `value` is the weighted mean `sum(value * weight) / sum(weight)`. If the judge omits a `MET` or `UNMET` verdict, grading raises an error.
 
-## `combine` - compose multiple graders
+## `combine`
 
-`await combine(*items)` takes `SubScore`s and grader coroutines, runs the coroutines in parallel, and combines the results into a `Grade` whose reward is the weighted sum of the subscores. Positive weights must sum to `1.0` (within 0.01), or grading fails. Negative weights are penalties, and nothing clamps, so a penalty can take the reward below 0. Repeated names get numeric suffixes (`BashGrader-1`, `BashGrader-2`).
+`await combine(*items)` accepts `SubScore` values and grader coroutines, runs all coroutines in parallel, and returns a [`Grade`](/v6/reference/types#grade) whose `reward` is the weighted sum of its subscores.
+
+Positive weights must sum to `1.0` within `0.01`, or `combine` raises an error. Negative weights subtract penalties without clamping, so a penalty can push the reward below `0.0`. Duplicate subscore names receive numeric suffixes (`BashGrader-1`, `BashGrader-2`).
 
 ```python
 @env.template()
 async def composed(answer: str = ""):
-    answer = yield "Solve the task."
-    yield await combine(
-        BashGrader.grade(weight=0.5, command="pytest -q"),
-        LLMJudgeGrader.grade(weight=0.3, answer=answer, criteria=["Matches the spec"]),
-        SubScore(name="format", value=1.0 if answer.strip() == "42" else 0.0, weight=0.2),
-    )
+	answer = yield "Solve the task."
+	yield await combine(
+		BashGrader.grade(weight=0.5, command="pytest -q"),
+		LLMJudgeGrader.grade(weight=0.3, answer=answer, criteria=["Matches the spec"]),
+		SubScore(name="format", value=1.0 if answer.strip() == "42" else 0.0, weight=0.2),
+	)
 ```
 
-Each subscore appears in the trace, so a partial reward is legible. A `SubScore` can keep the subscores it was derived from on `children`, so a grading tree survives into the trace. How a node derives its value from its children is yours to write; for example, "tests pass via `pytest` or via `make test`" as one subscore:
+Every subscore is stored on the trace so partial rewards remain inspectable. Attach nested subscores to `children` to preserve a grading tree. For example, to score `1.0` if either `pytest` or `make test` passes:
 
 ```python
 pytest_run = await BashGrader.grade(weight=1.0, command="pytest -q")
 make_run = await BashGrader.grade(weight=1.0, command="make test")
 tests = SubScore(
-    name="tests",
-    value=max(pytest_run.value, make_run.value),
-    weight=0.5,
-    children=[pytest_run, make_run],
+	name="tests",
+	value=max(pytest_run.value, make_run.value),
+	weight=0.5,
+	children=[pytest_run, make_run],
 )
 ```
 
@@ -124,38 +116,29 @@ Subclass `Grader` and implement async `compute_score`, returning a `SubScore`:
 
 ```python
 class LengthGrader(Grader):
-    name = "length"
+	name = "length"
 
-    @classmethod
-    async def compute_score(cls, answer: str = "", target: int = 100, **kwargs):
-        return SubScore(name=cls.name, value=1.0 if len(answer) >= target else 0.0)
+	@classmethod
+	async def compute_score(cls, answer: str = "", target: int = 100, **kwargs):
+		return SubScore(name=cls.name, value=1.0 if len(answer) >= target else 0.0)
 
 result = await LengthGrader.grade(weight=1.0, answer=answer, target=200)
 ```
 
-Use `info` for grader-specific details and `children` for nested results such as rubric
-verdicts. `grade` applies the caller's weight and optional name override, then records the call
-parameters under `_parameters`. `compute_score` may also return a bare float or a `(float, info)`
-pair, which `grade` wraps in a `SubScore`.
+Store grader details in `info` and nested components in `children`. `Grader.grade` applies the caller's `weight` and optional `name`, and records call arguments under `_parameters`. `compute_score` can also return a bare `float` or a `(float, info)` tuple, which `grade` wraps in a `SubScore`.
 
 ## `SubScore`
 
-A `SubScore` is one node in the grade breakdown tree. A leaf is a single measurement; a parent
-preserves the measurements used to derive its value in `children`:
+`SubScore` is one node in a grade breakdown tree. A leaf records one measurement. A parent stores the inputs used to derive its value in `children`.
 
 | Field | Default | Description |
-|-------|---------|-------------|
-| `name` | - | Name of this component (for a rubric verdict: the requirement checked). |
-| `value` | - | Measurement, 0-1. |
-| `weight` | `1.0` | Weight in the parent's combination; negative = penalty. |
-| `children` | `None` | Input subscores this node was combined from. |
-| `info` | `None` | Grader-specific details recorded on the evaluation span. |
+| --- | --- | --- |
+| `name` | Required | Component name (for a rubric verdict, the requirement text). |
+| `value` | Required | Score from `0.0` to `1.0`. |
+| `weight` | `1.0` | Weight in the parent combination. Negative values act as penalties. |
+| `children` | `None` | Child subscores used to compute this node. |
+| `info` | `None` | Grader-specific metadata stored on the evaluation span. |
 
-`combine` returns a [`Grade`](/v6/reference/types#grade) carrying the subscores; a task can also
-build one itself, as `Grade(reward=..., subscores=[...])`. A grade's subscores explain its reward:
-the sum of each subscore's `value` times its `weight` equals `reward`.
+`combine` returns a [`Grade`](/v6/reference/types#grade) carrying these subscores. You can also construct `Grade(reward=..., subscores=[...])` directly. The sum of `subscore.value * subscore.weight` across `subscores` must equal `reward` within `0.01`.
 
-Graders run as the second yield of a [task](/v6/reference/tasks). An
-authoritative grader that needs a distinct environment can run as a
-[`Task.verifier`](/v6/experimental/verifier-environments). For choosing a reward
-that separates good work from bad, see [designing tasks](/v6/reference/advice).
+Graders run in the second `yield` of a [task](/v6/reference/tasks). If grading must run in a separate environment, use [`Task.verifier`](/v6/experimental/verifier-environments). Read [designing tasks](/v6/reference/advice) for reward design rules.

@@ -1,94 +1,81 @@
 ---
 title: "Extending HUD"
-description: "Go beyond the standard workflow with custom harnesses, richer environments, scaled tasksets, subagents as tools, and multi-turn agent chats in HUD."
+description: "Plug in a custom agent harness, build custom capability clients, compose multi-capability environments, scale tasksets, and run subagents as tools."
 icon: "puzzle-piece"
 ---
 
-The standard workflow - declare an environment, write tasks, run a built-in agent - covers most of
-what you need. This page collects the patterns for going further: plugging in your own agent,
-composing richer environments, scaling tasksets, delegating to subagents, and driving multi-turn
-chats. Each is independent; jump to what you need.
+This page covers advanced patterns beyond the standard workflow: writing a custom harness, defining custom protocol clients, combining multiple capabilities, scaling tasksets, exposing subagents as MCP tools, and passing multi-turn prompts. Each section stands on its own.
 
 ## Bring your own harness
 
-Because an [environment](/v6/reference/environment) only exposes [capabilities](/v6/reference/capabilities) and
-never a fixed agent, any loop or framework plugs in as a harness. Wrapping one is a thin adapter, not
-protocol work: you get a [`Run`](/v6/reference/types#run), drive the environment off it, and fill
-`run.trace.content`.
+Because an [environment](/v6/reference/environment) publishes only [capabilities](/v6/reference/capabilities) rather than a fixed agent loop, any framework can run as a HUD harness. You receive a [`Run`](/v6/reference/types#run), interact with the environment through its capabilities, and store the final answer in `run.trace.content`.
 
 ### The Agent seam
 
-Subclass `Agent` and implement `__call__`. Its parameters after `run` are what the agent takes:
-the prompt and the capabilities it needs. Do your work and write the answer to `run.trace.content`
-(graded on exit):
+Subclass `Agent` and implement `__call__`. Declare parameters after `run` for the prompt and capabilities your harness needs. Write the final answer to `run.trace.content` before returning so HUD can grade it.
 
 ```python harness.py
-# No `from __future__ import annotations`: the rollout reads these parameters at runtime.
+# Omit `from __future__ import annotations` because the rollout engine inspects annotations at runtime.
 from hud import Run
 from hud.agents import Agent
 from hud.capabilities import Capability, MCPClient, SSHClient
 
 class MyHarness(Agent):
-    async def __call__(
-        self,
-        run: Run,
-        prompt: str,                               # the task's one user text turn
-        shell: Capability[SSHClient],              # exactly one ssh capability
-        tools: list[Capability[MCPClient]],        # every MCP server, possibly none
-    ) -> None:
-        async with SSHClient.open(shell) as ssh:
-            ...                                    # drive your framework with prompt and ssh
-        run.record(...)                            # stream steps to the platform live (optional)
-        run.trace.content = "the final answer"
+	async def __call__(
+		self,
+		run: Run,
+		prompt: str,
+		shell: Capability[SSHClient],
+		tools: list[Capability[MCPClient]],
+	) -> None:
+		async with SSHClient.open(shell) as ssh:
+			...
+		run.record(...)
+		run.trace.content = "the final answer"
 ```
 
-The rollout supplies those arguments before `__call__`. A task that cannot - no `ssh`
-capability, two of them, or a prompt the agent cannot take - ends as an error naming the agent and
-what it was missing, and the agent never runs. An agent keeps no per-run
-state - everything comes from its arguments - so one instance drives many concurrent rollouts.
-Every agent carries an `AgentConfig` (`agent.config`, e.g. `timeout_seconds`); if you override
-`__init__`, call `super().__init__()` (or pass your own config).
+The rollout engine resolves those arguments before calling `__call__`. If a task cannot satisfy the signature (for example, zero `ssh` capabilities, multiple `ssh` capabilities for a single-capability parameter, or an incompatible prompt type), the rollout ends as an error naming your agent and the missing requirement without invoking `__call__`.
+
+Keep agents stateless across runs so one instance can run concurrently across rollouts. Every agent holds an `AgentConfig` at `agent.config` (such as `timeout_seconds`). If you override `__init__`, call `super().__init__()` or pass your own config.
 
 ### The Run you drive
 
-The prompt and capabilities arrive as arguments; the `run` holds the rest.
+The prompt and capabilities arrive as `__call__` arguments, and `run` holds the live trace.
 
-**Take the prompt** - what the task is asking, typed by the parameter.
+Select the prompt representation with the `prompt` parameter annotation:
 
-| Parameter type | Receives | A task it refuses |
-|----------------|----------|-------------------|
-| `str` | the text of the task's one user text turn | one with an image, a resource, an assistant turn, or several turns |
-| `list[PromptMessage]` (`hud.types`) | the turns; a string task is one user text turn | none |
+| Parameter type | What it receives | Tasks it rejects |
+| --- | --- | --- |
+| `str` | Text of a single user text turn | Multi-turn prompts, assistant turns, images, or resources |
+| `list[PromptMessage]` (`hud.types`) | Full turn list (a string prompt becomes one user turn) | None |
 
-**Take capabilities** - a parameter typed `Capability[Client]` receives the capability that client's
-protocol names: `Capability[SSHClient]` exactly one, `Capability[SSHClient] | None` at most one,
-`list[Capability[SSHClient]]` every one the environment publishes. The SDK ships `SSHClient`,
-`MCPClient` and `RFBClient`. Each capability's `url` is where your process reaches it; `env_url`
-is where code running inside the environment does.
+Select capabilities with parameters typed by their client class:
 
-| Call | Description |
-|------|-------------|
-| `async with SSHClient.open(cap) as ssh:` | A connected client for the capability, closed on exit. |
-| `cap.url` | The wire address to hand to an external SDK that connects itself. |
+- `Capability[SSHClient]` requires exactly one `ssh` capability.
+- `Capability[SSHClient] | None` accepts zero or one `ssh` capability.
+- `list[Capability[SSHClient]]` receives every `ssh` capability published by the environment.
 
-When `__call__` returns, your access ends: the routes to the environment are cut before grading.
-
-**Record the result** - `run.trace` is the [`Trace`](/v6/reference/types#trace) you fill.
+The SDK includes `SSHClient`, `MCPClient`, and `RFBClient`. Each capability's `url` is the address your harness connects to, while `env_url` is the address inside the environment.
 
 | Call | Description |
-|------|-------------|
-| `run.record(step)` | Append a step and stream it to the platform live (step types in [Types](/v6/reference/types)). |
-| `run.trace.content = ...` | Set the final answer, graded when the run ends. |
+| --- | --- |
+| `async with SSHClient.open(cap) as ssh:` | Connect a client and close it when exiting the block. |
+| `cap.url` | Wire URL to pass to an external SDK that opens its own connection. |
 
-Record the step family that matches what happened - `AgentStep` (a model turn), `ToolStep` (a tool
-round-trip), or `SubagentStep` (a nested rollout); see [Types](/v6/reference/types).
+When `__call__` returns, HUD closes all capability routes before grading begins.
+
+Record trajectory data on `run.trace` (a [`Trace`](/v6/reference/types#trace)):
+
+| Call | Description |
+| --- | --- |
+| `run.record(step)` | Append a step and stream it to HUD live (see [Types](/v6/reference/types)). |
+| `run.trace.content = ...` | Set the final answer graded after `__call__` returns. |
+
+Use the step class that matches each event: `AgentStep` for a model turn, `ToolStep` for a tool call and result, or `SubagentStep` for a nested rollout.
 
 ### A client for your own protocol
 
-The SDK has clients for `ssh`, `mcp` and `rfb`. Any other protocol is published the same way - a
-plain `Capability(name="sim", protocol="sim", url=...)` - and has a client of its own, which is how
-an agent names it: subclass `CapabilityClient` with that `protocol`, then take
-`sim: Capability[SimClient]` and open it with `SimClient.open(sim)`.
+To support a protocol beyond `ssh`, `mcp`, and `rfb`, publish it with `Capability(name="sim", protocol="sim", url=...)` and subclass `CapabilityClient` with the same `protocol` string. Your harness can then accept `sim: Capability[SimClient]` and open it with `SimClient.open(sim)`.
 
 ```python
 from typing import ClassVar, Self
@@ -96,25 +83,21 @@ from typing import ClassVar, Self
 from hud.capabilities import Capability, CapabilityClient
 
 class SimClient(CapabilityClient):
-    protocol: ClassVar[str] = "sim"
+	protocol: ClassVar[str] = "sim"
 
-    @classmethod
-    async def connect(cls, cap: Capability) -> Self: ...
+	@classmethod
+	async def connect(cls, cap: Capability) -> Self: ...
 
-    async def close(self) -> None: ...
+	async def close(self) -> None: ...
 ```
 
-The [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use)
-does this for `cdp`: its client opens the capability as a browser-use `Browser`, which drives the
-browser over its own CDP client.
+The [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use) uses this pattern for `cdp`, opening the capability as a browser-use `Browser`.
 
-A protocol id is a bare name. Version the protocol in its own handshake, not in the id.
+Use a bare protocol name and negotiate protocol versions during the protocol handshake.
 
 ### Any OpenAI-compatible endpoint
 
-[`PiAgent`](/v6/reference/agents#built-in-agents) speaks the OpenAI Chat Completions API, so vLLM
-servers, local models, and hosted checkpoints all work. Point `OPENAI_BASE_URL` at the server and set
-`OPENAI_API_KEY`:
+[`PiAgent`](/v6/reference/agents#built-in-agents) uses the OpenAI Chat Completions API, so it works with vLLM servers, local inference servers, and hosted checkpoints. Point `OPENAI_BASE_URL` at your endpoint and set `OPENAI_API_KEY`:
 
 ```bash
 export OPENAI_BASE_URL=http://localhost:8000/v1
@@ -130,34 +113,30 @@ agent = PiAgent(PiConfig(model="my-model"))
 
 ## Composing richer environments
 
-These patterns build on [Environments](/v6/reference/environment) once the basics are in place.
+These patterns extend the basics from [Environments](/v6/reference/environment).
 
 ### Multiple capabilities at once
 
-An environment can expose several capabilities; the harness opens whichever it needs. A task that spans
-a shell **and** a browser declares both:
+An environment can expose several capabilities at the same time, and each harness opens the ones it needs. For example, an environment can publish both a browser and a workspace shell:
 
 ```python env.py
 from hud import Environment
 from hud.capabilities import Capability
 
 env = Environment(
-    name="full-stack",
-    capabilities=[
-        # cdp: a browser you run
-        Capability(name="browser", protocol="cdp", url="ws://127.0.0.1:9222"),
-    ],
+	name="full-stack",
+	capabilities=[
+		Capability(name="browser", protocol="cdp", url="ws://127.0.0.1:9222"),
+	],
 )
-env.workspace("/workspace")  # ssh: shell + files, served by the env
+env.workspace("/workspace")
 ```
 
-The same environment serves a shell-only coding task and a browser-driving task - the difference is
-which capabilities the harness opens, not the environment.
+The same environment serves both shell-only agents and browser agents without modifying `env.py`.
 
 ### Stateful environments and backing daemons
 
-Use `@env.initialize` / `@env.shutdown` to manage anything the tasks need running - a database, a
-seeded service, a fixture. The hooks run once around serving:
+Use `@env.initialize` and `@env.shutdown` to manage shared services such as databases or background fixtures:
 
 ```python env.py
 import asyncpg
@@ -166,56 +145,55 @@ db: asyncpg.Connection | None = None
 
 @env.initialize
 async def _start():
-    global db
-    db = await asyncpg.connect("postgresql://localhost/app")
+	global db
+	db = await asyncpg.connect("postgresql://localhost/app")
 
 @env.shutdown
 async def _stop():
-    if db is not None:
-        await db.close()
+	if db is not None:
+		await db.close()
 ```
 
-Keep environment state **frozen across rollouts**: every run of a task should see the same starting
-state, so reward differences reflect the agent, not a drifting environment.
+Keep starting state identical across rollouts so reward differences reflect agent behavior rather than environment drift.
 
 ## Scaling a taskset
 
 ### Parameterize for a difficulty spread
 
-One task definition should span a range. Parameterize the generator and create a concrete task per
-point:
+Parameterize a single `@env.template` across difficulty levels, inputs, or seeds to generate a full taskset:
 
 ```python tasks.py
 @env.template()
 async def fix_bug(difficulty: int = 1):
-    answer = yield f"Fix the level-{difficulty} bug in your workspace."
-    result = await BashGrader.grade(weight=1.0, command="pytest -q")
-    yield result.value
+	answer = yield f"Fix the level-{difficulty} bug in your workspace."
+	result = await BashGrader.grade(weight=1.0, command="pytest -q")
+	yield result.value
 
 tasks = [fix_bug(difficulty=d) for d in range(1, 6)]
 ```
 
-A controlled difficulty distribution is what makes a taskset trainable - see
-[Designing tasks](/v6/reference/advice).
+See [Designing tasks](/v6/reference/advice) for calibrating taskset difficulty.
 
 ### Structure a large taskset across files
 
-Keep tasks in modules and collect them into a `Taskset` at the top:
+Split task templates across modules and assemble them into one `Taskset`:
 
 ```python tasks.py
 from hud import Taskset
 from coding_tasks import fix_bug, add_feature
 from review_tasks import review_pr
 
-taskset = Taskset("engineering-work", [
-    *(fix_bug(difficulty=d) for d in range(1, 6)),
-    add_feature(spec="health endpoint"),
-    review_pr(pr_id=1421),
-])
+taskset = Taskset(
+	"engineering-work",
+	[
+		*(fix_bug(difficulty=d) for d in range(1, 6)),
+		add_feature(spec="health endpoint"),
+		review_pr(pr_id=1421),
+	],
+)
 ```
 
-`hud eval tasks.py claude --all` runs the whole set; `hud sync tasks my-taskset` publishes it. Give
-each task a stable `slug` so it's identifiable on the platform:
+Run the full set with `hud eval tasks.py claude --all` and publish it with `hud sync tasks my-taskset`. Assign explicit `slug` values when you want stable platform identifiers:
 
 ```python tasks.py
 v = fix_bug(difficulty=3)
@@ -224,8 +202,7 @@ v.slug = "fix-bug-3"
 
 ### Group rollouts for variance
 
-To measure variance (or feed training), run each task several times. `group` repeats share a GRPO
-group:
+Pass `group=` to repeat each task multiple times for variance measurement or GRPO training:
 
 ```python run.py
 taskset = Taskset("bugs", [fix_bug(difficulty=d) for d in range(1, 6)])
@@ -235,92 +212,72 @@ rewards = [trace.reward for trace in job.traces]
 
 ### Route tasks to different hosts
 
-A [runtime](/v6/reference/runtime) is called once per rollout with the task row, so a callable can place
-heavier rows on heavier hosts:
+Because a [runtime](/v6/reference/runtime) provider receives each `Task` row, one callable can route heavier rows to larger hosts:
 
 ```python run.py
 def placer(task):
-    gpus = 4 if task.args.get("big_model") else 1
-    return DockerRuntime(f"hud/{task.env}", run_args=["--gpus", str(gpus)])(task)
+	gpus = 4 if task.args.get("big_model") else 1
+	return DockerRuntime(f"hud/{task.env}", run_args=["--gpus", str(gpus)])(task)
 
 await taskset.run(agent, runtime=placer)
 ```
 
 ## Subagents as tools
 
-An MCP tool is just a function. A **subagent** is just a function that runs an agent over a task and
-returns its answer. Put the two together and an orchestrating agent can call a specialist sub-agent as
-a single tool call - no special class, nothing HUD-specific beyond the rollout you already write.
+An MCP tool is an async function, and a subagent is an async function that runs an agent on a task and returns its answer. Combine them so an orchestrator agent can invoke a specialist subagent as a single tool call.
 
 ### Write the subagent as a function
 
-Calling an `@env.template` mints a task; running it drives a fresh rollout whose `Job` carries the
-result. Wrap that in a function and return the agent's answer:
+Wrap a template call and `.run(...)` in an async function that returns the final answer:
 
 ```python subagents.py
 from hud.agents import create_agent
-from tasks import investigate   # an @env.template you defined
+from tasks import investigate
 
-_specialist = create_agent("claude-haiku-4-5")   # one stateless instance drives every call
+_specialist = create_agent("claude-haiku-4-5")
 
 async def investigate_issue(issue_id: str) -> str:
-    """Investigate an issue and return the root-cause findings."""
-    job = await investigate(issue_id=issue_id).run(_specialist)
-    return job.traces[0].content or ""
+	"""Investigate an issue and return the root-cause findings."""
+	job = await investigate(issue_id=issue_id).run(_specialist)
+	return job.traces[0].content or ""
 ```
 
-The function's signature and docstring are all an MCP server needs to build the tool schema:
-`issue_id: str` becomes the one parameter, the docstring becomes the description.
+FastMCP derives the tool schema from the type annotations (`issue_id: str`) and the docstring.
 
 ### Register it as an MCP tool
 
-Use a baseline [FastMCP](https://github.com/jlowin/fastmcp) server - type hints + docstring become the
-schema, no subclass required:
+Register the function on a [FastMCP](https://github.com/jlowin/fastmcp) server:
 
 ```python subagents.py
 from fastmcp import FastMCP
 
 tools = FastMCP(name="specialists")
-tools.tool(investigate_issue)        # or write @tools.tool above the function
+tools.tool(investigate_issue)
 ```
 
 ### Expose it as an `mcp` capability
 
-An orchestrating environment declares an `mcp` capability pointing at that server, so any harness that
-opens it sees `investigate_issue` as a callable tool:
+Publish the FastMCP server as an `mcp` capability on the orchestrator environment:
 
 ```python env.py
 from hud import Environment
 from hud.capabilities import Capability
 
 env = Environment(
-    name="orchestrator",
-    capabilities=[Capability.mcp(name="specialists", url="http://127.0.0.1:8080/mcp")],
+	name="orchestrator",
+	capabilities=[Capability.mcp(name="specialists", url="http://127.0.0.1:8080/mcp")],
 )
 ```
 
-Run the FastMCP server alongside the environment so the URL is live - for local iteration,
-`tools.run(transport="http", host="127.0.0.1", port=8080)`; in a built image, start it from your
-container entrypoint or an
-[`@env.initialize`](/v6/reference/environment#methods) hook.
+Serve the FastMCP server alongside the environment using `tools.run(transport="http", host="127.0.0.1", port=8080)` during local iteration, or start it from your container entrypoint or an [`@env.initialize`](/v6/reference/environment#methods) hook in deployed images.
 
 ### How it looks to the orchestrator
 
-The orchestrating agent opens the `mcp` capability, sees one tool - `investigate_issue(issue_id)` -
-calls it, and gets the specialist's findings back as the tool result. From its side it's a single tool
-call; underneath, a whole sub-rollout ran. Each subagent rollout streams under its own trace, so you
-can inspect the specialist's work separately from the orchestrator's. Because the tool is an ordinary
-function, everything composes normally: add retries, fan out to several specialists, or swap the model
-- all in plain Python.
+The orchestrating agent connects to the `mcp` capability, calls `investigate_issue(issue_id)`, and receives the specialist's findings as the tool result. Each subagent rollout records its own trace so you can inspect the specialist separately from the orchestrator. Because the tool is plain Python, you can add retries, fan out to multiple specialists, or swap models directly in that function.
 
 ## Multi-turn prompts
 
-Most tasks yield a single text prompt. A task can instead yield a *list of messages*, so the agent
-works against a conversation that already has prior turns. Grading is unchanged: you still yield a
-reward.
-
-A task's prompt can be plain text **or** a list of `PromptMessage`s. To accept a running conversation,
-take a `messages` parameter and yield it as the prompt:
+Tasks normally yield a single text string, but a template can also yield a list of `PromptMessage` turns when the agent must continue an existing conversation. Grading works the same way.
 
 ```python tasks.py
 from hud import Environment
@@ -330,19 +287,17 @@ env = Environment(name="assistant")
 
 @env.template()
 async def assistant(messages: list[PromptMessage]):
-    answer = yield messages          # the conversation so far is the prompt
-    yield 1.0 if answer else 0.0     # grade the final turn however you like
+	answer = yield messages
+	yield 1.0 if answer else 0.0
 ```
 
-An agent that takes `list[PromptMessage]` receives the conversation as turns. CLI agents such as
-`ClaudeCLIAgent` take one text turn and refuse a conversation, so for them yield it as a
-transcript of labelled turns.
+Harnesses that declare `prompt: list[PromptMessage]` receive the full turn list. Built-in CLI agents such as `ClaudeCLIAgent` accept only a single user text turn and reject multi-turn prompts. For CLI agents, format the prior turns into one transcript string.
 
 ## See also
 
 <CardGroup cols={2}>
 <Card title="Agents" icon="robot" href="/v6/reference/agents" />
 <Card title="Capabilities" icon="plug" href="/v6/reference/capabilities" />
-<Card title="Run & deploy" icon="rocket" href="/v6/reference/runtime" />
-<Card title="Harbor interop (experimental)" icon="anchor" href="/v6/experimental/harbor" />
+<Card title="Runtimes" icon="rocket" href="/v6/reference/runtime" />
+<Card title="Harbor interoperability" icon="anchor" href="/v6/experimental/harbor" />
 </CardGroup>

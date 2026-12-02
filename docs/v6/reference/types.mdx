@@ -1,10 +1,10 @@
 ---
 title: "Types"
-description: "Reference for HUD serializable types: Run, Trace, Grade, Step, AgentStep, ToolStep, Citation, Answer, and the typed task input and output shapes."
+description: "Reference for HUD serializable types: Run, Grade, Job, Trace, Step, AgentStep, ToolStep, SubagentStep, Answer, and Citation."
 icon: "code"
 ---
 
-The serializable shapes agents, tasks, and graders exchange.
+These serializable types define the data exchanged between agents, tasks, graders, and the HUD platform.
 
 ```python
 from hud import Grade, Job, Run, Trace
@@ -15,140 +15,109 @@ from hud.environment import Answer
 
 ## `Run`
 
-What an agent sees of one task while it runs, besides the prompt and capabilities its `__call__`
-parameters take (see [Extending](/v6/advanced/extending#the-agent-seam)). Capabilities carry
-per-task data (such as a robot slot token) in `params`. A run is not a result: the outcome is the
-graded [`Trace`](#trace) the rollout returns.
+`Run` is the live rollout handle passed to an agent's `__call__` method alongside the prompt and capabilities (see [the agent seam](/v6/advanced/extending#the-agent-seam)). Per-task capability data, such as a session token, arrives in each capability's `params`. A `Run` is an active handle rather than a result. The rollout returns a graded [`Trace`](#trace).
 
 | Member | Type | Description |
-|--------|------|-------------|
-| `run.trace` | `Trace` | The trajectory the agent fills. **The answer is `run.trace.content`.** |
+| --- | --- | --- |
+| `run.trace` | `Trace` | Trajectory populated by the agent. Write the final answer to `run.trace.content`. |
 
 ## `Grade`
 
-A task's verdict on one evaluation. A task yields one as its grade (`combine` builds it from
-subscores), and the trace records the one the environment sent (`trace.grade`). Its serialized form,
-`grade.model_dump(mode="json")`, is the grade frame that travels on the wire
-(`{"score": ..., "done": ..., "isError": ..., "subscores": ..., ...}`), and
-`Grade.model_validate(frame)` reads one back. Python code uses the field names; the frame uses
-`score` and `isError`. Any other keyword travels at the top level of the frame
-(`Grade(reward=1.0, answer=...)`), and the platform records it with the grade; read them back from
-`grade.model_extra`.
+`Grade` holds a task's verdict for one evaluation. A task yields a `Grade` (or `combine` builds one from subscores), and `trace.grade` stores what the environment returned.
+
+`grade.model_dump(mode="json")` produces the wire grade frame (`{"score": ..., "done": ..., "isError": ..., "subscores": ...}`), and `Grade.model_validate(frame)` parses it back. Python code accesses `reward` and `is_error`, while the JSON frame uses `score` and `isError`. Extra keyword arguments (such as `Grade(reward=1.0, answer=...)`) serialize at the top level of the frame and read back from `grade.model_extra`.
 
 | Field | Type | Description |
-|-------|------|-------------|
-| `reward` | `float` | The reward; the frame's `score`. |
-| `done` | `bool` | Whether the task is complete. |
-| `content` | `str \| None` | Human-readable grade content. |
-| `info` | `dict` | Extra metadata. |
-| `is_error` | `bool` | Whether grading failed or never happened. |
-| `subscores` | `list[SubScore] \| None` | The breakdown, as `combine` builds it; see [Graders](/v6/reference/graders#subscore). |
+| --- | --- | --- |
+| `reward` | `float` | Numeric reward (wire alias `score`). |
+| `done` | `bool` | Whether the task finished. |
+| `content` | `str \| None` | Human-readable grade summary. |
+| `info` | `dict` | Extra grading metadata. |
+| `is_error` | `bool` | Whether grading failed or never ran (wire alias `isError`). |
+| `subscores` | `list[SubScore] \| None` | Weighted score breakdown built by `combine`. See [SubScore](/v6/reference/graders#subscore). |
 
-A grade with `subscores` must explain its reward: `sum(value * weight)` over the subscores equals
-`reward` within 0.01, or validation fails. A grade frame whose `score` is a boolean, or whose
-`done`, `isError`, `content`, `info` or `subscores` has the wrong type, is a protocol error.
+When `subscores` is present, `sum(s.value * s.weight for s in subscores)` must equal `reward` within `0.01`, or validation fails. A grade frame whose `score` is a boolean, or whose `done`, `isError`, `content`, `info`, or `subscores` field has the wrong type, raises a protocol error.
 
-`grade.to_summary()` is the frame without `info` at any level, the form the platform records and
-safe to persist.
+`grade.to_summary()` returns the JSON frame with all `info` fields stripped at every level.
 
 ## `Job`
 
-The receipt for one execution: the graded [traces](#trace) of a batch under one platform job id. Every
-trace reports under a job, so even a single `task.run` returns a job of one. You get one back from
-[`task.run` / `taskset.run`](/v6/reference/tasks#running).
+`Job` collects the graded [traces](#trace) from one execution under one platform job ID. Even a single `task.run` returns a `Job` with one trace. Both [`task.run` and `taskset.run`](/v6/reference/tasks#running) return a `Job`.
 
 | Member | Type | Description |
-|--------|------|-------------|
-| `id` | `str` | Platform job id. |
+| --- | --- | --- |
+| `id` | `str` | Platform job ID. |
 | `name` | `str` | Display name. |
-| `traces` | `list[Trace]` | The graded traces, in expansion order (task-major, then group). |
+| `traces` | `list[Trace]` | Graded traces in expansion order (task-major, then group). |
 | `group` | `int` | Rollouts per task. |
-| `taskset_id` | `str \| None` | Platform taskset id when the job runs a synced taskset (`Taskset.from_api`), else `None`. |
-| `reward` | `float` | Property: mean reward across graded traces, excluding `errors`; raises `ValueError` when no trace is graded. |
-| `errors` | `list[Trace]` | Property: traces whose `grade.is_error` is true. |
-| `results` | `dict[str, list[Trace]]` | Property: traces grouped by task slug - the alignment-safe alternative to `zip(tasks, job.traces)`, list-valued since `group > 1` gives several traces per task. |
+| `taskset_id` | `str \| None` | Platform taskset ID when running a synced taskset (`Taskset.from_api`), otherwise `None`. |
+| `reward` | `float` | Property returning the mean reward across graded traces, excluding `errors`. Raises `ValueError` if no trace is graded. |
+| `errors` | `list[Trace]` | Property returning traces where `grade.is_error` is `True`. |
+| `results` | `dict[str, list[Trace]]` | Property grouping traces by task slug. Use this instead of positional `zip(tasks, job.traces)` because `group > 1` yields multiple traces per task. |
 
 ```python
 job = await ts.run(agent, runtime=LocalRuntime("env.py"), group=4)
-print(job.reward)       # mean across graded traces
-print(len(job.errors))  # traces without a grade
+print(job.reward)
+print(len(job.errors))
 ```
 
-Each `run` call makes its own job by default. To report several calls under one job, pass the same
-`Job(name=..., group=1, taskset_id=None)` as `job=` to each; each run registers it. Pass `id=` to
-report under a job id you already hold, such as one shared by separate processes.
+Each `run` call creates a new `Job` by default. To group multiple `run` calls under one job, construct `Job(name=..., group=1, taskset_id=None)` and pass it via `job=`. Pass `id=` to append to an existing job ID shared across processes.
 
 ## `Trace`
 
-The record of one graded evaluation - an ordered collection of `Step`s plus the outcome, and the unit of
-training data. `rollout` returns one and a [`Job`](#job) collects them; every recorded step also
-streams to the platform as one schema-tagged span.
+`Trace` is the record of one rollout: an ordered list of `Step` objects plus the final outcome and grade. `rollout` returns a `Trace`, a [`Job`](#job) collects them, and each recorded step streams to HUD as a schema-tagged span.
 
 | Member | Type | Description |
-|--------|------|-------------|
-| `steps` | `list[Step]` | The ordered trajectory. |
-| `status` | `"completed" \| "error" \| "cancelled" \| "timeout" \| None` | How the rollout ended; `trace.is_error` is true for `"error"` and `"timeout"`. A timed-out rollout stays `"timeout"` whatever fails after it. |
-| `content` | `str \| None` | The final answer (graded). |
-| `grade` | `Grade` | The environment's verdict; an error ("not graded") until graded. |
-| `reward` | `float` | Property: the graded reward (`grade.reward`). |
-| `trace_id` | `str \| None` | Keys the trajectory for training. |
-| `slug` | `str \| None` | The task slug it came from; how [`Job.results`](#job) keys traces back to their task without positional zip. |
-| `job_id` / `group_id` | `str \| None` | Batch and GRPO group. |
-| `runtime` | `str \| None` | Where it ran: the control-channel url, or `hud://trace/<id>` when hosted. |
+| --- | --- | --- |
+| `steps` | `list[Step]` | Ordered trajectory steps. |
+| `status` | `"completed" \| "error" \| "cancelled" \| "timeout" \| None` | Terminal status. `trace.is_error` is `True` for `"error"` and `"timeout"`. A timed-out trace keeps `"timeout"` even if later teardown fails. |
+| `content` | `str \| None` | Final answer submitted for grading. |
+| `grade` | `Grade` | Verdict from the environment. Defaults to an errored `"not graded"` grade until grading completes. |
+| `reward` | `float` | Property returning `grade.reward`. |
+| `trace_id` | `str \| None` | Unique trace identifier used for telemetry and training. |
+| `slug` | `str \| None` | Task slug used by [`Job.results`](#job) to group traces by task. |
+| `job_id` | `str \| None` | Owning job ID. |
+| `group_id` | `str \| None` | Rollout group ID for GRPO or pass@k runs. |
+| `runtime` | `str \| None` | Execution location: the control-channel URL or `hud://trace/<id>` for hosted runs. |
 
-A rollout has one trace from its first moment. A failure records an error step naming the phase it
-hit and marks the trace errored, keeping whatever it recorded before - the runtime once placed, the
-setup and prompt once started, partial steps mid-run.
+A rollout creates its `Trace` immediately. If a failure occurs in any phase, HUD appends an error step naming the phase, marks the trace errored, and preserves all earlier steps and metadata.
 
-`hud.types.Step` is the shared skeleton (source, timing, error, plus the harness payloads: prompt
-`messages` and `task_call` lifecycle RPCs). The tool-agent family subclasses it in `hud.agents.types`,
-flat on the skeleton:
+`hud.types.Step` is the shared base step containing `source`, timing, `error`, `messages`, and `task_call` RPC metadata. Agent steps in `hud.agents.types` subclass `Step`:
 
-- **`AgentStep`** - the model's turn: `content`, `reasoning`, `tool_calls`, `finish_reason` (`"stop"`, `"length"`, `"tool_calls"`, `"refusal"` or `"error"`, whichever provider ran it), plus `model`,
-  `usage`, and token-level `sample` when the backend is trainable.
-- **`ToolStep`** - one tool round-trip: the `ToolCall` paired with its `ToolResult`.
-- **`SubagentStep`** - a nested rollout's `Trace`, embedded whole.
+- **`AgentStep`:** one model turn, with `content`, `reasoning`, `tool_calls`, `finish_reason` (`"stop"`, `"length"`, `"tool_calls"`, `"refusal"`, or `"error"`), `model`, `usage`, and token-level `sample` (on trainable backends).
+- **`ToolStep`:** one tool call (`ToolCall`) paired with its `ToolResult`.
+- **`SubagentStep`:** a complete nested rollout `Trace`.
 
-Derived reads go through the trace's two query shapes - `trace.final(get)` (newest non-`None` answer
-wins; `trace.error` is a view on it) and `trace.collect(get)` (every answer, in step order). Family
-vocabulary stays at the call site:
+Query steps with `trace.final(get)` (returns the latest non-`None` result, which powers `trace.error`) and `trace.collect(get)` (returns all non-`None` results in step order):
 
 ```python
 samples = trace.collect(lambda s: s.sample if isinstance(s, AgentStep) else None)
 citations = trace.final(lambda s: s.citations if isinstance(s, AgentStep) else None)
 ```
 
-## Answer & result types
+## Answer and result types
 
 ### `Answer[T]`
 
-When a task declares `returns=T`, the answer arrives wrapped
-(`from hud.environment import Answer`): `content` is the answer parsed into `T` (or the original string
-when parsing failed - grade it accordingly), `raw` is always the string as submitted.
+When a task template declares `returns=T`, the agent's answer arrives wrapped in `Answer` (`from hud.environment import Answer`). `answer.content` holds the parsed `T` value (or the original string if parsing failed), and `answer.raw` always holds the raw string submitted by the agent.
 
 ```python
 @env.template(returns=int)
 async def count(word: str = "strawberry"):
-    answer = yield f"How many letters in '{word}'?"
-    yield 1.0 if answer.content == len(word) else 0.0
+	answer = yield f"How many letters in '{word}'?"
+	yield 1.0 if answer.content == len(word) else 0.0
 ```
 
 ### `Citation`
 
-A normalized citation across providers (`hud.agents.types.Citation`): `type`, `text`, `source`,
-`title`, `start_index`, `end_index`. A reply annotation, not a grading input - an agent attaches
-them to `AgentStep.citations`, and chat surfaces read the final reply's via the `trace.final(...)`
-query above. A task that wants to grade sources should declare them in its `returns=` schema so the
-agent submits them as part of the answer.
+`hud.agents.types.Citation` normalizes source citations across model providers with `type`, `text`, `source`, `title`, `start_index`, and `end_index`. Agents attach citations to `AgentStep.citations` for display rather than grading. If a task needs to grade cited sources, declare them in its `returns=` schema so the agent submits them inside the answer.
 
 ### Grading shapes
 
-`SubScore` lives with the graders - see [Graders](/v6/reference/graders#subscore).
+See [SubScore](/v6/reference/graders#subscore) in the graders reference.
 
 ## Typed task I/O
 
-Declare `input=` / `returns=` on `@env.template` to surface JSON schemas in the manifest and parse the
-agent's answer into a typed `Answer[T]`. Any Pydantic model or standard type works.
+Pass `input=` and `returns=` to `@env.template` to publish JSON schemas in the environment manifest and parse agent answers into `Answer[T]`. Standard Python types and Pydantic models are both supported.
 
-These shapes flow through a [task](/v6/reference/tasks) run; the scores they carry come from the
-[graders](/v6/reference/graders).
+See [Tasks and Tasksets](/v6/reference/tasks) for running tasks and [Graders](/v6/reference/graders) for computing scores.

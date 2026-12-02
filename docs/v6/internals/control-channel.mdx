@@ -1,30 +1,27 @@
 ---
 title: "Control channel"
-description: "The HUD wire contract: JSON-RPC task sessions and raw capability streams multiplexed over one TCP port."
+description: "Specification of the HUD wire protocol: JSON-RPC task sessions, observation polling, and multiplexed capability streams over one TCP port."
 icon: "network-wired"
 mode: "wide"
 ---
 
-The control channel is the boundary between the process driving an agent and the
-served environment it acts on. A served environment exposes one TCP address.
-Task setup, grading, session state, and live capability tunnels all pass through
-connections to that address.
+The control channel is the wire boundary between the client driving an agent and the served environment. Each served environment listens on one TCP port that carries task setup, grading, observation polling, and live capability tunnels.
 
 Three roles meet at this boundary:
 
 | Role | Wire responsibility |
 | --- | --- |
-| **Agent** | Drives a `Run`, reads the prompt, and opens capabilities through `HudClient`. |
-| **Environment** | Serves task templates and the backing daemons its capabilities name. |
-| **Capability** | Describes a live protocol endpoint such as `ssh`, `mcp`, `cdp`, or `rfb`. |
+| **Agent** | Drives a `Run`, reads the prompt, and opens capability clients through `HudClient`. |
+| **Environment** | Serves task templates and backing capability daemons. |
+| **Capability** | Declares a live protocol endpoint such as `ssh`, `mcp`, `cdp`, or `rfb`. |
 
-The channel contains two related contracts:
+The wire protocol defines three core primitives:
 
 | Concept | What it is |
 | --- | --- |
-| **Control session** | A framed JSON-RPC dialogue over one connection: `hello`, `tasks.setup`, `tasks.grade`, and related methods. |
-| **Capability stream** | A raw byte tunnel over a separate connection, splicing the client to a backing capability daemon. |
-| **Preface frame** | The first frame on a connection; it selects a control session or a capability stream. |
+| **Control session** | Framed JSON-RPC 2.0 dialogue on one connection (`hello`, `tasks.setup`, `tasks.grade`, `observe`, `manifest`). |
+| **Capability stream** | Separate connection converted into a raw bidirectional byte pipe to a backing daemon. |
+| **Preface frame** | The first JSON-RPC frame on a connection, deciding whether it becomes a control session or a capability stream. |
 
 ## The run loop on the wire
 
@@ -46,110 +43,74 @@ sequenceDiagram
     Env-->>Agent: evaluation
 ```
 
-`hello` opens a session and returns its id. `tasks.setup` advances one task generator to
-its first yield and returns the run's setup: its prompt and every capability the run holds,
-the environment's with any its setup replaced or added. The
-agent drives the run's capabilities while that generator remains suspended. `tasks.grade` sends the agent's answer into
-the generator and returns its second yield as an evaluation.
+`hello` opens a session and returns its ID. `tasks.setup` advances a task generator to its first `yield` and returns the prompt plus the run's capabilities (environment capabilities merged with any per-run overrides). The agent interacts through capability streams while the generator stays paused. `tasks.grade` sends the agent's answer into the generator and returns the second `yield` as a grade frame.
 
-The environment defines what can be acted on and how the resulting state is
-graded. The agent harness defines the action loop. Their only shared contract is
-the channel and the protocols its capabilities name.
+The environment owns world state and grading. The harness owns the agent loop. They share only this channel and the protocols declared in its capabilities.
 
 ## Session methods
 
-A control session speaks JSON-RPC 2.0 for the connection's lifetime:
+A control session speaks JSON-RPC 2.0 for the lifetime of the connection:
 
 | Method | Result |
 | --- | --- |
-| `hello` | The id of the session the connection opened; a later `hello` on the same connection names the same session. It takes no params. |
-| `manifest` | The environment's manifest for introspection, without a session: its tasks (each with the JSON Schema of its args) and its `capabilities`, each with the `observations` it declares. |
-| `tasks.setup` | The selected task's first yield as a `Setup`: `{"prompt": [...], "capabilities": [...]}`, with every capability the run holds. |
-| `tasks.grade` | The selected task's evaluation as a `Grade`, its reward under `score`. |
-| `observe` | What every observation the session's capabilities declare reported since the previous call; `{"final": true}` once the agent's access has ended. See [observations](#observations). |
+| `hello` | Returns the session ID for this connection (takes no parameters). Subsequent `hello` calls on the same connection return the same ID and serve as heartbeats. |
+| `manifest` | Returns the environment manifest without opening a session: registered tasks (with JSON Schema for arguments) and capabilities (with declared `observations`). |
+| `tasks.setup` | Runs the task template to its first `yield` and returns a `Setup` (`{"prompt": [...], "capabilities": [...]}`). |
+| `tasks.grade` | Resumes the suspended task with the agent's answer and returns a `Grade` frame (with reward under `score`). |
+| `observe` | Returns records emitted since the prior call for every declared observation. Pass `{"final": true}` after agent access closes. See [Observations](#observations). |
 
-Each request and response is one newline-delimited JSON frame. Calls on a
-`HudClient` are serialized, and reply ids must match the corresponding request.
-An unknown method or invalid params receive a JSON-RPC error frame, whose message says what
-was wrong; a frame that is not a request ends its connection. A rollout that gives up on its task closes the connection,
-which cancels the task even while a call is in flight.
+Each message is one newline-delimited JSON frame. Calls on a `HudClient` serialize one at a time, and response IDs must match their request IDs. Unknown methods and invalid parameters return JSON-RPC error frames. A non-request frame closes the connection. Dropping the connection cancels any active task on that session, even while `tasks.setup` or `tasks.grade` is running.
 
-Control requests and responses support up to **16 MiB (16,777,216 bytes)** of
-encoded JSON, including the JSON-RPC wrapper and escaped strings, excluding the
-trailing newline. Oversized frames produce a size-limit error. For larger task
-data, pass file IDs and load the files in the environment.
+Control frames are capped at **16 MiB (16,777,216 bytes)** of UTF-8 JSON excluding the trailing newline. Oversized frames return a size-limit error. For larger payloads, pass file IDs and load files inside the environment.
 
 ## One port, two connection types
 
-The TCP listener accepts many connections but publishes only one address. The
-first frame on each connection selects its interpretation. A `tunnel.open`
-preface creates a capability stream; any other first frame begins a control
-session.
+The listener publishes one TCP address and inspects the first frame on every accepted connection. If the first method is `tunnel.open`, the server splices a capability stream. Any other method starts a JSON-RPC control session:
 
 ```python hud/environment/server.py · bind
 async def accept(reader, writer):
-    first = await _read_request(reader)
-    if first.method == Method.TUNNEL_OPEN:
-        await _stream(env, sessions, first, reader, writer)
-    else:
-        await _Connection(env, sessions, writer).serve(first, reader)
+	first = await _read_request(reader)
+	if first.method == Method.TUNNEL_OPEN:
+		await _stream(env, sessions, first, reader, writer)
+	else:
+		await _Connection(env, sessions, writer).serve(first, reader)
 ```
 
-The fork is connection-local. Control-session connections continue parsing
-JSON-RPC frames. Capability-stream connections send one JSON-RPC reply and then
-become raw bidirectional byte pipes. Several control sessions and capability
-streams can coexist on the same listening port.
+Multiple control sessions and capability streams share the same listening port concurrently. Control connections stay in JSON-RPC framing mode. Tunnel connections send one empty JSON-RPC reply and then forward raw bytes in both directions.
 
 ## Observations
 
-A capability's `observations` name what it can report of a run, each mapped to the schema of
-its records. The session reads them with `observe` on its own control connection; the agent's
-routes only ever reach the capability itself, so what an observation reports reaches the
-trace alone. Every reply is `{"records": [...]}`, each record already the span it becomes:
-`{"name": ..., "schema": ..., "payload": {...}, "started_at": ...}`, named after its
-observation (a `filetracking` diff is `filetracking.diff`).
+A capability's `observations` dictionary maps observation names to span schemas. The client polls them with `observe` over its control session, so observations reach the trace without exposing them to the agent.
 
-| Call | Records |
+Each reply has the form `{"records": [...]}` where every record is a span payload (`{"name": ..., "schema": ..., "payload": {...}, "started_at": ...}`). For `filetracking`, diffs report as `filetracking.diff`.
+
+| Call | Records returned |
 | --- | --- |
-| first `observe` after `tasks.setup` | The baseline. For `filetracking`: what setup changed (`setup`), when it changed anything, and the file manifest (`snapshot`). |
-| `observe` | What changed since the last call (`diff`), when anything did. The client calls it every 2 s while the agent works. |
-| `observe {"final": true}` | The final records (`diff`, then `capture` with the changed artifacts), once the agent's access has ended. |
+| First `observe` after `tasks.setup` | Baseline records. For `filetracking`, setup changes (`setup`) if any plus the initial file manifest (`snapshot`). |
+| Periodic `observe` | Changes since the prior call (`diff`) if anything changed. Polled every 2 seconds while the agent runs. |
+| `observe {"final": true}` | Final records (`diff` and `capture` with changed artifacts) collected after agent access closes. |
 
-The server runs `observe` beside its read loop, like `tasks.setup` and `tasks.grade`, so a
-slow diff never hides a hang-up, and a reply can carry up to **160 MiB**, since a final diff of
-50 MiB plus base64 artifacts outgrows the control limit. An observation whose source fails is
-logged and reports no more; the run goes on. A tracked workspace's file tracker answers its
-`filetracking` observation.
+The server runs `observe` alongside its connection reader (like `tasks.setup` and `tasks.grade`) so a slow diff never hides a client disconnect. Observation replies allow up to **160 MiB** to accommodate large final diffs and base64-encoded artifacts. If an observation source fails, the server logs the error and stops polling that source without failing the rollout.
 
-The session methods are independent of this TCP multiplexing rule. A transport
-with native streams could carry the same methods while expressing capability
-tunnels through its own stream or upgrade mechanism.
+These session methods do not depend on TCP multiplexing. A transport with native streams can carry the same JSON-RPC methods and open capability tunnels using its own stream primitive.
 
 ## The suspended task
 
-`bind` keeps the served environment's open `Session`s (`hud/environment/session.py`) by
-id, which `tunnel.open` routes through, and each session holds at most one suspended task: `tasks.setup` replaces it,
-`tasks.grade` consumes it, and closing the session tears it down.
+`bind` tracks open `Session` instances (`hud/environment/session.py`) by ID so `tunnel.open` can look up per-run capabilities. Each session holds at most one suspended task generator: `tasks.setup` replaces any existing task, `tasks.grade` consumes it, and closing the connection cancels and tears it down.
 
-A session belongs to the connection whose first `hello` opened it and closes
-when that connection ends: its task is cancelled, even mid-setup or mid-grade,
-and its capabilities released. The server keeps reading the connection while a
-`tasks.setup` or `tasks.grade` runs, so it notices the connection ending even
-when that call never returns; any other request meanwhile is refused.
+The server continues reading from the connection while `tasks.setup` or `tasks.grade` executes so it detects disconnects immediately, while refusing concurrent requests on the same connection:
 
 ```python hud/environment/server.py · bind
 connection = _Connection(env, sessions, writer)
 try:
-    await connection.serve(first, reader)
+	await connection.serve(first, reader)
 finally:
-    await connection.close()   # cancel its session's call and task, release its capabilities
+	await connection.close()
 ```
 
 ## Capability streams
 
-A capability describes a backing daemon inside the environment's
-host. The agent reaches that daemon through a second connection to the
-control address. Its first frame names the capability:
+To reach a backing daemon inside the environment, the client opens a second connection to the control port and sends a `tunnel.open` frame naming the capability:
 
 ```mermaid
 sequenceDiagram
@@ -164,12 +125,7 @@ sequenceDiagram
     Agent->>Ctl: connection A: tasks.grade
 ```
 
-The server resolves the named capability, opens its host and port, sends the one
-reply frame (an empty result), and splices both byte streams until either side closes. A
-`session_id` resolves the name through that session's run first, so a capability the run's
-setup added is reachable only while the session holds the run. The id is a route, not a
-credential: whoever reaches the control port is trusted, and authenticating them is the
-transport's job (a provider tunnel, an SSH forward, the platform gateway):
+The server resolves the capability name (checking the session's per-run capabilities first when `session_id` is present), opens a TCP connection to the backing daemon, sends one empty reply frame, and splices both sockets until either side closes. The `session_id` is a routing key rather than a secret credential. Access control belongs to the transport layer (provider tunnel, SSH forward, or platform gateway):
 
 ```python hud/environment/server.py · _stream
 tunnel = _params(TunnelOpen, request)
@@ -178,37 +134,26 @@ cap = owner.capability(tunnel.capability)
 parts = urlsplit(cap.url)
 backend = await asyncio.open_connection(parts.hostname, parts.port)
 if request.id is not None:
-    await send_frame(writer, reply(request.id, {}))
+	await send_frame(writer, reply(request.id, {}))
 await splice((reader, writer), backend)
 ```
 
-One `tunnel.open` connection carries one capability stream. Opening a shell and
-a browser at the same time therefore creates two independent stream
-connections alongside the control-session connection.
+Each `tunnel.open` connection carries one stream. Driving a shell and a browser simultaneously opens two stream connections alongside the control connection.
 
 ## Client-side routes
 
-`connect` (`hud.environment.client`) opens a `HudClient` on the control endpoint. A run's
-`setup` block creates one loopback forwarder for each of the run's capabilities. Each
-forwarder accepts local connections, opens a `tunnel.open` connection naming the capability
-and the session, and splices the local client to that tunnel. Leaving the block closes the
-forwarders and cuts the open tunnels, so the agent's access ends with the setup scope.
+`connect` (`hud.environment.client`) opens a `HudClient` on the control endpoint. Entering `HudClient.setup` creates one local loopback forwarder for each capability returned by `tasks.setup`. Every connection to a forwarder opens a `tunnel.open` stream naming the capability and session ID and splices bytes through it. Exiting the `setup` context closes all forwarders and active tunnels so agent access ends before grading:
 
 ```python hud/environment/client.py · HudClient.setup
 @asynccontextmanager
 async def setup(self, task_id, args):
-    setup = await self._set_up(task_id, args)
-    try:
-        yield Setup(setup.prompt, capabilities=routed(setup.capabilities))  # local forwarders
-    finally:
-        self._cut_routes()
+	setup = await self._set_up(task_id, args)
+	try:
+		yield Setup(setup.prompt, capabilities=routed(setup.capabilities))
+	finally:
+		self._cut_routes()
 ```
 
-The yielded `Setup` carries every capability at its routed local URL, with `env_url` keeping
-the address inside the environment. Agents open those through a capability client's `open`,
-so all external capability traffic follows the control address even when a capability's
-own address is host-local or otherwise unreachable.
+Each routed `Capability` exposes the local forwarder address on `.url` while preserving the in-environment address on `.env_url`. Harnesses open `.url` through capability clients so all traffic flows through the control port even when backing daemons bind only to `127.0.0.1`.
 
-The [walkthrough](/v6/internals/walkthrough#connecting) places the handshake and
-forwarders on the execution path. [Placement](/v6/internals/placement) explains
-how the runtime behind the control address is selected and provisioned.
+Read [connecting](/v6/internals/walkthrough#connecting) in the walkthrough for the client handshake, and [Placement](/v6/internals/placement) for how hosts are provisioned.

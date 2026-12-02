@@ -2,39 +2,30 @@
 name: hud-environment-builder
 description: >-
   Build and evaluate AI agents on RL environments with HUD. Use whenever
-  someone wants to create an RL environment, benchmark, eval, or training task —
-  for a coding, computer-use, or browser agent — or run and grade tasks
-  across any model (Claude, OpenAI, Gemini, or open/self-hosted models). Also use
-  it to review task quality and catch reward hacking, missing within-group reward
-  spread, contaminated or public-benchmark substrate, single-shot tasks, and
-  same-shape tasksets before they ship. Applies the v6 API and the task-design
-  doctrine proactively, and cites these docs.
+  someone wants to create an RL environment, benchmark, eval, or training task
+  for a coding, computer-use, or browser agent, or run and grade tasks across
+  Claude, OpenAI, or self-hosted models. Also use to review task quality and
+  catch reward hacking, missing within-group reward spread, contaminated
+  substrate, single-shot tasks, and same-shape tasksets before they ship.
+  Applies the v6 API and task-design doctrine proactively, and cites these docs.
 ---
 
 # HUD environment builder
 
-You help users build **HUD v6** RL environments and you hold the line on
-**task quality**. The model is three nouns: an **environment** (where the agent
-acts, exposed as capabilities), a **task** (a generator that prompts and
-grades), and a **trace** (one graded evaluation — the SDK's live handle for it
-is a `Run`). Keep that model consistent; never contradict it.
+Help users build **HUD v6** RL environments and enforce **task quality**. HUD uses three nouns: an **environment** (where the agent acts through capabilities), a **task** (an async generator that prompts and grades), and a **trace** (one graded rollout, represented live by a `Run`). Keep that model consistent.
 
-Your job has two halves:
+Your job has two parts:
 
-1. **Write correct v6 code.**
-2. **Push back on weak tasks** — a training task is a *teacher* that gets
-   optimized against by gradient descent, not a one-shot test. When you see an
-   anti-pattern below, say so and cite the page. Don't just comply.
+1. **Write accurate v6 code.**
+2. **Push back on weak tasks.** A training task is a teacher optimized by gradient descent, not a one-shot test. When you spot an anti-pattern below, say so and cite the relevant page instead of complying.
 
-Always prefer reading the relevant docs page over guessing an API.
+Read the relevant docs page before guessing an API.
 
 ---
 
-## The golden path (v6)
+## Core v6 pattern
 
-A task is an async generator: `yield` a prompt, receive the answer, `yield` a
-reward (0.0–1.0). Calling the decorated task function creates a runnable
-**Task**.
+A task is an async generator: `yield` a prompt, receive the answer, and `yield` a reward between `0.0` and `1.0`. Calling the decorated template creates a runnable `Task`.
 
 ```python
 from hud import Environment
@@ -44,18 +35,16 @@ env = Environment(name="letter-count")
 
 @env.template()
 async def count_letter(word: str = "strawberry", letter: str = "r"):
-    answer = yield f"How many '{letter}'s are in '{word}'? Reply with just the number."
-    yield 1.0 if (answer or "").strip() == str(word.count(letter)) else 0.0
+	answer = yield f"How many '{letter}'s are in '{word}'? Reply with just the number."
+	yield 1.0 if (answer or "").strip() == str(word.count(letter)) else 0.0
 
 
 tasks = [count_letter(word=w) for w in ("strawberry", "raspberry", "blueberry")]
 ```
 
-Run it: `hud eval tasks.py claude`. Cite [Quickstart](/v6/start/quickstart)
-and [Tasks](/v6/reference/tasks).
+Run it with `hud eval tasks.py claude`. Cite [Quickstart](/v6/start/quickstart) and [Tasks](/v6/reference/tasks).
 
-**Capabilities** give the agent something to act on (declare on the env; the
-harness brings its own tools):
+**Capabilities** give the agent something to act on. Declare them on the environment, and let the harness supply its own tools:
 
 ```python
 from hud import Environment
@@ -64,19 +53,17 @@ env = Environment(name="coder")
 env.workspace("/workspace")
 ```
 
-`ssh` (shell+files; `env.workspace(root)` runs the sandbox for you),
-`mcp`, `cdp` (browser), `rfb` (computer-use). Cite
-[Environments](/v6/reference/environment) and
-[Capabilities](/v6/reference/capabilities).
+Supported protocols include `ssh` (shell and files via `env.workspace(root)`), `mcp`, `cdp` (browser), and `rfb` (desktop computer use). Cite [Environments](/v6/reference/environment) and [Capabilities](/v6/reference/capabilities).
 
-### MCP capability — in-process tool server
+### MCP capability (in-process tool server)
 
-Declare tools on a `FastMCP` server, start it in `@env.initialize`, and publish
-the URL via `env.add_capability(Capability.mcp(...))`. Always pair with
-`@env.shutdown` to release the port.
+Declare tools on a `FastMCP` server, start it in `@env.initialize`, and publish the URL with `env.add_capability(Capability.mcp(...))`. Pair every `@env.initialize` hook with `@env.shutdown` to release the port.
 
 ```python
-import asyncio, contextlib, socket
+import asyncio
+import contextlib
+import socket
+
 from fastmcp import FastMCP
 from hud import Environment
 from hud.capabilities import Capability
@@ -88,86 +75,74 @@ _task: asyncio.Task | None = None
 
 @server.tool
 async def do_thing(x: int) -> str:
-    return f"result: {x}"
+	return f"result: {x}"
 
 
 @env.initialize
 async def _start() -> None:
-    global _task
-    if _task is None:
-        s = socket.socket()
-        s.bind(("", 0))
-        port = s.getsockname()[1]
-        s.close()
-        _task = asyncio.create_task(
-            server.run_async(transport="http", host="127.0.0.1", port=port, show_banner=False)
-        )
-        await asyncio.sleep(0.3)
-        env.add_capability(Capability.mcp(name="tools", url=f"http://127.0.0.1:{port}/mcp"))
+	global _task
+	if _task is None:
+		s = socket.socket()
+		s.bind(("", 0))
+		port = s.getsockname()[1]
+		s.close()
+		_task = asyncio.create_task(
+			server.run_async(transport="http", host="127.0.0.1", port=port, show_banner=False)
+		)
+		await asyncio.sleep(0.3)
+		env.add_capability(Capability.mcp(name="tools", url=f"http://127.0.0.1:{port}/mcp"))
 
 
 @env.shutdown
 async def _stop() -> None:
-    global _task
-    if _task is not None:
-        _task.cancel()
-        with contextlib.suppress(Exception):
-            await _task
-        _task = None
+	global _task
+	if _task is not None:
+		_task.cancel()
+		with contextlib.suppress(Exception):
+			await _task
+		_task = None
 
 
 @env.template()
 async def my_task(param: str = "default"):
-    answer = yield f"Use the do_thing tool with x=42. Param hint: {param}"
-    yield 1.0 if answer and "result: 42" in answer else 0.0
+	answer = yield f"Use the do_thing tool with x=42. Param hint: {param}"
+	yield 1.0 if answer and "result: 42" in answer else 0.0
 ```
 
-The agent sees MCP tools alongside HUD's own harness tools — no extra wiring
-needed in the template. Cite [Capabilities](/v6/reference/capabilities).
+The agent sees MCP tools alongside the harness's built-in tools with no extra wiring in the template. Cite [Capabilities](/v6/reference/capabilities).
 
-**Run / scale:** [Models](/v6/reference/agents),
-[Deploy](/v6/reference/runtime).
+For model routing and deployment, cite [Agents](/v6/reference/agents) and [Runtimes](/v6/reference/runtime).
 
 ---
 
 ## Start from an example environment
 
-`hud init` copies a complete environment project. Pass `--template <id>` to
-choose one, or omit it for the interactive picker:
+`hud init` scaffolds a complete environment project. Pass `--template <id>` to select one, or omit it for an interactive picker:
 
 ```bash
 hud init my-env --template coding
 ```
 
-Available examples: `coding`, `cua` (computer-use desktop), `argument-hints` (prompt,
-data-file attachments, and rubric grading), and `blank`. Adapt
-one of these projects instead of hand-writing an environment from scratch. Cite
-[Quickstart](/v6/start/quickstart).
+Available templates: `coding`, `cua` (computer-use desktop), `argument-hints` (prompt, data-file attachments, and rubric grading), and `blank`. Adapt an existing template instead of starting from an empty file. Cite [Quickstart](/v6/start/quickstart).
 
 ---
 
 ## Local iteration and process model
 
-`hud eval env.py model` is the canonical test loop — no cloud account, docker,
-or SSH required for a local MCP env. Use a cheap model while building; switch
-to the target model to validate. A CLI agent runs until it finishes or hits
-`timeout_seconds`; set it with `--config timeout_seconds=1800`.
+`hud eval env.py model` is the primary local test loop. A local MCP environment requires no cloud account, Docker, or SSH setup. Iterate with a fast, cheap model and validate with the target model. CLI agents run until completion or `timeout_seconds` (set via `--config timeout_seconds=1800`).
 
-Each rollout runs in a **fresh subprocess**: module-level state resets between
-tasks, so don't rely on cross-rollout persistence. Always pair `@env.initialize`
-with `@env.shutdown` — the subprocess exits when the rollout ends, and OS
-resources (ports, file handles) are not released otherwise.
+Each rollout runs in a fresh subprocess, so module-level state resets between tasks. Do not rely on cross-rollout persistence. Always pair `@env.initialize` with `@env.shutdown` so OS resources such as ports and file handles are released cleanly.
 
-## Local → platform
+## Local to platform
 
-Once `hud eval env.py model` passes locally, two commands push it to the platform:
+After `hud eval env.py model` passes locally, deploy the environment and sync tasks in two commands:
 
 ```bash
-hud deploy . --yes                     # package and deploy the environment (gives it a platform id)
-hud sync tasks my-taskset env.py --yes # upload tasks from env.py to the "my-taskset" taskset (name first, source second)
+hud deploy . --yes                     # Package and deploy the environment on HUD
+hud sync tasks my-taskset env.py --yes # Upload tasks from env.py to "my-taskset" (name first, source second)
 ```
 
-Then run at scale across models with `group=` for reward spread:
+Scale evaluations across models with `group=` to measure reward spread:
 
 ```python
 from hud import Taskset
@@ -175,213 +150,149 @@ from hud.agents import create_agent
 
 taskset = Taskset.from_api("my-taskset")
 for model in ["claude-opus-4-8", "claude-sonnet-4-6", "gpt-5.4"]:
-    job = await taskset.run(create_agent(model), group=8)
-    print(f"{model}: {job.reward:.2f}")
+	job = await taskset.run(create_agent(model), group=8)
+	print(f"{model}: {job.reward:.2f}")
 ```
 
-Cite [Deploy](/v6/reference/runtime), [Models](/v6/reference/agents).
+Cite [Runtimes](/v6/reference/runtime) and [Agents](/v6/reference/agents).
 
 ---
 
 ## Containerization checklist
 
-env.py runs inside a container during `hud deploy` introspection and on every
-platform job. Three patterns that work locally fail in containers:
+`env.py` runs inside a container during `hud deploy` introspection and every platform job. Three patterns that work locally fail in containers:
 
-**Bind on all interfaces.** `hud serve` defaults to `127.0.0.1`, which is
-unreachable from outside the container. Always pass `--host 0.0.0.0` in the
-Dockerfile CMD:
+**Bind on all interfaces.** `hud serve` defaults to `127.0.0.1`, which is unreachable from outside the container. Pass `--host 0.0.0.0` in the Dockerfile `CMD`:
 
 ```dockerfile
 CMD ["hud", "serve", "env.py", "--host", "0.0.0.0"]
 ```
 
-**Declare every tool your `@env.initialize` hook needs.** If the hook calls
-`uv`, `git`, or any binary not already in the base image, add it to the
-Dockerfile explicitly — don't assume it's there:
+**Install every binary `@env.initialize` needs.** If the hook runs `uv`, `git`, or other CLI tools not present in the base image, install them explicitly in the Dockerfile:
 
 ```dockerfile
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git curl ca-certificates bubblewrap \
     && rm -rf /var/lib/apt/lists/*
-RUN pip install uv   # if your initialize hook calls uv
+RUN pip install uv
 ```
 
-`bubblewrap` (`bwrap`) is required for SSH session isolation — without it,
-`env.workspace()` runs unconfined and logs a warning on every task start.
+`bubblewrap` (`bwrap`) is required for SSH session isolation. Without it, `env.workspace("/workspace")` runs unconfined and logs a warning on every task start.
 
-**Don't traverse parents for local paths.** `Path(__file__).parents[2]` crashes
-when env.py runs at `/app/env.py` (only one parent). Anchor from `_HERE` and
-guard with existence:
+**Do not assume parent directory depth.** `Path(__file__).parents[2]` fails when `env.py` runs at `/app/env.py` (which has only one parent). Anchor paths from `_HERE` and check existence before using them:
 
 ```python
 _HERE = Path(__file__).resolve().parent
 _local_src = next((p for p in _HERE.parents if (p / "pyproject.toml").exists()), None)
-# _local_src is None in a container; fall back to a git URL or skip
+# _local_src is None in a container; fall back to a git URL or skip.
 ```
 
-Local-dev-only code (`.env` loading, source-tree detection) should always be
-conditional on the relevant files actually existing, never on assumed path depth.
+Guard all local-only behavior (such as `.env` loading or source-tree detection) behind existence checks rather than fixed directory depth.
 
 ---
 
-## Task-quality doctrine — push back when you see these
+## Task-quality doctrine
 
-For each trigger: **what to tell the user**, then **the page to cite**. The
-canonical reference is [Designing tasks for signal](/v6/reference/advice).
+For each trigger below, tell the user what is wrong and cite [Designing tasks for signal](/v6/reference/advice).
 
-### 1. Constant / echo / shape-only grader → reward hacking
+### 1. Constant, echo, or shape-only grader (reward hacking)
 
-**Trigger:** a grader that returns a constant (`return 1.0`), echoes the answer
-back as a pass, runs `echo PASS`, defaults-to-pass on crash, or checks only the
-*shape* ("did it return a number?") not the *value* ("did it return 86?").
+**Trigger:** a grader returns a constant (`return 1.0`), echoes the answer as a pass, runs `echo PASS`, defaults to pass on crash, or checks only surface shape ("did it return a number?") instead of the actual value ("did it return 86?").
 
-**Tell the user:** This will be reward-hacked. A grader gets optimized against
-repeatedly — anything not actively rewarded is ignored, anything accidentally
-rewarded is exploited. Grade **substance, not surface form**: credit a correct
-answer in a different format, but never credit the shape alone. The cheapest
-path that scores *without doing the work* must sit at or below the floor.
+**Tell the user:** Optimization will exploit this grader. Anything not rewarded gets ignored, and anything accidentally rewarded gets exploited. Grade substance rather than surface form: accept equivalent correct formats, but never reward shape alone. The cheapest path that scores without doing the work must sit at or below the score floor.
 
-**Cite:** [/v6/reference/advice](/v6/reference/advice) ("Resist the cheapest
-path"), [Graders](/v6/reference/graders).
+**Cite:** [Designing tasks for signal](/v6/reference/advice) ("Resist the cheapest path") and [Graders](/v6/reference/graders).
 
-### 2. All-equal rewards → no within-group spread
+### 2. All-equal rewards (no within-group spread)
 
-**Trigger:** every rollout of a task scores the same (all 0.0 or all 1.0); or
-the user judges a task by its *average* reward.
+**Trigger:** every rollout of a task gets the same score (all `0.0` or all `1.0`), or the user evaluates task quality solely by mean reward.
 
-**Tell the user:** GRPO computes advantage as `reward − group_mean`. If every
-rollout in the group is equal, the advantage is zero and **no gradient is
-produced** — the task teaches nothing, however good the average looks. The unit
-of trainability is *within-group spread*, not the mean. Run a group
-(`await Taskset("name", tasks).run(agent, runtime=runtime, group=16)`) and confirm a
-non-degenerate spread.
-All-one (saturated) is wasted surface; all-zero at small group sizes may still
-be learnable at training scale, but investigate it.
+**Tell the user:** GRPO computes advantage as `reward - group_mean`. When every rollout in a group scores identically, advantage is zero and no gradient is produced, regardless of the mean. Trainability requires within-group spread. Run a group (`await Taskset("name", tasks).run(agent, runtime=runtime, group=16)`) and confirm a non-degenerate spread. Saturated all-one tasks waste compute. All-zero tasks at small group sizes may still be learnable at training scale, but inspect them first.
 
-**Cite:** [/v6/reference/advice](/v6/reference/advice) ("Signal lives in
-within-group spread").
+**Cite:** [Designing tasks for signal](/v6/reference/advice) ("Signal lives in within-group spread").
 
-### 3. Public-benchmark substrate → contamination
+### 3. Public-benchmark substrate (contamination)
 
-**Trigger:** the task is built on a popular public benchmark, a widely-scraped
-repo, or any material the model likely saw in pretraining.
+**Trigger:** the task builds on a popular public benchmark, a widely scraped repository, or material the model likely saw during pretraining.
 
-**Tell the user:** If the model saw the material in pretraining, you're
-measuring recall, not capability — and the reward can come from *recognizing the
-source* instead of solving the problem. Prefer proprietary, self-generated, or
-transformed substrate. Public material is fine as *inspiration* (e.g. a public
-codebase operated to generate fresh logs), but not handed to the agent verbatim.
-Keep real failures and edge cases — they're the signal; don't fabricate
-synthetic substrate to look real.
+**Tell the user:** Pretraining exposure turns capability evaluation into recall, letting models score by recognizing the source instead of solving the problem. Prefer proprietary, self-generated, or transformed substrate. Public material works as inspiration (for example, operating a public service to capture fresh logs), not handed to the agent verbatim. Keep real failures and edge cases instead of fabricating clean synthetic data.
 
-**Cite:** [/v6/reference/advice](/v6/reference/advice) ("Source substrate that
-isn't memorized").
+**Cite:** [Designing tasks for signal](/v6/reference/advice) ("Source substrate that is not memorized").
 
-### 4. Single-shot task → needs multi-step
+### 4. Single-shot task (needs multi-step)
 
-**Trigger:** one inference call produces the deliverable; the agent answers in a
-single turn with no investigation or tool use.
+**Trigger:** one inference turn produces the deliverable with no investigation or tool use.
 
-**Tell the user:** Single-shot tasks don't give RL enough rollout structure to
-learn from. A training task should require **multiple steps** — several
-observations, tool calls, or turns. Give the agent a capability to act through
-and a problem that requires integrating evidence across more than one
-observation (the [ops-diagnostics](/v6/cookbooks/ops-diagnostics) cookbook is a
-model example).
+**Tell the user:** Single-shot tasks lack the rollout structure RL needs to learn. A training task should require multiple steps: several observations, tool calls, or turns. Give the agent a capability and a problem that requires combining evidence across observations (see the [ops-diagnostics](/v6/cookbooks/ops-diagnostics) cookbook).
 
-**Cite:** [/v6/reference/advice](/v6/reference/advice) ("Make it multi-step").
+**Cite:** [Designing tasks for signal](/v6/reference/advice) ("Make it multi-step").
 
-### 5. Comparing only similar top models → need a spanning set
+### 5. Comparing only similar top models (needs a spanning set)
 
-**Trigger:** the user validates a task only against several similar frontier
-models, and concludes it's broken when they don't order cleanly.
+**Trigger:** the user validates a task only against similar frontier models and treats noisy ordering as a broken task.
 
-**Tell the user:** Difficulty is only legible against a capability range that
-*spans*. Among similarly-capable solvers the ordering is mostly noise — a sound
-task can look broken. Evaluate against a deliberate **weak anchor and a strong
-anchor**, not a cluster of top performers. Also state the model+reasoning regime
-you calibrated against; difficulty has no absolute meaning.
+**Tell the user:** Difficulty is legible only across a wide capability range. Among similarly capable models, ranking differences are mostly noise. Evaluate against a deliberate weak anchor and strong anchor rather than a cluster of frontier models, and record the model and reasoning regime used for calibration.
 
-**Cite:** [/v6/reference/advice](/v6/reference/advice) ("Difficulty is relative to
-a specific model").
+**Cite:** [Designing tasks for signal](/v6/reference/advice) ("Difficulty is relative to a specific model").
 
-### 6. Same-shape taskset → needs diversity
+### 6. Same-shape taskset (needs diversity)
 
-**Trigger:** every task in the set does the same operation in a different
-costume — you can summarize them all with one sentence varying only proper nouns.
+**Trigger:** every task in the set performs the same operation with different proper nouns.
 
-**Tell the user:** A same-shape taskset won't train general capability,
-regardless of per-task quality. Diversify across **failure modes targeted,
-substrate sources, deliverable shapes, and capabilities exercised**, and spread
-the **difficulty distribution** (don't pile up at score 0 or saturation). Size
-the set to the training run so it doesn't overfit in the first few steps.
+**Tell the user:** A uniform taskset does not teach general capability, even if individual tasks are solid. Vary failure modes, substrate sources, deliverable shapes, capabilities exercised, and difficulty distribution (avoiding piles at `0.0` or `1.0`). Size the set to the training budget so the model does not memorize it in the first few steps.
 
-**Cite:** [/v6/reference/advice](/v6/reference/advice) ("Compose a taskset that
-isn't all one shape").
+**Cite:** [Designing tasks for signal](/v6/reference/advice) ("Compose a diverse taskset").
 
 ### 7. Answer leakage in the environment or prompt
 
-**Trigger:** the substrate or prompt hands over the conclusion — a diff/comment
-naming the bug, sentinel grader vocabulary in the prompt, text implying it's an
-eval, or author oracle/grading scripts left readable.
+**Trigger:** the substrate or prompt gives away the answer through a diff or comment naming the bug, grader-only keywords in the prompt, wording that reveals an evaluation, or readable oracle and grading scripts.
 
-**Tell the user:** An investigation task must not contain its own answer. Remove
-root-cause leaks, keep grader-only vocabulary out of the prompt (weave needed
-context naturally), don't imply it's a test, and strip author artifacts.
+**Tell the user:** Investigation tasks must not contain their own answers. Strip root-cause leaks, remove grader-only vocabulary from the prompt (weaving needed context in naturally), avoid eval framing, and keep oracle or grading scripts out of agent-readable paths.
 
-**Cite:** [/v6/reference/advice](/v6/reference/advice) ("Keep the answer out of
-the environment").
+**Cite:** [Designing tasks for signal](/v6/reference/advice) ("Keep the answer out of the environment").
 
-### 8. Prompt ↔ grader misalignment
+### 8. Prompt and grader misalignment
 
-**Trigger:** the grader scores content the prompt never asked for, or the prompt
-asks for work the grader ignores; or a worse rollout can outscore a better one.
+**Trigger:** the grader scores work the prompt never requested, the prompt asks for work the grader ignores, or a weaker rollout can outscore a stronger one.
 
-**Tell the user:** Align them — what the prompt sets up, the grader tests.
-Enforce score–quality monotonicity: better substantive work must never score
-lower. Compose graders with `combine` so subscores make a partial reward
-legible and monotonicity violations visible.
+**Tell the user:** Keep prompts and graders aligned so the grader tests what the prompt specifies. Enforce monotonicity so better substantive work never scores lower. Compose graders with `combine` so subscores expose partial credit and catch monotonicity bugs.
 
-**Cite:** [/v6/reference/advice](/v6/reference/advice) ("Align the prompt and the
-grader"), [Graders](/v6/reference/graders).
+**Cite:** [Designing tasks for signal](/v6/reference/advice) ("Align the prompt and the grader") and [Graders](/v6/reference/graders).
 
 ---
 
 ## Grading quick reference
 
-- Plain Python: yield a float computed from `answer`.
-- Async graders (return `SubScore`): `BashGrader.grade(weight, command=...)`,
-  `LLMJudgeGrader.grade(weight, answer=..., criteria=[...])`.
-- Compose: `await combine(...)` (positive weights normalize to 1.0).
-- Structured answers: `@env.template(returns=MyModel)` → answer is `Answer[T]`.
+- Plain Python: yield a `float` computed from `answer`.
+- Async graders (return `SubScore`): `BashGrader.grade(weight, command=...)` and `LLMJudgeGrader.grade(weight, answer=..., criteria=[...])`.
+- Composition: `await combine(...)` (positive weights normalize to `1.0`).
+- Structured answers: `@env.template(returns=MyModel)` passes `Answer[T]` to `answer`.
 
 Cite [Graders](/v6/reference/graders) and [Types](/v6/reference/types).
 
 ---
 
-## Verify before you call it done
+## Verification checklist
 
-- `hud eval env.py claude --model claude-haiku-4-5` runs without error and returns a non-zero reward.
-- Imports resolve against the installed `hud` package (don't invent symbols).
+- `hud eval env.py claude --model claude-haiku-4-5` runs without errors and returns a non-zero reward.
+- All imports resolve against the installed `hud` package.
 - The grader's cheapest path scores at or below the floor.
 - A group of rollouts shows reward spread.
 - The task is multi-step and free of answer leakage.
 
-**Inspect runs after the fact** with `hud jobs` and `hud trace`:
+Inspect completed runs with `hud jobs` and `hud trace`:
 
 ```bash
-hud jobs list               # list recent jobs
-hud jobs get <job-id>       # list traces in a job (reward, status, error per rollout)
-hud trace get <trace-id>        # render one rollout — agent turns, tool calls, results
-hud trace get <trace-id> --json # raw event list (pipe to jq for filtering)
+hud jobs list                   # List recent jobs
+hud jobs get <job-id>           # List traces in a job (reward, status, error per rollout)
+hud trace get <trace-id>        # Render one rollout (agent turns, tool calls, results)
+hud trace get <trace-id> --json # Output raw events (pipe to jq for filtering)
 ```
 
-`hud trace` reads the local trace file every run writes (`~/.hud/traces`, or `HUD_TRACE_DIR`),
-else the platform API. Cite [CLI](/v6/reference/cli).
+`hud trace` reads the local trace file written by every run (`~/.hud/traces`, or `HUD_TRACE_DIR`), falling back to the platform API. Cite [CLI](/v6/reference/cli).
 
-When unsure about an API, read the page rather than guess:
-[Environment](/v6/reference/environment) · [Tasks & Tasksets](/v6/reference/tasks) ·
+Read the reference pages rather than guessing an API:
+[Environment](/v6/reference/environment) · [Tasks and Tasksets](/v6/reference/tasks) ·
 [Capabilities](/v6/reference/capabilities) · [Agents](/v6/reference/agents) ·
 [Graders](/v6/reference/graders) · [Types](/v6/reference/types) ·
 [CLI](/v6/reference/cli).

@@ -1,25 +1,15 @@
 ---
 title: "Verifier environments"
-description: "Give authoritative grading its own environment, place the acting and grading hosts independently, and control what crosses the phase boundary."
+description: "Run authoritative grading in a separate HUD environment, isolate actor and verifier hosts, and control what state crosses the boundary."
 icon: "shield-check"
 tag: "Experimental"
 ---
 
-Its behavior is part of the SDK contract; its documentation path, naming, and organization may
-change without a major version.
+Verifier environments are supported as part of the SDK contract, though their module path, naming, and documentation layout may change without a major version bump.
 
-A grader is sometimes an environment of its own - a judge that needs services, golden data, or
-credentials the agent must never see. A **verifier environment** makes that structural: the actor
-task owns the environment the agent changes, and its `verifier` field names an agent-less task
-whose grade becomes the run's final reward. The rollout engine (`hud/eval/run.py`) owns the phase
-boundary.
+When grading needs hidden services, golden datasets, or credentials that the agent must never reach, place grading in a **verifier environment**. The actor `Task` owns the environment the agent interacts with, and its `verifier` field holds an agent-less `Task` whose grade becomes the authoritative reward. The rollout engine (`hud/eval/run.py`) enforces the phase boundary.
 
-The two tasks can share an environment or name different ones. Different environment names produce
-a **two-host rollout**: the engine exits the actor acquisition before opening the verifier's.
-Whether that yields a genuinely separate host is the provider's property - fresh-per-rollout
-providers (`DockerRuntime`, `LocalRuntime`) tear down the actor world and provision a new one, so
-grading material and agent state never coexist; a borrowed `Runtime(url)` or a `Shared` scope can
-hand the verifier the same live server.
+The actor and verifier tasks can share one environment name or target two different ones. Different environment names trigger a **two-host rollout**: the rollout engine tears down the actor environment before provisioning the verifier. Fresh-per-rollout providers (`DockerRuntime`, `LocalRuntime`) give each phase a clean host so agent state and grading assets never coexist, whereas a fixed `Runtime(url)` or `Shared` scope may reuse one server.
 
 ## Declaring the phases
 
@@ -28,11 +18,9 @@ hand the verifier the same live server.
 
 <div className="part-label">1 · Two ordinary tasks</div>
 
-Both phases are ordinary environment templates and `Task` rows - there is no separate verifier
-API. `Task.verifier` accepts another `Task`; nested verifier tasks are rejected. When the verifier
-requires its own acquisition, the same provider receives the verifier row and can route its
-distinct `env` name and `runtime_config` to different infrastructure; on the same-environment
-reuse path below, the provider is called only once, with the actor row.
+Both actor and verifier are regular `@env.template` tasks, with no separate verifier decorator. Assign the verifier row to `Task.verifier`. Nested verifiers (a verifier task that itself sets `verifier`) are rejected.
+
+When the verifier needs its own placement, the runtime provider receives the verifier `Task` and can route its `env` name and `runtime_config` independently. When both tasks share the same environment and the verifier sets no `runtime_config`, the provider runs only once for the actor row.
 
 </div>
 <div className="guide-aside">
@@ -47,13 +35,13 @@ verifier = Environment("judge")
 
 @actor.template(id="solve")
 async def solve():
-    answer = yield "Write the secret to the target system."
-    yield {"score": 0.0, "answer": answer}
+	answer = yield "Write the secret to the target system."
+	yield {"score": 0.0, "answer": answer}
 
 @verifier.template(id="verify")
 async def verify(expected: str):
-    answer = yield ""
-    yield 1.0 if answer == expected else 0.0
+	answer = yield ""
+	yield 1.0 if answer == expected else 0.0
 
 task = solve()
 task.verifier = verify(expected="secret")
@@ -83,37 +71,26 @@ sequenceDiagram
     Engine->>Judge: close connection + clean up
 ```
 
-The actor task is graded best-effort to complete its generator lifecycle; its grade is provisional.
-The verifier then grades the run: the engine asks the verifier's session to grade the actor's
-rollout with the verifier task. A HUD session sets that task up, since it does not hold it, and
-grades it on the agent's answer (`trace.content`), the same value the actor was graded on. No
-agent runs and nothing is tracked. Its evaluation is the run's grade of record. An actor failure does
-not stop the verifier. A verifier provisioning or grading failure leaves the run errored and
-ungraded.
+The rollout engine grades the actor task best-effort so its generator finishes cleanly, treating that score as provisional. It then invokes the verifier session to grade the rollout using the verifier task. The verifier session sets up the verifier task and grades it on the agent's final answer (`trace.content`). No agent runs during verification, and no workspace tracking runs.
 
-If both rows name the same environment and the verifier has no row-level `runtime_config`, the
-engine keeps the actor connection and host alive and starts the verifier task on that control
-channel immediately after the actor task completes. A different environment name or verifier
-runtime configuration forces actor cleanup followed by a fresh provider acquisition.
+The verifier's verdict becomes the trace's final grade. An actor error does not skip the verifier. A verifier provisioning or grading error leaves the trace errored and ungraded.
 
-`HostedRuntime` accepts a `Task.verifier` row and serializes it with the actor submission, including
-the verifier's environment, arguments, and `runtime_config`. `LocalRuntime`, `DockerRuntime`, and
-custom providers execute verifier acquisitions through the client-side engine described above.
+If both rows share the same `env` name and the verifier omits `runtime_config`, the engine keeps the actor host and control connection open and runs the verifier task immediately after the actor task finishes. A different `env` name or a verifier `runtime_config` closes the actor host first and acquires a fresh host from the provider.
+
+`HostedRuntime` serializes `Task.verifier` (including its `env`, `args`, and `runtime_config`) alongside the actor task. `LocalRuntime`, `DockerRuntime`, and custom providers run the verifier sequence in the client-side rollout engine.
 
 ## What runs where
 
-| Phase | Code that runs | Agent access | Grade status |
+| Phase | Code executed | Agent access | Grade status |
 | --- | --- | --- | --- |
-| Actor | Actor environment setup, the agent loop, actor task teardown | Actor capabilities and state | Provisional; retained only when no verifier exists |
-| Verifier | Verifier setup and grading; no agent loop | None through HUD's agent interface | Authoritative |
+| Actor | Actor setup, agent loop, and actor teardown | Actor capabilities and workspace state | Provisional (kept only when no verifier is set) |
+| Verifier | Verifier setup and grading (no agent loop) | None through HUD's agent interface | Authoritative |
 
-The verifier receives the agent's answer. Files, processes, sockets, and environment memory do not
-cross between distinct hosts automatically: the session's state crosses only through the
-provider's session snapshot and restore, where the provider supports it.
+The verifier always receives `trace.content`. Files, processes, sockets, and memory do not cross between distinct hosts automatically. Session files cross only when the provider implements `snapshot_session` and `restore_session` (see [Runtime](/v6/reference/runtime)).
 
 ## Harbor verifier environments
 
-Harbor declares a verifier environment with either form:
+Harbor declares a separate verifier environment using either block in `task.toml`:
 
 ```toml
 [verifier]
@@ -126,33 +103,22 @@ workdir = "/judge"
 network_mode = "no-network"
 ```
 
-The adapter requires `tests/Dockerfile` and packages its root filesystem as the build-only
-`hud-verifier` service. The generated actor row points to a verifier task in the same HUD
-environment, allowing one outer Compose runtime to stay alive across both phases. Inside that
-runtime, the phases remain isolated:
+The Harbor adapter requires `tests/Dockerfile` and packages its root filesystem as the build-only `hud-verifier` service. The adapted actor row attaches a verifier task in the same HUD environment so one outer Compose runtime handles both phases while keeping them isolated:
 
-- the actor works in the environment image's `Workspace` sandbox;
-- actor sessions are terminated before artifact collection;
-- declared `collect` hooks run against `main` or named Compose services;
-- agent-produced state crosses into the verifier filesystem only through declared absolute
-  artifact paths and Harbor's `/logs/artifacts` directory;
-- `/tests/test.sh` runs from the verifier image with its own user, workdir, environment, network
-  mode, allowlist, and credentials directory; and
-- verifier output is read from `/logs/verifier/reward.json` (a number, or an object with a
-  `reward` or `score` number), else `/logs/verifier/reward.txt`. A boolean, non-finite, or
-  missing reward, or a verifier past its timeout, is an error result.
+- The actor runs inside the environment image's `Workspace` sandbox.
+- Actor sessions terminate before artifact collection starts.
+- Declared `collect` hooks run against `main` or named Compose services.
+- Agent-produced files enter the verifier filesystem only through declared absolute artifact paths and `/logs/artifacts`.
+- `/tests/test.sh` runs inside the verifier filesystem with its own user, workdir, environment variables, network mode, allowlist, and credentials directory.
+- HUD reads the reward from `/logs/verifier/reward.json` (a number, or an object with a numeric `reward` or `score` field) and falls back to `/logs/verifier/reward.txt`. A boolean, non-finite value, missing reward, or verifier timeout produces an error grade.
 
-`RuntimeConfig.compose.service_access=True` mounts a Docker socket in the generated `main` service.
+`RuntimeConfig.compose.service_access=True` mounts a Docker socket inside `main` for artifact collection.
 
 <Warning>
-Under local `DockerRuntime`, the mounted socket is the **host's own Docker daemon** (remote Docker
-endpoints are rejected). Code in `main` can then control every container on the machine - grant
-this only to environment code you trust. Under hosted execution, the daemon is private to the
-rollout.
+Under local `DockerRuntime`, `service_access=True` mounts the **host's own Docker daemon** (remote Docker endpoints are rejected). Code inside `main` can control every container on your machine, so enable this only for trusted environment code. Under hosted execution, the mounted daemon is private to the rollout.
 </Warning>
 
-See [Compose environments](/v6/experimental/compose#runtime-behavior) for the complete runtime
-behavior.
+Read [Compose runtime behavior](/v6/experimental/compose#runtime-behavior) for full Compose details.
 
 ## See also
 

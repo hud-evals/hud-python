@@ -1,23 +1,18 @@
 ---
 title: "Placement"
-description: "How a task row finds a server - the Provider contract, Runtime addresses, and the routing patterns they compose into."
+description: "How a Task row resolves to a live environment server: the Provider protocol, Runtime addresses, batch resolution, and routing patterns."
 icon: "map-pin"
 mode: "wide"
 ---
 
-Every rollout needs a live server to drive, and **placement** is the layer that produces one: given
-a task row, bring up (or find) the environment that row names and hand back a connectable address.
-The [walkthrough](/v6/internals/walkthrough#bringing-up-the-server) visits placement as one step on the
-pointer's path; this page isolates the layer itself - the two abstractions it is made of, how the
-scheduler resolves it, and the routing patterns that fall out of the contract being a plain
-callable.
+Every rollout needs a live environment server. **Placement** is the layer that turns a `Task` row into a connectable control-channel address. The [walkthrough](/v6/internals/walkthrough#bringing-up-the-server) shows placement as one hop inside a rollout. This page covers the placement contract, scheduler resolution, and routing patterns.
 
 | Concept | What it is |
 | --- | --- |
-| **Task row** | A `Task` (`hud/eval/task.py`): an env *name*, a task id, bound args. The name is the join key; a row a template minted also carries the live `environment`, which is never serialized - see [what we start with](/v6/internals/walkthrough#what-we-start-with). |
-| **Provider** | Anything callable as `(task) -> async context manager yielding a Runtime` (`hud/runtime/`). Entering the context provisions; exiting tears down. |
-| **Runtime** | One acquired host: its control-channel address (`url`, with `headers` and `ready_timeout` for dialing it, and the `config` its provider applied), and moving a session's files to another host. `hud.environment.client.connect(runtime)` opens a session on it. |
-| **Host** | The provisioned instance behind a url - a local env, a subprocess, a container, a cloud sandbox. |
+| **Task row** | A `Task` (`hud/eval/task.py`) holding an `env` name, a template `id`, and bound `args`. A row created by `@env.template` also carries a non-serialized `environment` reference (see [what we start with](/v6/internals/walkthrough#what-we-start-with)). |
+| **Provider** | Any callable with shape `(task) -> AbstractAsyncContextManager[Runtime]` (`hud/runtime/`). Entering provisions the host, and exiting tears it down. |
+| **Runtime** | An acquired host handle carrying `url`, `config`, `ready_timeout`, `headers`, and session transfer hooks. `hud.environment.client.connect(runtime)` opens a session on it. |
+| **Host** | The running environment behind `url`, such as an in-process server, child process, container, or cloud sandbox. |
 
 ## The contract
 
@@ -26,92 +21,70 @@ callable.
 
 <div className="part-label">1 · A provider is a callable, a Runtime is an address</div>
 
-The whole layer is two definitions. A `Provider` is a structural protocol - no base class, no
-registry - so any function of the right shape is a valid placement strategy. A `Runtime` is the
-value it yields: where the environment is, and how to open a session on it.
+Placement uses two definitions. `Provider` is a structural `Protocol` with no base class or registry, so any async context manager factory with the right signature works. `Runtime` is the immutable value it yields, telling `connect()` where the server listens and how to dial it.
 
 </div>
 <div className="guide-aside">
 
-<p className="aside-label">runtime.py · the contract</p>
+<p className="aside-label">hud/runtime/core.py · the contract</p>
 
 ```python
 class Provider(Protocol):
-    def __call__(
-        self, task: Task, /
-    ) -> AbstractAsyncContextManager[Runtime]: ...
+	def __call__(
+		self, task: Task, /
+	) -> AbstractAsyncContextManager[Runtime]: ...
 
 @dataclass(frozen=True)
 class Runtime:
-    url: str                       # tcp://127.0.0.1:7000
-    config: RuntimeConfig | None = None
-    ready_timeout: float = 300     # how long connect waits
-    headers: Mapping[str, str] = {}  # sent with a WebSocket url
+	url: str
+	config: RuntimeConfig | None = None
+	ready_timeout: float = field(default=300.0, kw_only=True)
+	headers: Mapping[str, str] = field(default_factory=dict, kw_only=True)
 
-    def __call__(self, task):     # a Runtime is
-        return nullcontext(self)  # itself a provider
+	def __call__(self, task):
+		return nullcontext(self)
 ```
 
 </div>
 </div>
 
-Two consequences do most of the work:
+Two design choices drive everything else in this layer:
 
 <div className="step-list">
 
-- **The task flows into placement.** A provider receives the row it is placing, so per-row
-  decisions (this env from that file, this row on a bigger GPU) live in the provider, and the
-  engine never branches on them.
-- **A `Runtime` is itself a provider - the borrowed case.** Calling it returns `nullcontext(self)`:
-  entering provisions nothing and yields the address as-is, exiting tears down nothing, because
-  whoever launched that server owns it. This is the degenerate provider every routing pattern below
-  bottoms out in.
+- **The task row enters placement.** Because the provider receives each `Task`, per-row routing (picking an image or GPU tier) lives inside the provider while the rollout engine stays agnostic.
+- **A `Runtime` is itself a provider.** Calling `runtime(task)` returns `nullcontext(self)`, yielding the address without provisioning or tearing anything down. Every warm-host and borrowed-server pattern builds on this behavior.
 
 </div>
 
-The built-ins (`LocalRuntime`, `SubprocessRuntime`, `DockerRuntime`, `ModalRuntime`,
-`HUDRuntime`) are all providers of this shape, and so is any provider you write. They differ in
-*where* the host runs and how its url is reached; all serve the same module and speak the same
-channel. `LocalRuntime` starts the environment in this process and serves it on a loopback port.
+Every built-in runtime (`LocalRuntime`, `SubprocessRuntime`, `DockerRuntime`, `ModalRuntime`, `HUDRuntime`) and custom provider implements this same `Provider` protocol. They differ only in where the host runs and how the control port is reached. `LocalRuntime` starts the environment in the current process and binds its control channel on a loopback port.
 
 ## Resolution
 
-Placement is chosen **once per batch**. The scheduler, `Taskset.run(agent, runtime=...)`
-(`hud/eval/taskset.py`), resolves a single provider for all rows and threads it into every rollout;
-per-row behavior happens inside the provider, never in the scheduler.
+`Taskset.run(agent, runtime=...)` (`hud/eval/taskset.py`) resolves placement **once per batch** and passes that single placement into every rollout. Per-row branching happens inside the provider rather than the scheduler.
 
-When `runtime=` is omitted, `_resolve_placement` uses what the process already knows:
+When `runtime=` is omitted, `Taskset._resolve_placement` infers placement from what the taskset knows:
 
 <div className="step-list">
 
-- A platform taskset runs against the platform (`HUDRuntime`).
-- A row whose `runtime_config` names an image or Compose project starts it (`DockerRuntime`).
-- A row minted by a live `@env.template` runs against that environment in this process
-  (`LocalRuntime(env)`), so envs that exist only in memory still have a placement.
-- Anything else raises, naming the forms to pass.
+- A platform taskset (`taskset_id` set) uses `HUDRuntime`.
+- A row whose `runtime_config` sets `image` or `compose` runs under `DockerRuntime`.
+- A row minted by a live `@env.template` runs against that in-process `Environment` via `LocalRuntime(env)`.
+- Any other row raises `ValueError` listing the runtimes you can pass.
 
-For local files, `hud eval` uses `SubprocessRuntime` for Python environments and
-`DockerRuntime` for image or Compose configurations. Platform tasksets default to
-`HostedRuntime`. They support `--runtime local` when every task and any verifier
-that runs separately has an image or Compose configuration.
+From the CLI, `hud eval` defaults to `SubprocessRuntime` for local Python tasks, `DockerRuntime` for rows with image or Compose configs, and `HostedRuntime` for platform tasksets. Passing `--runtime local` on a platform taskset works when every task (and any separate verifier) declares an image or Compose config.
 
 </div>
 
-One placement decision is also *local-drive vs delegated*: every provider yields a channel that
-this process drives through the [rollout atom](/v6/internals/walkthrough#into-the-rollout-atom), except
-`HostedRuntime`, which submits the whole rollout to the platform and folds the result back into a
-`Trace`. The scheduler picks between the two, so the atom never branches on placement.
+Placement also separates client-driven rollouts from delegated rollouts. Every `Provider` runs through the local [rollout atom](/v6/internals/walkthrough#into-the-rollout-atom). `HostedRuntime` delegates the entire rollout to the HUD platform via `hosted_rollout` in `Taskset.run` and returns the completed `Trace`.
 
 ## Routing patterns
 
-Because the contract is a callable that receives the row, routing is composition, not
-configuration. Four patterns cover what exists today.
+Because a `Provider` is a plain callable taking a `Task`, routing uses function composition instead of configuration flags.
 
 ### Fresh host per rollout
 
-`SubprocessRuntime` starts a process per rollout; `DockerRuntime` starts a container.
-Both stop it afterward. Processes share host files and ports, so concurrent runs
-need separate workspaces and ports.
+`SubprocessRuntime` spawns a child process per rollout and `DockerRuntime` starts a container per rollout. Both clean up on exit. Child processes share host files and ports, so concurrent subprocess runs need isolated workspaces and ports.
 
 ```python
 job = await taskset.run(agent, runtime=DockerRuntime("my-env-image"))
@@ -119,23 +92,18 @@ job = await taskset.run(agent, runtime=DockerRuntime("my-env-image"))
 
 ### Build the environment from the row
 
-The `LocalRuntime` constructor form takes a `(task) -> Environment` callable, invoked per
-acquisition with the placed row. This is the pattern for benchmarks where one process holds one
-scene (an Isaac sim, where the scene is fixed at build time): one declaration file, many rows, and
-the constructor reads the row to build the right scene.
+`LocalRuntime` accepts a `(task) -> Environment` callable invoked per rollout. Use this when one process builds a scene or fixture parameterized by task arguments:
 
 ```python
 def build(task) -> Environment:
-    return make_env(scene=task.args["task"])   # one scene per acquisition
+	return make_env(scene=task.args["task"])
 
 job = await taskset.run(agent, runtime=LocalRuntime(build))
 ```
 
 ### Route rows across providers
 
-A lambda that reads the row and picks a provider routes a heterogeneous batch: mixed-env tasksets,
-per-row images, per-row resources. The scheduler still resolves one "provider" - the lambda - and
-all branching stays inside it.
+Dispatch mixed batches by wrapping multiple providers in one callable that inspects `task.env` or `task.args`:
 
 ```python
 providers = {"web": DockerRuntime("web-env"), "sim": DockerRuntime("sim-env")}
@@ -144,23 +112,18 @@ runtime = lambda task: providers[task.env](task)
 
 ### Borrow warm hosts
 
-When provisioning is expensive (a sim that takes a minute to boot), serve long-lived processes once
-and map rows onto them as bare `Runtime` addresses. Entering the context is a no-op, so episodes
-against one task reuse its warm host, and per-episode variation travels through task args
-instead of fresh builds.
+When startup is expensive (such as a simulator that takes a minute to boot), run long-lived servers ahead of time and route tasks to bare `Runtime` handles. Entering the context is a no-op, so episodes reuse warm hosts and pass per-episode variation through `task.args`:
 
 ```python
-servers = {"peg_insert": Runtime("tcp://127.0.0.1:8765"),
-           "gear_mesh":  Runtime("tcp://127.0.0.1:8766")}
+servers = {
+	"peg_insert": Runtime("tcp://127.0.0.1:8765"),
+	"gear_mesh": Runtime("tcp://127.0.0.1:8766"),
+}
 runtime = lambda task: servers[task.args["task"]](task)
 ```
 
 <Note>
-A control channel supports concurrent sessions, one suspended task each (see the
-[control channel](/v6/internals/control-channel#the-suspended-task)). Independent rows can use a
-shared warm server concurrently. Its host is one resource, so rows that drive a single shared
-world (one sim) require bounded concurrency or sequential execution.
+One control-channel server supports concurrent sessions, each holding its own suspended task (see [the suspended task](/v6/internals/control-channel#the-suspended-task)). Independent rows can share a warm server concurrently, while rows that mutate one shared world need bounded concurrency or sequential execution.
 </Note>
 
-The [server step of the walkthrough](/v6/internals/walkthrough#bringing-up-the-server) shows where these calls
-sit on the pointer's path through one rollout.
+See [bringing up the server](/v6/internals/walkthrough#bringing-up-the-server) in the walkthrough to see where placement sits in a rollout.

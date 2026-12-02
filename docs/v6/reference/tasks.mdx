@@ -1,32 +1,23 @@
 ---
 title: "Tasks & Tasksets"
-description: "Reference for HUD Task and Taskset: defining a single task, expanding it into a dataset, grouping tasks into jobs, and syncing tasksets to the platform."
+description: "Reference for hud.Task and hud.Taskset: defining templates, binding arguments into tasks, running jobs, and syncing tasksets to the HUD platform."
 icon: "list-check"
 ---
 
-An [environment](/v6/reference/environment) is *where* the agent acts. A **task** is the *work* you
-measure there: the unit of evaluation, one prompt paired with one graded outcome that resolves to a
-single number, the **reward**. That one number is what an evaluation reports and what
-training learns from.
+An [environment](/v6/reference/environment) defines where an agent acts. A **task** defines the work to measure: one prompt paired with grading logic that produces a single numeric **reward**.
 
-A task has two representations. You author it as an **async generator** decorated with `@env.template`,
-the shape that prompts the agent and scores what happens. Calling that template mints a **`Task`**: a
-plain data row (an env name, a template id, bound args) that travels over the wire and runs anywhere.
-The agent loop and grading happen in the gap between the generator's two yields, and a call to
-[`run()`](#running) executes one row and returns a [`Job`](/v6/reference/types#job).
+A task has two forms. You author it as an async generator decorated with `@env.template`, which sends the prompt and scores the result. Calling that template returns a **`Task`**: a serializable data row holding an environment name, a template ID, and bound arguments. Calling [`run()`](#running) executes the row and returns a [`Job`](/v6/reference/types#job).
 
 | Concept | What it is |
 | --- | --- |
-| **Template** | The async generator you author with `@env.template`. Callable; calling it mints a task without running anything. |
-| **Task** | A filled-in template: one set of arguments bound into a single runnable [row](#task). |
-| **Taskset** | A named, ordered collection of tasks - a table of those rows. |
-| [**Job**](/v6/reference/types#job) | The receipt a run produces: the graded traces and their mean reward. |
+| **Template** | An async generator decorated with `@env.template`. Calling it returns a `Task` without running anything. |
+| **Task** | One concrete runnable [row](#task) with bound arguments. |
+| **Taskset** | A named, ordered collection of `Task` rows keyed by slug. |
+| [**Job**](/v6/reference/types#job) | The result of a run, holding its graded traces and mean reward. |
 
 ## Defining a task
 
-A task is an async generator with exactly **two yields**. The first yield is the prompt; the generator
-pauses while the agent works; the agent's answer comes back into the generator; the second yield is the
-reward (`0.0`-`1.0`).
+Write a task template as an async generator with two `yield` expressions. The first `yield` sends the prompt and pauses while the agent runs. When the agent finishes, its final answer resumes the generator, and the second `yield` returns the reward (`0.0` to `1.0`).
 
 ```python tasks.py
 from hud import Environment
@@ -35,18 +26,13 @@ env = Environment(name="letter-count")
 
 @env.template()
 async def count_letter(word: str = "strawberry", letter: str = "r"):
-    answer = yield f"How many '{letter}'s are in '{word}'?"   # 1st yield: the prompt
-    yield 1.0 if answer == str(word.count(letter)) else 0.0   # 2nd yield: the reward
+	answer = yield f"How many '{letter}'s are in '{word}'?"
+	yield 1.0 if answer == str(word.count(letter)) else 0.0
 ```
 
-This shape is deliberate. Everything the agent does - every step, tool call, and observation - happens
-in the gap between the two yields, so you describe a task as plain Python: ask on one line, score on the
-next. The agent loop in the middle is HUD's job, not yours.
+Everything the agent does happens between the two `yield` expressions. HUD manages the agent loop while your template stays plain Python.
 
-The first yield is the run's `Setup`: its prompt and any capabilities that belong to this run alone. A
-string or a list of `PromptMessage` is shorthand for a `Setup` with no capabilities of its own. A run
-capability named like one of the environment's replaces it for the run, such as a robot slot carrying
-its token; the agent reaches it only until the run ends.
+The first `yield` accepts a `Setup` containing the prompt and any per-run capabilities. A plain string or list of `PromptMessage` values is shorthand for a `Setup` with no extra capabilities. If a per-run capability shares a name with an environment capability, it replaces that capability until the run ends.
 
 ```python
 from dataclasses import replace
@@ -55,69 +41,56 @@ from hud import Setup
 
 @env.template()
 async def pick(cube: str):
-    slot = await claim_slot()
-    answer = yield Setup(f"Pick up the {cube} cube.", capabilities=[replace(robot, params={"token": slot})])
-    yield await score(slot)
+	slot = await claim_slot()
+	answer = yield Setup(f"Pick up the {cube} cube.", capabilities=[replace(robot, params={"token": slot})])
+	yield await score(slot)
 ```
 
-The second yield can be a bare `float`, a [`Grade`](/v6/reference/types#grade), or a dict with a
-numeric `score`; the env layer normalizes any of them to the reward. A template that returns without
-a second yield grades as an error naming the task, not as `0.0`.
+The second `yield` accepts a `float`, a [`Grade`](/v6/reference/types#grade), or a dictionary with a numeric `score`. The environment layer normalizes each form to a `Grade`. If a template returns without a second `yield`, HUD records a grading error naming the task rather than `0.0`.
 
 ## Template
 
-`@env.template()` registers the generator as a **template**: a callable that mints a concrete `Task`
-without running anything.
+`@env.template()` registers a generator as a **template**. Calling the template binds arguments into a `Task` without executing the generator:
 
 ```python
-task = count_letter(word="raspberry")   # a Task row, not yet run
+task = count_letter(word="raspberry")
 ```
 
-It takes four optional arguments:
+`@env.template()` accepts four optional keyword arguments:
 
 | Parameter | Type | Description |
-|-----------|------|-------------|
-| `id` | `str \| None` | Task id registered on the environment. Defaults to the function name. |
-| `description` | `str` | Human-readable summary surfaced in the manifest. Defaults to `""`. |
-| `input` | `Any` | Type declaring the template's arguments; surfaced in the manifest as a JSON schema. |
-| `returns` | `Any` | Type declaring the agent's answer; surfaced in the manifest and parses the answer into a typed [`Answer[T]`](/v6/reference/types). |
+| --- | --- | --- |
+| `id` | `str \| None` | Task ID registered on the environment. Defaults to the function name. |
+| `description` | `str` | Human-readable summary published in the manifest. Defaults to `""`. |
+| `input` | `Any` | Type declaring the template's arguments, published as JSON schema in the manifest. |
+| `returns` | `Any` | Type declaring the agent's answer. Published in the manifest and parsed into [`Answer[T]`](/v6/reference/types#typed-task-io). |
 
-Declare `returns=T` and the answer arrives as a parsed [`Answer[T]`](/v6/reference/types#typed-task-io)
-(`.content` parsed, `.raw` the original string); without it, `answer` is the raw string the agent
-submitted.
+When you set `returns=T`, `answer` arrives as an [`Answer[T]`](/v6/reference/types#typed-task-io) with `.content` parsed to `T` and `.raw` holding the original text. Without `returns`, `answer` is the raw string the agent submitted.
 
-One template spans a *space* of tasks. Call it with different arguments and a single function becomes a
-whole dataset, with no separate artifact per task:
+Call one template across many inputs to generate an entire benchmark:
 
 ```python tasks.py
 tasks = [count_letter(word=w) for w in ("strawberry", "raspberry", "blueberry")]
 ```
 
-Parameterize across difficulties, inputs, or seeds and one definition becomes an entire benchmark.
-
 ## Task
 
-A `Task` is a Pydantic model - one portable, validated row of data. `env` is a *name*, the join key
-between the row and whatever brings that environment up at run time. So a task runs anywhere without an
-env object in-process - the prompt and reward arrive over the wire from the host that placement brings
-up. A row a template minted also carries that live `environment`, which placement can serve in-process;
-it is never serialized.
+`Task` is a Pydantic model representing one portable task row. Its `env` field holds the environment name, which placement uses to start or connect to that environment at run time. A row created by a template also keeps a non-serialized reference to the live `environment` object for in-process runs.
 
 | Field | Type | Description |
-|-------|------|-------------|
+| --- | --- | --- |
 | `env` | `str` | Name of the environment the row belongs to. |
-| `id` | `str` | Task id registered on the environment. |
-| `args` | `dict` | Bound arguments (what the template was called with). |
-| `slug` | `str` | Stable id for sync, filtering, and lookup. Defaults to `id`, plus a hash of `args` when there are any. |
-| `columns` | `dict \| None` | Metadata surfaced as filter/leaderboard facets. |
-| `validation` | `list[dict] \| None` | Platform/sync metadata. |
-| `agent_config` | `dict \| None` | Per-task agent overrides (e.g. `{"timeout_seconds": 900}`). |
-| `runtime_config` | `RuntimeConfig \| None` | Per-row launch requirements; the [runtime](/v6/reference/runtime) applies what it supports. |
-| `verifier` | `Task \| None` | Agent-less task whose evaluation replaces the actor task's grade. Nested verifiers are rejected. |
-| `environment` | `Environment \| None` | The live environment whose template minted the row; never serialized. |
+| `id` | `str` | Task ID registered on the environment. |
+| `args` | `dict` | Bound template arguments. |
+| `slug` | `str` | Stable identifier for sync, filtering, and lookup. Defaults to `id`, plus an 8-character hash of `args` when `args` is non-empty. |
+| `columns` | `dict \| None` | Metadata surfaced as filter and leaderboard columns. |
+| `validation` | `list[dict] \| None` | Platform and sync metadata. |
+| `agent_config` | `dict \| None` | Per-task agent overrides, such as `{"timeout_seconds": 900}`. |
+| `runtime_config` | `RuntimeConfig \| None` | Per-row launch requirements. The [runtime](/v6/reference/runtime) applies every setting it supports. |
+| `verifier` | `Task \| None` | Agent-less task whose grade replaces the actor task's grade. Nested verifiers are rejected. |
+| `environment` | `Environment \| None` | Live environment object from the template that created the row. Never serialized. |
 
-When you don't have the template in hand (data pipelines, generated rows), build the model directly -
-the model *is* the row, so `task.model_dump()` and `Task.model_validate(data)` are the whole codec:
+When you construct rows from data pipelines without importing the template, instantiate `Task` directly and serialize with `task.model_dump()` and `Task.model_validate(data)`:
 
 ```python
 from hud import Task
@@ -127,47 +100,43 @@ task = Task(env="letter-count", id="count_letter", args={"word": "strawberry"}, 
 
 ## Grading
 
-The second yield is the reward. Return a float inline, or reach for the comparison helpers, async
-graders, and composed grades documented in [graders](/v6/reference/graders). For how to design a reward
-that separates good work from bad and resists hacking, see [designing tasks](/v6/reference/advice).
+Return a float directly from the second `yield`, or use the helpers in [Graders](/v6/reference/graders). For guidance on writing non-hackable rewards, read [designing tasks](/v6/reference/advice).
 
-When authoritative grading belongs in another environment, set `Task.verifier`
-to a second task row. Its declaration, placement order, and phase boundary are
-documented in [Verifier environments](/v6/experimental/verifier-environments).
+When grading must run inside a separate environment, set `Task.verifier` to a second `Task`. See [Verifier environments](/v6/experimental/verifier-environments) for placement order and phase boundaries.
 
 ## Tasksets
 
-A `Taskset` is a named collection of task rows. Build one in code, or load it from a source:
+A `Taskset` is a named, ordered collection of `Task` rows. Build one in code or load it from disk or the HUD platform:
 
 ```python
 from hud import Taskset
 
-# in code - the authoring case
+# Build in code
 ts = Taskset("letters", [count_letter(word="strawberry"), count_letter(word="raspberry")])
 
-# from a Python source (.py file or directory) - scans it for Task / Taskset objects
+# Load from a Python file or directory (scans for Task and Taskset objects)
 ts = Taskset.from_file("tasks.py")
 
-# from a data file (.json / .jsonl) - portable rows, no source needed
+# Load from a portable JSON or JSONL file
 ts = Taskset.from_file("tasks.jsonl")
 
-# from the platform - by taskset name or id (uses HUD_API_KEY)
+# Load from the HUD platform by name or ID (requires HUD_API_KEY)
 ts = Taskset.from_api("SheetBench-50")
 ```
 
-Write rows back out with `ts.to_file("tasks.json")` (or `.jsonl`). Tasksets are also ordered
-collections:
+Export rows with `ts.to_file("tasks.json")` or `ts.to_file("tasks.jsonl")`. `Taskset` supports standard collection operations:
 
 | Operation | Description |
-|-----------|-------------|
-| `len(ts)` / `iter(ts)` | Count / iterate tasks in order. |
+| --- | --- |
+| `len(ts)` | Return the number of tasks. |
+| `iter(ts)` | Iterate over tasks in order. |
 | `ts["slug"]` | Look up one task by slug. |
-| `ts.filter(slugs)` / `ts.exclude(slugs)` | Keep / drop matching slugs (returns a new taskset). |
+| `ts.filter(slugs)` | Return a new `Taskset` keeping only matching slugs. |
+| `ts.exclude(slugs)` | Return a new `Taskset` dropping matching slugs. |
 
 ## Running
 
-`taskset.run(agent, ...)` executes every task and returns a [`Job`](/v6/reference/types#job).
-`task.run(...)` is the same call over a taskset of one, with identical semantics.
+`taskset.run(agent, ...)` runs every task in the set and returns a [`Job`](/v6/reference/types#job). `task.run(...)` runs a single-task `Taskset` with the same signature and behavior.
 
 ```python
 from hud.runtime import LocalRuntime
@@ -176,49 +145,34 @@ job = await ts.run(agent, runtime=LocalRuntime("env.py"), group=8, max_concurren
 ```
 
 | Parameter | Type | Description |
-|-----------|------|-------------|
-| `agent` | `Agent` | The shared, stateless agent driven across every rollout. |
-| `runtime` | `Provider \| HostedRuntime \| None` | Where each rollout runs; omit it and placement is inferred per row, raising `ValueError` when none applies. See [runtime](/v6/reference/runtime). |
-| `group` | `int \| None` | Repeats each task N times for GRPO. |
-| `max_concurrent` | `int \| None` | Caps how many rollouts run in parallel. |
-| `job` | `Job \| None` | An open [`Job`](/v6/reference/types#job) to accumulate into; defaults to a fresh job per call. |
-| `rollout_timeout` | `float \| None` | Optional execution deadline (seconds) through grading in every placement; omitted means no SDK-wide deadline. |
+| --- | --- | --- |
+| `agent` | `Agent` | Stateless agent instance shared across all rollouts. |
+| `runtime` | `Provider \| HostedRuntime \| None` | Placement for each rollout. When omitted, HUD infers placement per row and raises `ValueError` if none applies. See [Runtimes](/v6/reference/runtime). |
+| `group` | `int \| None` | Number of repeated rollouts per task, used for pass@k or GRPO. |
+| `max_concurrent` | `int \| None` | Maximum number of concurrent rollouts. |
+| `job` | `Job \| None` | Existing open [`Job`](/v6/reference/types#job) to append traces into. Defaults to a new job per call. |
+| `rollout_timeout` | `float \| None` | Execution deadline in seconds covering submission through grading. Omit for no SDK-wide deadline. |
 
-`agent_config.timeout_seconds` bounds only the agent phase. If it expires, the
-run is marked as timed out but grading still runs against any completed work.
-`rollout_timeout` instead bounds submission, queueing, startup, the agent, and grading together.
-It is not a wall-clock bound on `Task.run` or `Taskset.run` returning: after expiry, local execution
-may wait up to two seconds for cancellation and still reports the trace, and `Taskset.run` can spend
-up to 120 seconds flushing telemetry. Runtime cleanup may finish in the background. When both are
-set, the agent timeout must be less than the rollout timeout; a run that breaks this fails
-before it starts. Once the runtime is placed, the limits it applied are checked too (see
-[Runtime](/v6/reference/runtime)). Limits imposed by the selected runtime still apply when
-`rollout_timeout` is omitted. Grader-specific limits, such as `BashGrader.timeout_seconds`, remain local to that grader.
+`agent_config.timeout_seconds` bounds only the agent phase. If it expires, HUD marks the run as timed out and still grades completed work.
 
-A crashed rollout comes back as a failed [`Trace`](/v6/reference/types#trace) inside the job rather than
-raising, so one bad rollout never collapses a batch. For the end-to-end workflow see
-[running an eval](/v6/guides/running-an-eval).
+`rollout_timeout` bounds submission, queueing, startup, the agent phase, and grading together. It does not strictly bound when `Task.run` or `Taskset.run` returns to the caller: after expiry, local execution can wait up to 2 seconds for cancellation while still reporting the trace, and `Taskset.run` can spend up to 120 seconds flushing telemetry while runtime cleanup finishes in the background.
+
+When both timeouts are set, `agent_config.timeout_seconds` must be less than `rollout_timeout`, or the run fails before starting. Once a runtime starts, HUD also validates runtime limits against `rollout_timeout` (see [Runtimes](/v6/reference/runtime)). Provider limits still apply when `rollout_timeout` is omitted, and grader limits such as `BashGrader.timeout_seconds` stay local to each grader.
+
+A crashed rollout returns as an errored [`Trace`](/v6/reference/types#trace) inside the job instead of raising, so one failure does not abort the batch. See [evaluating agents](/v6/guides/running-an-eval) for the end-to-end workflow.
 
 ## Syncing
 
-Sync publishes a locally-authored taskset to [hud.ai](https://hud.ai) so you can run it there, compare
-models on it, and browse its traces; local runs never need it. The `hud sync tasks <name>` command
-uploads a taskset and only what changed, a workflow covered in
-[creating an environment](/v6/guides/creating-an-environment#deploying-to-the-platform).
+Sync publishes a local taskset to [hud.ai](https://hud.ai) for hosted runs, model comparisons, and trace browsing. Local runs do not require syncing. `hud sync tasks <name>` uploads only changed rows, as shown in [deploying to the platform](/v6/guides/creating-an-environment#deploying-to-the-platform).
 
-To create the taskset outside the team default Project, select a directory Project first or pass an
-explicit destination:
+To create a taskset in a Project other than the team default, link the directory first or pass `--project`:
 
 ```bash
 hud project use <project-id>
 hud sync tasks my-taskset
 
-# Or select it on the sync command
+# Or set the destination only for this sync
 hud sync tasks my-taskset --project <project-id>
 ```
 
-See [Projects](/v6/reference/projects) for placement precedence and existing-resource behavior.
-
-Once a reward separates good work from bad, [designing tasks](/v6/reference/advice) covers the
-difficulty and spread that make a taskset worth training on, and [graders](/v6/reference/graders) the
-scoring that produces each reward.
+Read [Projects](/v6/reference/projects) for Project selection precedence, [designing tasks](/v6/reference/advice) for task difficulty and spread, and [Graders](/v6/reference/graders) for scoring helpers.

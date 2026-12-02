@@ -1,12 +1,10 @@
 ---
 title: "Coding environment"
-description: "Start from HUD's coding environment, run a real SWE-bench task, and adapt its isolated workspace and hidden-test grading to your repository."
+description: "Scaffold HUD's coding environment, run SWE-bench tasks inside an isolated repository workspace, and adapt hidden-test grading to your repository."
 icon: "code"
 ---
 
-HUD's coding example is a complete repository environment: the agent works in a sandboxed `ssh`
-workspace while the environment keeps a clean baseline outside it, then applies the authored tests
-after the agent finishes. `hud init --template coding` copies the project as a starting point.
+HUD's coding starter gives an agent a sandboxed `ssh` repository workspace while keeping a clean baseline and hidden tests outside the workspace. Copy it with `hud init --template coding`.
 
 ## Create the environment
 
@@ -16,68 +14,60 @@ cd my-coding-env
 uv sync
 ```
 
-The generated project contains:
+The generated project contains five core files:
 
 | Path | Purpose |
-|------|---------|
-| `env.py` | Repository setup, workspace, and the `coding-task` template. |
-| `tasks.py` | Concrete task rows, test patches, commands, and expected results. |
-| `grader.py` | Example-local `BashGrader` extension for selected JUnit tests. |
-| `flask.bundle` | Prepared repository baselines and reference fixes for the example tasks. |
-| `Dockerfile.hud` | Reproducible dependencies and the packaged repository workspace. |
+| --- | --- |
+| `env.py` | Repository baseline setup, `Workspace`, and the `coding_task` template. |
+| `tasks.py` | Task rows, hidden test patches, test commands, and expected test IDs. |
+| `grader.py` | JUnit XML parser and `grade_tests` helper that scores selected tests inside the workspace. |
+| `flask.bundle` | Git bundle with baseline commits and reference fixes for the sample tasks. |
+| `Dockerfile.hud` | Reproducible container image with dependencies and the repository bundle. |
 
-The included `flask-4992` and `flask-5063` tasks are from
-[SWE-bench Lite](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Lite). Run them with any
-coding agent that opens the environment's shell capability:
+The sample `flask-4992` and `flask-5063` tasks come from [SWE-bench Lite](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Lite). Run them with any agent that connects to the `ssh` capability:
 
 ```bash
 hud set HUD_API_KEY=your-key-here
 hud eval tasks.py claude --task-ids flask-4992,flask-5063 --runtime local -y
 ```
 
-Local non-root runs require usable Linux `bwrap` isolation. Otherwise, build the packaged environment
-and attach to its control channel:
+Local runs require Linux `bwrap` isolation. On macOS, Windows, or hosts without local `bwrap`, build the container image and connect to its control channel:
 
 ```bash
 docker build -f Dockerfile.hud -t my-coding-env .
 HUD_SECCOMP=/path/to/site-packages/hud/runtime/docker-seccomp.json
 docker run -d --name my-coding-env -p 8765:8765 \
-  --security-opt "seccomp=$HUD_SECCOMP" \
-  --security-opt systempaths=unconfined \
-  --security-opt apparmor=unconfined \
-  my-coding-env
+	--security-opt "seccomp=$HUD_SECCOMP" \
+	--security-opt systempaths=unconfined \
+	--security-opt apparmor=unconfined \
+	my-coding-env
 hud eval tasks.py claude --task-ids flask-4992,flask-5063 --runtime tcp://127.0.0.1:8765 --max-concurrent 1 -y
 docker rm -f my-coding-env
 ```
 
-HUD's seccomp profile and system-path settings allow bubblewrap to create the Workspace namespaces
-inside Docker without disabling seccomp. The host must allow unprivileged user namespaces; the
-environment refuses to start if the runtime blocks them.
+The HUD seccomp profile and `systempaths=unconfined` let bubblewrap create workspace namespaces inside Docker without disabling seccomp. The Docker host must permit unprivileged user namespaces, or the environment refuses to start.
 
 ## How the grading boundary works
 
-1. Task setup clones `base_ref` into an environment-owned baseline outside the workspace.
-2. The clean worktree is copied into the `ssh` workspace and initialized as a one-commit repository,
-   so the source history and reference-fix refs are never exposed to the agent.
-3. Grading terminates the agent's isolated session namespace and discards its Git metadata.
-4. The environment restores `test_path` to the baseline and applies the hidden patch.
-5. The custom `JUnitGrader` runs `test_command` through `BashGrader` under the workspace's isolated
-   UID, then scores the selected fail-to-pass and pass-to-pass test IDs.
+1. Task setup clones `base_ref` into an environment-owned baseline directory outside the workspace.
+2. Setup copies the clean worktree into the `ssh` workspace as a single-commit repository so source history and reference fixes stay hidden from the agent.
+3. When the agent finishes, grading terminates the agent's isolated session namespace and discards its Git metadata.
+4. Setup restores `test_path` from the baseline and applies the hidden `test_patch`.
+5. `grade_tests` in `grader.py` executes `test_command` inside the workspace via `workspace.run` under the isolated UID, parses the JUnit XML report, and scores the selected `fail_to_pass` and `pass_to_pass` test IDs.
 
-This keeps the deliverable as repository state rather than a text answer, while preventing the agent
-from weakening the grader or reading the reference fix.
+This grades the actual repository state while preventing the agent from editing hidden tests or reading reference commits.
 
 ## Define a task
 
-Call `coding_task` once per repository issue and give the resulting task a stable slug:
+Call `coding_task` for each repository issue and assign a stable `slug`:
 
 ```python tasks.py
 from env import coding_task
 
 _fix_parser = coding_task(
-    description="Fix the parser without breaking existing inputs.",
-    test_command="python -m pytest -q test_parser.py --junitxml={junit_path}",
-    test_patch="""diff --git a/test_parser.py b/test_parser.py
+	description="Fix the parser without breaking existing inputs.",
+	test_command="python -m pytest -q test_parser.py --junitxml={junit_path}",
+	test_patch="""diff --git a/test_parser.py b/test_parser.py
 --- a/test_parser.py
 +++ b/test_parser.py
 @@ -1,3 +1,6 @@
@@ -87,31 +77,29 @@ _fix_parser = coding_task(
 +def test_new_input():
 +    assert parse("new")
 """,
-    base_ref="origin/parser_baseline",
-    test_path="test_parser.py",
-    fail_to_pass=["test_parser.test_new_input"],
-    pass_to_pass=["test_parser.test_existing_input"],
+	base_ref="origin/parser_baseline",
+	test_path="test_parser.py",
+	fail_to_pass=["test_parser.test_new_input"],
+	pass_to_pass=["test_parser.test_existing_input"],
 )
 _fix_parser.slug = "fix-parser"
 
 tasks = [_fix_parser]
 ```
 
-`test_command` runs from the repository root and must write JUnit XML to `{junit_path}`; a run that
-times out or leaves no readable report scores 0. The default reward is the fraction of selected tests
-that pass; set `binary=True` to require every selected test.
+`test_command` runs from the repository root and must write JUnit XML to `{junit_path}`. Timeouts or missing XML reports score `0.0`. By default, the reward equals the fraction of selected tests that pass. Set `binary=True` to require all selected tests to pass.
 
 ## Adapt it to another repository
 
-- Replace `flask.bundle` with a bundle containing the prepared baselines for your tasks.
-- Update `REPO_SOURCE` in `env.py`, or set `REPO_URL` for a local run.
-- Install repository dependencies in `Dockerfile.hud` so grading does not depend on runtime downloads.
-- Keep reference fixes outside the baseline history exposed to the agent; put hidden test patches in
-  the task rows.
-- Add task rows in `tasks.py`; changing rows does not require changing the environment template.
+To move this template to your own codebase:
 
-The complete source lives in
-[`environments/coding`](https://github.com/hud-evals/hud-python/tree/main/environments/coding).
+- Replace `flask.bundle` with a Git bundle holding your baseline refs.
+- Update `REPO_SOURCE` in `env.py`, or set `REPO_URL` for local runs.
+- Install repository dependencies inside `Dockerfile.hud` so grading never depends on network downloads.
+- Keep reference fixes out of the baseline history exposed to the agent, and place hidden test patches in task rows.
+- Add new tasks in `tasks.py` without modifying `env.py`.
+
+Browse the complete source in [`environments/coding`](https://github.com/hud-evals/hud-python/tree/main/environments/coding).
 
 ## See also
 

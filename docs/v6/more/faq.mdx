@@ -1,46 +1,47 @@
 ---
 title: "FAQ"
-description: "Answers to the most common questions about getting started with HUD: installation, environments, tasks, runtimes, graders, agents, and training loops."
+description: "Answers to common questions about HUD installation, environments, tasks, runtimes, graders, agents, and training loops."
 icon: "circle-question"
 ---
 
-Short answers to the questions that come up most. For the full story, each answer links to the page that covers it.
+Short answers to common questions, with links to full reference pages.
 
 ## Why HUD
 
 <AccordionGroup>
-<Accordion title="Why HUD instead of building my own eval or RL harness?">
-Rolling your own usually means three recurring chores: re-wiring tools for each model, re-packaging an artifact per task, and gluing rewards into a trainer. HUD removes all three:
+<Accordion title="Why use HUD instead of building a custom eval or RL harness?">
+Custom harnesses typically recreate three pieces of plumbing: rewiring tools for each model, repackaging an artifact per task, and wiring rewards into a trainer. HUD separates all three:
 
-- **The environment never needs rebuilding as models change.** It exposes a *capability* - a real connection like an `ssh` shell or a browser - that any model or harness drives directly, so a harness released years from now still runs it.
-- **One task definition is a whole dataset.** A generative task mints as many concrete tasks as you want from a single definition; you don't author and store one artifact per task.
-- **Nothing downstream is locked in.** A graded rollout is just a `trace_id` and a `reward`, so the same runs you eval today feed any trainer tomorrow - your own loop or a stack like Tinker, slime, or Fireworks - with no environment-side glue, on any rollout infra.
+- **Environments outlast model changes.** An environment exposes capabilities (such as an `ssh` shell or a browser) that any model or harness drives directly, so new harnesses run unchanged environments.
+- **One task template generates a dataset.** A parameterized template creates as many concrete tasks as needed without authoring one artifact per task.
+- **Downstream tooling stays swappable.** Every graded rollout outputs a `trace_id` and a `reward`, so the same tasks that evaluate models feed any training loop (custom loops, Tinker, slime, or Fireworks) on any rollout infrastructure.
 
-You write the environment once; the model, harness, trainer, and infra all stay swappable. See [Introduction](/v6/start/index).
+Write the environment once and swap models, harnesses, trainers, and infrastructure independently. See [Introduction](/v6/start/index).
 </Accordion>
 </AccordionGroup>
 
-## Setup & requirements
+## Setup and requirements
 
 <AccordionGroup>
 <Accordion title="Do I need Docker?">
-Not for the quickstart. `hud eval`, `hud serve`, and gateway runs need **no Docker** - you write a `tasks.py` and run it. You only need Docker to build or run the image locally (`docker build -f Dockerfile.hud`, `--runtime docker`); `hud deploy` builds it on the HUD platform. See [Runtimes](/v6/reference/runtime).
+No. `hud eval`, `hud serve`, and gateway runs work without Docker. Write `tasks.py` and run it directly. Docker is only required to build or run container images locally (`docker build -f Dockerfile.hud` or `--runtime docker`). `hud deploy` builds container images on the HUD platform. See [Runtimes](/v6/reference/runtime).
 </Accordion>
 
 <Accordion title="Do I need an API key?">
-You need **one** of:
-- A **`HUD_API_KEY`** ([hud.ai/project/api-keys](https://hud.ai/project/api-keys)) - routes models through the HUD gateway (the default when no provider key is set) and traces every rollout. One key for everything.
-- A **provider key** (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) - to call that provider directly instead of the gateway.
+You need one of two credentials:
+
+- **`HUD_API_KEY`** ([hud.ai/project/api-keys](https://hud.ai/project/api-keys)): routes models through the HUD gateway (the default when no provider key is set) and records rollout traces on the platform.
+- **A provider key** (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`): calls that model provider directly instead of using the gateway.
 
 See [Agents](/v6/reference/agents).
 </Accordion>
 
 <Accordion title="Do I need a GPU?">
-No - not to build environments, write tasks, or run evals. Inference happens through the gateway or your provider. **Training** feeds HUD's rewards into your own GRPO/PPO loop (or a stack like Tinker, slime, or Fireworks), which brings its own compute.
+No. Building environments, writing tasks, and running evaluations do not require local GPUs. Model inference runs through the HUD gateway or your provider. Training passes HUD rewards into your own GRPO or PPO loop (or a stack such as Tinker, slime, or Fireworks), which supplies its own compute.
 </Accordion>
 
-<Accordion title="My environment imports a package hud can't find - why?">
-A globally installed CLI (`uv tool install hud`) runs in its **own** Python environment, so it can't see packages from your project's venv (e.g. `playwright` in your env's dependencies). Inside a project with its own deps, add `hud` to the project and run it from the venv:
+<Accordion title="Why can hud not import packages from my project?">
+A globally installed CLI (`uv tool install hud`) runs in its own isolated Python environment, so it cannot import packages installed in your project virtualenv (such as `playwright`). Add `hud` to the project and run it inside the project virtualenv:
 
 ```bash
 uv add hud
@@ -48,70 +49,70 @@ uv run hud eval tasks.py claude
 ```
 </Accordion>
 
-<Accordion title="What platforms are supported (macOS / Windows / Linux)?">
-The CLI and SDK run on macOS, Windows, and Linux. Two caveats: `ssh` sandbox isolation is **Linux-only** (the shell still runs without it elsewhere), and `BashGrader` needs bash, so on native Windows it scores `0.0`. Both are fine for local iteration and resolved inside a built Linux image. See [Capabilities](/v6/reference/capabilities).
+<Accordion title="Which operating systems are supported?">
+The CLI and SDK run on macOS, Windows, and Linux. Two platform limits apply locally: `ssh` sandbox isolation (`bubblewrap`) is Linux-only (the shell still runs unconfined on other platforms), and `BashGrader` requires `bash` (returning `0.0` on native Windows). Both work as expected inside a Linux container image. See [Capabilities](/v6/reference/capabilities).
 </Accordion>
 </AccordionGroup>
 
-## Privacy & cost
+## Privacy and cost
 
 <AccordionGroup>
-<Accordion title="What does HUD see? Is my data private?">
-Two data paths to know about:
-- **Gateway** (the default with just `HUD_API_KEY`, or forced with `--gateway` / `create_agent`): model calls route through HUD's OpenAI-compatible endpoint at `inference.hud.ai`, which forwards to the provider.
-- **Tracing**: when `HUD_API_KEY` is set, each rollout's trace is recorded on the [hud.ai](https://hud.ai) platform so you can replay it. Run without the key (or with a provider key directly) to skip the gateway.
+<Accordion title="What does HUD receive, and is my data private?">
+Two paths send data to HUD when configured:
 
-For data-handling specifics, see [hud.ai](https://hud.ai) or contact the team.
+- **Gateway** (default when only `HUD_API_KEY` is set, or forced with `--gateway` or `create_agent`): model calls route through HUD's OpenAI-compatible endpoint at `inference.hud.ai`, which forwards requests to the model provider.
+- **Tracing**: when `HUD_API_KEY` is set, HUD records each rollout's trace on [hud.ai](https://hud.ai) for replay. Run without `HUD_API_KEY` (using a direct provider key) to bypass both the gateway and platform tracing.
+
+For data-handling details, visit [hud.ai](https://hud.ai) or contact the HUD team.
 </Accordion>
 
-<Accordion title="How much does it cost?">
-Running locally with your own provider key (`hud serve`, `hud eval ... claude`) incurs no HUD charge beyond your provider's usage. The **gateway** uses hosted compute. For current pricing, quotas, and any free tier, see [hud.ai/project/api-keys](https://hud.ai/project/api-keys).
+<Accordion title="How much does HUD cost?">
+Running locally with your own provider key (`hud serve`, `hud eval ... claude`) incurs no HUD fee beyond your provider usage. The HUD gateway bills hosted inference. See [hud.ai/project/api-keys](https://hud.ai/project/api-keys) for current pricing, quotas, and free-tier terms.
 </Accordion>
 </AccordionGroup>
 
-## Concepts & commands
+## Concepts and commands
 
 <AccordionGroup>
-<Accordion title="Environment vs task vs taskset?">
-- **Environment** - where the agent acts; exposes [capabilities](/v6/reference/capabilities) (`ssh`, `cdp`, …).
-- **Task definition** - a `@env.template` async generator that prompts and grades.
-- **Task** - calling a definition (`count_letter(word="…")`) mints one runnable, parameterized data row.
-- **Taskset** - a collection of tasks you evaluate one agent over, with optional GRPO grouping. See [Tasks & tasksets](/v6/reference/tasks).
+<Accordion title="What is the difference between an environment, a task, and a taskset?">
+- **Environment**: where the agent acts, exposing [capabilities](/v6/reference/capabilities) such as `ssh` or `cdp`.
+- **Task template**: an `@env.template()` async generator that yields a prompt and grades the answer.
+- **Task**: one runnable, parameterized row produced by calling a template (for example, `count_letter(word="strawberry")`).
+- **Taskset**: a collection of tasks evaluated together, with optional GRPO grouping. See [Tasks and tasksets](/v6/reference/tasks).
 </Accordion>
 
-<Accordion title="hud eval vs hud serve vs hud deploy - which when?">
-- **`hud eval tasks.py claude`** - run an agent over your tasks and grade them. Your main loop.
-- **`hud serve env.py`** - serve the environment locally so a script or `hud eval --runtime tcp://...` can run tasks against it.
-- **`hud deploy`** - upload the environment, build its image on the HUD platform, and publish it, in one step.
+<Accordion title="When should I use hud eval, hud serve, or hud deploy?">
+- **`hud eval tasks.py claude`**: run an agent on your tasks and grade the rollouts.
+- **`hud serve env.py`**: run an environment server locally for scripts or `hud eval --runtime tcp://...`.
+- **`hud deploy`**: package the environment, build its image on HUD, and publish it in one command.
 
-Full surface in the [CLI reference](/v6/reference/cli).
+See the [CLI reference](/v6/reference/cli) for all commands and flags.
 </Accordion>
 
-<Accordion title="hud eval env.py or tasks.py?">
-Pass the file that **lists runnable tasks**. In the split layout (`hud init`) that's `tasks.py` (it imports templates from `env.py`); in a single-file setup it's whatever file holds both the `Environment` and the `tasks = [...]` list. The CLI spawns `env.py` for the control channel automatically - you don't pass both. Point it at `.` to scan a directory. See the [CLI reference](/v6/reference/cli).
+<Accordion title="Should I pass env.py or tasks.py to hud eval?">
+Pass the file that defines your runnable tasks. In the split layout generated by `hud init`, pass `tasks.py` (which imports templates from `env.py`). In a single-file project, pass the file that holds both the `Environment` and the `tasks = [...]` list. `hud eval` starts `env.py` automatically, so you do not pass both files. Pass `.` to scan a directory. See the [CLI reference](/v6/reference/cli).
 </Accordion>
 
-<Accordion title="Can I use my own model or a local endpoint?">
-Yes: the `pi` agent ([`PiAgent`](/v6/reference/agents#built-in-agents)) speaks the OpenAI Chat Completions API, so any compatible server (vLLM, a local model, a hosted checkpoint) works - set `OPENAI_BASE_URL` and `OPENAI_API_KEY` for it. See [Extending HUD](/v6/advanced/extending) for a custom harness.
+<Accordion title="Can I use a custom model or local inference endpoint?">
+Yes. The `pi` agent ([`PiAgent`](/v6/reference/agents#built-in-agents)) uses the OpenAI Chat Completions API, so any compatible server (such as vLLM, a local model, or a hosted checkpoint) works by setting `OPENAI_BASE_URL` and `OPENAI_API_KEY`. See [Extending HUD](/v6/advanced/extending) to build a custom harness.
 </Accordion>
 
-<Accordion title="Do I have to train, or can I just run evals?">
-Evals are a complete use on their own - write tasks, run them across models, read rewards and traces. Training is **optional**: because every rollout returns a reward and a trace, the same tasks become training data **if and when** you want them to.
+<Accordion title="Can I run evaluations without training?">
+Yes. Evaluations stand on their own: write tasks, run them across models, and inspect rewards and traces. Training is optional. Because every rollout produces a reward and a trace, the same tasks can feed a training loop whenever you are ready.
 </Accordion>
 
-<Accordion title="Can I bring an existing benchmark or tasks?">
-Yes. The experimental `hud.integrations.harbor.adapt()` integration builds Harbor-format tasks as a runnable HUD `Taskset`. And a whole benchmark can become one generative task definition. See [Harbor interoperability](/v6/experimental/harbor).
+<Accordion title="Can I import existing benchmarks or Harbor tasks?">
+Yes. The experimental `hud.integrations.harbor.adapt()` integration converts Harbor tasks into a runnable HUD `Taskset`. You can also wrap an entire benchmark inside one parameterized `@env.template()`. See [Harbor interoperability](/v6/experimental/harbor).
 </Accordion>
-
 </AccordionGroup>
 
-## Still stuck?
+## Next steps
 
 <CardGroup cols={2}>
 <Card title="Quickstart" icon="bolt" href="/v6/start/quickstart">
-  Zero to a first graded trace.
+  Run your first graded trace.
 </Card>
 <Card title="Designing tasks for signal" icon="signal" href="/v6/reference/advice">
-  What makes a task actually worth training on.
+  Learn what makes a task effective for RL training.
 </Card>
 </CardGroup>

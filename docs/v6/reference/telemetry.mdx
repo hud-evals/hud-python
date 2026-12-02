@@ -1,93 +1,70 @@
 ---
 title: "Telemetry and analytics"
-description: "What the HUD SDK sends and how to turn it off."
+description: "What trace telemetry and anonymous CLI analytics the HUD SDK records, where local trace files live, and how to disable uploads."
 icon: "satellite-dish"
 ---
 
-The SDK sends eval trace telemetry and anonymous CLI usage analytics. They are
-independent and have separate controls.
+The HUD SDK records two separate data streams: evaluation trace telemetry and anonymous CLI usage analytics. Each has its own toggle.
 
-## Eval trace telemetry
+## Evaluation trace telemetry
 
-Disable trace uploads with:
+Disable platform trace uploads by setting `HUD_TELEMETRY_ENABLED=0` in `~/.hud/.env` or your shell environment:
 
 ```bash
 hud set HUD_TELEMETRY_ENABLED=0
 ```
 
-or set `HUD_TELEMETRY_ENABLED=0` in your environment.
+When `HUD_API_KEY` is configured and telemetry is enabled, the SDK uploads trace spans to HUD. Depending on your agent, task, and workspace settings, spans can include:
 
-When you run evaluations with an API key configured, the SDK uploads trace
-spans to the HUD platform. Depending on the agent, task, and workspace
-configuration, span payloads can include:
+- Prompts, structured messages, task arguments, and setup and grading results.
+- Model outputs, reasoning text, tool calls, raw provider payloads, token usage, and token-level samples.
+- Complete tool requests and tool results.
+- Workspace setup diffs, agent file diffs, and final artifacts when workspace file tracking is enabled.
 
-- prompts and other structured messages, task arguments, and task setup and grading results;
-- model content and reasoning, tool calls, raw provider data, usage, and token-level samples;
-- complete tool requests and results; and
-- workspace setup and agent file diffs and final artifacts when workspace file tracking is active.
+Spans also record step order, timestamps, status, and errors for the trace viewer.
 
-Spans also include execution metadata such as step order, timings, status, and errors. They
-power the trace viewer.
-
-Spans are uploaded only when an API key is configured. With `HUD_TELEMETRY_ENABLED=0`, runs are
-also not registered on the platform. A span that fails to upload is logged as a warning naming
-its trace.
+The SDK uploads spans only when `HUD_API_KEY` is set. Setting `HUD_TELEMETRY_ENABLED=0` also disables platform run registration. If a span upload fails, the SDK logs a warning naming the trace.
 
 ### Local trace files
 
-Every rollout that runs on your machine also writes its trace to a local file, with or without
-an API key:
+Every local rollout writes its trace to disk whether or not `HUD_API_KEY` is set:
 
-```
+```text
 ~/.hud/traces/<trace id>.jsonl
 ```
 
-The file holds the same spans plus the run's outcome (status, reward, error), and
-`hud trace get <trace id>` reads it. Hosted rollouts (`--runtime hosted`) run on the platform
-and write no local file. Local files are never deleted.
+Each file stores the same spans plus the final outcome (`status`, `reward`, and `error`). `hud trace get <trace id>` reads these local files first. Hosted rollouts (`--runtime hosted`) run on HUD infrastructure and write no local file. The SDK never deletes local trace files.
 
-Choose another directory, or turn local files off, with `HUD_TRACE_DIR`:
+Change the output directory or disable local trace files with `HUD_TRACE_DIR`:
 
 ```bash
-HUD_TRACE_DIR=./traces   # write local trace files here
-HUD_TRACE_DIR=           # write none
+HUD_TRACE_DIR=./traces
+HUD_TRACE_DIR=
 ```
 
-`HUD_TELEMETRY_LOCAL_DIR`, the setting's earlier name, still works.
+The earlier environment variable `HUD_TELEMETRY_LOCAL_DIR` remains supported as a fallback.
 
-In code, `hud.telemetry.is_reporting()` says whether runs and spans reach the platform (telemetry
-on and an API key set), and `hud.telemetry.trace_dir()` returns the local trace directory, or
-`None` when local files are off.
+In Python, `hud.telemetry.is_reporting()` returns `True` when telemetry is enabled and an API key is configured. `hud.telemetry.trace_dir()` returns the active local trace `Path`, or `None` when local trace files are disabled.
 
 ## Anonymous CLI usage events
 
-Disable CLI usage events with:
+Disable CLI usage events by setting `HUD_CLI_ANALYTICS_ENABLED=0` in `~/.hud/.env` or your shell environment:
 
 ```bash
 hud set HUD_CLI_ANALYTICS_ENABLED=0
 ```
 
-or set `HUD_CLI_ANALYTICS_ENABLED=0` in your environment.
-
-Each CLI invocation sends one small event recording
-which command ran and how it exited, so HUD can improve the commands people
-actually use and fix the ones that fail. The payload is a fixed allowlist:
+Each CLI invocation sends one small event recording which command ran and how it exited. The payload uses a fixed allowlist:
 
 | Field | Example |
 | --- | --- |
-| command, subcommand | `eval`, `models list` |
-| exit code and error class | `1`, `HudException` |
-| duration | `1500` (ms) |
-| SDK, Python version, OS | `0.6.13`, `3.12.9`, `darwin` |
+| Command and subcommand | `eval`, `models list` |
+| Exit code and error class | `1`, `HudException` |
+| Duration | `1500` (milliseconds) |
+| SDK version, Python version, OS | `0.6.13`, `3.12.9`, `darwin` |
 | CI flag | `true` in CI environments |
-| install id | random UUID, stored in `~/.hud/.env` |
+| Install ID | Random UUID saved in `~/.hud/.env` |
 
-Never sent: command arguments, file paths or contents, error messages,
-environment variables, or API keys. A token from the command line is recorded
-only when it names a command registered on the CLI itself — anything else, a
-task file, a trace id, a typo, is recorded as `other` or omitted, so positional
-input is never transmitted. The install id is a random identifier for one
-machine — it is not tied to your account.
+The CLI never sends command arguments, file paths, file contents, error messages, environment variables, or API keys. Command tokens are recorded only when they match registered CLI command names. Positional inputs such as task files, trace IDs, or typos are recorded as `other` or omitted. The install ID is a random per-machine UUID not linked to your HUD account.
 
-The POST is bounded by a 1s timeout. A failed send cannot break a command.
-A one-time notice is printed the first time the install id is created.
+Analytics requests time out after 1 second, and network failures never break a command. The CLI prints a one-time notice the first time it creates an install ID.

@@ -1,18 +1,22 @@
 ---
 title: "Quickstart"
-description: "Install the HUD SDK, write your first task, run it against a model, and read the reward returned by the grader - the full quickstart in five minutes."
+description: "Install the HUD SDK, create a minimal environment, run an agent against its tasks, and inspect the graded traces."
 icon: "bolt"
 ---
 
-**Fastest path - hand the docs to your coding agent first.** The HUD docs skill scaffolds correct v6 environments and flags weak task designs as you build:
+On this page, you install `hud`, create a letter-counting environment, run the `claude` agent against two tasks, and inspect the graded trace on [hud.ai](https://hud.ai).
+
+If you use a coding agent, install the HUD docs skill first so your agent scaffolds current v6 environments and catches weak graders:
 
 ```bash
 npx skills add https://docs.hud.ai
 ```
 
-The rest of this page walks the setup path by hand.
+To walk through the setup by hand, follow the steps below.
 
 ## 1. Install
+
+Install the `hud` CLI and SDK with `uv` or `pip`:
 
 <CodeGroup>
 ```bash uv
@@ -23,26 +27,32 @@ pip install hud
 ```
 </CodeGroup>
 
+Run `hud version` to confirm the CLI is on your `PATH`.
+
 ## 2. Set your API key
 
-Get a key from [hud.ai/project/api-keys](https://hud.ai/project/api-keys) - one key both routes models through the HUD gateway and traces every rollout.
+Create an API key at [hud.ai/project/api-keys](https://hud.ai/project/api-keys). One key routes models through the HUD gateway and records traces for every rollout.
+
+Save the key to `~/.hud/.env`:
 
 ```bash
 hud set HUD_API_KEY=your-key-here
 ```
 
-## 3. Create a Test Environment
+The command prints the config file path and the saved key name.
 
-`hud init my-env` normally starts from the coding environment. This five-minute walkthrough
-uses the minimal example so every part fits on one page:
+## 3. Create a test environment
+
+By default, a non-interactive `hud init my-env` copies the coding environment. Pass `--template blank` to create the minimal letter-counting example instead:
 
 ```bash
 hud init my-env --template blank
 cd my-env
 ```
 
-`env.py` declares the environment and its `count` template, which asks the agent to count a
-letter and grades the answer:
+This creates the `my-env/` directory with `env.py`, `tasks.py`, `Dockerfile.hud`, `pyproject.toml`, `README.md`, and `.dockerignore`.
+
+`env.py` declares the environment and its `count` template, which prompts the agent to count a letter and grades the reply:
 
 ```python env.py
 from collections.abc import AsyncGenerator
@@ -52,35 +62,34 @@ from hud import Environment
 env = Environment(name="my-env")
 
 
-@env.template(id="count")
+@env.template(id="count", description="Ask the agent to count a letter and grade the answer.")
 async def count(sentence: str, letter: str) -> AsyncGenerator[str | float, str | None]:
-    """Ask the agent to count a letter and grade the answer."""
-    answer = yield f"How many times does '{letter}' appear in: '{sentence}'?"
-    correct = str(sentence.lower().count(letter.lower()))
-    yield float((answer or "").strip() == correct)
+	answer = yield f"How many times does '{letter}' appear in: '{sentence}'?"
+	correct = str(sentence.lower().count(letter.lower()))
+	yield float((answer or "").strip() == correct)
 ```
 
-`tasks.py` lists the tasks to run, each a call of that template:
+`tasks.py` calls the template twice to create two runnable tasks:
 
 ```python tasks.py
 from env import count
 
 tasks = [
-    count(sentence="Strawberry world", letter="r"),
-    count(sentence="banana", letter="a"),
+	count(sentence="Strawberry world", letter="r"),
+	count(sentence="banana", letter="a"),
 ]
 ```
 
-## 4. Run it
+## 4. Run the evaluation
+
+Run the `claude` agent against `tasks.py`:
 
 ```bash
 hud eval tasks.py claude
 ```
 
-`hud eval` spawns the environment locally, runs the `claude` agent, and grades it. Every rollout generates a replayable trace on [hud.ai](https://hud.ai).
+`hud eval` spawns the environment locally, runs the first task in `tasks.py`, grades the answer, and prints a results table with the reward and trace link. Pass `--all` to run both tasks.
 
 ## 5. View your traces
 
-`hud eval` prints a job link. Open it on [hud.ai](https://hud.ai) to replay each trace step by
-step - every prompt, action, and the reward the grader returned. From the
-[platform](/platform/evaluations) you can run whole tasksets across models and compare the results.
+Open the job link that `hud eval` printed on [hud.ai](https://hud.ai). Each trace shows every prompt, agent action, and grader reward step by step. From [platform evaluations](/platform/evaluations), you can run full tasksets across models and compare their scores.

@@ -5,42 +5,36 @@ icon: "hammer"
 mode: "wide"
 ---
 
-
-This guide outlines how to create an environment in the HUD format - defining the `env.py` file, registering tasks
-and capabilities, doing quick local tests, and deploying the environment to our platform.
+This guide shows how to scaffold a HUD environment, write `env.py`, add capabilities and tasks, test locally, and deploy to the HUD platform.
 
 On this page: [Start](#start) · [The `env.py` file](#the-envpy-file) · [Capabilities](#capabilities) · [Lifecycle hooks](#lifecycle-hooks) · [Tasks](#tasks) · [Testing locally](#testing-the-environment-locally) · [Deploying](#deploying-to-the-platform)
 
 ## Start
 
-Run `hud init` in your terminal. A named non-interactive run starts from the coding environment; an
-interactive run lets you choose. This guide uses `blank` because it builds each part from scratch.
+Run `hud init` to create a new environment package. In an interactive terminal, `hud init` lets you pick a template. In a non-interactive terminal, `hud init my-env` uses the `coding` template. This guide uses `--template blank` to build each piece from scratch:
 
 ```bash
 hud init my-env --template blank
 cd my-env
 ```
 
-The blank `my-env` template contains seven files, each with one job:
+The `blank` template creates six files, each with one job:
 
 <div className="filetree">
   <div className="ft-root">my-env/</div>
-  <div className="ft-row"><span><span className="ft-branch">├── </span><span className="ft-name">env.py</span></span><span className="ft-note">the environment: object, capabilities, and task definitions</span></div>
-  <div className="ft-row"><span><span className="ft-branch">├── </span><span className="ft-name">tasks.py</span></span><span className="ft-note">the concrete tasks to run, filled in with real arguments</span></div>
-  <div className="ft-row"><span><span className="ft-branch">├── </span><span className="ft-name">Dockerfile.hud</span></span><span className="ft-note">how the environment is packaged into an image on deploy</span></div>
-  <div className="ft-row"><span><span className="ft-branch">├── </span><span className="ft-name">pyproject.toml</span></span><span className="ft-note">the Python dependencies</span></div>
-  <div className="ft-row"><span><span className="ft-branch">├── </span><span className="ft-name">README.md</span></span><span className="ft-note">how to run and deploy the environment</span></div>
-  <div className="ft-row"><span><span className="ft-branch">└── </span><span className="ft-name">.dockerignore</span></span><span className="ft-note">what the image build leaves out</span></div>
+  <div className="ft-row"><span><span className="ft-branch">├── </span><span className="ft-name">env.py</span></span><span className="ft-note">environment object, capabilities, and task definitions</span></div>
+  <div className="ft-row"><span><span className="ft-branch">├── </span><span className="ft-name">tasks.py</span></span><span className="ft-note">concrete tasks called with real arguments</span></div>
+  <div className="ft-row"><span><span className="ft-branch">├── </span><span className="ft-name">Dockerfile.hud</span></span><span className="ft-note">image recipe used on deploy</span></div>
+  <div className="ft-row"><span><span className="ft-branch">├── </span><span className="ft-name">pyproject.toml</span></span><span className="ft-note">Python dependencies</span></div>
+  <div className="ft-row"><span><span className="ft-branch">├── </span><span className="ft-name">README.md</span></span><span className="ft-note">instructions for running and deploying the environment</span></div>
+  <div className="ft-row"><span><span className="ft-branch">└── </span><span className="ft-name">.dockerignore</span></span><span className="ft-note">files excluded from the image build</span></div>
 </div>
 
 ## The `env.py` file
 
-`env.py` is the only file that defines behavior. In this section we'll go through each part of a full example (see it in full below).
-It's an environment that gives the agent a sandboxed shell and file system, asks it to count a letter in a sentence, and scores the answer.
+`env.py` defines how the environment behaves. The example below gives the agent a sandboxed shell and filesystem, asks it to count a letter in a sentence, and scores the answer.
 
 <Accordion title="Full env.py example">
-
-We'll use the following `env.py` example in this section 
 
 ```python env.py
 from pathlib import Path
@@ -52,16 +46,16 @@ env.workspace(ROOT)
 
 @env.initialize
 async def _setup():
-    (ROOT / "instructions.txt").write_text("Count letters case-insensitively.\n")
+	(ROOT / "instructions.txt").write_text("Count letters case-insensitively.\n")
 
 @env.shutdown
 async def _teardown():
-    (ROOT / "instructions.txt").unlink(missing_ok=True)
+	(ROOT / "instructions.txt").unlink(missing_ok=True)
 
 @env.template(id="count")
 async def count(sentence: str, letter: str):
-    answer = yield f"How many times does '{letter}' appear in '{sentence}'? Reply with just the number."
-    yield 1.0 if (answer or "").strip() == str(sentence.lower().count(letter.lower())) else 0.0
+	answer = yield f"How many times does '{letter}' appear in '{sentence}'? Reply with just the number."
+	yield 1.0 if (answer or "").strip() == str(sentence.lower().count(letter.lower())) else 0.0
 ```
 
 </Accordion>
@@ -71,10 +65,7 @@ async def count(sentence: str, letter: str):
 
 <div className="part-label">1 · Imports and the environment object</div>
 
-`env = Environment(name="counter")` creates the environment - the central object everything else
-attaches to. Capabilities, lifecycle hooks, and tasks all register against `env`; it holds nothing on
-its own. The `name` identifies it - how a task finds its way back to this definition, and what it's
-published under when you deploy.
+`env = Environment(name="counter")` creates the environment object that capabilities, lifecycle hooks, and task templates register against. The `name` identifies the environment when tasks reference it and when `hud deploy` publishes it.
 
 </div>
 <div className="guide-aside">
@@ -97,8 +88,7 @@ env = Environment(name="counter")
 
 <div className="part-label">2 · Capabilities</div>
 
-`env.workspace(ROOT)` attaches a **capability**: a sandboxed shell and file system the agent reaches
-over `ssh`, rooted at the `workspace/` directory next to `env.py`. 
+`env.workspace(ROOT)` attaches an `ssh` capability backed by a sandboxed shell and filesystem rooted at the `workspace/` directory next to `env.py`.
 
 </div>
 <div className="guide-aside">
@@ -114,41 +104,34 @@ env.workspace(ROOT)
 
 ## Capabilities
 
-A **capability** is a connection the agent drives, and it's what keeps an environment portable: you
-declare the connection, and any agent that speaks the protocol drives it with its own tools.
+A **capability** is a protocol connection that an agent drives. Because capabilities use standard protocols instead of harness-specific hooks, any agent that supports the protocol can drive the environment.
 
-Above, `env.workspace(ROOT)` attached a single `ssh` capability - the common case. An environment isn't
-limited to one, though: publish as many as the tasks need, and the agent sees every one. You attach them
-three ways:
+An environment can publish as many capabilities as its tasks need. Attach them in three ways:
 
-- in the `Environment(...)` constructor, for a service that already exists,
-- with `env.workspace(root)`, the one-line shortcut for the typical shell case above,
-- with `env.add_capability(...)` from a hook, for a service the environment runs itself.
+- Pass a `capabilities` list to `Environment(...)` for services that already exist.
+- Call `env.workspace(root)` for the standard sandboxed `ssh` shell.
+- Call `env.add_capability(...)` inside an `@env.initialize` hook for services the environment starts at runtime.
 
-That last form is how you expose a custom tool. A [FastMCP](https://gofastmcp.com) server is a common
-choice: an `@env.initialize` hook starts it, waits for it to bind, then publishes its address.
+To expose custom tools over MCP, start a [FastMCP](https://gofastmcp.com) server in `@env.initialize`, wait for it to bind, and publish its URL:
 
 ```python
 @env.initialize
 async def _start():
-    asyncio.create_task(server.run_http_async(host="127.0.0.1", port=8040))   # 1. start the server
-    await asyncio.sleep(0.2)                                                   # 2. let it bind
-    env.add_capability(Capability.mcp(name="tools",                           # 3. publish its address
-                                      url="http://127.0.0.1:8040/mcp"))
+	asyncio.create_task(server.run_async(transport="http", host="127.0.0.1", port=8040))
+	await asyncio.sleep(0.2)
+	env.add_capability(
+		Capability.mcp(name="tools", url="http://127.0.0.1:8040/mcp")
+	)
 ```
 
-Other protocols - a browser over `cdp`, a full desktop over `rfb` - attach the same way.
-The [capabilities](/v6/reference/capabilities) page has the spin-up for each, and the
-[control channel](/v6/internals/control-channel) covers how an agent discovers them over the wire.
+Attach other protocols, such as a Linux desktop over `rfb` or a custom protocol, the same way. See the [capabilities reference](/v6/reference/capabilities) for constructors and the [control channel](/v6/internals/control-channel) for capability discovery.
 
 <div className="guide-row">
 <div className="guide-main">
 
 <div className="part-label">3 · Lifecycle hooks</div>
 
-`@env.initialize` runs once before the env serves - the place to seed files or start services - and
-`@env.shutdown` runs on teardown, after the run finishes, to release them. Both are optional; here
-they're dummy hooks for demonstration, writing and removing a file.
+`@env.initialize` runs once before the environment accepts connections. Use it to seed files or start services. `@env.shutdown` runs during teardown to clean up those resources. Both hooks are optional.
 
 </div>
 <div className="guide-aside">
@@ -158,11 +141,11 @@ they're dummy hooks for demonstration, writing and removing a file.
 ```python
 @env.initialize
 async def _setup():
-    (ROOT / "instructions.txt").write_text("Count letters case-insensitively.\n")
+	(ROOT / "instructions.txt").write_text("Count letters case-insensitively.\n")
 
 @env.shutdown
 async def _teardown():
-    (ROOT / "instructions.txt").unlink(missing_ok=True)
+	(ROOT / "instructions.txt").unlink(missing_ok=True)
 ```
 
 </div>
@@ -170,23 +153,16 @@ async def _teardown():
 
 ## Lifecycle hooks
 
-When a task needs state - seeded files, a running service, a browser - you bring it up in
-`@env.initialize` and release it in `@env.shutdown`. `@env.initialize` runs once before the env accepts
-any connection, so by the time an agent connects, everything it needs is already in place. Because the
-`env.workspace(...)` hook is registered first, the workspace directory already exists when your own
-hook runs, so you can write straight into `ROOT`.
+Bring up shared state (seeded files, databases, or background servers) in `@env.initialize` and release it in `@env.shutdown`. Because `@env.initialize` finishes before any client connects, the environment is ready when the agent starts. When you call `env.workspace(ROOT)` before registering your own hook, the workspace directory already exists when your hook runs.
 
-Hooks run per environment, not per task, so use them for state every task shares. The [environment
-reference](/v6/reference/environment#methods) covers the full lifecycle.
+Hooks run once per environment process, not once per task. Use them for state shared across tasks. See the [environment methods reference](/v6/reference/environment#methods) for hook ordering and details.
 
 <div className="guide-row">
 <div className="guide-main">
 
 <div className="part-label">4 · Tasks</div>
 
-`@env.template(id="count")` defines the task. The first `yield` sends the prompt and pauses; when the
-agent's `answer` arrives the function resumes, and the second `yield` returns the reward - `1.0` if the
-count matches, else `0.0`.
+`@env.template(id="count")` registers a task template. The first `yield` sends the prompt and pauses until the agent finishes. When the agent's `answer` returns, the function resumes and the second `yield` returns the reward (`1.0` for an exact match, `0.0` otherwise).
 
 </div>
 <div className="guide-aside">
@@ -196,8 +172,8 @@ count matches, else `0.0`.
 ```python
 @env.template(id="count")
 async def count(sentence: str, letter: str):
-    answer = yield f"How many times does '{letter}' appear in '{sentence}'? Reply with just the number."
-    yield 1.0 if (answer or "").strip() == str(sentence.lower().count(letter.lower())) else 0.0
+	answer = yield f"How many times does '{letter}' appear in '{sentence}'? Reply with just the number."
+	yield 1.0 if (answer or "").strip() == str(sentence.lower().count(letter.lower())) else 0.0
 ```
 
 </div>
@@ -205,128 +181,108 @@ async def count(sentence: str, letter: str):
 
 ## Tasks
 
-A **task** is HUD's unit of evaluation: a prompt the agent attempts and a reward that scores how it did.
-You write one as an async generator with exactly two `yield`s:
+A **task** pairs a prompt with grading logic. Write each task template as an async generator with two `yield` statements:
 
-1. **The first `yield` returns the prompt** and pauses the function while the agent works in the
-   environment, driving whatever capabilities it was given. Its answer comes back into `answer`.
-2. **The second `yield` returns the score** - a reward from `0.0` to `1.0`. This is where grading goes:
-   compare `answer` inline, or call a [grader](#grading) to judge what the agent left behind.
+1. **First `yield`**: send the prompt to the agent and pause while the agent works through the environment's capabilities. The agent's final response comes back as the return value of `yield`.
+2. **Second `yield`**: return the reward, a float from `0.0` to `1.0` (or a `Grade`). Compare `answer` inline or call a [grader](#grading) to inspect environment state.
 
-`@env.template()` registers it as a **template**, not a single task: its parameters fill in per run, so
-one definition describes a whole space of tasks. Calling it - `count(sentence="strawberry",
-letter="r")` - mints one concrete, runnable [task](/v6/reference/tasks).
+`@env.template()` registers a parameterized template rather than a single instance. Calling `count(sentence="strawberry", letter="r")` creates one concrete [Task](/v6/reference/tasks).
 
 ## Grading
 
-The second yield is the reward, a number from `0.0` to `1.0`. Here it's plain Python: compare the
-agent's answer to the count Python computes. You have three options as tasks grow:
+Choose one of three grading approaches depending on what you need to verify:
 
 | Approach | What it does |
 | --- | --- |
-| Plain Python | Compute the answer inline, like above. |
-| Async graders | `BashGrader` scores a shell command by exit code; `LLMJudgeGrader` scores against rubric criteria. This is how you grade the state the agent left behind - a test passing, a file written. |
-| Composed graders | `combine` runs several at once and weights them into one reward, each subscore visible in the trace. |
+| Plain Python | Check `answer` or workspace files inline in the generator. |
+| Async graders | Run `BashGrader` to score a shell command by exit code, or `LLMJudgeGrader` to score against rubric criteria. |
+| Composed graders | Run multiple graders with `combine` to weight them into one reward and record each subscore on the trace. |
 
-An async grader is an `await`ed call whose result you yield - `BashGrader`, for instance, runs a command
-in the workspace and scores by exit code:
+Await an async grader and yield its value. For example, `BashGrader` runs a test command in the workspace and grades by exit code:
 
 ```python
 result = await BashGrader.grade(weight=1.0, command="pytest -q", cwd=str(ROOT))
 yield result.value
 ```
 
-The full set lives in the [graders](/v6/reference/graders) reference; see [designing
-tasks](/v6/reference/advice) for what separates good rewards from hackable ones.
+Read the [graders reference](/v6/reference/graders) for all grader APIs, and read [designing tasks](/v6/reference/advice) for reward design practices.
 
 ## Listing tasks in `tasks.py`
 
-`env.py` defines the shape of a task. `tasks.py` lists the concrete ones to run by calling the template
-with real arguments:
+Call your template with concrete arguments in `tasks.py`:
 
 ```python tasks.py
 from env import count
 
 tasks = [
-    count(sentence="strawberry", letter="r"),
-    count(sentence="banana", letter="a"),
+	count(sentence="strawberry", letter="r"),
+	count(sentence="banana", letter="a"),
 ]
 ```
 
-Each call binds one runnable task. Build them in a loop to turn one definition into a whole dataset.
+Each call returns one runnable `Task`. Generate task lists in a loop to build larger datasets from one template.
 
 ## Testing the environment locally
 
-Run an agent against the tasks. `hud eval` spawns the environment locally, runs the agent, grades each
-task, and prints the reward:
+Run `hud eval` to spawn the environment locally, run an agent against the tasks, grade the output, and print the reward:
 
 ```bash
 hud eval tasks.py claude
 ```
 
-No Docker or separate server needed - the only thing you need is a provider key for the model
-(`ANTHROPIC_API_KEY`, ...), or a `HUD_API_KEY` to route through the HUD gateway instead.
+Local runs need no Docker daemon or separate server. Set a provider key (such as `ANTHROPIC_API_KEY`) or set `HUD_API_KEY` to route model calls through the HUD gateway.
 
 <Note>
-Runs on macOS, Windows, and Linux, but `ssh` sandbox isolation is **Linux-only** and `BashGrader` needs
-bash (scores `0.0` on native Windows). Off Linux, get full behavior via `--runtime hud`
-(see next guide for running), WSL2, or the built image (`Dockerfile.hud`).
+Local runs work on Linux, macOS, and Windows, but `ssh` sandbox isolation requires Linux and `BashGrader` requires bash (it scores `0.0` on native Windows). Off Linux, run with `--runtime hud`, WSL2, or Docker using `Dockerfile.hud`.
 </Note>
 
-`hud eval` spawns a fresh env per run; to keep one serving locally for repeated runs or manual
-inspection, use `hud serve`.
+`hud eval` starts a fresh environment process for each run. To keep one environment process serving locally for repeated runs or manual inspection, run `hud serve`.
 
 ## Deploying to the platform
 
-When it works locally, ship it. Deploying talks to the platform, so set your API key first:
+Set your HUD API key before deploying:
 
 ```bash
-hud set HUD_API_KEY=your-key   # get one at hud.ai
+hud set HUD_API_KEY=your-key
 ```
 
-`hud deploy` builds the image from `Dockerfile.hud` and publishes the environment under its
-`Environment(name=...)`:
+Run `hud deploy` to build `Dockerfile.hud` and register the environment under its `Environment(name=...)`:
 
 ```bash
 hud deploy
 ```
 
-The environment is created in the directory's resolved [HUD Project](/v6/reference/projects), or in
-the team default Project when none is configured. Select another Project persistently or on this
-deploy:
+`hud deploy` targets the directory's configured [HUD Project](/v6/reference/projects), or the team default Project when none is set. To pick a different Project permanently or for one deploy, pass `hud project use` or `--project`:
 
 ```bash
 hud project use <project-id>
 hud deploy
 
-# Or override this deploy without changing the directory Project
+# Override only this deploy without changing the directory Project
 hud deploy --project <project-id>
 ```
 
-To run a taskset from the platform, publish it too. `hud sync` uploads a taskset and only what changed:
+Publish your taskset with `hud sync tasks` so you can run it from the platform. `hud sync tasks` uploads only what changed:
 
 ```bash
-hud sync tasks my-tasks   # publish tasks.py as a named taskset
+hud sync tasks my-tasks
 hud sync tasks my-tasks --project <project-id>
-hud sync env my-env       # link this directory to the platform environment my-env
+hud sync env my-env
 ```
 
-The deployed environment is available on the platform for scaled runs and model comparisons. Running
-evaluations locally, on a cloud sandbox, or on the platform is covered in
-[evaluating agents](/v6/guides/running-an-eval).
+After deployment, read [evaluating agents](/v6/guides/running-an-eval) to run evaluations locally, in cloud sandboxes, or on the platform.
 
 ## Export to other formats
 
-A HUD environment isn't locked to HUD: its tasks export through the experimental
-[Harbor adapter](/v6/experimental/harbor) to self-contained task folders.
+You can export HUD tasks to self-contained Harbor task folders with the experimental [Harbor adapter](/v6/experimental/harbor).
 
 ## See environment examples
 
-Choose the example closest to the environment you are building:
+Start from the built-in template closest to your target environment:
 
-- `hud init my-env --template blank` - the minimal prompt-and-reward structure used in the quickstart.
-- `hud init my-env --template coding` - an isolated repository workspace with hidden-test grading.
-- `hud init my-env --template cua` - a supervised Linux desktop with deterministic and model-judged grading.
+- `hud init my-env --template blank`: minimal prompt-and-reward scaffold used in the quickstart.
+- `hud init my-env --template coding`: isolated repository workspace with hidden-test grading.
+- `hud init my-env --template cua`: supervised Linux desktop with deterministic and model-judged grading.
+- `hud init my-env --template argument-hints`: prompt with data-file attachments and rubric grading using form hints.
 
-The [cookbooks](/v6/cookbooks/index) build on these patterns for agents, training loops, protocols,
-and domain-specific benchmarks.
+Browse the [cookbooks](/v6/cookbooks/index) for complete examples covering RL training, custom runtimes, coding agents, and diagnostics.

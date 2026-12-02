@@ -1,19 +1,19 @@
 ---
 title: "Capabilities"
-description: "Reference for HUD capabilities: the wire protocols an environment exposes, each capability's factory signature, and the clients agents use to attach."
+description: "Reference for HUD capabilities: wire protocols, factory signatures, Workspace configuration, and capability clients."
 icon: "plug"
 ---
 
-A **capability** is a connection the environment exposes; a harness attaches its own tools to it. The same environment serves a one-shot Q&A or a full computer-use rollout, depending on which capabilities a harness opens.
+A **capability** is a protocol connection that an environment publishes and an agent harness opens with its own tools. One environment can support anything from a one-shot question to a full desktop rollout depending on which capabilities it publishes.
 
-| Protocol | What it exposes | Spun up with | SDK client |
-|----------|-----------------|--------------|------------|
+| Protocol | What it exposes | Typical daemon | SDK client |
+| --- | --- | --- | --- |
 | `ssh` | Shell commands and file operations in a sandboxed workspace | `Workspace` (built in) | `SSHClient` |
-| `mcp` | Your own tools over the Model Context Protocol | `fastmcp` | `MCPClient` |
-| `rfb` | Full computer-use over VNC: screen + keyboard/mouse | `Xvfb` + TigerVNC | `RFBClient` |
-| `cdp` | Browser control over the Chrome DevTools Protocol | Chromium (`playwright`) | none: hand `url` to a CDP library |
+| `mcp` | Custom tools over the Model Context Protocol | `fastmcp` | `MCPClient` |
+| `rfb` | Virtual screen, keyboard, and mouse over VNC | `Xvfb` and TigerVNC | `RFBClient` |
+| `cdp` | Browser control over the Chrome DevTools Protocol | Chromium (`playwright`) | None (pass `url` to a CDP library) |
 
-A protocol id is a bare name; each protocol settles its version in its own handshake.
+A protocol ID is a bare name. Each protocol negotiates its own version during its handshake.
 
 ```python
 from hud.capabilities import Capability
@@ -21,64 +21,64 @@ from hud.capabilities import Capability
 
 ## The `Capability` dataclass
 
-A capability is `(name, protocol, url, params)` - concrete wire data carrying the real address of something serving the protocol.
+A `Capability` carries the wire fields (`name`, `protocol`, `url`, `params`, and optional `observations`) needed to reach a running service.
 
 | Field | Type | Description |
-|-------|------|-------------|
-| `name` | `str` | Capability name (e.g. `"shell"`, `"browser"`). |
-| `protocol` | `str` | Protocol name (e.g. `"ssh"`). |
+| --- | --- | --- |
+| `name` | `str` | Capability name, such as `"shell"` or `"browser"`. |
+| `protocol` | `str` | Protocol name, such as `"ssh"`. |
 | `url` | `str` | Connection URL. |
-| `params` | `dict` | Protocol-specific connection params. |
-| `observations` | `dict[str, str]` | What the capability can report of a run, each observation's name mapped to the schema of its spans, such as `{"filetracking": "hud.filetracking.v1"}` on a tracked workspace. The session reads them with `observe`; the agent cannot. |
+| `params` | `dict` | Protocol-specific connection parameters. |
+| `observations` | `dict[str, str]` | Observations the capability reports during a run, mapping each name to its span schema (for example, `{"filetracking": "hud.filetracking.v1"}` on a tracked workspace). The session reads them with `observe`, and the agent cannot. |
 
-`Capability.ssh`, `Capability.mcp` and `Capability.rfb` build a capability for their protocol: they set the `protocol`, fill in the URL's default scheme and port, and pack the params. Other protocols, `cdp` among them, use the constructor. A capability is a pydantic dataclass: it validates its fields, loads from its wire form with `Capability(**data)`, and serializes at the address the environment publishes it on.
+The factory methods `Capability.ssh`, `Capability.mcp`, and `Capability.rfb` set `protocol`, fill default URL schemes and ports, and pack `params`. Other protocols, including `cdp`, use the `Capability(...)` constructor directly. `Capability` is a Pydantic dataclass: it validates fields, loads from wire JSON with `Capability(**data)`, and serializes with the address the environment published.
 
 ## Spinning up a capability
 
-Every capability points at a daemon. A daemon that already exists (a managed service, a remote box) is described with its factory and you're done. A daemon the **environment runs itself** follows the same four steps inside an `@env.initialize` hook:
+Every capability points to a daemon. For an external service that is already running, pass its `Capability` directly to `Environment(capabilities=[...])`. For a daemon the environment starts itself, follow four steps inside `@env.initialize`:
 
-1. **Launch it** as a subprocess or background task, bound to `127.0.0.1`.
-2. **Block until it is listening** before publishing. A subprocess returns before its port is bound, so poll the port (or `asyncio.sleep` for a daemon you know starts fast). The environment runs every `@env.initialize` hook to completion before accepting a client, so a capability published here is live the moment any agent connects.
-3. **Publish its address** with [`env.add_capability(...)`](/v6/reference/environment#methods).
-4. **Tear it down** in `@env.shutdown`.
+1. Start the daemon as a subprocess or background task bound to `127.0.0.1`.
+2. Wait until the port accepts connections before publishing. `@env.initialize` finishes before the server accepts clients, so any capability published here is ready when an agent connects.
+3. Publish the capability with [`env.add_capability(...)`](/v6/reference/environment#methods).
+4. Stop the daemon in `@env.shutdown`.
 
-Bind every daemon to `127.0.0.1`: the environment exposes a single control port, and the HUD client transparently forwards a `127.0.0.1` capability through that port to the daemon inside. A capability already on a public address is used as-is.
+Bind environment-owned daemons to `127.0.0.1`. The environment exposes one control-channel port, and the HUD client forwards `127.0.0.1` capabilities through that port. Capabilities on public addresses are used as given.
 
 ## Factories
 
-### `ssh` - a sandboxed shell
+### `ssh`: sandboxed shell
 
 ```text
 Capability.ssh(*, name="shell", url, user="agent", host_pubkey, client_key=None, client_key_path=None, shell=None, cwd=None, isolation=None, process_connections=False)
 ```
 
-The shell case is built in via [`Workspace`](#workspace), so you rarely call this factory directly. [`env.workspace(root)`](/v6/reference/environment#methods) starts a workspace, publishes its `ssh` capability, and stops it with the env.
+For standard workspaces, use [`env.workspace(root)`](/v6/reference/environment#methods) instead of calling this factory directly. `env.workspace(root)` starts a [`Workspace`](#workspace), publishes its `ssh` capability, and stops it on shutdown.
 
 | Parameter | Type | Description |
-|-----------|------|-------------|
+| --- | --- | --- |
 | `name` | `str` | Capability name. Default `"shell"`. |
 | `url` | `str` | SSH URL (`host[:port]`, default port `22`). |
 | `user` | `str` | SSH username. Default `"agent"`. |
-| `host_pubkey` | `str` | Server host public key (for the harness's `known_hosts`). |
-| `client_key` | `str \| None` | Private key *content*; authenticates across a container boundary. |
-| `client_key_path` | `str \| None` | Path to a key file; only works when client and daemon share a filesystem. |
-| `shell` | `str \| None` | Remote shell type (`bash` / `powershell` / `cmd`); auto-detected from `sys.platform`. |
-| `cwd` | `str \| None` | Absolute path sessions start in (the served workspace). File helpers anchor absolute paths to it. |
-| `isolation` | `"bwrap" \| "none" \| None` | The sandbox the workspace actually granted its sessions. |
-| `process_connections` | `bool` | Whether the daemon accepts connections bound to a single process (`SSHClient.create_process(..., connections=...)`). Default `False`. |
+| `host_pubkey` | `str` | Server host public key for `known_hosts` verification. |
+| `client_key` | `str \| None` | Private key contents. Works across container and network boundaries. |
+| `client_key_path` | `str \| None` | Path to a private key file. Works only when client and daemon share a filesystem. |
+| `shell` | `str \| None` | Remote shell type (`bash`, `powershell`, or `cmd`). Defaults from `sys.platform`. |
+| `cwd` | `str \| None` | Absolute starting path inside the workspace. File helpers resolve relative to it. |
+| `isolation` | `"bwrap" \| "none" \| None` | Sandbox isolation granted to workspace sessions. |
+| `process_connections` | `bool` | Whether the daemon accepts per-process connections through `SSHClient.create_process(..., connections=...)`. Default `False`. |
 
-### `mcp` - your own tools
+### `mcp`: custom tools
 
 ```text
 Capability.mcp(*, name="tools", url, auth_token=None, transport=None)
 ```
 
 | Parameter | Type | Description |
-|-----------|------|-------------|
+| --- | --- | --- |
 | `name` | `str` | Capability name. Default `"tools"`. |
-| `url` | `str` | `ws` / `wss` / `http` / `https` URL (no stdio). The streamable-HTTP transport serves under `/mcp`. |
+| `url` | `str` | `ws`, `wss`, `http`, or `https` URL (stdio is not supported). Streamable HTTP serves under `/mcp`. |
 | `auth_token` | `str \| None` | Optional bearer token. |
-| `transport` | `"sse" \| "streamable-http" \| "websocket" \| None` | MCP transport. Defaults to `websocket` for `ws`/`wss` URLs and `streamable-http` for `http`/`https`; `sse` needs an `http`/`https` URL. |
+| `transport` | `"sse" \| "streamable-http" \| "websocket" \| None` | MCP transport. Defaults to `websocket` for `ws` and `wss` URLs and `streamable-http` for `http` and `https` URLs. `sse` requires an `http` or `https` URL. |
 
 <Accordion title="Example env.py">
 ```python env.py
@@ -93,43 +93,41 @@ server = FastMCP(name="tools")
 
 @server.tool
 def add(a: int, b: int) -> int:
-    """Add two integers."""
-    return a + b
+	return a + b
 
 env = Environment(name="calc")
 _task: asyncio.Task | None = None
 
 @env.initialize
 async def _up():
-    global _task
-    if _task is None:
-        _task = asyncio.create_task(
-            server.run_async(transport="http", host="127.0.0.1", port=8040)
-        )
-        await asyncio.sleep(1.0)
-    env.add_capability(Capability.mcp(name="tools", url="http://127.0.0.1:8040/mcp"))
+	global _task
+	if _task is None:
+		_task = asyncio.create_task(
+			server.run_async(transport="http", host="127.0.0.1", port=8040)
+		)
+		await asyncio.sleep(1.0)
+	env.add_capability(Capability.mcp(name="tools", url="http://127.0.0.1:8040/mcp"))
 
 @env.shutdown
 async def _down():
-    global _task
-    if _task is not None:
-        _task.cancel()
-        _task = None
+	global _task
+	if _task is not None:
+		_task.cancel()
+		_task = None
 ```
 </Accordion>
 
-### `cdp` - a browser
+### `cdp`: browser control
 
-A harness reaches `cdp` through a client of its own, as the
-[browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use) does.
+A harness connects to `cdp` using its own CDP library, as shown in the [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use):
 
 ```python
 Capability(name="browser", protocol="cdp", url="ws://127.0.0.1:9222")
 ```
 
-`url` is the DevTools URL. To pin a target, pass `params={"target_id": ...}`.
+Set `url` to the DevTools endpoint. To pin a specific target, pass `params={"target_id": ...}`.
 
-Playwright ships the Chromium binary (`playwright install chromium`). Add `--no-sandbox` to the launch flags only when running as root in a container.
+Playwright provides the Chromium binary through `playwright install chromium`. Pass `--no-sandbox` only when running Chromium as root inside a container.
 
 <Accordion title="Example env.py">
 ```python env.py
@@ -146,45 +144,44 @@ _proc: asyncio.subprocess.Process | None = None
 
 @env.initialize
 async def _up():
-    global _proc
-    if _proc is None:
-        pw = await async_playwright().start()
-        _proc = await asyncio.create_subprocess_exec(
-            pw.chromium.executable_path,
-            "--headless=new",
-            "--remote-debugging-port=9222",
-            "--remote-debugging-address=127.0.0.1",
-            "--no-first-run",
-            "--user-data-dir=" + tempfile.mkdtemp(prefix="cdp_"),
-        )
-        await asyncio.sleep(1.0)
-    env.add_capability(Capability(name="browser", protocol="cdp", url="http://127.0.0.1:9222"))
+	global _proc
+	if _proc is None:
+		pw = await async_playwright().start()
+		_proc = await asyncio.create_subprocess_exec(
+			pw.chromium.executable_path,
+			"--headless=new",
+			"--remote-debugging-port=9222",
+			"--remote-debugging-address=127.0.0.1",
+			"--no-first-run",
+			"--user-data-dir=" + tempfile.mkdtemp(prefix="cdp_"),
+		)
+		await asyncio.sleep(1.0)
+	env.add_capability(Capability(name="browser", protocol="cdp", url="http://127.0.0.1:9222"))
 
 @env.shutdown
 async def _down():
-    global _proc
-    if _proc is not None:
-        _proc.terminate()
-        await _proc.wait()
-        _proc = None
+	global _proc
+	if _proc is not None:
+		_proc.terminate()
+		await _proc.wait()
+		_proc = None
 ```
 </Accordion>
 
-### `rfb` - a virtual screen
+### `rfb`: virtual screen
 
 ```text
 Capability.rfb(*, name="screen", url, password=None, display=0)
 ```
 
 | Parameter | Type | Description |
-|-----------|------|-------------|
+| --- | --- | --- |
 | `name` | `str` | Capability name. Default `"screen"`. |
-| `url` | `str` | VNC URL (default scheme `rfb`). When the URL omits a port it defaults to `5900 + display`. |
+| `url` | `str` | VNC URL (default scheme `rfb`). If the URL omits a port, it defaults to `5900 + display`. |
 | `password` | `str \| None` | Optional VNC password. |
-| `display` | `int` | VNC display number. Default `0`. Host multiple screens by publishing one `rfb` capability per display. |
+| `display` | `int` | VNC display number. Default `0`. Publish one `rfb` capability per display to expose multiple screens. |
 
-On Linux, `Xvfb` paints the framebuffer and TigerVNC's scraping server serves it
-(`apt install xvfb tigervnc-scraping-server`, which installs it as `X0tigervnc`).
+On Linux, install `xvfb` and `tigervnc-scraping-server` (`apt install xvfb tigervnc-scraping-server`), which provides `X0tigervnc`.
 
 <Accordion title="Example env.py">
 ```python env.py
@@ -198,120 +195,120 @@ _procs: tuple | None = None
 
 @env.initialize
 async def _up():
-    global _procs
-    if _procs is None:
-        xvfb = await asyncio.create_subprocess_exec(
-            "Xvfb", ":0", "-screen", "0", "1280x1024x24",
-        )
-        await asyncio.sleep(0.5)
-        vnc = await asyncio.create_subprocess_exec(
-            "X0tigervnc", "-display", ":0", "-rfbport", "5900",
-            "-localhost", "-AlwaysShared", "-SecurityTypes", "None",
-        )
-        await asyncio.sleep(1.0)
-        _procs = (xvfb, vnc)
-    env.add_capability(Capability.rfb(name="screen", url="rfb://127.0.0.1", display=0))
+	global _procs
+	if _procs is None:
+		xvfb = await asyncio.create_subprocess_exec(
+			"Xvfb", ":0", "-screen", "0", "1280x1024x24",
+		)
+		await asyncio.sleep(0.5)
+		vnc = await asyncio.create_subprocess_exec(
+			"X0tigervnc", "-display", ":0", "-rfbport", "5900",
+			"-localhost", "-AlwaysShared", "-SecurityTypes", "None",
+		)
+		await asyncio.sleep(1.0)
+		_procs = (xvfb, vnc)
+	env.add_capability(Capability.rfb(name="screen", url="rfb://127.0.0.1", display=0))
 
 @env.shutdown
 async def _down():
-    global _procs
-    if _procs:
-        for p in reversed(_procs):
-            p.terminate()
-            await p.wait()
-        _procs = None
+	global _procs
+	if _procs:
+		for p in reversed(_procs):
+			p.terminate()
+			await p.wait()
+		_procs = None
 ```
 </Accordion>
 
 <Note>
-For a complete desktop image with Xvfb, XFCE, Chromium, TigerVNC, supervisor, tasks, and graders, run
-`hud init my-desktop-env --template cua`. The reference implementation lives in
-[`environments/cua`](https://github.com/hud-evals/hud-python/tree/main/environments/cua).
+For a full desktop image with Xvfb, XFCE, Chromium, TigerVNC, supervisor, tasks, and graders, run `hud init my-desktop-env --template cua`. The source lives in [`environments/cua`](https://github.com/hud-evals/hud-python/tree/main/environments/cua).
 </Note>
 
 ## Workspace file tracking
 
-Workspace file tracking records what changed in a [`Workspace`](#workspace) over a run, so HUD can show file diffs in the trace. A tracked workspace's capability declares the `filetracking` observation, which the session reads with `observe`; the agent cannot. `env.workspace(...)` enables it for every workspace; pass `track_files=False` to opt out:
+Workspace file tracking records file changes inside a [`Workspace`](#workspace) during a run so HUD can display file diffs in the trace. A tracked workspace declares the `filetracking` observation, which the session reads with `observe` without exposing it to the agent.
+
+`env.workspace(...)` enables file tracking by default. Pass `track_files=False` to disable it:
 
 ```python env.py
-env.workspace("workspace")                     # ssh plus file tracking
-env.workspace("workspace", track_files=False)  # ssh only
+env.workspace("workspace")
+env.workspace("workspace", track_files=False)
 ```
 
 ## Harness clients
 
-Spinning up a capability is the environment side. The harness side is the mirror: its `__call__` takes the capabilities it needs as parameters typed by their client (`shell: Capability[SSHClient]`, `tools: list[Capability[MCPClient]]`), and it **opens** each with that client. `async with SSHClient.open(cap) as ssh:` connects and closes it on exit. The capability clients live in `hud.capabilities`:
+A custom harness opens each capability using its client class from `hud.capabilities` (for example, `async with SSHClient.open(cap) as ssh:`):
 
 | Client | Protocol |
-|--------|----------|
-| `SSHClient` | `ssh` (`.conn` for commands/forwarding; `.read_bytes()`, `.read_text()`, `.write_text()`, and `.listdir()` for files) |
+| --- | --- |
+| `SSHClient` | `ssh` (`.conn` for commands and forwarding, plus `.read_bytes()`, `.read_text()`, `.write_text()`, and `.listdir()` for files) |
 | `MCPClient` | `mcp` |
 | `RFBClient` | `rfb` |
 
-The built-in CLI agents reach these through their own CLI (see [Agents](/v6/reference/agents)). To write your own harness, attach to the capability you need and define your tool spec.
-
-For any other protocol, see [a client for your own protocol](/v6/advanced/extending#a-client-for-your-own-protocol).
+The built-in CLI agents connect to these protocols automatically (see [Agents](/v6/reference/agents)). To support a custom protocol, read [a client for your own protocol](/v6/advanced/extending#a-client-for-your-own-protocol).
 
 ## Workspace
 
-A `Workspace` is not itself a capability - it's the built-in workspace daemon. It serves `ssh` for agent access and, when enabled, file tracking for rollout telemetry. For `mcp`, `cdp`, and `rfb` you stand up the daemon yourself.
+`Workspace` is the built-in daemon that serves a directory over `ssh` (isolated with `bwrap` on Linux) and optionally records file diffs. Shell commands and file helpers both travel over the same SSH exec channel.
 
-Concretely it's a directory plus a `bwrap`-isolated SSH exec server. Shell commands and file operations run through the same exec channel. [`env.workspace(root, ...)`](/v6/reference/environment#methods) wires its whole lifecycle; construction is pure data, with keys, sockets, and the root directory materializing only at serve time. To run one outside an env, drive its lifecycle directly and publish `ws.capability()`:
+[`env.workspace(root, ...)`](/v6/reference/environment#methods) wires `Workspace` into `@env.initialize` and `@env.shutdown` automatically. Constructing `Workspace` creates no files or sockets until `await ws.start()` runs. To manage a `Workspace` manually:
 
 ```python
 from hud import Environment
 from hud.environment import Workspace
 
 env = Environment(name="coder")
-ws = Workspace("workspace", host="127.0.0.1", port=0)   # port 0 = ephemeral
+ws = Workspace("workspace", host="127.0.0.1", port=0)
 
 @env.initialize
 async def _up():
-    await ws.start()                          # binds, generates keys; idempotent
-    env.add_capability(ws.capability("shell"))
+	await ws.start()
+	env.add_capability(ws.capability("shell"))
 
 @env.shutdown
 async def _down():
-    await ws.stop()
+	await ws.stop()
 ```
 
 <Note>
-Use a relative path (`"workspace"`, created next to `env.py`). Sandbox isolation (`bwrap`) is Linux-only - unisolated elsewhere, isolated in a built image.
-For a complete repository workspace with hidden-test grading, run `hud init my-coding-env --template coding`.
+Pass a relative path such as `"workspace"` so the directory sits next to `env.py`. Bubblewrap (`bwrap`) isolation is Linux-only: local runs on macOS or Windows run unisolated, while Linux container builds run isolated. For a full repository workspace with hidden-test grading, run `hud init my-coding-env --template coding`.
 </Note>
 
 | Parameter | Type | Description |
-|-----------|------|-------------|
-| `root` | `Path \| str` | Directory served (created at start). |
-| `mounts` | `Sequence[Mount]` | Extra bwrap mounts. Default `()`. |
-| `network` | `bool` | Allow network inside the sandbox. Default `False`. CLI agents reach their model without it. |
-| `allowed_hosts` | `Collection[str] \| None` | Hosts sessions may reach, through a network of the workspace's own; `{ANY_HOST}` (`hud.environment.egress`) allows any. Unset with `network=True`, sessions share the host's network, and CLI agents in a sandboxed workspace get no model key. Default `None`. |
-| `peers` | `Sequence[Peer]` | Host services a workspace with its own network may reach, each under the name and port the task expects (`Peer(name, port, target=None)`, `hud.environment.egress`). Default `()`. |
-| `local_aliases` | `Collection[str]` | Extra host names that resolve to the workspace's own loopback. Default `()`. |
-| `ports` | `Collection[int]` | TCP ports that services inside a workspace with its own network listen on, published on the host. Default `()`. |
-| `env` | `Mapping[str, str] \| None` | Environment variables for the sandbox. |
+| --- | --- | --- |
+| `root` | `Path \| str` | Directory served by the workspace (created on start). |
+| `mounts` | `Sequence[Mount]` | Extra `bwrap` mounts. Default `()`. |
+| `network` | `bool` | Allow network access inside the sandbox. Default `False`. CLI agents still reach their model without it. |
+| `allowed_hosts` | `Collection[str] \| None` | Hosts sessions can reach through the workspace's isolated network. Pass `{ANY_HOST}` (`hud.environment.egress`) to allow any host. When `allowed_hosts` is `None` and `network=True`, sessions share the host network and CLI agents in a sandboxed workspace receive no model key. Default `None`. |
+| `peers` | `Sequence[Peer]` | Host services reachable from a workspace with its own network (`Peer(name, port, target=None)` from `hud.environment.egress`). Default `()`. |
+| `local_aliases` | `Collection[str]` | Extra host names that resolve to the workspace's loopback address. Default `()`. |
+| `ports` | `Collection[int]` | TCP ports inside an isolated workspace network published on the host. Default `()`. |
+| `env` | `Mapping[str, str] \| None` | Environment variables set inside the sandbox. |
 | `system_mounts` | `Sequence[Mount] \| None` | Override the default system mounts. |
-| `guest_path` | `str` | Path the root mounts at inside the sandbox. Default `"/workspace"`. |
-| `host` | `str` | SSH bind host. Default `"127.0.0.1"`. |
-| `port` | `int` | SSH bind port (`0` binds an ephemeral port). Default `0`. |
+| `guest_path` | `str` | Mount path for `root` inside the sandbox. Default `"/workspace"`. |
+| `host` | `str` | SSH bind address. Default `"127.0.0.1"`. |
+| `port` | `int` | SSH bind port (`0` selects an ephemeral port). Default `0`. |
 | `user` | `str` | SSH username. Default `"agent"`. |
-| `shell_uid` | `int \| None` | When serving as root, run every agent command as this uid/gid with cleared supplementary groups and `no_new_privs`. Only the workspace directory itself is handed to the uid at start (O(1)); own pre-staged content via `COPY --chown` or task setup. Default `None`. |
-| `shell_gid` | `int \| None` | Group for agent commands when `shell_uid` drops them. Defaults to `shell_uid`. |
-| `hand_over_root` | `bool` | Hand the root directory to `shell_uid` at start. Set `False` when the image already set its owner. Default `True`. |
-| `require_isolation` | `bool` | Refuse to start unless `bwrap` can sandbox sessions, instead of running them unisolated. Default `False`. |
-| `credentials_dir` | `Path \| str \| None` | Where the session's SSH keys are written. Defaults to a fresh temporary directory; point it inside anything you mask from sessions. |
-| `hosts_path` | `Path \| str \| None` | Where the workspace's own `/etc/hosts` is written. Defaults to `credentials_dir`. |
-| `track_files` | `bool` | Track file changes under `root` for the rollout to stream. Constructor default `False`; `env.workspace(...)` defaults it to `True`. |
+| `shell_uid` | `int \| None` | When serving as root, run every agent command as this UID and GID with cleared supplementary groups and `no_new_privs`. Only `root` itself is chowned at start. Pre-staged files should be owned via `COPY --chown` or task setup. Default `None`. |
+| `shell_gid` | `int \| None` | GID for agent commands when `shell_uid` is set. Defaults to `shell_uid`. |
+| `hand_over_root` | `bool` | Change ownership of `root` to `shell_uid` at start. Set `False` if the image already sets ownership. Default `True`. |
+| `require_isolation` | `bool` | Fail at startup if `bwrap` cannot isolate sessions instead of falling back to unisolated execution. Default `False`. |
+| `credentials_dir` | `Path \| str \| None` | Directory where session SSH keys are written. Defaults to a new temporary directory. |
+| `hosts_path` | `Path \| str \| None` | Path where the workspace's `/etc/hosts` is written. Defaults inside `credentials_dir`. |
+| `track_files` | `bool` | Record file changes under `root` for trace streaming. Constructor default is `False`, while `env.workspace(...)` defaults to `True`. |
 
 | Member | Description |
-|--------|-------------|
+| --- | --- |
 | `await ws.start()` | Start the SSH accept loop (idempotent). |
-| `await ws.stop()` | Stop accepting sessions and release the socket. |
-| `ws.capability(name="shell")` | The resolved `ssh` `Capability` (materializes keys, binds the socket). |
-| `ws.tracks_files` | Whether this workspace tracks file changes. |
-| `ws.ssh_url` / `ws.ssh_host_pubkey` / `ws.ssh_client_key_path` / `ws.ssh_user` | Connection address, host key, client key path, and username. |
+| `await ws.stop()` | Stop accepting sessions and close the socket. |
+| `ws.capability(name="shell")` | Return the resolved `ssh` `Capability` after materializing keys and binding the socket. |
+| `ws.tracks_files` | Whether file tracking is enabled. |
+| `ws.ssh_url` | Bound SSH connection URL. |
+| `ws.ssh_host_pubkey` | Server host public key. |
+| `ws.ssh_client_key_path` | Path to the client private key. |
+| `ws.ssh_user` | SSH username. |
 | `ws.bwrap_available` | Whether `bwrap` isolation is active. |
 
-A `Mount` (`hud.environment`) configures a single bwrap mount, `Mount(kind, src, dst, optional, mode)`, where `kind` is one of `ro`, `rw`, `tmpfs`, `symlink`, `proc`, `dev`. `optional` (skip a missing `src`) applies to `ro` and `rw`, and `mode` (permission bits) to `tmpfs`; either on another kind raises `ValueError`.
+`Mount` (`hud.environment`) configures one `bwrap` mount: `Mount(kind, src="", dst="", optional=False, mode=None)`. Valid `kind` values are `"ro"`, `"rw"`, `"tmpfs"`, `"symlink"`, `"proc"`, and `"dev"`. `optional=True` (skip a missing `src`) is valid only on `"ro"` and `"rw"` mounts, and `mode` (permission bits) is valid only on `"tmpfs"` mounts. Passing either option on another kind raises `ValueError`.
 
-For authoring a complete environment around a capability, see [creating an environment](/v6/guides/creating-an-environment); for the object and serving API, see [environment](/v6/reference/environment).
+Read [creating environments](/v6/guides/creating-an-environment) for a full environment example, and [Environments](/v6/reference/environment) for the serving API.
