@@ -267,6 +267,22 @@ async def test_a_call_after_close_raises_instead_of_reconnecting() -> None:
     assert flaky.accepted == accepted
 
 
+async def test_close_ends_a_session_that_another_task_reconnected() -> None:
+    async with (
+        mcp_server(tools()) as served,
+        relayed(served) as (capability, flaky),
+    ):
+        client = await MCPClient.connect(capability)
+        await client.call_tool("add", {"a": 2, "b": 3})
+        flaky.drop_next_request()
+        with pytest.raises(MCPError):
+            await asyncio.create_task(client.call_tool("add", {"a": 2, "b": 3}))
+        await asyncio.create_task(client.call_tool("add", {"a": 2, "b": 3}))
+        await client.close()
+
+        await eventually(lambda: flaky.open == 0, within=2)
+
+
 async def test_a_cancelled_and_a_timed_out_tool_call_end_and_the_next_one_runs() -> None:
     started: list[str] = []
     server = tools()

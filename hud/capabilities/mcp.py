@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from contextlib import AsyncExitStack
 from typing import Any, ClassVar, Self
 
 import fastmcp
@@ -26,11 +25,9 @@ class MCPClient(CapabilityClient):
         self,
         capability: Capability,
         client: fastmcp.Client[Any],
-        exit_stack: AsyncExitStack,
     ) -> None:
         self.capability = capability
         self._client = client
-        self._exit_stack = exit_stack
         self._reconnect_lock = asyncio.Lock()
         self._closing = False
 
@@ -45,22 +42,21 @@ class MCPClient(CapabilityClient):
             client = fastmcp.Client(StreamableHttpTransport(cap.url, auth=auth))
         else:
             client = fastmcp.Client(cap.url, auth=auth)
-        stack = AsyncExitStack()
-        await stack.enter_async_context(client)
-        return cls(cap, client, stack)
+        await client.__aenter__()
+        return cls(cap, client)
 
     async def _reconnect_if_dead(self) -> None:
         async with self._reconnect_lock:
             self._raise_if_closing()
             if not self._client.is_connected():
                 try:
-                    await self._exit_stack.aclose()
+                    await self._client.close()
                 except httpx2.TransportError as exc:
                     LOGGER.warning(
                         "MCP session to %s died (%r); reconnecting", self.capability.url, exc
                     )
                 self._raise_if_closing()
-                await self._exit_stack.enter_async_context(self._client)
+                await self._client.__aenter__()
 
     def _raise_if_closing(self) -> None:
         if self._closing:
@@ -93,4 +89,4 @@ class MCPClient(CapabilityClient):
     async def close(self) -> None:
         self._closing = True
         async with self._reconnect_lock:
-            await self._exit_stack.aclose()
+            await self._client.close()
