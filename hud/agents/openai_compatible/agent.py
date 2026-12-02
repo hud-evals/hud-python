@@ -16,7 +16,7 @@ from hud.settings import settings
 from hud.types import ToolCall, ToolResult
 from hud.utils import gateway
 
-from .tools.base import format_chat_result, limit_images
+from .tools.base import format_chat_result
 from .tools.filesystem import BashTool, EditTool, GlobTool, GrepTool, ReadTool, WriteTool
 from .tools.mcp_proxy import OpenAICompatibleMCPProxyTool
 
@@ -142,13 +142,12 @@ class OpenAIChatAgent(ToolAgent[ChatCompletionMessageParam, OpenAIChatConfig]):
         if return_token_ids:
             request_kwargs.setdefault("logprobs", True)
 
-        request_messages = limit_images(messages, self.config.max_tool_result_images)
         response: ChatCompletion = await self.oai.chat.completions.create(
             model=self.config.model,
             messages=(
-                [{"role": "system", "content": system_prompt}, *request_messages]
+                [{"role": "system", "content": system_prompt}, *messages]
                 if system_prompt is not None
-                else request_messages
+                else messages
             ),
             stream=False,
             **request_kwargs,

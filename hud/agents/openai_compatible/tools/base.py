@@ -67,39 +67,11 @@ def format_chat_result(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": "Tool returned the following:"},
-                    *image_parts,
+                    image_parts[-1],
                 ],
             },
         ),
     ]
-
-
-def limit_images(
-    messages: list[ChatCompletionMessageParam], limit: int | None
-) -> list[ChatCompletionMessageParam]:
-    """``messages`` with all but the newest ``limit`` images replaced by a text note."""
-    if limit is None:
-        return messages
-
-    kept = 0
-    limited = list(messages)
-    for index in range(len(limited) - 1, -1, -1):
-        content = limited[index].get("content")
-        if not isinstance(content, list):
-            continue
-        parts: list[dict[str, Any]] = []
-        for part in reversed(cast("list[dict[str, Any]]", content)):
-            if part.get("type") == "image_url":
-                kept += 1
-                if kept > limit:
-                    part = {
-                        "type": "text",
-                        "text": "[Earlier tool-result image omitted by image-history policy.]",
-                    }
-            parts.append(part)
-        parts.reverse()
-        limited[index] = cast("ChatCompletionMessageParam", {**limited[index], "content": parts})
-    return limited
 
 
 def _sanitize_schema_for_openai(schema: dict[str, Any]) -> dict[str, Any]:

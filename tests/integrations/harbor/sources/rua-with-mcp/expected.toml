@@ -1,4 +1,4 @@
-# A robot wire is accepted next to the mcp control the agent acts through.
+# A rua robot wire does not stop an export.
 base = "demo"
 
 [folders.solve-4080368a]

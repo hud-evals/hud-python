@@ -18,8 +18,7 @@ if TYPE_CHECKING:
     from hud.environment.env import Environment
     from hud.eval.task import Task
 
-ALLOWED_PROTOCOLS = ("ssh", "mcp")
-ROBOT_WIRE_PROTOCOLS = ("rua",)
+ALLOWED_PROTOCOLS = ("ssh", "mcp", "rua")
 DEFAULT_ANSWER_FILE = "/workspace/answer.txt"
 BUILD_CONTEXT_IGNORE = shutil.ignore_patterns(
     "__pycache__", "*.pyc", ".git", ".venv", "venv", "*.egg-info", ".pytest_cache"
@@ -111,14 +110,10 @@ async def export(
         for env in authored.values():
             started.append(env)
             await env.start()
-            families = {capability.protocol.split("/", 1)[0] for capability in env.capabilities}
-            allowed = ALLOWED_PROTOCOLS
-            if "mcp" in families:
-                allowed += ROBOT_WIRE_PROTOCOLS
             unsupported = [
                 capability.protocol
                 for capability in env.capabilities
-                if capability.protocol.split("/", 1)[0] not in allowed
+                if capability.protocol.split("/", 1)[0] not in ALLOWED_PROTOCOLS
             ]
             if unsupported:
                 raise ValueError(
