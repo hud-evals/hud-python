@@ -280,7 +280,7 @@ async def test_every_image_of_a_tool_result_reaches_the_model_in_order(
     assert colours == [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
 
 
-async def test_image_turns_keeps_only_the_latest_tool_results_images(
+async def test_max_tool_result_images_keeps_only_the_newest_images(
     models: Models, tmp_path: Path
 ) -> None:
     server = FastMCP("cameras")
@@ -294,7 +294,7 @@ async def test_image_turns_keeps_only_the_latest_tool_results_images(
 
     async with mcp_server(server, name="cameras") as cameras:
         task = workspace_task(tmp_path / "ws", capabilities=(cameras,))
-        agent = OpenAIChatAgent(OpenAIChatConfig(model="qwen3.6-plus", image_turns=2))
+        agent = OpenAIChatAgent(OpenAIChatConfig(model="qwen3.6-plus", max_tool_result_images=3))
         (trace,) = (await task().run(agent)).traces
 
     assert trace.status == "completed"
@@ -305,7 +305,5 @@ async def test_image_turns_keeps_only_the_latest_tool_results_images(
         if message["role"] == "user" and isinstance(message["content"], list)
         for part in message["content"]
     ]
-    assert sum(part["type"] == "image_url" for part in contents) == 6
-    assert [part["text"] for part in contents if part.get("text", "").startswith("[")] == [
-        "[3 earlier images omitted]"
-    ]
+    assert sum(part["type"] == "image_url" for part in contents) == 3
+    assert sum(part.get("text", "").startswith("[Earlier") for part in contents) == 6

@@ -211,12 +211,7 @@ class OpenAIChatConfig(ToolAgentConfig):
     api_key: str | None = Field(default=None, exclude=True)
     base_url: str | None = Field(default=None, exclude=True)
     completion_kwargs: dict[str, Any] = Field(default_factory=dict)
-    image_turns: int | None = Field(
-        default=None,
-        ge=1,
-        description="Keep the images of only the last N tool results in each request; older "
-        "images are replaced by a text note. None keeps every image.",
-    )
+    max_tool_result_images: int | None = Field(default=None, gt=0)
 
 
 class ClaudeCLIConfig(AgentConfig):

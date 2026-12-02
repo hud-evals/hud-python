@@ -74,34 +74,31 @@ def format_chat_result(
     ]
 
 
-def limit_image_turns(
-    messages: list[ChatCompletionMessageParam], image_turns: int | None
+def limit_images(
+    messages: list[ChatCompletionMessageParam], limit: int | None
 ) -> list[ChatCompletionMessageParam]:
-    """``messages`` with all but the last ``image_turns`` tool results' images replaced by a note.
-
-    ``None`` returns ``messages`` unchanged. The run's own history is never rewritten.
-    """
-    if image_turns is None:
+    """``messages`` with all but the newest ``limit`` images replaced by a text note."""
+    if limit is None:
         return messages
 
-    def has_image(message: Any) -> bool:
-        content = message.get("content")
-        return isinstance(content, list) and any(
-            part.get("type") == "image_url" for part in cast("list[dict[str, Any]]", content)
-        )
-
-    with_images = [i for i, message in enumerate(messages) if has_image(message)]
-    stale = set(with_images[: max(len(with_images) - image_turns, 0)])
-    limited: list[ChatCompletionMessageParam] = []
-    for i, message in enumerate(messages):
-        if i not in stale:
-            limited.append(message)
+    kept = 0
+    limited = list(messages)
+    for index in range(len(limited) - 1, -1, -1):
+        content = limited[index].get("content")
+        if not isinstance(content, list):
             continue
-        parts = cast("list[dict[str, Any]]", message.get("content"))
-        kept = [part for part in parts if part.get("type") != "image_url"]
-        omitted = len(parts) - len(kept)
-        kept.append({"type": "text", "text": f"[{omitted} earlier images omitted]"})
-        limited.append(cast("ChatCompletionMessageParam", {**message, "content": kept}))
+        parts: list[dict[str, Any]] = []
+        for part in reversed(cast("list[dict[str, Any]]", content)):
+            if part.get("type") == "image_url":
+                kept += 1
+                if kept > limit:
+                    part = {
+                        "type": "text",
+                        "text": "[Earlier tool-result image omitted by image-history policy.]",
+                    }
+            parts.append(part)
+        parts.reverse()
+        limited[index] = cast("ChatCompletionMessageParam", {**limited[index], "content": parts})
     return limited
 
 
