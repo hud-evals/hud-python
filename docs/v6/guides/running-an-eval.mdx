@@ -7,7 +7,7 @@ mode: "wide"
 
 This guide shows how to evaluate an agent against a local `env.py` or a deployed taskset using `hud eval` or a Python script. When `HUD_API_KEY` is set, every rollout records a trace on [hud.ai](https://hud.ai).
 
-Choose a workflow based on where the environment lives:
+Choose a workflow based on where the environment runs:
 
 | Workflow | When to use it | Where you start it |
 | --- | --- | --- |
@@ -41,11 +41,11 @@ hud eval "My Taskset" pi --model deepseek/deepseek-v4.1-flash
 
 The short names `claude`, `openai`, and `openai_compatible` alias `claude_cli`, `codex_cli`, and `pi`. See [agent types](/v6/reference/agents#agent-types) for details.
 
-To run a custom harness or a fine-tuned model, read [bring your own harness](/v6/advanced/extending#bring-your-own-harness).
+To run a custom agent or a fine-tuned model, read [bring your own agent](/v6/advanced/extending#bring-your-own-agent).
 
 ### Reading traces and results
 
-Each rollout writes a **trace** containing every agent step and the grader reward. Traces from one evaluation belong to a **job** on [hud.ai](https://hud.ai). You can also inspect jobs and traces from the terminal:
+Each rollout writes a **trace** containing every agent step and the grader reward. Traces produced by one evaluation belong to a **job** on [hud.ai](https://hud.ai). You can also inspect jobs and traces from the terminal:
 
 ```bash
 hud jobs list
@@ -55,10 +55,10 @@ hud trace get <trace-id>
 
 ## Running a local environment
 
-During development, your `env.py` lives on disk. Run it from the terminal with `hud eval`, or call `Taskset.run` in Python for programmatic control. Both accept a [runtime](/v6/reference/runtime) that selects where each rollout runs without editing `env.py`.
+During development, your `env.py` is on disk. Run it from the terminal with `hud eval`, or call `Taskset.run` in Python for programmatic control. Both accept a [runtime](/v6/reference/runtime) that selects where each rollout runs without editing `env.py`.
 
 <Note>
-Environment placement is separate from model authentication. Local runs need no `HUD_API_KEY`, though `claude_cli`, `codex_cli`, and `pi` still need either a provider key or `HUD_API_KEY`. When `HUD_API_KEY` is set, local runs also upload traces to [hud.ai](https://hud.ai). To test a task without calling a model, run an [agent that returns a fixed answer](/v6/advanced/extending#the-agent-seam).
+Environment placement is separate from model authentication. Local runs need no `HUD_API_KEY`, though `claude_cli`, `codex_cli`, and `pi` still need either a provider key or `HUD_API_KEY`. When `HUD_API_KEY` is set, local runs also upload traces to [hud.ai](https://hud.ai). To test a task without calling a model, run an [agent that returns a fixed answer](/v6/advanced/extending#the-agent-interface).
 </Note>
 
 ### With `hud eval`

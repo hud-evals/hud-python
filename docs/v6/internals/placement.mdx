@@ -1,6 +1,6 @@
 ---
 title: "Placement"
-description: "How a Task row resolves to a live environment server: the Provider protocol, Runtime addresses, batch resolution, and routing patterns."
+description: "How a Task row resolves to a live environment server through the Provider protocol, Runtime addresses, batch resolution, and routing patterns."
 icon: "map-pin"
 mode: "wide"
 ---
@@ -52,7 +52,7 @@ Two design choices drive everything else in this layer:
 
 <div className="step-list">
 
-- **The task row enters placement.** Because the provider receives each `Task`, per-row routing (picking an image or GPU tier) lives inside the provider while the rollout engine stays agnostic.
+- **The task row enters placement.** Because the provider receives each `Task`, per-row routing (picking an image or GPU tier) sits inside the provider while the rollout engine stays agnostic.
 - **A `Runtime` is itself a provider.** Calling `runtime(task)` returns `nullcontext(self)`, yielding the address without provisioning or tearing anything down. Every warm-host and borrowed-server pattern builds on this behavior.
 
 </div>
@@ -69,7 +69,7 @@ When `runtime=` is omitted, `Taskset._resolve_placement` infers placement from w
 
 - A platform taskset (`taskset_id` set) uses `HUDRuntime`.
 - A row whose `runtime_config` sets `image` or `compose` runs under `DockerRuntime`.
-- A row minted by a live `@env.template` runs against that in-process `Environment` via `LocalRuntime(env)`.
+- A row created by a live `@env.template` runs against that in-process `Environment` via `LocalRuntime(env)`.
 - Any other row raises `ValueError` listing the runtimes you can pass.
 
 From the CLI, `hud eval` defaults to `SubprocessRuntime` for local Python tasks, `DockerRuntime` for rows with image or Compose configs, and `HostedRuntime` for platform tasksets. Passing `--runtime local` on a platform taskset works when every task (and any separate verifier) declares an image or Compose config.
@@ -80,7 +80,7 @@ Placement also separates client-driven rollouts from delegated rollouts. Every `
 
 ## Routing patterns
 
-Because a `Provider` is a plain callable taking a `Task`, routing uses function composition instead of configuration flags.
+Because a `Provider` is a plain callable taking a `Task`, you compose routing with plain functions instead of configuration flags.
 
 ### Fresh host per rollout
 

@@ -1,6 +1,6 @@
 ---
 title: "CLI"
-description: "Reference for the hud command-line interface: init, serve, deploy, eval, project, sync, harbor, qa, jobs, trace, and utility commands."
+description: "Reference for the hud CLI covering init, serve, deploy, eval, project, sync, harbor, qa, jobs, trace, and utility commands."
 icon: "terminal"
 ---
 
@@ -194,7 +194,7 @@ hud project -C ./my-env use browser-evals
 
 `.hud/config.json` is CLI-owned, gitignored workspace state. It stores the linked Project, environment, and taskset IDs alongside the API origin, user, and team that created the link. If you run commands with credentials that do not match the stored scope, the CLI fails instead of reusing those IDs. Switch credentials or delete `.hud/config.json` to relink. Existing resources stay in their original Project.
 
-Credentials live in `~/.hud/.env`, caches live in `~/.hud/.cache`, and source code stays in your repository.
+Credentials are stored in `~/.hud/.env`, caches are stored in `~/.hud/.cache`, and source code stays in your repository.
 
 ### `hud sync`
 
@@ -253,7 +253,7 @@ hud qa results --level task <task-id>
 Each check runs at one level: `trace` checks inspect completed evaluation traces, and `task` checks inspect a task's current version.
 
 - `hud qa list` prints check keys, levels, titles, and questions. Pass `--level trace` or `--level task` to filter.
-- `hud qa run <checks> <ids...>` runs one or more comma-separated checks on up to 100 trace UUIDs or task UUIDs and waits until all checks finish. Trace-level and task-level checks cannot be mixed in one command. Existing completed or running results are reused unless you pass `--overwrite`. Pass `--timeout` (default `900` seconds), `--no-wait`, `--yes`, `--dry-run`, or `--json`. Exit code `1` means a check failed or the command could not finish.
+- `hud qa run <checks> <ids...>` runs one or more comma-separated checks on up to 100 trace UUIDs or task UUIDs and waits until all checks finish. Trace-level and task-level checks cannot be mixed in one command. Existing completed or running results are reused unless you pass `--overwrite`. Pass `--timeout` (default `900` seconds), `--no-wait`, `--yes`, `--dry-run`, or `--json`. Exit code `1` means a check failed or the command did not finish.
 - `hud qa results <ids...>` prints the active result per check (verdict `passed`, `failed`, or `unknown`, summary, and findings). Pass `--level task` for tasks, `--history` to include earlier task versions and historical runs, and `--json` for raw output. Reward-settled skips show source `skipped`, and reviewer overrides show source `manual` with a note.
 
 ## Inspect
@@ -277,8 +277,8 @@ hud jobs cancel --all --yes
 | `--json` | Write structured JSON to stdout. |
 | `--quiet`, `-q` | Print bare IDs, one per line. |
 | `--limit`, `-n` | Maximum rows to return (default `20`). |
-| `--trace-id`, `-t` | With `cancel`: cancel one trace inside the job. |
-| `--all`, `-a` | With `cancel`: cancel all active jobs on your account. |
+| `--trace-id`, `-t` | Cancel one trace inside the job (used with `cancel`). |
+| `--all`, `-a` | Cancel all active jobs on your account (used with `cancel`). |
 | `--yes`, `-y` | Skip cancel confirmation. |
 | `--dry-run` | Print the cancel plan without calling the API. |
 

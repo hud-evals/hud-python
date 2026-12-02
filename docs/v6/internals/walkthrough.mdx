@@ -7,7 +7,7 @@ mode: "wide"
 
 This walkthrough traces one rollout through the SDK source code, from `Taskset.run` into `rollout`, out to the environment server, through `tasks.setup`, into the agent, and back through `tasks.grade`. Non-essential branches are trimmed with `# ...`. The optional verifier path appears in [Grading and teardown](#grading-and-teardown).
 
-On this page: [What we start with](#what-we-start-with) · [Start point: the scheduler](#start-point-the-scheduler) · [Into the rollout atom](#into-the-rollout-atom) · [Bringing up the server](#bringing-up-the-server) · [Connecting](#connecting) · [Setting the task up](#setting-the-task-up) · [Checkpoint](#checkpoint) · [Driving the agent](#driving-the-agent) · [Grading and teardown](#grading-and-teardown) · [The whole chain](#the-whole-chain) · [Boundaries](#boundaries)
+Sections: [What we start with](#what-we-start-with) · [The scheduler](#start-point-the-scheduler) · [Into the rollout atom](#into-the-rollout-atom) · [Bringing up the server](#bringing-up-the-server) · [Connecting](#connecting) · [Setting the task up](#setting-the-task-up) · [Checkpoint](#checkpoint) · [Driving the agent](#driving-the-agent) · [Grading and teardown](#grading-and-teardown) · [The whole chain](#the-whole-chain) · [Boundaries](#boundaries)
 
 ## What we start with
 
@@ -34,7 +34,7 @@ print(prompt)                       # "Fix the bug (difficulty 3)"
 score = await gen.asend("patched")  # Resume with answer="patched"
 print(score)                        # 1.0 when check("patched") is True
 ```
-`asend(value)` assigns `value` to `answer` and runs the generator to its second `yield`, returning the yielded score. [`Session.setup`](#setting-the-task-up) runs `__anext__()`, and [`Session.grade`](#grading-and-teardown) runs `asend(...)`.
+`asend(value)` assigns `value` to `answer`, runs the generator to its second `yield`, and returns the yielded score. [`Session.setup`](#setting-the-task-up) runs `__anext__()`, and [`Session.grade`](#grading-and-teardown) runs `asend(...)`.
 </Accordion>
 
 ```python hud/environment/env.py · Environment.template
@@ -46,7 +46,7 @@ def decorate(func):
 	return task
 ```
 
-Calling a template runs no task code. It validates and binds arguments, returning a `Task` row whose `env` field is the environment's string name. The live `Environment` attaches on `task.environment` (excluded from serialization) so local runs can serve it directly.
+Calling a template runs no task code. It validates and binds arguments and returns a `Task` row whose `env` field is the environment's string name. The live `Environment` attaches on `task.environment` (excluded from serialization) so local runs can serve it directly.
 
 ```python hud/environment/env.py · TaskTemplate.__call__
 def __call__(self, *args, **kwargs) -> EvalTask:
@@ -64,7 +64,9 @@ taskset = Taskset("bugs", [fix_bug(1), fix_bug(2)])
 job = await taskset.run(agent, runtime=SubprocessRuntime("env.py"))
 ```
 
-## Start point: the scheduler
+<div id="start-point-the-scheduler" />
+
+## The scheduler
 
 Execution enters `Taskset.run`, which expands rows across `group`, registers one `Job` via `job_enter`, resolves placement once, and fans out rollouts concurrently with `asyncio.gather`.
 
@@ -399,7 +401,7 @@ Every other provider runs the same server inside a different host:
 
 ## Connecting
 
-`connect(actor_runtime)` (`hud/environment/client.py`) retries TCP connection and the `hello` handshake up to `runtime.ready_timeout`, then starts a background heartbeat task and yields the `HudClient`:
+`connect(actor_runtime)` (`hud/environment/client.py`) retries TCP connection and the `hello` handshake up to `runtime.ready_timeout`, then starts a background keep-alive task (`heartbeat`) and yields the `HudClient`:
 
 ```python hud/environment/client.py · connect
 @asynccontextmanager
@@ -444,7 +446,7 @@ case Method.HELLO:
 	result = HelloResult(session_id=self.session.session_id)
 ```
 
-Subsequent heartbeat `hello` frames keep the connection alive and return the same `session_id`.
+Subsequent keep-alive `hello` frames keep the connection open and return the same `session_id`.
 
 ## Setting the task up
 
@@ -515,7 +517,7 @@ async with session.setup(task.id, task.args, observe=observe) as setup:
 		_record_failure(run, phase, exc)
 ```
 
-While the setup block is open, `HudClient` polls `observe` every 2 seconds for any capability observations (for `filetracking`, streaming `filetracking.diff` spans), and collects a final `observe {"final": true}` diff and artifact capture right after routes close.
+While the setup block is open, `HudClient` polls `observe` every 2 seconds for any capability observations (for `filetracking`, it streams `filetracking.diff` spans), and collects a final `observe {"final": true}` diff and artifact capture right after routes close.
 
 ```python hud/agents/base.py · Agent
 class Agent(ABC):
@@ -573,17 +575,17 @@ Every hop in execution order:
 
 <div className="step-list">
 
-1. `Taskset.run`: expand rows across `group`, register one `Job` via `job_enter`, resolve placement once, and `gather` rollouts.
-2. `rollout`: run `body()` under `rollout_timeout` (place, connect, setup, agent, grade).
-3. `runtime(task)`: provision the host and yield `Runtime(url)`.
-4. `serve`: run `env.start()` (`@env.initialize`), bind the TCP control channel, and serve until shutdown.
-5. `connect(actor_runtime)`: retry until ready, call `HudClient.hello()`, and receive `session_id`.
-6. `session.setup`: send `tasks.setup`, pause the generator at its first `yield`, open local capability forwarders, and resolve agent arguments.
-7. **Checkpoint**: server holds the suspended generator, and `run.trace` holds the setup and prompt steps.
-8. `await agent(run, **arguments)`: agent drives capabilities, records steps, and sets `run.trace.content`. Exiting `setup` cuts routes and runs final `observe`.
-9. `session.grade`: send `tasks.grade`, resume the generator to its second `yield`, and record `trace.grade`.
-10. Optional verifier: reuse the session or snapshot, clean up the actor, provision the verifier, restore the snapshot, and replace the grade.
-11. Unwind: close the client, tear down the host (`env.stop()`), report via `trace_exit`, and return the `Trace`.
+1. `Taskset.run` expands rows across `group`, registers one `Job` via `job_enter`, resolves placement once, and gathers rollouts.
+2. `rollout` runs `body()` under `rollout_timeout` (place, connect, setup, agent, grade).
+3. `runtime(task)` provisions the host and yields `Runtime(url)`.
+4. `serve` runs `env.start()` (`@env.initialize`), binds the TCP control channel, and serves until shutdown.
+5. `connect(actor_runtime)` retries until ready, calls `HudClient.hello()`, and receives `session_id`.
+6. `session.setup` sends `tasks.setup`, pauses the generator at its first `yield`, opens local capability forwarders, and resolves agent arguments.
+7. At the **checkpoint**, the server holds the suspended generator, and `run.trace` holds the setup and prompt steps.
+8. `await agent(run, **arguments)` drives capabilities, records steps, and sets `run.trace.content`. Exiting `setup` cuts routes and runs final `observe`.
+9. `session.grade` sends `tasks.grade`, resumes the generator to its second `yield`, and records `trace.grade`.
+10. An optional verifier reuses the session or snapshots it, cleans up the actor, provisions the verifier, restores the snapshot, and replaces the grade.
+11. Teardown closes the client, stops the host (`env.stop()`), reports via `trace_exit`, and returns the `Trace`.
 
 </div>
 
@@ -627,6 +629,6 @@ Six invariants follow directly from this execution path:
 - **The agent loop runs in the caller process for every provider except `HostedRuntime`.** Under `LocalRuntime`, the environment also runs in the same event loop behind a loopback socket, so blocking environment code stalls concurrent rollouts. Use `SubprocessRuntime` or `DockerRuntime` for separate host processes.
 - **Capabilities are concrete before the first connection.** `env.start()` finishes every `@env.initialize` hook before `bind` accepts clients.
 - **Each generator runs once per setup.** `Session.grade` exhausts and clears the generator after the second `yield`, so running the task again requires a new `tasks.setup`.
-- **Placement resolves once per batch.** `Taskset.run` selects one provider for all rows, and per-row routing lives inside that provider callable.
+- **Placement resolves once per batch.** `Taskset.run` selects one provider for all rows, and per-row routing sits inside that provider callable.
 
 </div>

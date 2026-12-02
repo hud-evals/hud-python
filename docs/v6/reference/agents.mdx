@@ -1,13 +1,13 @@
 ---
 title: "Agents"
-description: "Reference for HUD agents: ClaudeCLIAgent, CodexCLIAgent, PiAgent, create_agent, agent types, and the Agent base class."
+description: "Reference for HUD agents including ClaudeCLIAgent, CodexCLIAgent, PiAgent, create_agent, agent types, and the Agent base class."
 icon: "robot"
 mode: "wide"
 ---
 
-An **agent** pairs a model with a harness that drives an [environment](/v6/reference/environment) through its [capabilities](/v6/reference/capabilities) and produces the answer that a [task](/v6/reference/tasks) grades. In HUD, an agent is an object callable as `await agent(run)`, where `run` is the live handle for one rollout.
+An **agent** pairs a model with an agent loop that drives an [environment](/v6/reference/environment) through its [capabilities](/v6/reference/capabilities) and produces the answer that a [task](/v6/reference/tasks) grades. In HUD, an agent is an object callable as `await agent(run)`, where `run` is the live handle for one rollout.
 
-Because environments expose protocol capabilities rather than agent-specific hooks, you can run a built-in agent or [bring your own harness](/v6/advanced/extending#bring-your-own-harness).
+Because environments expose protocol capabilities rather than agent-specific hooks, you can run a built-in agent or [bring your own agent](/v6/advanced/extending#bring-your-own-agent).
 
 ## Built-in agents
 
@@ -25,9 +25,9 @@ from hud.agents import create_agent
 agent = create_agent("claude_cli")
 ```
 
-Config classes live in `hud.agents.types` and hold all agent settings (`model`, `timeout_seconds`, `reasoning_effort`, and others). `__call__(run)` accepts only the `Run`. `timeout_seconds` bounds the agent phase of a rollout.
+Config classes are in `hud.agents.types` and hold all agent settings (`model`, `timeout_seconds`, `reasoning_effort`, and others). `__call__(run)` accepts only the `Run`. `timeout_seconds` bounds the agent phase of a rollout.
 
-`PiAgent` runs open and other OpenAI-compatible models over Chat Completions, routing either through the HUD gateway with `HUD_API_KEY` or to `OPENAI_BASE_URL` (default `https://api.openai.com/v1`) with `OPENAI_API_KEY`. It requires one of those credentials and ignores any Pi login inside the workspace.
+`PiAgent` runs open and other OpenAI-compatible models over Chat Completions. It routes either through the HUD gateway with `HUD_API_KEY` or to `OPENAI_BASE_URL` (default `https://api.openai.com/v1`) with `OPENAI_API_KEY`. It requires one of those credentials and ignores any Pi login inside the workspace.
 
 `PiAgent` exposes the environment's MCP capabilities as Pi tools over streamable HTTP only. An `sse` or `websocket` MCP capability fails a `PiAgent` run. `PiAgent` requires a POSIX workspace. Computer use over an `rfb` capability requires a vision-capable model with `model_info={"input": ["text", "image"]}`.
 
@@ -59,9 +59,9 @@ If an extension modifies a tool's input, the modified input executes while the t
 
 Every built-in CLI agent requires three things:
 
-- **A workspace:** the agent runs its CLI over the environment's `ssh` capability. `ClaudeCLIAgent` and `CodexCLIAgent` support POSIX and Windows workspaces. `PiAgent`, and computer use over `rfb`, require a POSIX workspace.
-- **An installed CLI binary:** `claude`, `codex`, or `pi` must be available in the workspace unless the runtime supplies a managed copy. Pi distributes native binaries on GitHub Releases and the npm package `@earendil-works/pi-coding-agent` (requires Node 22.18 or later).
-- **A model route:** in a sandboxed workspace, the CLI never receives a raw model key. When the agent uses the HUD gateway and the workspace owns its network namespace, the agent starts a host-side relay that injects `HUD_API_KEY` outside the sandbox. An agent configured with a direct provider key is refused inside a sandboxed workspace rather than rerouted. Only an unsandboxed workspace (where the `ssh` capability declares `isolation="none"`) passes a provider key directly to the CLI.
+- **A workspace.** The agent runs its CLI over the environment's `ssh` capability. `ClaudeCLIAgent` and `CodexCLIAgent` support POSIX and Windows workspaces. `PiAgent`, and computer use over `rfb`, require a POSIX workspace.
+- **An installed CLI binary.** `claude`, `codex`, or `pi` must be available in the workspace unless the runtime supplies a managed copy. Pi distributes native binaries on GitHub Releases and the npm package `@earendil-works/pi-coding-agent` (requires Node 22.18 or later).
+- **A model route.** In a sandboxed workspace, the CLI never receives a raw model key. When the agent uses the HUD gateway and the workspace owns its network namespace, the agent starts a host-side relay that injects `HUD_API_KEY` outside the sandbox. An agent configured with a direct provider key is refused inside a sandboxed workspace rather than rerouted. Only an unsandboxed workspace (where the `ssh` capability declares `isolation="none"`) passes a provider key directly to the CLI.
 
 ## Create agent
 
@@ -69,11 +69,11 @@ Every built-in CLI agent requires three things:
 create_agent(model: str, **kwargs) -> GatewayAgent
 ```
 
-`create_agent` resolves `model` to an agent type and returns an instance routed through the **HUD gateway** (`HUD_GATEWAY_URL`, default `https://inference.hud.ai`) using `HUD_API_KEY`.
+`create_agent` resolves `model` to an agent type and returns an instance routed through the HUD gateway (`HUD_GATEWAY_URL`, default `https://inference.hud.ai`) using `HUD_API_KEY`.
 
 Pass either an agent type (such as `create_agent("claude_cli")`, which uses that agent's default model) or a gateway model ID (run `hud models list` to view valid IDs, which selects that model's default agent type). To pair a specific agent type with a non-default model on the gateway, instantiate the agent class with `gateway=True`.
 
-Extra keyword arguments pass into the agent's config with `model` populated and `gateway=True` set, keeping the config serializable for [`HostedRuntime`](/v6/reference/runtime#hostedruntime). Unknown config keys such as `api_key` raise an error because credentials are not part of config.
+Extra keyword arguments pass into the agent's config with `model` populated and `gateway=True` set. This keeps the config serializable for [`HostedRuntime`](/v6/reference/runtime#hostedruntime). Unknown config keys such as `api_key` raise an error because credentials are not part of config.
 
 To call a provider directly with your own API key, instantiate the agent class instead of `create_agent`:
 
@@ -122,8 +122,8 @@ print(job.reward)
 
 To run from the terminal, pass a task source and an [agent type](#agent-types) to `hud eval`. See [evaluating agents](/v6/guides/running-an-eval) and the [`hud eval` reference](/v6/reference/cli#hud-eval).
 
-## Bring your own harness
+## Bring your own agent
 
-Any custom loop or external agent framework can run on HUD by subclassing `Agent`, driving `run`, and setting `run.trace.content`. See [Extending HUD](/v6/advanced/extending#bring-your-own-harness) for the full contract and worked examples.
+Any custom loop or external agent framework can run on HUD by subclassing `Agent`, driving `run`, and setting `run.trace.content`. See [Extending HUD](/v6/advanced/extending#bring-your-own-agent) for the full contract and worked examples.
 
 Read [evaluating agents](/v6/guides/running-an-eval) for end-to-end runs, [Runtimes](/v6/reference/runtime) for placement options, and [Types](/v6/reference/types#run) for the `Run` object.

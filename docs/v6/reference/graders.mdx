@@ -15,8 +15,8 @@ from hud.graders import BashGrader, Grader, LLMJudgeGrader, SubScore, combine
 
 Most tasks use one of two grading approaches:
 
-- **Grade the answer:** compute a score directly from the text the agent returned.
-- **Grade the world:** inspect the state left in the environment, such as passing tests, modified files, or a running service. Outcome verification lets the agent use any strategy through its [capabilities](/v6/reference/capabilities) while holding the final result to a test suite.
+- **Grade the answer.** Compute a score directly from the text the agent returned.
+- **Grade the world.** Inspect the state left in the environment, such as passing tests, modified files, or a running service. Outcome verification lets the agent use any strategy through its [capabilities](/v6/reference/capabilities) while holding the final result to a test suite.
 
 ## Approaches
 
@@ -112,7 +112,7 @@ tests = SubScore(
 
 ## Custom graders
 
-Subclass `Grader` and implement async `compute_score`, returning a `SubScore`:
+Subclass `Grader` and implement async `compute_score` to return a `SubScore`:
 
 ```python
 class LengthGrader(Grader):

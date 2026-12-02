@@ -4,7 +4,7 @@ description: "Write a custom HUD runtime for Daytona sandboxes and run parallel 
 icon: "/logo/daytona.svg"
 ---
 
-This cookbook combines three parts: a coding environment with a graded task, a single-file runtime (`runtime.py`) that places each rollout inside a fresh Daytona sandbox, and an evaluation script that runs every task variant in parallel. The same provider pattern adapts HUD to any container host. For full concurrency and warm-pool measurements, read [Daytona's HUD RL guide](https://www.daytona.io/docs/guides/reinforcement-learning/hud-rl-cookbook).
+This cookbook combines three parts, a coding environment with a graded task, a single-file runtime (`runtime.py`) that places each rollout inside a fresh Daytona sandbox, and an evaluation script that runs every task variant in parallel. The same provider pattern adapts HUD to any container host. For full concurrency and warm-pool measurements, read [Daytona's HUD RL guide](https://www.daytona.io/docs/guides/reinforcement-learning/hud-rl-cookbook).
 
 <Card title="Open the source" icon="github" href="https://github.com/hud-evals/hud-python/tree/main/cookbooks/daytona">
   Complete project with the environment, runtime.py, task list, and benchmark scripts.
@@ -54,10 +54,10 @@ async def __call__(self, task):
 
 `DaytonaRuntime` in `runtime.py` implements four behaviors with automatic teardown:
 
-- **Packaged as a Docker image:** the first rollout builds `Dockerfile.hud` into a Daytona snapshot, and later rollouts reuse it. `snapshot.py` hashes the image inputs into the snapshot name so edits automatically trigger a fresh build.
-- **Control channel over SSH:** Daytona exposes sandbox ports as HTTPS previews, so the runtime opens an SSH forward to `hud serve` inside the sandbox and yields `tcp://127.0.0.1:<port>`.
-- **No leaked billing after crashes:** ephemeral sandboxes stop and delete after 10 minutes of inactivity. Because an SSH forward does not count as activity, the runtime refreshes the sandbox once per minute while alive. If your process crashes, refreshes stop and Daytona cleans up the sandbox.
-- **Explicit sizing:** pass `resources=Resources(cpu=..., memory=...)` to size the snapshot. `DaytonaRuntime` rejects tasks that set `runtime_config` instead of silently ignoring unsupported fields.
+- **Packaged as a Docker image.** The first rollout builds `Dockerfile.hud` into a Daytona snapshot, and later rollouts reuse it. `snapshot.py` hashes the image inputs into the snapshot name so edits trigger a fresh build.
+- **Control channel over SSH.** Daytona exposes sandbox ports as HTTPS previews, so the runtime opens an SSH forward to `hud serve` inside the sandbox and yields `tcp://127.0.0.1:<port>`.
+- **No leaked billing after crashes.** Ephemeral sandboxes stop and delete after 10 minutes of inactivity. Because an SSH forward does not count as activity, the runtime refreshes the sandbox once per minute while alive. If your process crashes, refreshes stop and Daytona cleans up the sandbox.
+- **Explicit sizing.** Pass `resources=Resources(cpu=..., memory=...)` to size the snapshot. `DaytonaRuntime` rejects tasks that set `runtime_config` instead of silently ignoring unsupported fields.
 
 ```python
 runtime = DaytonaRuntime(snapshot_name(), image=Image.from_dockerfile("Dockerfile.hud"))

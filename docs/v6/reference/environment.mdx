@@ -1,6 +1,6 @@
 ---
 title: "Environments"
-description: "Reference for hud.Environment: registering task templates, capabilities, and lifecycle hooks, and serving over the control channel."
+description: "Reference for hud.Environment covering task templates, capabilities, lifecycle hooks, and serving over the control channel."
 icon: "cube"
 ---
 
@@ -77,11 +77,11 @@ await serve(load_environment("env.py"), host="0.0.0.0", port=8765)
 | `async with bind(env, host="127.0.0.1", port=0) as server` | Bind the control-channel socket and yield its `asyncio.Server`. Exiting closes the socket and cancels suspended tasks. Does not run `@env.initialize` hooks. |
 | `load_environment(target, *, name=None, args=None)` | Return the `Environment` defined at `target` (a `.py` file or directory). Pass `name` to select when multiple environments exist. |
 
-Processes that speak the control channel directly use these framing helpers from `hud.environment`:
+Processes that connect to the control channel directly use these framing helpers from `hud.environment`:
 
 | Function | Description |
 | --- | --- |
-| `await read_frame(reader, *, max_bytes=None)` | Read one newline-delimited JSON frame from an `asyncio.StreamReader`, returning `None` at EOF. Raises `ValueError` if the frame is not a JSON object or exceeds `max_bytes`. Close the connection after an oversized frame. |
+| `await read_frame(reader, *, max_bytes=None)` | Read one newline-delimited JSON frame from an `asyncio.StreamReader` and return `None` at EOF. Raises `ValueError` if the frame is not a JSON object or exceeds `max_bytes`. Close the connection after an oversized frame. |
 | `await send_frame(writer, msg, *, max_bytes=None)` | Write one frame to an `asyncio.StreamWriter` and drain it. |
 | `reply(msg_id, result)` | Build a JSON-RPC 2.0 success response. |
 | `error(msg_id, code, message)` | Build a JSON-RPC 2.0 error response. |

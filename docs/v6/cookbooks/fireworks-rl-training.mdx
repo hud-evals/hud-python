@@ -127,7 +127,7 @@ async def multiply(a: int, b: int):
 	yield grade_final_integer(answer, a * b)
 ```
 
-Because the grader lives inside `env.py`, you can run the same `multiply` task for evaluation or plug it into another training backend without changing the reward.
+Because the grader is in `env.py`, you can run the same `multiply` task for evaluation or plug it into another training backend without changing the reward.
 
 ## Calibrate the reward
 
@@ -218,7 +218,7 @@ if datums:
 4. Assigns the group advantage to each generated token.
 5. Builds the datums required by the Fireworks training client.
 
-Step metrics write to `runs/fireworks-serverless/metrics.jsonl`, recording mean reward, within-group reward spread, valid rollout count, retained groups, datum count, update status, loss, snapshot path, and step duration.
+Step metrics write to `runs/fireworks-serverless/metrics.jsonl` with mean reward, within-group reward spread, valid rollout count, retained groups, datum count, update status, loss, snapshot path, and step duration.
 
 ## Compare before and after training
 
@@ -239,7 +239,7 @@ uv run train.py \
 
 This command runs 512 training rollouts (16 task pairs repeated across steps) and 256 evaluation rollouts across 128 held-out tasks. `--seed` controls the task split rather than sampling randomness.
 
-The script writes `config.json`, `eval-before.json`, and `eval-after.json` to the output directory. Each evaluation file stores the checkpoint path, prompts, responses, rewards, grader info, output token counts, and `at_token_limit`. Use a separate `--output-dir` for each experiment.
+The script writes `config.json`, `eval-before.json`, and `eval-after.json` to the output directory. Each evaluation file stores the checkpoint path, prompts, responses, rewards, grader details, output token counts, and `at_token_limit`. Use a separate `--output-dir` for each experiment.
 
 One run with this configuration applied all eight updates with these held-out results:
 

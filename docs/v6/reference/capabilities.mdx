@@ -1,10 +1,10 @@
 ---
 title: "Capabilities"
-description: "Reference for HUD capabilities: wire protocols, factory signatures, Workspace configuration, and capability clients."
+description: "Reference for HUD capabilities covering wire protocols, factory signatures, Workspace configuration, and capability clients."
 icon: "plug"
 ---
 
-A **capability** is a protocol connection that an environment publishes and an agent harness opens with its own tools. One environment can support anything from a one-shot question to a full desktop rollout depending on which capabilities it publishes.
+A **capability** is a protocol connection that an environment publishes and an agent opens with its own tools. One environment can support a one-shot question or a full desktop rollout depending on which capabilities it publishes.
 
 | Protocol | What it exposes | Typical daemon | SDK client |
 | --- | --- | --- | --- |
@@ -31,7 +31,7 @@ A `Capability` carries the wire fields (`name`, `protocol`, `url`, `params`, and
 | `params` | `dict` | Protocol-specific connection parameters. |
 | `observations` | `dict[str, str]` | Observations the capability reports during a run, mapping each name to its span schema (for example, `{"filetracking": "hud.filetracking.v1"}` on a tracked workspace). The session reads them with `observe`, and the agent cannot. |
 
-The factory methods `Capability.ssh`, `Capability.mcp`, and `Capability.rfb` set `protocol`, fill default URL schemes and ports, and pack `params`. Other protocols, including `cdp`, use the `Capability(...)` constructor directly. `Capability` is a Pydantic dataclass: it validates fields, loads from wire JSON with `Capability(**data)`, and serializes with the address the environment published.
+The factory methods `Capability.ssh`, `Capability.mcp`, and `Capability.rfb` set `protocol`, fill default URL schemes and ports, and pack `params`. Other protocols, including `cdp`, use the `Capability(...)` constructor directly. `Capability` is a Pydantic dataclass that validates fields, loads from wire JSON with `Capability(**data)`, and serializes with the address the environment published.
 
 ## Spinning up a capability
 
@@ -46,7 +46,7 @@ Bind environment-owned daemons to `127.0.0.1`. The environment exposes one contr
 
 ## Factories
 
-### `ssh`: sandboxed shell
+### `ssh` shell
 
 ```text
 Capability.ssh(*, name="shell", url, user="agent", host_pubkey, client_key=None, client_key_path=None, shell=None, cwd=None, isolation=None, process_connections=False)
@@ -67,7 +67,7 @@ For standard workspaces, use [`env.workspace(root)`](/v6/reference/environment#m
 | `isolation` | `"bwrap" \| "none" \| None` | Sandbox isolation granted to workspace sessions. |
 | `process_connections` | `bool` | Whether the daemon accepts per-process connections through `SSHClient.create_process(..., connections=...)`. Default `False`. |
 
-### `mcp`: custom tools
+### `mcp` tools
 
 ```text
 Capability.mcp(*, name="tools", url, auth_token=None, transport=None)
@@ -117,9 +117,9 @@ async def _down():
 ```
 </Accordion>
 
-### `cdp`: browser control
+### `cdp` browser control
 
-A harness connects to `cdp` using its own CDP library, as shown in the [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use):
+An agent connects to `cdp` using its own CDP library, as shown in the [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use):
 
 ```python
 Capability(name="browser", protocol="cdp", url="ws://127.0.0.1:9222")
@@ -168,7 +168,7 @@ async def _down():
 ```
 </Accordion>
 
-### `rfb`: virtual screen
+### `rfb` virtual screen
 
 ```text
 Capability.rfb(*, name="screen", url, password=None, display=0)
@@ -221,7 +221,7 @@ async def _down():
 </Accordion>
 
 <Note>
-For a full desktop image with Xvfb, XFCE, Chromium, TigerVNC, supervisor, tasks, and graders, run `hud init my-desktop-env --template cua`. The source lives in [`environments/cua`](https://github.com/hud-evals/hud-python/tree/main/environments/cua).
+For a full desktop image with Xvfb, XFCE, Chromium, TigerVNC, supervisor, tasks, and graders, run `hud init my-desktop-env --template cua`. The source is in [`environments/cua`](https://github.com/hud-evals/hud-python/tree/main/environments/cua).
 </Note>
 
 ## Workspace file tracking
@@ -235,9 +235,9 @@ env.workspace("workspace")
 env.workspace("workspace", track_files=False)
 ```
 
-## Harness clients
+## Capability clients
 
-A custom harness opens each capability using its client class from `hud.capabilities` (for example, `async with SSHClient.open(cap) as ssh:`):
+A custom agent opens each capability using its client class from `hud.capabilities` (for example, `async with SSHClient.open(cap) as ssh:`):
 
 | Client | Protocol |
 | --- | --- |
@@ -271,7 +271,7 @@ async def _down():
 ```
 
 <Note>
-Pass a relative path such as `"workspace"` so the directory sits next to `env.py`. Bubblewrap (`bwrap`) isolation is Linux-only: local runs on macOS or Windows run unisolated, while Linux container builds run isolated. For a full repository workspace with hidden-test grading, run `hud init my-coding-env --template coding`.
+Pass a relative path such as `"workspace"` so the directory sits next to `env.py`. Bubblewrap (`bwrap`) isolation is Linux-only. Local runs on macOS or Windows run unisolated, while Linux container builds run isolated. For a full repository workspace with hidden-test grading, run `hud init my-coding-env --template coding`.
 </Note>
 
 | Parameter | Type | Description |

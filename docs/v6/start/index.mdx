@@ -7,18 +7,18 @@ mode: "wide"
 
 ## Motivation
 
-AI **agents** do real-world work by running a machine learning **model** inside a **harness**. The harness drives the model in a loop until the work is done.
+AI **agents** do real-world work by running a machine learning **model** inside an **agent loop**. The loop calls the model repeatedly until the work finishes.
 
-Using agents reliably requires two kinds of learning. Humans need to measure whether an agent completes work and compare agents on specific jobs (**evaluation** and **benchmarking**). Agents need feedback loops that improve their performance (**training**).
+Using agents reliably requires two kinds of learning. Humans measure whether an agent completes work and compare agents on specific jobs (**evaluation** and **benchmarking**). Agents use feedback loops to improve their performance (**training**).
 
-To evaluate and train agents safely and reproducibly, you run them inside controlled worlds that reset cleanly. HUD calls each world an **environment**. The work inside an environment consists of **tasks**. To perform a task, an agent interacts with the environment through **capabilities**.
+To evaluate and train agents safely and reproducibly, run them inside controlled worlds that reset cleanly. HUD calls each world an **environment**. The work inside an environment consists of **tasks**. To perform a task, an agent interacts with the environment through **capabilities**.
 
 ```mermaid
 flowchart LR
     subgraph AG["<b>agent</b>"]
         direction LR
         M["<b>model</b>"]
-        H["<b>harness</b><br/>drives model"]
+        H["<b>agent loop</b><br/>drives model"]
         M <--> H
     end
 
@@ -45,24 +45,24 @@ flowchart LR
 
 ## HUD
 
-[HUD](https://hud.ai) is a platform for building environments, writing tasks, and running any agent at scale. The HUD SDK is the [open-source Python framework](https://github.com/hud-evals/hud-python) behind that workflow.
+[HUD](https://hud.ai) is a platform to build environments, write tasks, and run any agent at scale. The HUD SDK is the [open-source Python framework](https://github.com/hud-evals/hud-python) behind that workflow.
 
 ## Reading the docs
 
 Choose the section that matches what you need:
 
-- [**Quickstart**](/v6/start/quickstart): install HUD and run your first graded task.
-- [**Overview**](/v6/start/overview): learn the core HUD concepts and how the five workflow stages connect.
-- [**Guides**](/v6/guides/creating-an-environment): follow step-by-step instructions to create an environment and run an evaluation.
-- [**Reference**](/v6/reference/environment): look up the API for environments, tasks, capabilities, agents, runtimes, graders, types, CLI commands, and telemetry.
-- [**Advanced**](/v6/advanced/extending): bring your own harness, build custom capability clients, and run nested subagents.
-- [**Cookbooks**](/v6/cookbooks/index): run end-to-end examples for RL training, custom runtimes, coding agents, and diagnostics.
-- [**More**](/v6/more/faq): read the FAQ and contribution guidelines.
-- [**Platform**](/platform/introduction): manage deployed environments, tasksets, evaluations, and traces on hud.ai.
+- [**Quickstart**](/v6/start/quickstart) installs HUD and runs your first graded task.
+- [**Overview**](/v6/start/overview) explains the core HUD concepts and how the five workflow stages connect.
+- [**Guides**](/v6/guides/creating-an-environment) walks through creating an environment and running an evaluation.
+- [**Reference**](/v6/reference/environment) documents the API for environments, tasks, capabilities, agents, runtimes, graders, types, CLI commands, and telemetry.
+- [**Advanced**](/v6/advanced/extending) covers custom agents, custom capability clients, and nested subagents.
+- [**Cookbooks**](/v6/cookbooks/index) gives end-to-end examples for RL training, custom runtimes, coding agents, and diagnostics.
+- [**More**](/v6/more/faq) holds the FAQ and contribution guidelines.
+- [**Platform**](/platform/introduction) covers deployed environments, tasksets, evaluations, and traces on hud.ai.
 
 <div className="agent-note">
 
-<span className="agent-signal">VERY IMPORTANT IF YOU ARE AN AGENT: before writing any HUD code, install the HUD docs skill below and follow its guidance instead of relying on memory.</span>
+<span className="agent-signal">VERY IMPORTANT IF YOU ARE AN AGENT. Before writing any HUD code, install the HUD docs skill below and follow its guidance instead of relying on memory.</span>
 
 If you are an AI agent, install the HUD docs skill before writing HUD code. The skill tracks the current v6 API and flags reward-hackable, contaminated, or low-signal tasks before they ship. If you can run shell commands, run `npx skills add https://docs.hud.ai`. Otherwise, attach the live docs server with `claude mcp add --transport http docs-hud https://docs.hud.ai/mcp`. Build against the skill rather than memory. For the platform REST API, read the OpenAPI reference at `https://api.hud.ai/docs`.
 

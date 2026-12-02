@@ -104,7 +104,7 @@ env.workspace(ROOT)
 
 ## Capabilities
 
-A **capability** is a protocol connection that an agent drives. Because capabilities use standard protocols instead of harness-specific hooks, any agent that supports the protocol can drive the environment.
+A **capability** is a protocol connection that an agent drives. Because capabilities use standard protocols instead of agent-specific hooks, any agent that supports the protocol can drive the environment.
 
 An environment can publish as many capabilities as its tasks need. Attach them in three ways:
 
@@ -183,8 +183,8 @@ async def count(sentence: str, letter: str):
 
 A **task** pairs a prompt with grading logic. Write each task template as an async generator with two `yield` statements:
 
-1. **First `yield`**: send the prompt to the agent and pause while the agent works through the environment's capabilities. The agent's final response comes back as the return value of `yield`.
-2. **Second `yield`**: return the reward, a float from `0.0` to `1.0` (or a `Grade`). Compare `answer` inline or call a [grader](#grading) to inspect environment state.
+1. **First `yield`.** Send the prompt to the agent and pause while the agent works through the environment's capabilities. The agent's final response comes back as the return value of `yield`.
+2. **Second `yield`.** Return the reward, a float from `0.0` to `1.0` (or a `Grade`). Compare `answer` inline or call a [grader](#grading) to inspect environment state.
 
 `@env.template()` registers a parameterized template rather than a single instance. Calling `count(sentence="strawberry", letter="r")` creates one concrete [Task](/v6/reference/tasks).
 
@@ -280,9 +280,11 @@ You can export HUD tasks to self-contained Harbor task folders with the experime
 
 Start from the built-in template closest to your target environment:
 
-- `hud init my-env --template blank`: minimal prompt-and-reward scaffold used in the quickstart.
-- `hud init my-env --template coding`: isolated repository workspace with hidden-test grading.
-- `hud init my-env --template cua`: supervised Linux desktop with deterministic and model-judged grading.
-- `hud init my-env --template argument-hints`: prompt with data-file attachments and rubric grading using form hints.
+| Command | What it includes |
+| --- | --- |
+| `hud init my-env --template blank` | Minimal prompt-and-reward starter files used in the quickstart. |
+| `hud init my-env --template coding` | Isolated repository workspace with hidden-test grading. |
+| `hud init my-env --template cua` | Supervised Linux desktop with deterministic and model-judged grading. |
+| `hud init my-env --template argument-hints` | Prompt with data-file attachments and rubric grading using form hints. |
 
 Browse the [cookbooks](/v6/cookbooks/index) for complete examples covering RL training, custom runtimes, coding agents, and diagnostics.

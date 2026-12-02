@@ -1,157 +1,157 @@
 ---
 title: "Changelog"
-description: "Product updates and release notes for the HUD SDK and platform, covering new features, CLI commands, integrations, and UI changes by release date."
+description: "Release notes for the HUD SDK and platform covering SDK updates, CLI commands, integrations, and UI changes by release date."
 ---
 
 <Update label="July 14, 2026">
-## GPT-5.6 Support
+## GPT-5.6 support
 
-- **GPT-5.6 family**: `gpt-5.6` (Sol), `gpt-5.6-terra`, and `gpt-5.6-luna` are available through the HUD gateway and `create_agent`. `OpenAIAgent` now defaults to `gpt-5.6`.
-- **Reasoning controls**: GPT-5.6 reasoning passes through `OpenAIConfig.reasoning` unchanged, supporting effort levels `none` through `xhigh` and `max`, plus `mode` (`standard` or `pro`).
-- **OpenAI SDK floor**: the SDK now requires `openai>=2.45.0` so Responses API function-call outputs use the current content-item types.
+- **GPT-5.6 family.** `gpt-5.6` (Sol), `gpt-5.6-terra`, and `gpt-5.6-luna` are available through the HUD gateway and `create_agent`. `OpenAIAgent` now defaults to `gpt-5.6`.
+- **Reasoning controls.** GPT-5.6 reasoning passes through `OpenAIConfig.reasoning` unchanged, supporting effort levels `none` through `xhigh` and `max`, plus `mode` (`standard` or `pro`).
+- **OpenAI SDK floor.** The SDK now requires `openai>=2.45.0` so Responses API function-call outputs use the current content-item types.
 </Update>
 
 <Update label="May 6, 2026">
-## Models, Tasksets, Templates, and Sharing
+## Models, tasksets, templates, and sharing
 
 ### Platform
 
-- **Models directory refresh**: `/models` is now one unified list with Private and Trainable filters and a live usage column on every row.
-- **Taskset analytics tab**: dedicated analytics view on tasksets with charts and richer summaries.
-- **Multi-environment taskset selection**: select multiple environments at once when configuring a taskset run.
-- **Run from suggested tasksets**: start an evaluation from a model's suggested-taskset row with the model preselected.
-- **Templates and workflow orchestration**: new templates settings page and a right-click workflow entry point for repeatable runs.
-- **Resource sharing**: invite users or teams to traces, jobs, evalsets, models, registry items, and collections through one accept flow.
-- **Trace grader info**: evaluation cards on traces display the grader that produced each result.
+- **Models directory refresh.** `/models` is now one unified list with Private and Trainable filters and a live usage column on every row.
+- **Taskset analytics tab.** Tasksets now include a dedicated analytics view with charts and richer summaries.
+- **Multi-environment taskset selection.** Select multiple environments at once when configuring a taskset run.
+- **Run from suggested tasksets.** Start an evaluation from a model's suggested-taskset row with the model preselected.
+- **Templates and workflow orchestration.** Added a templates settings page and a right-click workflow entry point for repeatable runs.
+- **Resource sharing.** Invite users or teams to traces, jobs, evalsets, models, registry items, and collections through one accept flow.
+- **Trace grader details.** Evaluation cards on traces display the grader that produced each result.
 </Update>
 
 <Update label="March 16, 2026">
-## A2A Chat, Citations, GPT-5, and CLI Sync
+## A2A chat, citations, GPT-5, and CLI sync
 
-- **A2A chat orchestrator**: agent-to-agent communication for multi-agent workflows with input handling and follow-up turns.
-- **`hud sync tasks`**: sync task definitions from Python files or directories to the platform.
-- **`hud sync env`**: sync local environment configs with collision detection (replaces `hud link`).
-- **`hud eval` accepts Python files**: run evaluations directly from `.py` files and directories containing `Task` objects.
-- **Chat class**: manage multi-turn agent conversations from one SDK class.
-- **GPT-5 support**: `ResponseAgent` defaults to `gpt-5`, with ToolSearch tool support.
-- **Citations**: citation support for Claude, Gemini, and OpenAI responses in chat and agent traces.
+- **A2A chat orchestrator.** Added agent-to-agent communication for multi-agent workflows with input handling and follow-up turns.
+- **`hud sync tasks`.** Sync task definitions from Python files or directories to the platform.
+- **`hud sync env`.** Sync local environment configs with collision detection (replaces `hud link`).
+- **Python file input in `hud eval`.** Run evaluations directly from `.py` files and directories containing `Task` objects.
+- **Chat class.** Manage multi-turn agent conversations from one SDK class.
+- **GPT-5 support.** `ResponseAgent` defaults to `gpt-5`, with ToolSearch tool support.
+- **Citations.** Added citation support for Claude, Gemini, and OpenAI responses in chat and agent traces.
 
 ### Platform
 
-- **Click and scroll coordinate overlays**: computer-use traces render click coordinates and scroll actions directly on screenshots.
-- **Trace-level QA workflows**: run QA workflows across all tasks from the trace table, with screenshot input and per-task status.
-- **Evalset environment filtering**: filter results by environment version, with an earliest-version-only toggle.
-- **EvaluationResult info viewer**: inspect the full `info` field of evaluation results directly in the UI.
-- **Individual user spend**: the usage page displays per-user spend alongside team totals.
-- **Inline job renaming**: rename jobs directly from the jobs page.
-- **Modal integration**: run environments on Modal compute infrastructure.
-- **Resources section**: new `/resources` page for published articles.
+- **Click and scroll coordinate overlays.** Computer-use traces render click coordinates and scroll actions directly on screenshots.
+- **Trace-level QA workflows.** Run QA workflows across all tasks from the trace table, with screenshot input and per-task status.
+- **Evalset environment filtering.** Filter results by environment version, with an earliest-version-only toggle.
+- **`EvaluationResult` `info` viewer.** Inspect the full `info` field of evaluation results directly in the UI.
+- **Individual user spend.** The usage page displays per-user spend alongside team totals.
+- **Inline job renaming.** Rename jobs directly from the jobs page.
+- **Modal integration.** Run environments on Modal compute infrastructure.
+- **Resources section.** Added a `/resources` page for published articles.
 </Update>
 
 <Update label="February 16, 2026">
-## Opus 4.6 Computer Use, Streaming, and Deploy Improvements
+## Opus 4.6 computer use, streaming, and deploy improvements
 
-- **Opus 4.6 computer tool**: native support for Claude Opus 4.6 computer use with zoom and screenshot gating.
-- **Fine-grained tool streaming**: opt-in streaming for individual tool results during agent execution.
-- **`hud deploy` build args and secrets**: pass build arguments and secrets to environment container builds.
-- **`allowed_tools` in `@env.scenario`**: scope tool access per evaluation scenario via the decorator.
-- **Checkpoint configs**: configure checkpoint behavior for long-running evaluations.
+- **Opus 4.6 computer tool.** Added native support for Claude Opus 4.6 computer use with zoom and screenshot gating.
+- **Fine-grained tool streaming.** Added opt-in streaming for individual tool results during agent execution.
+- **Build arguments and secrets in `hud deploy`.** Pass build arguments and secrets to environment container builds.
+- **`allowed_tools` in `@env.scenario`.** Scope tool access per evaluation scenario via the decorator.
+- **Checkpoint configs.** Configure checkpoint behavior for long-running evaluations.
 
 ### Platform
 
-- **Billing refactor**: auto top-up, redesigned billing page, and per-key pricing for HUD-managed API keys.
-- **Trace viewer enhancements**: strip review mode, inline run switching, and file attachment display.
-- **Trace comments**: add and edit comments on individual traces, with a dedicated column in the taskset view.
-- **Training jobs dashboard**: dedicated section for RL training jobs with detail pages.
-- **Native binarization toggle**: built-in pass and fail binarization for taskset evaluations.
-- **Column ordering**: reorder columns in the taskset table view.
-- **Model and environment sorting**: sort taskset results by model, environment, and environment version.
+- **Billing refactor.** Added auto top-up, a redesigned billing page, and per-key pricing for HUD-managed API keys.
+- **Trace viewer updates.** Added strip review mode, inline run switching, and file attachment display.
+- **Trace comments.** Add and edit comments on individual traces, with a dedicated column in the taskset view.
+- **Training jobs dashboard.** Added a dedicated section for RL training jobs with detail pages.
+- **Native binarization toggle.** Added built-in pass and fail binarization for taskset evaluations.
+- **Column ordering.** Reorder columns in the taskset table view.
+- **Model and environment sorting.** Sort taskset results by model, environment, and environment version.
 </Update>
 
 <Update label="January 12, 2026">
-## CLI Refinements and Leaderboard Redesign
+## CLI refinements and leaderboard redesign
 
-- **Build args for `hud deploy`**: pass custom build arguments to environment container builds.
-- **Wildcard tools**: environments can expose `*` to allow all tools without explicit registration.
-- **CLI mode distinction**: `hud build` and `hud analyze` distinguish between HTTP and stdio modes.
+- **Build arguments for `hud deploy`.** Pass custom build arguments to environment container builds.
+- **Wildcard tools.** Environments can expose `*` to allow all tools without explicit registration.
+- **CLI mode distinction.** `hud build` and `hud analyze` distinguish between HTTP and stdio modes.
 
 ### Platform
 
-- **Leaderboard redesign**: redesigned leaderboards with publishing flow, public visibility, and embedding support.
-- **Slack bot**: Slack integration for job notifications and external integration providers.
-- **Trace compact view**: compact trace view with column reordering, inline comments, and truncated task names.
-- **BYOK API keys**: bring-your-own-key support with a `use_hud_key` option for user-managed API keys.
-- **Per-key pricing**: individual pricing tiers for HUD-managed API keys.
-- **Jobs page improvements**: compact job list view and refreshed stats.
+- **Leaderboard redesign.** Rebuilt leaderboards with a publishing flow, public visibility, and embedding support.
+- **Slack bot.** Added Slack integration for job notifications and external integration providers.
+- **Trace compact view.** Added a compact trace view with column reordering, inline comments, and truncated task names.
+- **BYOK API keys.** Added bring-your-own-key support with a `use_hud_key` option for user-managed API keys.
+- **Per-key pricing.** Added individual pricing tiers for HUD-managed API keys.
+- **Jobs page updates.** Added a compact job list view and refreshed stats.
 </Update>
 
 <Update label="December 17, 2025">
-## v0.5.0: MCP-First Architecture
+## v0.5.0: MCP-first architecture
 
-- **Environments decoupled**: environment definitions moved to separate repositories for independent versioning and community contributions.
-- **Unified scenario, tool, prompt, and resource handling**: single layer for MCP servers and client-side tools, with caching and hot reload.
-- **Telemetry**: trace IDs, subagent spans, and structured logging for agent runs.
-- **Scenario decorator**: `@env.scenario` for defining evaluation scenarios with typed configuration.
-- **RL training**: initial support for reinforcement learning training via the CLI.
+- **Decoupled environments.** Moved environment definitions to separate repositories for independent versioning and community contributions.
+- **Unified scenario, tool, prompt, and resource handling.** Added one layer for MCP servers and client-side tools, with caching and hot reload.
+- **Telemetry.** Added trace IDs, subagent spans, and structured logging for agent runs.
+- **Scenario decorator.** Added `@env.scenario` to define evaluation scenarios with typed configuration.
+- **RL training.** Added initial support for reinforcement learning training via the CLI.
 
 ### Platform
 
-- **Inference API usage tracking**: track inference API usage on the usage page.
-- **HUD-managed API keys**: platform-side API key management with `set api_key` support.
+- **Inference API usage tracking.** Track inference API usage on the usage page.
+- **HUD-managed API keys.** Added platform-side API key management with `set api_key` support.
 </Update>
 
 <Update label="October 1, 2025">
-## Bedrock, Gemini, and Expanded Model Support
+## Bedrock, Gemini, and expanded model support
 
-- **AWS Bedrock**: `hud-python[bedrock]` extra for running Claude agents via AWS Bedrock.
-- **Gemini CUA**: Gemini computer-use agent support with checkpoint management.
-- **Qwen computer tool**: `QwenComputerTool` for Qwen-series models.
-- **MCP server support**: run HUD environments as MCP servers for any MCP-compatible client.
-- **Telemetry tracing**: structured telemetry for agent runs with trace export.
+- **AWS Bedrock.** Added the `hud-python[bedrock]` extra to run Claude agents via AWS Bedrock.
+- **Gemini CUA.** Added Gemini computer-use agent support with checkpoint management.
+- **Qwen computer tool.** Added `QwenComputerTool` for Qwen-series models.
+- **MCP server support.** Run HUD environments as MCP servers for any MCP-compatible client.
+- **Telemetry tracing.** Added structured telemetry for agent runs with trace export.
 
 ### Platform
 
-- **Text trace viewer**: view text-only agent traces in a dedicated viewer.
-- **Leaderboard embeds**: embed leaderboards in external pages.
-- **Versioned models**: unified evalsets and leaderboards with versioned model support.
-- **Usage tracking and billing**: usage analytics and subscription management.
+- **Text trace viewer.** View text-only agent traces in a dedicated viewer.
+- **Leaderboard embeds.** Embed leaderboards in external pages.
+- **Versioned models.** Added unified evalsets and leaderboards with versioned model support.
+- **Usage tracking and billing.** Added usage analytics and subscription management.
 </Update>
 
 <Update label="August 23, 2025">
-## CLI and Claude Agent
+## CLI and Claude agent
 
-- **`hud` CLI**: development lifecycle commands (`init`, `dev`, `build`, `deploy`, `eval`, `analyze`, `debug`).
-- **Claude agent with prompt caching**: built-in Claude agent with prompt caching for lower latency and cost.
-- **Pre-filtered tools**: agents receive only the tools relevant to their current scenario.
-- **User-provided system prompts**: custom system prompts for tasksets and individual tasks.
+- **`hud` CLI.** Added lifecycle commands (`init`, `dev`, `build`, `deploy`, `eval`, `analyze`, `debug`).
+- **Claude agent with prompt caching.** Added a built-in Claude agent with prompt caching for lower latency and cost.
+- **Pre-filtered tools.** Agents receive only the tools relevant to their current scenario.
+- **User-provided system prompts.** Added custom system prompts for tasksets and individual tasks.
 
 ### Platform
 
-- **Trace viewer**: step-by-step replay of agent actions and screenshots.
-- **Leaderboards and scorecards**: evalset leaderboards with scorecard breakdowns.
-- **Jobs and runs display**: view agent runs with step-by-step screenshots and action metadata.
-- **Public trace sharing**: publish and share individual traces publicly.
+- **Trace viewer.** Added step-by-step replay of agent actions and screenshots.
+- **Leaderboards and scorecards.** Added evalset leaderboards with scorecard breakdowns.
+- **Jobs and runs display.** View agent runs with step-by-step screenshots and action metadata.
+- **Public trace sharing.** Publish and share individual traces publicly.
 </Update>
 
 <Update label="April 18, 2025">
-## Environment Controllers and Docker Support
+## Environment controllers and Docker support
 
-- **Client-side environment management**: local Docker-based environment execution with copy-to and copy-from support.
-- **Claude adapter**: built-in adapter for Anthropic Claude computer use and Operator.
-- **Gymnasium wrapper**: `gym.make()` compatibility for RL agent training loops.
-- **Evaluator framework**: pluggable evaluators with structured logging and result export.
+- **Client-side environment management.** Added local Docker-based environment execution with copy-to and copy-from support.
+- **Claude adapter.** Added a built-in adapter for Anthropic Claude computer use and Operator.
+- **Gymnasium wrapper.** Added `gym.make()` compatibility for RL agent training loops.
+- **Evaluator framework.** Added pluggable evaluators with structured logging and result export.
 
 ### Platform
 
-- **Platform launch**: dashboard at hud.ai with authentication and evalset browsing.
-- **API keys management**: create and manage API keys from the dashboard.
-- **Profile and team pages**: user profiles with team membership and settings.
+- **Platform launch.** Launched the dashboard at hud.ai with authentication and evalset browsing.
+- **API keys management.** Create and manage API keys from the dashboard.
+- **Profile and team pages.** Added user profiles with team membership and settings.
 </Update>
 
 <Update label="March 3, 2025">
-## Initial Release
+## Initial release
 
-- **Open-source SDK**: `pip install hud-python` for AI agent evaluation and RL environments.
-- **Core primitives**: environments, tasks, evaluators, and runs as first-class objects.
-- **Computer-use actions**: keyboard, mouse, scroll, keyup, keydown, and hold-key actions for desktop environments.
+- **Open-source SDK.** Published `pip install hud-python` for AI agent evaluation and RL environments.
+- **Core types.** Environments, tasks, evaluators, and runs are first-class objects.
+- **Computer-use actions.** Added keyboard, mouse, scroll, keyup, keydown, and hold-key actions for desktop environments.
 </Update>

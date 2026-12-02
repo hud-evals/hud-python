@@ -1,26 +1,30 @@
 ---
 title: "Extending HUD"
-description: "Plug in a custom agent harness, build custom capability clients, compose multi-capability environments, scale tasksets, and run subagents as tools."
+description: "Plug in a custom agent, build custom capability clients, compose multi-capability environments, scale tasksets, and run subagents as tools."
 icon: "puzzle-piece"
 ---
 
-This page covers advanced patterns beyond the standard workflow: writing a custom harness, defining custom protocol clients, combining multiple capabilities, scaling tasksets, exposing subagents as MCP tools, and passing multi-turn prompts. Each section stands on its own.
+This page covers advanced patterns beyond the standard workflow. Each section stands on its own, including writing a custom agent, defining custom protocol clients, combining multiple capabilities, scaling tasksets, exposing subagents as MCP tools, and passing multi-turn prompts.
 
-## Bring your own harness
+<div id="bring-your-own-harness" />
 
-Because an [environment](/v6/reference/environment) publishes only [capabilities](/v6/reference/capabilities) rather than a fixed agent loop, any framework can run as a HUD harness. You receive a [`Run`](/v6/reference/types#run), interact with the environment through its capabilities, and store the final answer in `run.trace.content`.
+## Bring your own agent
 
-### The Agent seam
+Because an [environment](/v6/reference/environment) publishes only [capabilities](/v6/reference/capabilities) rather than a fixed agent loop, any framework can run as a HUD agent. You receive a [`Run`](/v6/reference/types#run), interact with the environment through its capabilities, and store the final answer in `run.trace.content`.
 
-Subclass `Agent` and implement `__call__`. Declare parameters after `run` for the prompt and capabilities your harness needs. Write the final answer to `run.trace.content` before returning so HUD can grade it.
+<div id="the-agent-seam" />
 
-```python harness.py
+### The Agent interface
+
+Subclass `Agent` and implement `__call__`. Declare parameters after `run` for the prompt and capabilities your agent needs. Write the final answer to `run.trace.content` before returning so HUD can grade it.
+
+```python agent.py
 # Omit `from __future__ import annotations` because the rollout engine inspects annotations at runtime.
 from hud import Run
 from hud.agents import Agent
 from hud.capabilities import Capability, MCPClient, SSHClient
 
-class MyHarness(Agent):
+class MyAgent(Agent):
 	async def __call__(
 		self,
 		run: Run,
@@ -55,7 +59,7 @@ Select capabilities with parameters typed by their client class:
 - `Capability[SSHClient] | None` accepts zero or one `ssh` capability.
 - `list[Capability[SSHClient]]` receives every `ssh` capability published by the environment.
 
-The SDK includes `SSHClient`, `MCPClient`, and `RFBClient`. Each capability's `url` is the address your harness connects to, while `env_url` is the address inside the environment.
+The SDK includes `SSHClient`, `MCPClient`, and `RFBClient`. Each capability's `url` is the address your agent connects to, while `env_url` is the address inside the environment.
 
 | Call | Description |
 | --- | --- |
@@ -71,11 +75,11 @@ Record trajectory data on `run.trace` (a [`Trace`](/v6/reference/types#trace)):
 | `run.record(step)` | Append a step and stream it to HUD live (see [Types](/v6/reference/types)). |
 | `run.trace.content = ...` | Set the final answer graded after `__call__` returns. |
 
-Use the step class that matches each event: `AgentStep` for a model turn, `ToolStep` for a tool call and result, or `SubagentStep` for a nested rollout.
+Use the step class that matches each event (`AgentStep` for a model turn, `ToolStep` for a tool call and result, or `SubagentStep` for a nested rollout).
 
 ### A client for your own protocol
 
-To support a protocol beyond `ssh`, `mcp`, and `rfb`, publish it with `Capability(name="sim", protocol="sim", url=...)` and subclass `CapabilityClient` with the same `protocol` string. Your harness can then accept `sim: Capability[SimClient]` and open it with `SimClient.open(sim)`.
+To support a protocol beyond `ssh`, `mcp`, and `rfb`, publish it with `Capability(name="sim", protocol="sim", url=...)` and subclass `CapabilityClient` with the same `protocol` string. Your agent can then accept `sim: Capability[SimClient]` and open it with `SimClient.open(sim)`.
 
 ```python
 from typing import ClassVar, Self
@@ -91,7 +95,7 @@ class SimClient(CapabilityClient):
 	async def close(self) -> None: ...
 ```
 
-The [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use) uses this pattern for `cdp`, opening the capability as a browser-use `Browser`.
+The [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use) uses this pattern for `cdp` to open the capability as a browser-use `Browser`.
 
 Use a bare protocol name and negotiate protocol versions during the protocol handshake.
 
@@ -117,7 +121,7 @@ These patterns extend the basics from [Environments](/v6/reference/environment).
 
 ### Multiple capabilities at once
 
-An environment can expose several capabilities at the same time, and each harness opens the ones it needs. For example, an environment can publish both a browser and a workspace shell:
+An environment can expose several capabilities at the same time, and each agent opens the ones it needs. For example, an environment can publish both a browser and a workspace shell:
 
 ```python env.py
 from hud import Environment
@@ -291,7 +295,7 @@ async def assistant(messages: list[PromptMessage]):
 	yield 1.0 if answer else 0.0
 ```
 
-Harnesses that declare `prompt: list[PromptMessage]` receive the full turn list. Built-in CLI agents such as `ClaudeCLIAgent` accept only a single user text turn and reject multi-turn prompts. For CLI agents, format the prior turns into one transcript string.
+Agents that declare `prompt: list[PromptMessage]` receive the full turn list. Built-in CLI agents such as `ClaudeCLIAgent` accept only a single user text turn and reject multi-turn prompts. For CLI agents, format the prior turns into one transcript string.
 
 ## See also
 

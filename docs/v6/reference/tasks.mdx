@@ -1,19 +1,19 @@
 ---
 title: "Tasks & Tasksets"
-description: "Reference for hud.Task and hud.Taskset: defining templates, binding arguments into tasks, running jobs, and syncing tasksets to the HUD platform."
+description: "Reference for hud.Task and hud.Taskset covering template definitions, argument binding, job execution, and platform sync."
 icon: "list-check"
 ---
 
-An [environment](/v6/reference/environment) defines where an agent acts. A **task** defines the work to measure: one prompt paired with grading logic that produces a single numeric **reward**.
+An [environment](/v6/reference/environment) defines where an agent acts. A **task** pairs one prompt with grading logic that produces a single numeric **reward**.
 
-A task has two forms. You author it as an async generator decorated with `@env.template`, which sends the prompt and scores the result. Calling that template returns a **`Task`**: a serializable data row holding an environment name, a template ID, and bound arguments. Calling [`run()`](#running) executes the row and returns a [`Job`](/v6/reference/types#job).
+A task has two forms. You write it as an async generator decorated with `@env.template`, which sends the prompt and scores the result. Calling that template returns a `Task`, a serializable data row containing an environment name, a template ID, and bound arguments. Calling [`run()`](#running) executes the row and returns a [`Job`](/v6/reference/types#job).
 
 | Concept | What it is |
 | --- | --- |
 | **Template** | An async generator decorated with `@env.template`. Calling it returns a `Task` without running anything. |
 | **Task** | One concrete runnable [row](#task) with bound arguments. |
 | **Taskset** | A named, ordered collection of `Task` rows keyed by slug. |
-| [**Job**](/v6/reference/types#job) | The result of a run, holding its graded traces and mean reward. |
+| [**Job**](/v6/reference/types#job) | The result of a run that stores its graded traces and mean reward. |
 
 ## Defining a task
 
@@ -155,7 +155,7 @@ job = await ts.run(agent, runtime=LocalRuntime("env.py"), group=8, max_concurren
 
 `agent_config.timeout_seconds` bounds only the agent phase. If it expires, HUD marks the run as timed out and still grades completed work.
 
-`rollout_timeout` bounds submission, queueing, startup, the agent phase, and grading together. It does not strictly bound when `Task.run` or `Taskset.run` returns to the caller: after expiry, local execution can wait up to 2 seconds for cancellation while still reporting the trace, and `Taskset.run` can spend up to 120 seconds flushing telemetry while runtime cleanup finishes in the background.
+`rollout_timeout` bounds submission, queueing, startup, the agent phase, and grading together. It does not strictly bound when `Task.run` or `Taskset.run` returns to the caller. After expiry, local execution can wait up to 2 seconds for cancellation while still reporting the trace, and `Taskset.run` can spend up to 120 seconds flushing telemetry while runtime cleanup finishes in the background.
 
 When both timeouts are set, `agent_config.timeout_seconds` must be less than `rollout_timeout`, or the run fails before starting. Once a runtime starts, HUD also validates runtime limits against `rollout_timeout` (see [Runtimes](/v6/reference/runtime)). Provider limits still apply when `rollout_timeout` is omitted, and grader limits such as `BashGrader.timeout_seconds` stay local to each grader.
 

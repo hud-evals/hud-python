@@ -7,14 +7,14 @@ mode: "wide"
 
 This section explains how the HUD Python SDK is implemented for contributors modifying the SDK itself. You do not need these details to build environments or run evaluations.
 
-The architecture rests on one loop: an **environment** declares capabilities and task templates, a **provider** brings that environment up as a **server**, and a **client** in your process drives an **agent** through it over a thin wire protocol.
+The architecture rests on one loop. An **environment** declares capabilities and task templates, a **provider** starts that environment as a **server**, and a **client** in your process drives an **agent** through it over a thin wire protocol.
 
 ## Pages
 
 | Page | What it covers |
 | --- | --- |
 | [**Walkthrough**](/v6/internals/walkthrough) | Step-by-step code tour of one rollout from `Taskset.run` through server startup, task setup, agent execution, and grading. |
-| [**Placement**](/v6/internals/placement) | How a `Task` row resolves to a server: the `Provider` contract, `Runtime` addresses, scheduler resolution, and routing patterns. |
+| [**Placement**](/v6/internals/placement) | How a `Task` row resolves to a server, including the `Provider` contract, `Runtime` addresses, scheduler resolution, and routing patterns. |
 | [**Control channel**](/v6/internals/control-channel) | How one TCP port multiplexes JSON-RPC control sessions and raw capability streams, including `tunnel.open` and suspended tasks. |
 
 ## Code layout
@@ -24,12 +24,12 @@ The SDK splits into two halves that meet at the wire protocol. One half declares
 | Module | Role |
 | --- | --- |
 | `hud/environment/env.py` | `Environment` declaration (capabilities, task templates, lifecycle hooks). Holds declaration state only. |
-| `hud/environment/session.py` | `Session` state for one connection, holding the suspended task generator between setup and grade. |
+| `hud/environment/session.py` | `Session` state for one connection that holds the suspended task generator between setup and grade. |
 | `hud/environment/server.py` | TCP listener serving JSON-RPC sessions and capability tunnels over one port. |
 | `hud/environment/client.py` | `HudClient` session client and local loopback tunnel forwarders. |
 | `hud/eval/task.py` | `Task` Pydantic model carrying `env`, `id`, and bound `args`. |
-| `hud/runtime/` | Placement layer: `Provider`, `Runtime`, `LocalRuntime`, `SubprocessRuntime`, `DockerRuntime`, `ModalRuntime`, `HUDRuntime`, and `HostedRuntime`. |
-| `hud/eval/run.py` | `rollout` function and `Run` handle driving one task from placement to grade. |
+| `hud/runtime/` | Placement layer (`Provider`, `Runtime`, `LocalRuntime`, `SubprocessRuntime`, `DockerRuntime`, `ModalRuntime`, `HUDRuntime`, and `HostedRuntime`). |
+| `hud/eval/run.py` | `rollout` function and `Run` handle driving one task through placement, agent execution, and grading. |
 | `hud/eval/taskset.py` | Scheduler that expands rows, resolves placement once, and gathers traces into a `Job`. |
 | `hud/agents/base.py` | `Agent` base class defining `async __call__(run)`. |
 

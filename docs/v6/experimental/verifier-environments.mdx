@@ -9,7 +9,7 @@ Verifier environments are supported as part of the SDK contract, though their mo
 
 When grading needs hidden services, golden datasets, or credentials that the agent must never reach, place grading in a **verifier environment**. The actor `Task` owns the environment the agent interacts with, and its `verifier` field holds an agent-less `Task` whose grade becomes the authoritative reward. The rollout engine (`hud/eval/run.py`) enforces the phase boundary.
 
-The actor and verifier tasks can share one environment name or target two different ones. Different environment names trigger a **two-host rollout**: the rollout engine tears down the actor environment before provisioning the verifier. Fresh-per-rollout providers (`DockerRuntime`, `LocalRuntime`) give each phase a clean host so agent state and grading assets never coexist, whereas a fixed `Runtime(url)` or `Shared` scope may reuse one server.
+The actor and verifier tasks can share one environment name or target two different ones. Different environment names trigger a **two-host rollout**. In that mode, the rollout engine tears down the actor environment before provisioning the verifier. Fresh-per-rollout providers (`DockerRuntime`, `LocalRuntime`) give each phase a clean host so agent state and grading assets never coexist, whereas a fixed `Runtime(url)` or `Shared` scope reuses one server.
 
 ## Declaring the phases
 

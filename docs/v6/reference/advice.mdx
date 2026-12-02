@@ -4,9 +4,9 @@ description: "Design HUD tasks that produce strong, non-hackable training signal
 icon: "wave-square"
 ---
 
-A training task is a teacher, not a one-off test. Gradient descent optimizes against a task repeatedly, so the model ignores anything you do not reward and exploits anything you reward by mistake. Follow these principles so your tasks produce real learning signal.
+A training task provides the optimization signal for RL, not a one-off test. Gradient descent optimizes against a task repeatedly, so the model ignores anything you do not reward and exploits anything you reward by mistake. Follow these principles so your tasks produce real learning signal.
 
-## Signal lives in within-group spread
+## Signal comes from within-group spread
 
 RL algorithms such as GRPO compute each rollout's advantage by subtracting the group mean from its reward. If every rollout in a group receives the same score, every advantage is zero and the task produces no gradient.
 
@@ -19,9 +19,9 @@ rewards = [trace.reward for trace in job.traces]
 # All 0.0 or all 1.0 produces no gradient. Aim for non-zero spread.
 ```
 
-- **All zeros:** at small group sizes, larger `k` can still uncover occasional successes, so treat all-zero groups as a warning to investigate.
-- **All ones (saturated):** a saturated task produces zero spread at any group size and wastes training compute.
-- **Variance destruction:** hard caps, rigid vocabulary gates, or oversized penalties compress good and bad work into the same narrow score band. Keep rewards sensitive to actual work quality.
+- **All zeros.** At small group sizes, larger `k` can still uncover occasional successes, so treat all-zero groups as a warning to investigate.
+- **All ones (saturated).** A saturated task produces zero spread at any group size and wastes training compute.
+- **Variance destruction.** Hard caps, rigid vocabulary gates, or oversized penalties compress good and bad work into the same narrow score band. Keep rewards sensitive to actual work quality.
 
 ## Difficulty is relative to a specific model
 
@@ -39,7 +39,7 @@ The highest reward an agent can earn without doing the intended work must stay a
 - Cloning, fetching, or installing an upstream solution when the task expects work inside the workspace.
 
 <Warning>
-Never ship a grader that returns a constant. `echo PASS`, fallback scores on crashes, or shape-only checks (checking whether the output is a number instead of checking whether it equals `86`) award positive reward without correct work. Grade substance instead of formatting: accept valid variations in casing, whitespace, or number separators, and never award credit for shape alone.
+Never ship a grader that returns a constant. `echo PASS`, fallback scores on crashes, or shape-only checks (checking whether the output is a number instead of checking whether it equals `86`) award positive reward without correct work. Grade substance instead of formatting. Accept valid variations in casing, whitespace, or number separators, and never award credit for shape alone.
 </Warning>
 
 ## Make it multi-step
@@ -50,35 +50,35 @@ Single-shot prompts give RL minimal rollout structure to learn from. Strong trai
 
 An investigative task fails if the environment reveals the answer. Audit every task for four kinds of leakage:
 
-- **Root-cause leakage:** diffs, PR descriptions, comments, or docs that name the bug or fix.
-- **Grader leakage:** sentinel phrases or magic strings in the prompt that exist only to satisfy the grader. Replace them with natural task requirements.
-- **Eval-context leakage:** wording that tells the model it is inside a test, rollout, or judged benchmark, which alters model behavior.
-- **Author artifacts:** reference solutions, test suites, grading scripts, or local paths left readable inside the workspace.
+- **Root-cause leakage.** Diffs, PR descriptions, comments, or docs that name the bug or fix.
+- **Grader leakage.** Sentinel phrases or magic strings in the prompt that exist only to satisfy the grader. Replace them with natural task requirements.
+- **Eval-context leakage.** Wording that tells the model it is inside a test, rollout, or judged benchmark, which alters model behavior.
+- **Author artifacts.** Reference solutions, test suites, grading scripts, or local paths left readable inside the workspace.
 
 ## Align the prompt and the grader
 
 Keep the prompt and the grader in strict agreement:
 
-- **Prompt-grader alignment:** never score requirements the prompt omitted, and never ask for work the grader ignores.
-- **Score-quality monotonicity:** better substantive work must never score lower. If a generic summary with no investigation outscores a thorough fix, the grader is measuring form instead of substance.
+- **Prompt-grader alignment.** Never score requirements the prompt omitted, and never ask for work the grader ignores.
+- **Score-quality monotonicity.** Better substantive work must never score lower. If a generic summary with no investigation outscores a thorough fix, the grader is measuring form instead of substance.
 
 Use [`combine`](/v6/reference/graders) so traces expose every subscore. Reading subscore breakdowns is the fastest way to catch monotonicity bugs.
 
-## Source substrate that is not memorized
+## Source material that is not memorized
 
 If the model saw the task material during pretraining, you measure memorization instead of problem-solving. Prefer proprietary, freshly generated, or transformed inputs over public benchmarks:
 
-- **Avoid contamination:** popular public benchmarks and widely scraped repositories appear heavily in pretraining data, letting models recall answers instead of solving problems.
-- **Use public code as inspiration, not verbatim substrate:** running a public system to generate fresh logs or traces is fine, while handing the agent an unmodified public benchmark task is not.
-- **Keep real complexity:** real failures, partial successes, and edge cases carry training signal. Do not sanitize them away or fabricate neat synthetic data.
+- **Avoid contamination.** Popular public benchmarks and widely scraped repositories appear in pretraining data, so models recall answers instead of solving problems.
+- **Use public code as inspiration, not verbatim data.** Running a public system to generate fresh logs or traces is fine, while handing the agent an unmodified public benchmark task is not.
+- **Keep real complexity.** Real failures, partial successes, and edge cases carry training signal. Do not sanitize them away or fabricate neat synthetic data.
 
 ## Compose a diverse taskset
 
 A single strong task is not a training dataset. A taskset where every task repeats the same operation with different nouns will not generalize.
 
-- **Diversify:** vary failure modes, substrate sources, output shapes, and capabilities exercised. If one sentence summarizes every task by swapping only nouns, broaden the set.
-- **Spread difficulty:** avoid piling tasks at `0.0` or `1.0`. Target a smooth difficulty range against your calibration anchor.
-- **Size for the run:** include enough distinct tasks so training does not overfit in the first few steps.
+- **Diversify.** Vary failure modes, input sources, output shapes, and capabilities exercised. If one sentence summarizes every task by swapping only nouns, broaden the set.
+- **Spread difficulty.** Avoid piling tasks at `0.0` or `1.0`. Target a smooth difficulty range against your calibration anchor.
+- **Size for the run.** Include enough distinct tasks so training does not overfit in the first few steps.
 
 ## Checklist
 
@@ -88,7 +88,7 @@ A single strong task is not a training dataset. A taskset where every task repea
 <Check>The task requires multiple steps and evidence integration.</Check>
 <Check>No root-cause, grader, eval-context, or author-artifact leakage exists in the prompt or workspace.</Check>
 <Check>Prompt and grader align, and better work always scores higher.</Check>
-<Check>Substrate is not a memorized public benchmark.</Check>
+<Check>Task inputs are not from a memorized public benchmark.</Check>
 <Check>The taskset spans diverse tasks and a controlled difficulty range.</Check>
 
 ## See also

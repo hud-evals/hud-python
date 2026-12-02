@@ -70,7 +70,7 @@ Hosted deploys build privately from the uploaded root, so any external registry 
 
 Harbor's `environment_mode = "separate"` and `[verifier.environment]` settings map to an authoritative verifier task. The adapter requires `tests/Dockerfile`, builds its root filesystem as a build-only service, and enforces the phase boundary between actor and verifier. See [Harbor verifier environments](/v6/experimental/verifier-environments#harbor-verifier-environments) for artifact collection and isolation details.
 
-## Supported Harbor surface
+## Supported Harbor options
 
 The adapter supports:
 
@@ -81,21 +81,21 @@ The adapter supports:
 - Inline verifier scripts and separate verifier Dockerfiles.
 - Verifier `collect` hooks (run before either a shared or separate verifier) and declared artifact paths from `main` or sidecars, including directory exclusions and host destinations. `/logs/artifacts` starts empty in each run and reaches the verifier in both modes.
 
-Placement requirements attach to the task that declares them: main requirements go on the actor task, and separate verifier requirements go on the verifier task. The runtime enforces what it supports.
+Placement requirements attach to the task that declares them. Main requirements go on the actor task, and separate verifier requirements go on the verifier task. The runtime enforces what it supports.
 
 The adapter accepts stdio MCP servers and skills directories (which configure Harbor's own agents) without exposing them to HUD agents.
 
-Unsupported features fail adaptation with `kind="contract"`:
+Unsupported options fail adaptation with `kind="contract"`:
 
 - Multi-step tasks (`harbor.unsupported.multi_step`).
-- Compose variables that only a host environment could supply (`harbor.unsupported.host_compose_variable`).
+- Compose variables that only a host environment can supply (`harbor.unsupported.host_compose_variable`).
 - Compose `include` and `extends` (`harbor.unsupported.compose_include_extends`).
 
 Malformed tasks fail with `kind="invalid"`, such as a project whose `main` service has neither an image nor a valid build recipe.
 
 ## Import into HUD
 
-`hud harbor import` uploads Harbor task folders and job runs into a HUD taskset, matching `harbor publish` and `harbor upload`:
+`hud harbor import` uploads Harbor task folders and job runs into a HUD taskset and mirrors `harbor publish` and `harbor upload`:
 
 | Harbor | HUD |
 | --- | --- |
@@ -122,11 +122,11 @@ Imported tasks are read-only for browsing and comparing runs. To execute Harbor 
 
 Run each Harbor task's `solution/solve.sh` against the adapted artifact before evaluating a model. Confirm that the reference solution exercises the environment and verifier path and earns the expected reward. Also review the prompt, artifact declarations, and verifier for leakage or reward shortcuts (see [Designing tasks](/v6/reference/advice)).
 
-## API surface
+## Python API
 
 | Function | Contract |
 | --- | --- |
-| `harbor.adapt(path, *, hud_requirement=f"hud=={hud.__version__}", name=None) -> AdaptResult` | Package valid tasks as generated Compose environments and `Task` rows, returning structured failures for invalid or unsupported tasks. `hud_requirement` installs the controller (`hud.integrations.harbor.env`) in each image (pass a wheel path from an unreleased checkout). `name` sets the environment name when `path` is a single task folder, replacing `<dataset>-<digest>`. Raises `ValueError` if no task directories exist. |
+| `harbor.adapt(path, *, hud_requirement=f"hud=={hud.__version__}", name=None) -> AdaptResult` | Package valid tasks as generated Compose environments and `Task` rows, and return structured failures for invalid or unsupported tasks. `hud_requirement` installs the controller (`hud.integrations.harbor.env`) in each image (pass a wheel path from an unreleased checkout). `name` sets the environment name when `path` is a single task folder, replacing `<dataset>-<digest>`. Raises `ValueError` if no task directories exist. |
 
 <CardGroup cols={2}>
 <Card title="Compose environments" icon="cubes" href="/v6/experimental/compose" />

@@ -62,10 +62,10 @@ tasks = [diagnose()]
 
 This task follows the [task design principles](/v6/reference/advice):
 
-- **Multi-file correlation:** the root cause (a removed index) lives in `deploy.log`, while the failure chain runs through `db.log` and `api.log`.
-- **Multi-step investigation:** the agent reads multiple files, forms a hypothesis, and checks timestamps across logs.
-- **Substance over keywords:** the rubric rewards evidence-backed reasoning so a vague "database issue" reply scores low.
-- **No leakage:** no file labels the deploy as a bug, so the agent must connect the timestamps and query symptoms itself.
+- **Multi-file correlation.** The root cause (a removed index) is in `deploy.log`, while the failure chain runs through `db.log` and `api.log`.
+- **Multi-step investigation.** The agent reads multiple files, forms a hypothesis, and checks timestamps across logs.
+- **Substance over keywords.** The rubric rewards evidence-backed reasoning so a vague "database issue" reply scores low.
+- **No leakage.** No file labels the deploy as a bug, so the agent must connect the timestamps and query symptoms itself.
 
 ## Run it
 

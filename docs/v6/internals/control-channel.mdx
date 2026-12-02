@@ -1,6 +1,6 @@
 ---
 title: "Control channel"
-description: "Specification of the HUD wire protocol: JSON-RPC task sessions, observation polling, and multiplexed capability streams over one TCP port."
+description: "Specification of the HUD wire protocol covering JSON-RPC task sessions, observation polling, and multiplexed capability streams over one TCP port."
 icon: "network-wired"
 mode: "wide"
 ---
@@ -15,7 +15,7 @@ Three roles meet at this boundary:
 | **Environment** | Serves task templates and backing capability daemons. |
 | **Capability** | Declares a live protocol endpoint such as `ssh`, `mcp`, `cdp`, or `rfb`. |
 
-The wire protocol defines three core primitives:
+The wire protocol defines three core concepts:
 
 | Concept | What it is |
 | --- | --- |
@@ -45,16 +45,16 @@ sequenceDiagram
 
 `hello` opens a session and returns its ID. `tasks.setup` advances a task generator to its first `yield` and returns the prompt plus the run's capabilities (environment capabilities merged with any per-run overrides). The agent interacts through capability streams while the generator stays paused. `tasks.grade` sends the agent's answer into the generator and returns the second `yield` as a grade frame.
 
-The environment owns world state and grading. The harness owns the agent loop. They share only this channel and the protocols declared in its capabilities.
+The environment owns world state and grading. The agent runner owns the agent loop. They share only this channel and the protocols declared in its capabilities.
 
 ## Session methods
 
-A control session speaks JSON-RPC 2.0 for the lifetime of the connection:
+A control session uses JSON-RPC 2.0 for the lifetime of the connection:
 
 | Method | Result |
 | --- | --- |
-| `hello` | Returns the session ID for this connection (takes no parameters). Subsequent `hello` calls on the same connection return the same ID and serve as heartbeats. |
-| `manifest` | Returns the environment manifest without opening a session: registered tasks (with JSON Schema for arguments) and capabilities (with declared `observations`). |
+| `hello` | Returns the session ID for this connection (takes no parameters). Subsequent `hello` calls on the same connection return the same ID and act as keep-alive checks. |
+| `manifest` | Returns the environment manifest without opening a session, listing registered tasks (with JSON Schema for arguments) and capabilities (with declared `observations`). |
 | `tasks.setup` | Runs the task template to its first `yield` and returns a `Setup` (`{"prompt": [...], "capabilities": [...]}`). |
 | `tasks.grade` | Resumes the suspended task with the agent's answer and returns a `Grade` frame (with reward under `score`). |
 | `observe` | Returns records emitted since the prior call for every declared observation. Pass `{"final": true}` after agent access closes. See [Observations](#observations). |
@@ -92,7 +92,7 @@ Each reply has the form `{"records": [...]}` where every record is a span payloa
 
 The server runs `observe` alongside its connection reader (like `tasks.setup` and `tasks.grade`) so a slow diff never hides a client disconnect. Observation replies allow up to **160 MiB** to accommodate large final diffs and base64-encoded artifacts. If an observation source fails, the server logs the error and stops polling that source without failing the rollout.
 
-These session methods do not depend on TCP multiplexing. A transport with native streams can carry the same JSON-RPC methods and open capability tunnels using its own stream primitive.
+These session methods do not depend on TCP multiplexing. A transport with native streams can carry the same JSON-RPC methods and open capability tunnels using its own stream mechanism.
 
 ## The suspended task
 
@@ -154,6 +154,6 @@ async def setup(self, task_id, args):
 		self._cut_routes()
 ```
 
-Each routed `Capability` exposes the local forwarder address on `.url` while preserving the in-environment address on `.env_url`. Harnesses open `.url` through capability clients so all traffic flows through the control port even when backing daemons bind only to `127.0.0.1`.
+Each routed `Capability` exposes the local forwarder address on `.url` while preserving the in-environment address on `.env_url`. Agents open `.url` through capability clients so all traffic flows through the control port even when backing daemons bind only to `127.0.0.1`.
 
 Read [connecting](/v6/internals/walkthrough#connecting) in the walkthrough for the client handshake, and [Placement](/v6/internals/placement) for how hosts are provisioned.

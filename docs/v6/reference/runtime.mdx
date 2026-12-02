@@ -1,6 +1,6 @@
 ---
 title: "Runtimes"
-description: "Reference for HUD runtimes: LocalRuntime, SubprocessRuntime, DockerRuntime, ModalRuntime, HUDRuntime, HostedRuntime, Shared, and custom providers."
+description: "Reference for HUD runtimes including LocalRuntime, SubprocessRuntime, DockerRuntime, ModalRuntime, HUDRuntime, HostedRuntime, Shared, and custom providers."
 icon: "rocket"
 ---
 
@@ -28,7 +28,7 @@ await taskset.run(agent, runtime=LocalRuntime("env.py"))
 All runtimes import from `hud.runtime` (`LocalRuntime`, `SubprocessRuntime`, `DockerRuntime`, `ModalRuntime`, `HUDRuntime`, `HostedRuntime`, `Shared`, `Runtime`). Calling `DockerRuntime` or `ModalRuntime` directly yields a `DockerEndpoint` (with `.container`) or a `ModalEndpoint` (with `.sandbox`), both exported from `hud.runtime`.
 
 <Note>
-You can often omit `runtime=`. When omitted, HUD infers placement per row:
+You can omit `runtime=` when HUD can infer placement per row:
 
 - A platform taskset (`Taskset.from_api`) runs against its deployed environment over `HUDRuntime`, with the agent loop local.
 - A row whose `runtime_config` sets `image` or `compose` starts under `DockerRuntime`.
@@ -41,7 +41,7 @@ See [evaluating agents](/v6/guides/running-an-eval) and [deploying to the platfo
 
 ## RuntimeConfig
 
-`RuntimeConfig` specifies container launch settings: an image or Compose project, hardware resources, and timeouts. Set it on the runtime (`runtime_config=`) or per row on [`Task.runtime_config`](/v6/reference/tasks#task). The runtime merges both, with task values overriding runtime defaults.
+`RuntimeConfig` specifies container launch settings, including an image or Compose project, hardware resources, and timeouts. Set it on the runtime (`runtime_config=`) or per row on [`Task.runtime_config`](/v6/reference/tasks#task). The runtime merges both, with task values overriding runtime defaults.
 
 ```python
 from hud.runtime import (
@@ -72,7 +72,7 @@ RuntimeConfig(resources=RuntimeResources(tpu=RuntimeTPU(type="v5", topology="2x2
 | --- | --- |
 | `image` | Container image to run. Mutually exclusive with `compose`. |
 | `compose` | `ComposeProject(document, root, service_access)`. Mutually exclusive with `image`. |
-| `resources` | Hardware requests: `cpu`, `memory_mb`, `storage_mb`, `gpu`, `os`, or `tpu`. |
+| `resources` | Hardware requests (`cpu`, `memory_mb`, `storage_mb`, `gpu`, `os`, or `tpu`). |
 | `limits` | `RuntimeLimits(startup_timeout_s, run_timeout_s)`. |
 
 Each provider enforces what it supports and rejects unsupported fields, with two exceptions:
@@ -120,9 +120,11 @@ SubprocessRuntime(source, *, env=None, ready_timeout=300.0)
 
 Starts a fresh child process for each rollout and terminates it afterward.
 
-- `source`: a `.py` file, a directory exporting environments or templates, or an `Environment` whose templates live in one file.
-- `env`: environment name to serve. Defaults to `task.env`.
-- `ready_timeout`: seconds to wait for the process to start serving.
+| Parameter | Description |
+| --- | --- |
+| `source` | A `.py` file, a directory exporting environments or templates, or an `Environment` whose templates are in one file. |
+| `env` | Environment name to serve. Defaults to `task.env`. |
+| `ready_timeout` | Seconds to wait for the process to start serving. |
 
 Each child process runs with its working directory set to the source directory and shares the host filesystem and ports.
 
@@ -132,13 +134,15 @@ Each child process runs with its working directory set to the source directory a
 DockerRuntime(image=None, *, port=8765, run_args=(), bind_mounts=(), compose_service_socket=None, runtime_config=None, env_vars=None)
 ```
 
-- `image`: image name to run. Shorthand for `runtime_config.image`.
-- `port`: container control-channel port (`Dockerfile.hud` defaults to `8765`).
-- `run_args`: extra `docker run` flags, such as `["--gpus", "all"]`. Image environments only.
-- `bind_mounts`: sequence of `DockerBindMount(source, target, read_only=True)` host mounts into the environment (the `main` service in Compose).
-- `compose_service_socket`: host Docker socket passed to a Compose environment that declares `service_access`. Defaults to the local daemon socket, and is required when the daemon is remote.
-- `runtime_config`: `RuntimeConfig` specifying an image or Compose project, resources, and limits.
-- `env_vars`: environment variables injected into the environment (the `main` service in Compose).
+| Parameter | Description |
+| --- | --- |
+| `image` | Image name to run. Shorthand for `runtime_config.image`. |
+| `port` | Container control-channel port (`Dockerfile.hud` defaults to `8765`). |
+| `run_args` | Extra `docker run` flags, such as `["--gpus", "all"]`. Image environments only. |
+| `bind_mounts` | Sequence of `DockerBindMount(source, target, read_only=True)` host mounts into the environment (the `main` service in Compose). |
+| `compose_service_socket` | Host Docker socket passed to a Compose environment that declares `service_access`. Defaults to the local daemon socket, and is required when the daemon is remote. |
+| `runtime_config` | `RuntimeConfig` specifying an image or Compose project, resources, and limits. |
+| `env_vars` | Environment variables injected into the environment (the `main` service in Compose). |
 
 For Compose environments, the `main` service must serve the HUD control channel on `port`. Read [Compose environments](/v6/experimental/compose#runtime-behavior) for build hooks, service access, and security overrides.
 
@@ -148,16 +152,18 @@ For Compose environments, the `main` service must serve the HUD control channel 
 ModalRuntime(image_name=None, *, image=None, command=None, app=None, app_name=None, workdir=None, port=8765, runtime_config=None, env_vars=None, sandbox_secrets=None, registry_secret=None)
 ```
 
-- `image_name`: published Modal image name, such as `ModalRuntime("hud-libero-env")`.
-- `image`: `modal.Image` built lazily on first use.
-- `command`: custom serve command overriding the default `hud serve` entrypoint.
-- `workdir`: working directory inside the sandbox. When omitted, Modal keeps the image `WORKDIR`.
-- `app`: already-running, caller-owned Modal app whose lifecycle `ModalRuntime` does not manage.
-- `app_name`: Modal app name to look up. Defaults to `"hud-envs"` when `app` is omitted. Mutually exclusive with `app`.
-- `port`: in-sandbox control-channel port.
-- `env_vars`: extra environment variables for the sandbox.
-- `sandbox_secrets`: Modal `Secret` objects resolved with `modal.Secret.from_name(...)` so values never pass through the local process. Supported for image runtimes only and rejected for Compose.
-- `registry_secret`: optional Modal `Secret` for pulling private registry images (`REGISTRY_USERNAME` and `REGISTRY_PASSWORD`). Ignored for `modal://` images and Compose.
+| Parameter | Description |
+| --- | --- |
+| `image_name` | Published Modal image name, such as `ModalRuntime("hud-libero-env")`. |
+| `image` | `modal.Image` built lazily on first use. |
+| `command` | Custom serve command overriding the default `hud serve` entrypoint. |
+| `workdir` | Working directory inside the sandbox. When omitted, Modal keeps the image `WORKDIR`. |
+| `app` | Already-running, caller-owned Modal app whose lifecycle `ModalRuntime` does not manage. |
+| `app_name` | Modal app name to look up. Defaults to `"hud-envs"` when `app` is omitted. Mutually exclusive with `app`. |
+| `port` | In-sandbox control-channel port. |
+| `env_vars` | Extra environment variables for the sandbox. |
+| `sandbox_secrets` | Modal `Secret` objects resolved with `modal.Secret.from_name(...)` so values never pass through the local process. Supported for image runtimes only and rejected for Compose. |
+| `registry_secret` | Optional Modal `Secret` for pulling private registry images (`REGISTRY_USERNAME` and `REGISTRY_PASSWORD`). Ignored for `modal://` images and Compose. |
 
 <Accordion title="Running a private Docker image">
 
@@ -192,7 +198,7 @@ Leases your deployed environment on HUD by name and tunnels to its control chann
 HostedRuntime(*, poll_interval=5.0)
 ```
 
-- `poll_interval`: seconds between trace-status polls while the rollout executes remotely.
+`poll_interval` sets the seconds between trace-status polls while the rollout executes remotely.
 
 `HostedRuntime` runs both the environment and the agent remotely on HUD. Your local process submits the rollout and polls the trace until completion.
 
@@ -206,10 +212,12 @@ For long tasks (such as `RuntimeLimits(run_timeout_s=18_000)`), omit `rollout_ti
 Runtime(url, config=None, *, ready_timeout=300.0, headers={})
 ```
 
-- `url`: control-channel address of a running server (`tcp://host:8765`, `tls://host:443`, `ws://...`, or `wss://...`).
-- `config`: the `RuntimeConfig` applied by the provider, when known.
-- `ready_timeout`: seconds to retry connecting until the environment answers. Keyword-only.
-- `headers`: HTTP headers sent on WebSocket handshakes, such as `Authorization`. Keyword-only.
+| Parameter | Description |
+| --- | --- |
+| `url` | Control-channel address of a running server (`tcp://host:8765`, `tls://host:443`, `ws://...`, or `wss://...`). |
+| `config` | The `RuntimeConfig` applied by the provider, when known. |
+| `ready_timeout` | Seconds to retry connecting until the environment answers. Keyword-only. |
+| `headers` | HTTP headers sent on WebSocket handshakes, such as `Authorization`. Keyword-only. |
 
 Provisioned endpoints implement `snapshot_session(session_id)` and `restore_session(session_id, source)` to copy session state to a separate verifier environment. The base `Runtime` treats both as no-ops. `DockerRuntime` and `ModalRuntime` archive `/runtime/sessions/<session id>` (`hud.runtime.sessions.session_dir`) from the actor host and restore it at the same path on the verifier host.
 
@@ -219,8 +227,10 @@ Provisioned endpoints implement `snapshot_session(session_id)` and `restore_sess
 Shared(inner, *, width)
 ```
 
-- `inner`: `Provider` that boots each shared host, such as `DockerRuntime("my-env")`.
-- `width`: maximum concurrent sessions allowed per host.
+| Parameter | Description |
+| --- | --- |
+| `inner` | `Provider` that boots each shared host, such as `DockerRuntime("my-env")`. |
+| `width` | Maximum concurrent sessions allowed per host. |
 
 `Shared` maintains one host per environment and runtime config. The first lease boots the host through `inner` and keeps it alive for the enclosing `async with` scope (or until its `run_timeout_s`), handing every rollout in that scope the same control-channel address. Requests beyond `width` wait for a slot instead of failing, so `group` and `max_concurrent` work normally.
 

@@ -1,6 +1,6 @@
 ---
 title: "Types"
-description: "Reference for HUD serializable types: Run, Grade, Job, Trace, Step, AgentStep, ToolStep, SubagentStep, Answer, and Citation."
+description: "Reference for HUD serializable types including Run, Grade, Job, Trace, Step, AgentStep, ToolStep, SubagentStep, Answer, and Citation."
 icon: "code"
 ---
 
@@ -15,7 +15,7 @@ from hud.environment import Answer
 
 ## `Run`
 
-`Run` is the live rollout handle passed to an agent's `__call__` method alongside the prompt and capabilities (see [the agent seam](/v6/advanced/extending#the-agent-seam)). Per-task capability data, such as a session token, arrives in each capability's `params`. A `Run` is an active handle rather than a result. The rollout returns a graded [`Trace`](#trace).
+`Run` is the live rollout handle passed to an agent's `__call__` method alongside the prompt and capabilities (see [the `Agent` interface](/v6/advanced/extending#the-agent-interface)). Per-task capability data, such as a session token, arrives in each capability's `params`. A `Run` is an active handle rather than a result. The rollout returns a graded [`Trace`](#trace).
 
 | Member | Type | Description |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ Each `run` call creates a new `Job` by default. To group multiple `run` calls un
 
 ## `Trace`
 
-`Trace` is the record of one rollout: an ordered list of `Step` objects plus the final outcome and grade. `rollout` returns a `Trace`, a [`Job`](#job) collects them, and each recorded step streams to HUD as a schema-tagged span.
+`Trace` records one rollout as an ordered list of `Step` objects plus the final outcome and grade. `rollout` returns a `Trace`, a [`Job`](#job) collects them, and each recorded step streams to HUD as a schema-tagged span.
 
 | Member | Type | Description |
 | --- | --- | --- |
@@ -78,15 +78,15 @@ Each `run` call creates a new `Job` by default. To group multiple `run` calls un
 | `slug` | `str \| None` | Task slug used by [`Job.results`](#job) to group traces by task. |
 | `job_id` | `str \| None` | Owning job ID. |
 | `group_id` | `str \| None` | Rollout group ID for GRPO or pass@k runs. |
-| `runtime` | `str \| None` | Execution location: the control-channel URL or `hud://trace/<id>` for hosted runs. |
+| `runtime` | `str \| None` | Control-channel URL, or `hud://trace/<id>` for hosted runs. |
 
 A rollout creates its `Trace` immediately. If a failure occurs in any phase, HUD appends an error step naming the phase, marks the trace errored, and preserves all earlier steps and metadata.
 
 `hud.types.Step` is the shared base step containing `source`, timing, `error`, `messages`, and `task_call` RPC metadata. Agent steps in `hud.agents.types` subclass `Step`:
 
-- **`AgentStep`:** one model turn, with `content`, `reasoning`, `tool_calls`, `finish_reason` (`"stop"`, `"length"`, `"tool_calls"`, `"refusal"`, or `"error"`), `model`, `usage`, and token-level `sample` (on trainable backends).
-- **`ToolStep`:** one tool call (`ToolCall`) paired with its `ToolResult`.
-- **`SubagentStep`:** a complete nested rollout `Trace`.
+- **`AgentStep`.** One model turn, with `content`, `reasoning`, `tool_calls`, `finish_reason` (`"stop"`, `"length"`, `"tool_calls"`, `"refusal"`, or `"error"`), `model`, `usage`, and token-level `sample` (on trainable backends).
+- **`ToolStep`.** One tool call (`ToolCall`) paired with its `ToolResult`.
+- **`SubagentStep`.** A complete nested rollout `Trace`.
 
 Query steps with `trace.final(get)` (returns the latest non-`None` result, which powers `trace.error`) and `trace.collect(get)` (returns all non-`None` results in step order):
 

@@ -86,7 +86,7 @@ async def some_task_1(...):
 	yield result.value
 ```
 
-Every environment follows this same pattern, whether it exposes a shell, a full Linux desktop, or a custom simulator. The [HUD control channel](/v6/internals/control-channel) carries the protocol behind `env.py`, so any harness can connect to any environment.
+Every environment follows this same pattern, whether it exposes a shell, a full Linux desktop, or a custom simulator. The [HUD control channel](/v6/internals/control-channel) carries the protocol behind `env.py`, so any agent can connect to any environment.
 
 </Accordion>
 
@@ -122,7 +122,7 @@ You can iterate locally, scale out on [Modal](https://modal.com/) or a custom ru
 
 <Accordion title="Part 3: Choose your runtime">
 
-You can launch environments in three ways, depending on whether the environment lives on your disk or on the HUD platform.
+You can launch environments in three ways, depending on whether the environment is on your disk or on the HUD platform.
 
 **1. Run from the CLI with `hud eval`.** Pass your `env.py` or `tasks.py` file and select placement with `--runtime`:
 
@@ -153,13 +153,13 @@ hud sync tasks my-taskset
 
 ## 4 · Run your agent
 
-Next, pick the **agent** to evaluate. HUD ships built-in CLI harnesses (`claude_cli`, `codex_cli`, and `pi`) and an inference gateway, so switching models takes one flag or argument.
+Next, pick the **agent** to evaluate. HUD ships built-in CLI agents (`claude_cli`, `codex_cli`, and `pi`) and an inference gateway, so switching models takes one flag or argument.
 
 Each rollout creates a **run** that records a **trace** of every action, observation, and grader score. Running a taskset groups its traces into a **job**. Rollouts execute in parallel with isolation, and runs with a `HUD_API_KEY` stream live to [hud.ai](https://hud.ai).
 
 | Concept | What it is in HUD |
 | --- | --- |
-| [**Agent**](/v6/reference/agents) | A model paired with a harness that drives an environment's capabilities. |
+| [**Agent**](/v6/reference/agents) | A model paired with an agent loop that drives an environment's capabilities. |
 | [**Run**](/v6/reference/types#run) | The live session handle an agent drives while attempting one task. |
 | [**Trace**](/v6/reference/types#trace) | The graded record of one rollout, containing every step and the final reward. |
 | [**Job**](/v6/reference/types#job) | A group of traces from one evaluation run, such as a taskset evaluated by one agent. |

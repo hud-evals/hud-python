@@ -123,7 +123,7 @@ This design gives you two structural guarantees:
 <div className="step-list">
 
 - **The container is the isolation boundary.** The agent's shell runs inside `main`'s workspace, so sibling services are reachable only over the network. A service the agent should access only over HTTP needs no local filesystem tricks because its files do not exist inside `main`.
-- **The Compose document owns the full build graph.** Base images, verifier filesystems, and injected payloads live inside the YAML as build-only services and named contexts, so a single `docker compose build` reproduces every image on any BuildKit host.
+- **The Compose document owns the full build graph.** Base images, verifier filesystems, and injected payloads are declared inside the YAML as build-only services and named contexts, so a single `docker compose build` reproduces every image on any BuildKit host.
 
 </div>
 
@@ -131,7 +131,7 @@ This design gives you two structural guarantees:
 
 **Local `DockerRuntime`** (`hud/runtime/docker.py`) writes override files for `main`'s security options, hardware resources, and an ephemeral host port. It starts the project with `docker compose up --build`, returns the published control-channel address, and removes the project and its volumes when the rollout ends.
 
-Startup waits until every started service with a healthcheck reports healthy. Services gated by `profiles` or set to `scale: 0` are skipped, and an unhealthy service fails startup. Services without a healthcheck are treated as ready once started, allowing one-shot init containers to exit cleanly. The healthcheck wait shares `RuntimeLimits.startup_timeout_s`. Hosted execution starts Compose projects the same way.
+Startup waits until every started service with a healthcheck reports healthy. Services gated by `profiles` or set to `scale: 0` are skipped, and an unhealthy service fails startup. Services without a healthcheck are ready as soon as they start so one-shot init containers can exit cleanly. The healthcheck wait shares `RuntimeLimits.startup_timeout_s`. Hosted execution starts Compose projects the same way.
 
 **Hosted execution** runs under `HostedRuntime`. Pass a JSON `RuntimeConfig` file referencing the Compose project via `hud deploy --runtime-config runtime.json`. `hud deploy` uploads the project root and applies declared `RuntimeResources`. See the [Harbor deploy and sync section](/v6/experimental/harbor#deploy-and-sync) for an example.
 
