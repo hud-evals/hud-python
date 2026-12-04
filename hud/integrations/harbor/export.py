@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from hud.environment.env import Environment
     from hud.eval.task import Task
 
-ALLOWED_PROTOCOLS = ("ssh", "mcp")
+ALLOWED_PROTOCOLS = ("ssh", "mcp", "rua")
 DEFAULT_ANSWER_FILE = "/workspace/answer.txt"
 BUILD_CONTEXT_IGNORE = shutil.ignore_patterns(
     "__pycache__", "*.pyc", ".git", ".venv", "venv", "*.egg-info", ".pytest_cache"
