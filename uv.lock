@@ -662,7 +662,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "asyncssh", specifier = ">=2.23.0,<3" },
-    { name = "cryptography", specifier = ">=43,<51" },
+    { name = "cryptography", specifier = ">=43,<52" },
     { name = "fastmcp", specifier = ">=4.1.2,<4.3" },
     { name = "httpx2", specifier = ">=2.0.0,<3" },
     { name = "keysymdef", specifier = ">=1.2,<2" },
