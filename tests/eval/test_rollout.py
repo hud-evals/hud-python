@@ -4,6 +4,7 @@ deadline did decides the run's reward, status and error."""
 from __future__ import annotations
 
 import asyncio
+import warnings
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +17,7 @@ from hud.agents.types import AgentConfig
 from hud.capabilities import Connection
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime, Runtime
+from hud.utils.exceptions import HudDeprecationWarning
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked
@@ -103,6 +105,39 @@ async def test_the_agent_is_handed_the_prompt_as_turns_and_as_text(
     await ask().run(Reader())
 
     assert handed == [(turns, text)]
+
+
+async def test_an_agent_is_warned_where_it_reads_a_run_member_hud_v0_7_removes() -> None:
+    env = Environment("reading")
+
+    @env.template()
+    async def ask():
+        yield "hi"
+        yield 1.0
+
+    class Writer(Agent):
+        async def __call__(self, run: Run) -> None:
+            run.trace.content = "done"
+
+    class Reader(Agent):
+        async def __call__(self, run: Run) -> None:
+            run.trace.content = run.prompt_text
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        written = await ask().run(Writer())
+        read = await ask().run(Reader())
+
+    warned = [
+        (warning.filename, str(warning.message))
+        for warning in record
+        if warning.category is HudDeprecationWarning
+    ]
+    assert (written.reward, read.reward) == (1.0, 1.0)
+    assert len(warned) == 1, warned
+    ((filename, message),) = warned
+    assert filename == __file__, warned
+    assert message.startswith("`Run.prompt_text` is deprecated and will be removed in hud v0.7.0")
 
 
 @pytest.mark.e2e

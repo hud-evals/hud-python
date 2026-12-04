@@ -9,6 +9,8 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit, urlunsplit
 
+from hud.capabilities.base import warn_versioned_protocol
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -39,6 +41,8 @@ class Connection:
             )
         if not self.capability or self.capability.strip() != self.capability:
             raise ValueError("connection capability must not be empty or padded")
+        # Frames: this, the dataclass __init__, then whoever built the connection.
+        warn_versioned_protocol(self.capability, stacklevel=3)
         parts = urlsplit(self.url)
         if parts.scheme not in {"http", "https"} or parts.hostname is None:
             raise ValueError("connection url must be an HTTP(S) URL with a hostname")

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from hud.environment.utils import FILE_TRACKING_FRAME_LIMIT_BYTES
 from hud.settings import settings
 from hud.telemetry.exporter import export
+from hud.utils.deprecation import warn_deprecated
 from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
@@ -119,6 +120,8 @@ async def file_tracking_observer(client: HudClient, trace_id: str) -> AsyncGener
         yield
         return
 
+    if "file_tracking_interval" in settings.model_fields_set:
+        warn_deprecated("`HUD_FILE_TRACKING_INTERVAL`", "file tracking snapshots every 2 s there")
     stop = asyncio.Event()
 
     async def poll_diffs() -> None:
