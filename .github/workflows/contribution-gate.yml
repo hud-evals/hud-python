@@ -2,7 +2,10 @@ name: Contribution gate
 
 on:
   pull_request_target:
-    types: [opened, reopened]
+    types: [opened, reopened, edited, synchronize]
+
+concurrency:
+  group: contribution-gate-${{ github.event.pull_request.number }}
 
 permissions:
   issues: read
@@ -10,7 +13,7 @@ permissions:
 
 jobs:
   require-actionable-issue:
-    if: github.event.pull_request.user.type != 'Bot'
+    if: github.event.pull_request.user.type != 'Bot' && github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     steps:
       - name: Close PRs that do not fix an actionable issue
