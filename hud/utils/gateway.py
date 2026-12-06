@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from hud.settings import settings
 from hud.telemetry.context import get_trace_headers
+from hud.utils.deprecation import warn_outside_hud
 from hud.utils.exceptions import HudAuthenticationError, HudRequestError
 from hud.utils.platform import Page, PlatformClient
 
@@ -86,6 +87,11 @@ def build_model_client(
     A Bedrock inference-profile ARN as the Anthropic ``model`` needs the AWS credentials
     and cannot use the gateway.
     """
+    warn_outside_hud(
+        "`build_model_client`",
+        "it has no replacement; `build_gateway_client()` returns an OpenAI client for the HUD "
+        "gateway there",
+    )
     _require_provider(provider)
     bedrock = provider == "anthropic" and model is not None and model.startswith("arn:aws:bedrock:")
     if bedrock and gateway:
@@ -136,6 +142,11 @@ GATEWAY_MAX_RETRIES = 6
 
 def build_gateway_client(provider: ModelProvider) -> GatewayClient:
     """A ``provider`` SDK client pointed at the HUD gateway, with trace headers attached."""
+    warn_outside_hud(
+        "`build_gateway_client(provider)`",
+        "call `build_gateway_client()` there, which returns an OpenAI client",
+        change="will lose its `provider` argument",
+    )
     _require_provider(provider)
     if not settings.api_key:
         raise HudAuthenticationError("HUD_API_KEY is required for HUD gateway clients")

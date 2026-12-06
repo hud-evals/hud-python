@@ -36,6 +36,9 @@ COOKBOOKS = ROOT / "cookbooks"
 MODULES = sorted(path for path in COOKBOOKS.rglob("*.py") if ".venv" not in path.parts)
 # The README commands that need no outside account: (cookbook, task source).
 LOCAL_RUNS = [("daytona", "tasks.py")]
+# Names hud v0.7.0 removes with nothing in 0.6 to use instead: they warn, yet a 0.6
+# cookbook has no other way to reach what they do.
+NO_REPLACEMENT_IN_0_6 = {("hud.clients", "connect")}
 
 pytestmark = pytest.mark.e2e
 
@@ -111,7 +114,9 @@ def test_every_hud_name_a_cookbook_module_imports_exists(path: Path) -> None:
     missing = [
         module if name is None else f"{module}.{name}"
         for module, name in imports(path)
-        if module.split(".")[0] == "hud" and not resolves(module, name)
+        if module.split(".")[0] == "hud"
+        and (module, name) not in NO_REPLACEMENT_IN_0_6
+        and not resolves(module, name)
     ]
 
     assert missing == []

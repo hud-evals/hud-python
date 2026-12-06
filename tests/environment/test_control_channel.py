@@ -5,16 +5,18 @@ resume, capability streams tunneled through its port, and malformed frames."""
 from __future__ import annotations
 
 import asyncio
+import warnings
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
 import pytest
 from pydantic import BaseModel
 
-from hud import Environment, Task
+from hud import Environment, Grade, Task
 from hud.capabilities import Capability
 from hud.clients import connect
 from hud.runtime import LocalRuntime
+from hud.utils.exceptions import HudDeprecationWarning
 from tests.environment.conftest import FRAME_LIMIT, encode, wire
 
 if TYPE_CHECKING:
@@ -54,6 +56,93 @@ async def test_start_arguments_arrive_as_their_annotated_types(
         started = await peer.call("tasks.start", {"id": "shout", "args": args})
 
     assert started["result"] == {"prompt": prompt}
+
+
+TEXT = {"type": "text", "text": "hi"}
+# what a template yields first, then grades with (``None`` returns), -> what the
+# warnings say hud v0.7.0 does with it
+TEMPLATE_FORMS: dict[str, tuple[Any, Any, list[str]]] = {
+    "a-text-prompt-and-a-reward": ("hi", lambda: 1.0, []),
+    "prompt-messages-and-a-grade": (
+        [{"role": "user", "content": TEXT}, {"role": "assistant", "content": TEXT}],
+        lambda: Grade(reward=0.5),
+        [],
+    ),
+    "a-start-frame-dict": ({"prompt": "hi", "bindings": {}}, lambda: 1.0, ["start frame dict"]),
+    "a-system-turn": ([{"role": "system", "content": TEXT}], lambda: 1.0, ["yielding the prompt"]),
+    "a-chat-turn-with-string-content": (
+        [{"role": "user", "content": "hi"}],
+        lambda: 1.0,
+        ["yielding the prompt"],
+    ),
+    "a-turn-of-several-blocks": (
+        [{"role": "user", "content": [TEXT, TEXT]}],
+        lambda: 1.0,
+        ["yielding the prompt"],
+    ),
+    "a-grade-without-a-reward": ("hi", lambda: Grade(), ["`Grade` without a reward"]),
+    "no-reward": ("hi", None, ["returning without yielding a reward"]),
+}
+
+
+@pytest.mark.parametrize("form", sorted(TEMPLATE_FORMS))
+async def test_a_template_form_hud_v0_7_refuses_warns_and_still_runs(form: str) -> None:
+    first, grade, expected = TEMPLATE_FORMS[form]
+    env = Environment("forms")
+
+    @env.template()
+    async def task():
+        yield first
+        if grade is not None:
+            yield grade()
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        async with (
+            LocalRuntime(env)(Task(env="forms", id="x")) as runtime,
+            wire(runtime.url) as peer,
+        ):
+            started = await peer.call("tasks.start", {"id": "task", "args": {}})
+            graded = await peer.call("tasks.grade", {"answer": "a"})
+
+    warned = [str(w.message) for w in record if w.category is HudDeprecationWarning]
+    assert "result" in started and "result" in graded, (started, graded)
+    assert len(warned) == len(expected), warned
+    for message, fragment in zip(warned, expected, strict=True):
+        assert fragment in message and "in hud v0.7.0" in message, message
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ({"payload": '{"text": "hi"}'}, ["argument 'payload' sent as a JSON string"]),
+        ({"payload": {"text": "hi"}, "retries": "3"}, []),
+    ],
+    ids=["an-object-sent-as-a-json-string-warns", "values-and-scalar-strings-do-not"],
+)
+async def test_a_task_argument_hud_v0_7_refuses_warns(
+    args: dict[str, Any], expected: list[str]
+) -> None:
+    env = Environment("typed")
+
+    @env.template()
+    async def echo(payload: Payload, retries: int = 0):
+        yield payload.text * (retries or 1)
+        yield 1.0
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        async with (
+            LocalRuntime(env)(Task(env="typed", id="x")) as runtime,
+            wire(runtime.url) as peer,
+        ):
+            started = await peer.call("tasks.start", {"id": "echo", "args": args})
+
+    warned = [str(w.message) for w in record if w.category is HudDeprecationWarning]
+    assert "result" in started, started
+    assert len(warned) == len(expected), warned
+    for message, fragment in zip(warned, expected, strict=True):
+        assert fragment in message and "in hud v0.7.0" in message, message
 
 
 @pytest.mark.parametrize(
