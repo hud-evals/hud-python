@@ -73,7 +73,7 @@ packages = ["hud"]
 
 [project.optional-dependencies]
 modal = [
-    "modal>=1.0,<2",
+    "modal>=1.7,<2",
 ]
 
 [dependency-groups]

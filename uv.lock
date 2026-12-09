@@ -652,7 +652,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.0.0,<3" },
     { name = "keysymdef", specifier = ">=1.2,<2" },
     { name = "mcp", specifier = ">=2.2.0,<3" },
-    { name = "modal", marker = "extra == 'modal'", specifier = ">=1.0,<2" },
+    { name = "modal", marker = "extra == 'modal'", specifier = ">=1.7,<2" },
     { name = "openai", specifier = ">=2.45.0,<4" },
     { name = "packaging", specifier = ">=21.0" },
     { name = "pillow", specifier = ">=11.0.0,<14" },
