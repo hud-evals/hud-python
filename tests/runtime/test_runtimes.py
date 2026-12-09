@@ -37,6 +37,7 @@ from hud.runtime import (
     Shared,
     SubprocessRuntime,
 )
+from hud.runtime.modal import ModalEndpoint
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.envs import source
@@ -75,7 +76,6 @@ def serves(url: str) -> bool:
 async def placed(
     runtime: str, fixture: str, request: pytest.FixtureRequest, startup: int = 120
 ) -> AsyncGenerator[tuple[Provider, Callable[[], Awaitable[bool]]]]:
-    """Place fixture env ``fixture`` on ``runtime``; yield it and its cleanliness check."""
     path = source(fixture)
     log = request.getfixturevalue("tmp_path") / "lifecycle.log"
     request.getfixturevalue("hud_env").set(HUD_FIXTURE_LIFECYCLE=str(log))
@@ -177,7 +177,8 @@ async def placed(
             @asynccontextmanager
             async def recorded(task: Task) -> AsyncGenerator[Runtime]:
                 async with inner(task) as placed_runtime:
-                    sandboxes.append(placed_runtime.params["instance_id"])
+                    assert isinstance(placed_runtime, ModalEndpoint)
+                    sandboxes.append(placed_runtime.sandbox.object_id)
                     yield placed_runtime
 
             async def terminated() -> bool:
@@ -238,7 +239,8 @@ async def test_an_env_that_cannot_serve_fails_the_run_before_the_prompt_and_is_c
         await eventually(nothing_left)
 
     (trace,) = job.traces
-    assert (trace.status, trace.prompt_text, job.errors) == ("error", None, [trace])
+    assert (trace.status, job.errors) == ("error", [trace])
+    assert not any(step.source == "user" for step in trace.steps)
     assert trace.error is not None
     assert trace.error.startswith(("[provisioning] ", "[starting task] "))
 

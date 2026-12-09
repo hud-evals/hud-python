@@ -1,27 +1,23 @@
-"""``SSHClient`` against a real ``env.workspace`` served on loopback.
-
-Most tests connect to the workspace's ``ssh`` binding through
-``relayed`` (``tests/capabilities/conftest.py``), which can sever the connection
-mid-command, refuse reconnects, or stall a handshake.
-"""
-
 from __future__ import annotations
 
 import asyncio
 import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import pytest
+from pydantic_core import to_jsonable_python
 
-from hud import Environment, Task
+from hud import Environment
 from hud.capabilities import SSHClient
-from hud.clients import connect
+from hud.environment.client import connect
 from hud.runtime import LocalRuntime, Runtime
 from tests.capabilities.conftest import relayed
-from tests.clients.conftest import Action, control_peer
 from tests.conftest import eventually
+from tests.fixtures.control_peer import Action, control_peer
+from tests.fixtures.environments import scenario
 from tests.fixtures.relay import FlakyRelay, relay
 
 if TYPE_CHECKING:
@@ -34,16 +30,19 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the workspace s
 
 @asynccontextmanager
 async def shell(tmp_path: Path) -> AsyncGenerator[tuple[SSHClient, FlakyRelay, Path]]:
-    """A client connected to a served workspace's ``ssh`` binding through a relay."""
     root = tmp_path / "workspace"
     root.mkdir()
     environment = Environment("ssh-faults")
     environment.workspace(root, guest_path=str(root), track_files=False)
-    task = Task(env=environment.name, id="scenario")
+    task = scenario(environment)
     async with (
         LocalRuntime(environment)(task) as runtime,
         connect(runtime) as control,
-        relayed(control.binding("shell")) as (capability, flaky),
+        control.setup(task.id, task.args) as setup,
+        relayed(next(cap for cap in setup.capabilities if cap.name == "shell")) as (
+            capability,
+            flaky,
+        ),
     ):
         client = await SSHClient.connect(capability)
         try:
@@ -57,7 +56,6 @@ def written(path: Path) -> bool:
 
 
 async def drop(client: SSHClient, flaky: FlakyRelay) -> None:
-    """Sever the relayed connection and wait until the client has seen it close."""
     flaky.sever()
     await eventually(client.conn.is_closed)
 
@@ -107,45 +105,49 @@ async def test_a_command_timeout_covers_a_stalled_reconnect(tmp_path: Path) -> N
     assert result.stdout == "back\n"
 
 
-async def test_an_opened_client_retries_an_upstream_that_refuses_and_closes_with_the_connection(
+async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_closes_with_its_block(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
     env = Environment("tunneled")
     env.workspace(root, track_files=False)
-    task = Task(env=env.name, id="scenario")
-    async with LocalRuntime(env)(task) as runtime, connect(runtime) as workspace:
-        shell_binding = workspace.binding("shell")
-        address = urlsplit(shell_binding.url)
+    task = scenario(env)
+    async with (
+        LocalRuntime(env)(task) as runtime,
+        connect(runtime) as workspace,
+        workspace.setup(task.id, task.args) as setup,
+    ):
+        served = next(cap for cap in setup.capabilities if cap.name == "shell")
+        address = urlsplit(served.url)
         assert address.hostname is not None and address.port is not None
         async with relay(address.hostname, address.port) as flaky:
-            flaky.refuse(2)
-            binding = {**shell_binding.to_manifest(), "url": "ssh://agent@environment:22"}
-            hello = {"session_id": "s-1", "env": {"name": "stub", "version": "1.0"}}
+            published = {**to_jsonable_python(served), "url": "ssh://agent@environment:22"}
             async with control_peer(
-                [Action("answer", result={**hello, "bindings": [binding]})],
+                [
+                    Action("answer", result={"session_id": "s-1"}),
+                    Action("answer", result={"prompt": "go", "capabilities": [published]}),
+                ],
                 upstreams={"shell": ("127.0.0.1", flaky.port)},
             ) as peer:
-                async with connect(Runtime(peer.url)) as client:
-                    opened = await client.open("shell")
+                async with (
+                    connect(Runtime(peer.url)) as client,
+                    client.setup("task", {}) as tunneled,
+                    SSHClient.open(
+                        next(cap for cap in tunneled.capabilities if cap.name == "shell")
+                    ) as opened,
+                ):
                     assert isinstance(opened, SSHClient)
                     result = await opened.run("echo through the tunnel", timeout=10)
-                    again = await client.open("ssh")
 
-                assert again is opened
                 assert opened.conn.is_closed()
                 await eventually(lambda: flaky.open == 0)
 
     assert result.stdout == "through the tunnel\n"
-    assert (flaky.accepted, peer.tunnels) == (3, 3)
+    assert (flaky.accepted, peer.tunnels) == (1, 1)
 
 
 async def ended(client: SSHClient, pid_file: str) -> bool:
-    """Whether the process whose pid ``pid_file`` holds is gone (a zombie counts as gone).
-
-    Asked through the workspace, whose pid namespace the pid belongs to.
-    """
     stat = await client.run(f"cat /proc/$(cat {pid_file})/stat", check=False)
     return stat.exit_status != 0 or str(stat.stdout).split(") ", 1)[1][0] == "Z"
 

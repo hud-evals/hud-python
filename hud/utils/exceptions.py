@@ -1,7 +1,6 @@
-"""HUD SDK exceptions."""
-
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -26,8 +25,6 @@ class HudException(Exception):
 
 
 class HudRequestError(HudException):
-    """A failed HUD API request."""
-
     def __init__(
         self,
         message: str,
@@ -73,17 +70,14 @@ class HudRequestError(HudException):
         response_headers = dict(response.headers)
 
         response_json = None
-        try:
+        message = f"Request failed with status {status_code}"
+        with contextlib.suppress(ValueError):
             response_json = response.json()
-            detail = response_json.get("detail")
-            if detail:
+        if isinstance(response_json, dict):
+            if detail := response_json.get("detail"):
                 message = f"Request failed: {detail}"
-            else:
-                message = f"Request failed with status {status_code}"
-                if len(response_json) <= 5:
-                    message += f" - JSON response: {response_json}"
-        except Exception:
-            message = f"Request failed with status {status_code}"
+            elif len(response_json) <= 5:
+                message += f" - JSON response: {response_json}"
 
         if context:
             message = f"{context}: {message}"
@@ -105,13 +99,11 @@ class HudAuthenticationError(HudException):
     """Missing or invalid HUD API key."""
 
 
-class HudTimeoutError(HudException):
-    """Request timed out."""
+class HudTimeoutError(HudException): ...
 
 
-class HudNetworkError(HudException):
-    """Network connection issue."""
+class HudNetworkError(HudException): ...
 
 
 class HudDeprecationWarning(FutureWarning):
-    """The HUD API deprecated a route this client calls, or code imported a retired SDK path."""
+    """The HUD API deprecated a route this client calls."""

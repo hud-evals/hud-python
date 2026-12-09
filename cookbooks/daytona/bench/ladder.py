@@ -4,12 +4,8 @@
     PYTHONPATH=. uv run bench/ladder.py --mode rollout  # real Claude rollouts (costs tokens)
     PYTHONPATH=. uv run bench/ladder.py --levels 1,8    # override the ladder
 
-Infra mode measures how sandbox spin-up and the one-SSH-connection-per-sandbox
-transport behave under fan-out. Each worker acquires a sandbox, opens a fresh
-control connection, reads ``client.manifest`` (one real handshake), and exits; no
-agent, no tokens.
-
-Writes ``ladder.csv`` and ``ladder.svg``.
+In infra mode each worker acquires a sandbox and opens one control connection; no agent
+runs. Writes ``ladder.csv`` and ``ladder.svg``.
 """
 
 from __future__ import annotations
@@ -23,8 +19,8 @@ import time
 from pathlib import Path
 
 from daytona import Image
-from hud.agents import ClaudeAgent
-from hud.clients import connect
+from hud.agents import ClaudeCLIAgent
+from hud.environment.client import connect
 
 from env import fix_calc
 from runtime import DaytonaRuntime
@@ -37,15 +33,13 @@ OUT_SVG = Path("ladder.svg")
 
 
 async def one_infra(provider, idx: int) -> dict:
-    """Acquire a sandbox, open a fresh control connection, handshake, tear down."""
     t0 = time.perf_counter()
     row = {"idx": idx, "spin_up_s": None, "connect_s": None, "ok": False, "error": ""}
     try:
         async with provider(fix_calc()) as rt:
             row["spin_up_s"] = time.perf_counter() - t0
             t1 = time.perf_counter()
-            async with connect(rt) as client:
-                assert client.manifest is not None
+            async with connect(rt):
                 row["connect_s"] = time.perf_counter() - t1
             row["ok"] = True
     except Exception as exc:
@@ -59,7 +53,7 @@ async def one_rollout(provider, idx: int) -> dict:
     t0 = time.perf_counter()
     row = {"idx": idx, "spin_up_s": None, "connect_s": None, "ok": False, "error": ""}
     try:
-        job = await fix_calc().run(ClaudeAgent(), runtime=timed)
+        job = await fix_calc().run(ClaudeCLIAgent(), runtime=timed)
         row["ok"] = True
         row["reward"] = job.reward
         row["spin_up_s"] = timed.spin_ups[0] if timed.spin_ups else None
@@ -105,7 +99,6 @@ async def run_level(n: int, mode: str) -> dict:
 
 
 def chart(rows: list[dict]) -> None:
-    """Minimal hand-rolled SVG: throughput bars + median spin-up line."""
     w, h, pad = 640, 320, 56
     plot_w, plot_h = w - 2 * pad, h - 2 * pad
     max_rate = max((r["per_min"] or 0) for r in rows) or 1

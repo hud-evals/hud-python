@@ -1,6 +1,3 @@
-"""The HUD runtime service, hosting an environment this process serves, and a check that a
-process has exited."""
-
 from __future__ import annotations
 
 import asyncio
@@ -22,7 +19,6 @@ TUNNEL = "/runtime/tunnels/{id}"
 
 
 def tunnel(port: int) -> Callable[[WebSocket, dict[str, str]], Awaitable[None]]:
-    """A tunnel endpoint splicing each WebSocket to the control channel on ``port``."""
 
     async def handler(websocket: WebSocket, params: dict[str, str]) -> None:
         del params
@@ -51,15 +47,12 @@ def tunnel(port: int) -> Callable[[WebSocket, dict[str, str]], Awaitable[None]]:
 
 
 def host_on_runtime(services: FakeServices, url: str) -> None:
-    """Let the fake runtime service lease ``sess-1`` and tunnel it to the env served at
-    ``url``."""
     services.route("runtime", "POST", SESSIONS, json={"id": "sess-1"})
     services.route("runtime", "DELETE", SESSION, json={})
     services.websocket("runtime", TUNNEL, tunnel(int(url.rsplit(":", 1)[1])))
 
 
 def gone(pid: int) -> bool:
-    """Whether process ``pid`` has exited (an unreaped zombie counts as exited)."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

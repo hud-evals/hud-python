@@ -3,9 +3,8 @@ from fastmcp import FastMCP
 mcp = FastMCP("hello-mcp")
 
 
-@mcp.tool()
+@mcp.tool(description="Return the value expected by the task.")
 def get_secret() -> str:
-    """Return the value expected by the task."""
     return "harbor-mcp-secret-12345"
 
 

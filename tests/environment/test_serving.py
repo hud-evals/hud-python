@@ -1,12 +1,3 @@
-"""Serving an environment: the entry points that own a process, and the lifecycle they run.
-
-Both entry points, ``python -m hud.environment.server`` (what images run) and
-``hud serve``, are rows of the table below. They resolve a reference in a fixture tree
-whose environments leave a ``stopped-<name>`` marker from a shutdown hook, print
-``HUD_SERVE_PORT=<port>`` once the control channel accepts, and stop cleanly on a
-signal, even with a session still grading.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,8 +9,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from hud import Environment, Task
-from hud.clients import connect
+from hud.environment.client import connect
 from hud.runtime import LocalRuntime
+from hud.utils.process import inherit_environment
 from tests.environment.conftest import wire
 
 if TYPE_CHECKING:
@@ -27,7 +19,6 @@ if TYPE_CHECKING:
 
 
 def declare(name: str) -> str:
-    """Source declaring Environment ``name``, whose shutdown hook leaves a marker in cwd."""
     return (
         "from pathlib import Path\n"
         "from hud import Environment\n"
@@ -102,14 +93,14 @@ async def test_a_serving_process_announces_its_port_and_runs_shutdown_hooks_on_a
         cwd=tree,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, "NO_COLOR": "1"},
+        env=inherit_environment({"NO_COLOR": "1"}),
     )
     try:
         port = await announced_port(process)
         async with wire(f"tcp://127.0.0.1:{port}") as control:
             hello = await control.call("hello", {})
             if grading:
-                await control.call("tasks.start", {"id": "stall", "args": {}})
+                await control.call("tasks.setup", {"id": "stall", "args": {}})
                 await control.send("tasks.grade", {"answer": "x"})
             process.send_signal(stop)
             code = await asyncio.wait_for(process.wait(), timeout=10)
@@ -118,7 +109,7 @@ async def test_a_serving_process_announces_its_port_and_runs_shutdown_hooks_on_a
             process.kill()
             await process.wait()
 
-    assert hello["result"]["env"]["name"] == served_name
+    assert "session_id" in hello["result"]
     assert code == exit_code
     assert [name for name in os.listdir(tree) if name.startswith("stopped-")] == [
         f"stopped-{served_name}"

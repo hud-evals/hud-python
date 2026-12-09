@@ -46,14 +46,13 @@ gateway. Switching models is a single flag, and `hud models list` shows every
 model the gateway knows.
 
 ```bash
-hud eval "My Taskset" claude_cli --model claude-haiku-4-5   # a cheaper model for fast iteration
-hud eval "My Taskset" codex_cli --model gpt-5.6-sol
+hud eval "My Taskset" claude_cli --model claude-sonnet-5-5  # a stronger model than the default
+hud eval "My Taskset" codex_cli --model gpt-6.1-sol
 hud eval "My Taskset" pi --model deepseek/deepseek-v4.1-flash
 ```
 
-`claude`, `openai`, `gemini` and `openai_compatible` still run HUD's
-[provider agents](/v6/reference/agents#provider-agents), which are deprecated and warn when they start.
-From hud v0.7.0, `claude` runs Claude Code and `openai` runs Codex.
+`claude` also runs Claude Code, `openai` Codex and `openai_compatible` Pi; see
+[agent types](/v6/reference/agents#agent-types).
 
 For a custom loop - a fine-tuned model, a framework you already use - see
 [bring your own harness](/v6/advanced/extending#bring-your-own-harness).
@@ -154,7 +153,7 @@ The [runtime reference](/v6/reference/runtime) covers each constructor and how t
 
 `hud eval` starts and stops the env subprocess for you. `hud serve` instead exposes the same control
 channel as a standalone, long-lived process - useful for talking to a running env from a script, testing
-a packaged image by hand, or driving `hud task start` and `hud task grade` yourself.
+or testing a packaged image by hand with `hud eval --runtime tcp://host:port`.
 
 ```bash
 hud serve            # auto-detect env.py, bind :8765

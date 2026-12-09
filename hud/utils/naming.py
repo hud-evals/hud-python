@@ -1,5 +1,3 @@
-"""Names shared across the SDK's surfaces."""
-
 from __future__ import annotations
 
 import re

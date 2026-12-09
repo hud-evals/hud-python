@@ -1,5 +1,3 @@
-"""HTTP request utilities for the HUD API."""
-
 from __future__ import annotations
 
 import asyncio
@@ -14,7 +12,6 @@ import httpx2
 from pydantic import TypeAdapter
 
 from hud.utils.exceptions import (
-    HudAuthenticationError,
     HudDeprecationWarning,
     HudNetworkError,
     HudReplyError,
@@ -43,7 +40,6 @@ _MAX_RETRY_AFTER_SECONDS = 30.0
 def _retry_delay(
     attempt: int, max_retries: int, retry_delay: float, url: str, error_msg: str
 ) -> float:
-    """Calculate and log the shared retry backoff."""
     retry_time = retry_delay * (2 ** (attempt - 1))
     logger.debug(
         "%s from %s, retrying in %.2f seconds (attempt %d/%d)",
@@ -57,7 +53,6 @@ def _retry_delay(
 
 
 def _retry_after_seconds(response: httpx2.Response) -> float | None:
-    """The wait the API advised in ``Retry-After`` (delay-seconds form), capped; None if absent."""
     value = response.headers.get("Retry-After")
     if value is None:
         return None
@@ -73,7 +68,6 @@ def _retry_after_seconds(response: httpx2.Response) -> float | None:
 def _response_retry_wait(
     response: httpx2.Response, attempt: int, max_retries: int, retry_delay: float, url: str
 ) -> float:
-    """Seconds to wait before retrying a response: the advised wait, else the shared backoff."""
     advised = _retry_after_seconds(response)
     if advised is None:
         return _retry_delay(
@@ -108,7 +102,6 @@ _announced_deprecations: set[tuple[str, str, str]] = set()
 
 
 def _warn_if_deprecated(method: str, response: httpx2.Response) -> None:
-    """Warn once per process for each deprecation notice the HUD API sends."""
     if "Deprecation" not in response.headers:
         return
     notice = (
@@ -134,7 +127,6 @@ def _warn_if_deprecated(method: str, response: httpx2.Response) -> None:
 
 
 def _parse_reply(response: httpx2.Response, reply: type[T] | None) -> Any:
-    """The body as ``reply``, or its decoded JSON without one; a 204 or empty body is ``{}``."""
     try:
         payload = {} if response.status_code == 204 or not response.content else response.json()
         return payload if reply is None else TypeAdapter(reply).validate_python(payload)
@@ -150,50 +142,43 @@ def _parse_reply(response: httpx2.Response, reply: type[T] | None) -> Any:
 async def make_request(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
     client: httpx2.AsyncClient | None = None,
-    *,
     reply: type[T],
 ) -> T: ...
 @overload
 async def make_request(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
     client: httpx2.AsyncClient | None = None,
-    *,
     reply: None = None,
 ) -> Any: ...
 async def make_request(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
     client: httpx2.AsyncClient | None = None,
-    *,
     reply: type[T] | None = None,
 ) -> Any:
-    """Send an authenticated request to the HUD API; return the body as ``reply``, or its
-    decoded JSON without one.
+    """Send an authenticated request to the HUD API; return the body as ``reply``, or its JSON.
 
-    Retries 429/502/503/504 responses and network errors, waiting out ``Retry-After`` or
-    backing off exponentially from ``retry_delay`` seconds. Raises
-    ``HudAuthenticationError`` without ``api_key``, ``HudTimeoutError`` on a timeout (not
-    retried), ``HudNetworkError`` when network errors outlast the retries,
-    ``HudReplyError`` for a body that is not JSON or not a ``reply``, and
-    ``HudRequestError`` for any other failure.
+    Retries 429/502/503/504 and network errors, honoring ``Retry-After``. Raises
+    ``HudTimeoutError`` on a timeout, ``HudNetworkError`` past the retries, ``HudReplyError``
+    for a body that is not a ``reply``, and ``HudRequestError`` otherwise.
     """
-    if not api_key:
-        raise HudAuthenticationError("API key is required but not provided")
-
     headers = {"Authorization": f"Bearer {api_key}"}
     attempt = 0
     should_close_client = False
@@ -228,8 +213,6 @@ async def make_request(
                 await asyncio.sleep(
                     _retry_delay(attempt, max_retries, retry_delay, url, f"{kind}: {e}")
                 )
-            except Exception as e:
-                raise HudRequestError(f"Unexpected error: {e!s}") from None
             else:
                 return _parse_reply(response, reply)
         raise HudRequestError(f"Request failed after {max_retries} retries with unknown error")
@@ -242,11 +225,11 @@ async def make_request(
 def make_request_sync(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
-    *,
     client: httpx2.Client | None = None,
     reply: type[T],
 ) -> T: ...
@@ -254,29 +237,26 @@ def make_request_sync(
 def make_request_sync(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
-    *,
     client: httpx2.Client | None = None,
     reply: None = None,
 ) -> Any: ...
 def make_request_sync(
     method: str,
     url: str,
+    *,
+    api_key: str,
     json: Any | None = None,
-    api_key: str | None = None,
     max_retries: int = 4,
     retry_delay: float = 2.0,
-    *,
     client: httpx2.Client | None = None,
     reply: type[T] | None = None,
 ) -> Any:
     """The blocking form of ``make_request``."""
-    if not api_key:
-        raise HudAuthenticationError("API key is required but not provided")
-
     headers = {"Authorization": f"Bearer {api_key}"}
     attempt = 0
     should_close_client = False
@@ -309,8 +289,6 @@ def make_request_sync(
                 if attempt > max_retries:
                     raise HudNetworkError(f"{kind}: {e}") from None
                 time.sleep(_retry_delay(attempt, max_retries, retry_delay, url, f"{kind}: {e}"))
-            except Exception as e:
-                raise HudRequestError(f"Unexpected error: {e!s}") from None
             else:
                 return _parse_reply(response, reply)
         raise HudRequestError(f"Request failed after {max_retries} retries with unknown error")

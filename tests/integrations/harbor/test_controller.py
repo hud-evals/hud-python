@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from hud.agents.base import Agent
-from hud.capabilities import MCPClient, SSHClient
+from hud.capabilities import Capability, MCPClient, SSHClient
 from hud.integrations import harbor
 from hud.runtime import DockerBindMount, DockerRuntime, Shared
 from tests.integrations.harbor.cases import assemble_case, read_expected
@@ -102,8 +102,6 @@ REFUSED = [case for case in CASES if case.startup_error is not None]
 
 
 class Oracle(Agent):
-    """Run the fixture's reference solution; its stdout is the answer."""
-
     def __init__(self, solution: str, *, repeat: int, probe: str | None) -> None:
         super().__init__()
         self.solution = solution
@@ -111,22 +109,23 @@ class Oracle(Agent):
         self.probe = probe
         self.probed: list[list[str]] = []
 
-    async def __call__(self, run: Run) -> None:
+    async def __call__(
+        self, run: Run, shell: Capability[SSHClient], tools: list[Capability[MCPClient]]
+    ) -> None:
         if self.probe is not None:
-            mcp = await run.client.open(self.probe)
-            assert isinstance(mcp, MCPClient)
-            self.probed.append(sorted(tool.name for tool in await mcp.list_tools()))
-        ssh = await run.client.open("ssh")
-        assert isinstance(ssh, SSHClient)
+            probed = next(cap for cap in tools if cap.name == self.probe)
+            async with MCPClient.open(probed) as mcp:
+                self.probed.append(sorted(tool.name for tool in await mcp.list_tools()))
         stdout = ""
-        for session in range(self.repeat):
-            result = await ssh.run(self.solution, check=False)
-            if result.exit_status != 0:
-                raise RuntimeError(
-                    f"solution session {session} exited with {result.exit_status}:\n"
-                    f"{result.stdout}\n{result.stderr}"
-                )
-            stdout = str(result.stdout)
+        async with SSHClient.open(shell) as ssh:
+            for session in range(self.repeat):
+                result = await ssh.run(self.solution, check=False)
+                if result.exit_status != 0:
+                    raise RuntimeError(
+                        f"solution session {session} exited with {result.exit_status}:\n"
+                        f"{result.stdout}\n{result.stderr}"
+                    )
+                stdout = str(result.stdout)
         run.trace.content = stdout
 
 
@@ -139,7 +138,6 @@ def adapted(case: Case, sdk_wheel: Path, tmp_path: Path) -> harbor.AdaptResult:
 
 
 def report(trace: Trace) -> str:
-    """Everything a failed trace says about why, for assertions and their messages."""
     info = trace.grade.info
     return "\n".join(
         str(part)

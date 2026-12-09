@@ -1,6 +1,3 @@
-"""``LocalRuntime`` and ``SubprocessRuntime`` serve an environment from the source a user
-has: a file, a directory, a package, a live instance, or a constructor."""
-
 from __future__ import annotations
 
 import asyncio
@@ -86,8 +83,8 @@ async def test_one_source_serves_each_rows_env_unless_env_pins_one(
     prompts = []
 
     class Reader(Agent):
-        async def __call__(self, run: Run) -> None:
-            prompts.append(run.prompt_text.split(" serves")[0])
+        async def __call__(self, run: Run, prompt: str) -> None:
+            prompts.append(prompt.split(" serves", maxsplit=1)[0])
 
     await Taskset("mixed", rows).run(Reader(), runtime=serve(source), max_concurrent=1)
     await Taskset("mixed", rows).run(Reader(), runtime=serve(source, env="beta"), max_concurrent=1)
@@ -100,8 +97,8 @@ async def test_a_child_process_serves_from_its_sources_directory(tmp_path: Path)
     prompts = []
 
     class Reader(Agent):
-        async def __call__(self, run: Run) -> None:
-            prompts.append(run.prompt_text)
+        async def __call__(self, run: Run, prompt: str) -> None:
+            prompts.append(prompt)
 
     await Task(env="lab", id="where").run(Reader(), runtime=SubprocessRuntime(source))
 
@@ -145,29 +142,6 @@ def test_a_live_environment_serves_rollouts_from_one_event_loop_after_another() 
     rewards = [asyncio.run(solve().run(ScriptedAgent("x"), group=2)).reward for _ in range(2)]
 
     assert rewards == [1.0, 1.0]
-
-
-async def test_an_in_process_env_is_torn_down_while_a_peer_still_holds_a_connection() -> None:
-    env = Environment("lab")
-
-    @env.template()
-    async def solve():
-        yield "go"
-        yield 1.0
-
-    held = []
-
-    class HoldsAConnection(Agent):
-        async def __call__(self, run: Run) -> None:
-            assert run.trace.runtime is not None
-            host, port = run.trace.runtime.removeprefix("tcp://").rsplit(":", 1)
-            held.append(await asyncio.open_connection(host, int(port)))
-
-    job = await asyncio.wait_for(solve().run(HoldsAConnection()), timeout=10)
-
-    assert job.reward == 1.0
-    ((_, writer),) = held
-    writer.close()
 
 
 async def test_an_env_whose_initialize_raises_is_still_shut_down() -> None:

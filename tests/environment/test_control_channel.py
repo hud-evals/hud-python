@@ -1,21 +1,22 @@
-"""The control channel as a peer speaks it: a task's typed start and answer, how a
-session's template is torn down, a request at the frame limit, sessions that drop and
-resume, capability streams tunneled through its port, and malformed frames."""
-
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any, Literal
+import socket
+import struct
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from hud import Environment, Task
+from hud import Environment, Setup, Task
 from hud.capabilities import Capability
-from hud.clients import connect
+from hud.environment import HudProtocolError
+from hud.environment.client import connect
 from hud.runtime import LocalRuntime
-from tests.environment.conftest import FRAME_LIMIT, encode, wire
+from hud.types import Trace
+from tests.environment.conftest import FRAME_LIMIT, encode, session, wire
+from tests.serving import serving
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -30,18 +31,7 @@ class Payload(BaseModel):
     text: str
 
 
-@pytest.mark.parametrize(
-    ("args", "prompt"),
-    [
-        ({"mode": '"upper"', "payload": '{"text":"hello"}', "retries": "3"}, "HELLO!!!"),
-        ({"mode": "lower", "payload": {"text": "HeLLo"}}, "hello"),
-        ({"mode": "upper", "payload": {"text": "hi"}, "retries": None}, "HI"),
-    ],
-    ids=["json-strings-are-parsed-to-their-types", "native-values-validate", "none-is-kept"],
-)
-async def test_start_arguments_arrive_as_their_annotated_types(
-    args: dict[str, Any], prompt: str
-) -> None:
+def typed() -> Environment:
     env = Environment("typed")
 
     @env.template()
@@ -50,10 +40,64 @@ async def test_start_arguments_arrive_as_their_annotated_types(
         yield text + "!" * (retries or 0)
         yield 1.0
 
-    async with LocalRuntime(env)(Task(env="typed", id="x")) as runtime, wire(runtime.url) as peer:
-        started = await peer.call("tasks.start", {"id": "shout", "args": args})
+    return env
 
-    assert started["result"] == {"prompt": prompt}
+
+@pytest.mark.parametrize(
+    ("args", "prompt"),
+    [
+        ({"mode": "lower", "payload": {"text": "HeLLo"}, "retries": "3"}, "hello!!!"),
+        ({"mode": "upper", "payload": {"text": "hi"}, "retries": None}, "HI"),
+    ],
+    ids=["native-values-validate", "none-is-kept"],
+)
+async def test_setup_arguments_arrive_as_their_annotated_types(
+    args: dict[str, Any], prompt: str
+) -> None:
+    async with serving(typed()) as runtime, session(runtime.url) as peer:
+        started = await peer.call("tasks.setup", {"id": "shout", "args": args})
+
+    assert started["result"] == {
+        "prompt": [{"role": "user", "content": {"type": "text", "text": prompt}}],
+        "capabilities": [],
+    }
+
+
+async def test_an_argument_sent_as_a_json_string_is_refused_naming_it() -> None:
+    args = {"mode": "upper", "payload": '{"text": "hello"}'}
+
+    async with serving(typed()) as runtime, session(runtime.url) as peer:
+        refused = await peer.call("tasks.setup", {"id": "shout", "args": args})
+
+    assert "argument 'payload'" in refused["error"]["message"], refused
+
+
+@pytest.mark.parametrize("placement", ["in-process", "served"])
+async def test_a_session_refuses_the_same_way_in_process_and_served(placement: str) -> None:
+    env = Environment("refuses")
+
+    @env.template()
+    async def broken():
+        raise ValueError("no fixture data")
+        yield
+
+    host = (
+        LocalRuntime(env)(Task(env="refuses", id="broken"))
+        if placement == "in-process"
+        else serving(env)
+    )
+    refusals = []
+    async with host as runtime, connect(runtime) as environment:
+        for task_id in ("missing", "broken"):
+            with pytest.raises(HudProtocolError) as refused:
+                async with environment.setup(task_id, {}):
+                    pass
+            refusals.append((refused.value.code, refused.value.message))
+
+    assert refusals == [
+        (-32000, "unknown task: 'missing'"),
+        (-32000, "no fixture data"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -77,10 +121,10 @@ async def test_a_declared_return_type_parses_the_answer_and_keeps_it_raw(
         }
 
     async with (
-        LocalRuntime(env)(Task(env="structured", id="x")) as runtime,
-        wire(runtime.url) as peer,
+        serving(env) as runtime,
+        session(runtime.url) as peer,
     ):
-        await peer.call("tasks.start", {"id": "point"})
+        await peer.call("tasks.setup", {"id": "point"})
         graded = (await peer.call("tasks.grade", {"answer": answer}))["result"]
 
     assert (graded["parsed"], graded["raw"]) == (content, answer)
@@ -89,15 +133,17 @@ async def test_a_declared_return_type_parses_the_answer_and_keeps_it_raw(
 @pytest.mark.parametrize(
     ("method", "params", "reply"),
     [
-        ("tasks.cancel", None, {"cancelled": True}),
-        ("bye", None, {"goodbye": True}),
         ("tasks.grade", {"answer": "x"}, {"score": 1.0}),
-        ("tasks.start", {"id": "hold", "args": {"name": "second"}}, {"prompt": "holding second"}),
+        (
+            "tasks.setup",
+            {"id": "hold", "args": {"name": "second"}},
+            Setup("holding second").model_dump(mode="json"),
+        ),
     ],
-    ids=["cancel", "bye", "grade", "a-new-start"],
+    ids=["grade", "a-new-start"],
 )
 async def test_ending_a_sessions_task_closes_its_template(
-    method: str, params: dict[str, Any] | None, reply: dict[str, Any]
+    method: str, params: dict[str, Any], reply: dict[str, Any]
 ) -> None:
     events = []
     env = Environment("held")
@@ -110,8 +156,8 @@ async def test_ending_a_sessions_task_closes_its_template(
         finally:
             events.append(f"closed {name}")
 
-    async with LocalRuntime(env)(Task(env="held", id="x")) as runtime, wire(runtime.url) as peer:
-        await peer.call("tasks.start", {"id": "hold", "args": {"name": "first"}})
+    async with serving(env) as runtime, session(runtime.url) as peer:
+        await peer.call("tasks.setup", {"id": "hold", "args": {"name": "first"}})
         answered = await peer.call(method, params)
         closed = list(events)
 
@@ -133,51 +179,87 @@ def stalled(events: list[str]) -> Environment:
     return env
 
 
-@pytest.mark.parametrize("ending", ["cancel", "hang-up"])
-async def test_a_grade_still_running_ends_with_its_session(ending: str) -> None:
+async def test_a_grade_still_running_ends_with_its_session() -> None:
     events: list[str] = []
-    async with LocalRuntime(stalled(events))(Task(env="stalled", id="stall")) as runtime:
-        async with wire(runtime.url) as peer:
-            await peer.call("tasks.start", {"id": "stall"})
+    async with serving(stalled(events)) as runtime:
+        async with session(runtime.url) as peer:
+            await peer.call("tasks.setup", {"id": "stall"})
             await peer.send("tasks.grade", {"answer": "x"})
-            if ending == "cancel":
-                await peer.call("tasks.cancel")
-            else:
-                await peer.hang_up()
+            await peer.hang_up()
         closed = list(events)
 
     assert closed == ["closed"]
 
 
+async def test_a_template_whose_cleanup_fails_still_returns_its_grade() -> None:
+    env = Environment("messy")
+
+    @env.template()
+    async def messy():
+        try:
+            yield "go"
+            yield 1.0
+        finally:
+            raise RuntimeError("cleanup failed")
+
+    async with serving(env) as runtime, session(runtime.url) as peer:
+        await peer.call("tasks.setup", {"id": "messy"})
+        graded = await peer.call("tasks.grade", {"answer": "x"})
+
+    assert graded["result"]["score"] == 1.0
+
+
 def start_of_size(size: int) -> dict[str, Any]:
-    """A ``tasks.start`` frame for ``echo`` of exactly ``size`` bytes, without its newline."""
     frame: dict[str, Any] = {
         "jsonrpc": "2.0",
         "id": 1,
-        "method": "tasks.start",
+        "method": "tasks.setup",
         "params": {"id": "echo", "args": {"data": ""}},
     }
     frame["params"]["args"]["data"] = "x" * (size - (len(encode(frame)) - 1))
     return frame
 
 
-async def test_a_request_at_the_frame_limit_round_trips_its_payload() -> None:
+async def test_a_request_at_the_frame_limit_reaches_its_task() -> None:
     env = Environment("limits")
 
     @env.template()
     async def echo(data: str):
-        yield data
+        yield f"{len(data)} {data[-8:]}"
         yield 1.0
 
     frame = start_of_size(FRAME_LIMIT)
-    async with LocalRuntime(env)(Task(env="limits", id="x")) as runtime, wire(runtime.url) as peer:
+    async with serving(env) as runtime, session(runtime.url) as peer:
         await peer.write(encode(frame))
         started = await peer.read()
         graded = await peer.call("tasks.grade", {"answer": "done"})
 
     data = frame["params"]["args"]["data"]
     assert started is not None
-    assert (started["result"]["prompt"], graded["result"]["score"]) == (data, 1.0)
+    (prompt,) = started["result"]["prompt"]
+    assert (prompt["content"]["text"], graded["result"]["score"]) == (
+        f"{len(data)} {data[-8:]}",
+        1.0,
+    )
+
+
+async def test_a_setup_whose_prompt_is_past_the_frame_limit_closes_its_template() -> None:
+    events: list[str] = []
+    env = Environment("oversized")
+
+    @env.template()
+    async def flood():
+        try:
+            yield "x" * FRAME_LIMIT
+            yield 1.0
+        finally:
+            events.append("closed")
+
+    async with serving(env) as runtime, session(runtime.url) as peer:
+        refused = await peer.call("tasks.setup", {"id": "flood"})
+        closed = list(events)
+
+    assert ("error" in refused, closed) == (True, ["closed"])
 
 
 def tagged() -> Environment:
@@ -191,14 +273,35 @@ def tagged() -> Environment:
     return env
 
 
+async def test_grading_other_args_than_the_held_run_grades_a_run_of_those_args() -> None:
+    async with serving(tagged()) as runtime, connect(runtime) as client:
+        async with client.setup("echo", {"tag": "a"}):
+            pass
+        (grade,) = await client.grade("echo", {"tag": "b"}, [Trace(content="x")])
+
+    assert grade.model_extra == {"tag": "b"}
+
+
+async def test_grading_the_held_run_after_a_failed_setup_sets_it_up_again() -> None:
+    async with serving(tagged()) as runtime, connect(runtime) as client:
+        async with client.setup("echo", {"tag": "a"}):
+            pass
+        with pytest.raises(HudProtocolError, match="bad args"):
+            async with client.setup("echo", {"label": "a"}):
+                pass
+        (grade,) = await client.grade("echo", {"tag": "a"}, [Trace(content="x")])
+
+    assert grade.model_extra == {"tag": "a"}
+
+
 async def test_concurrent_sessions_each_grade_their_own_task() -> None:
     async with (
-        LocalRuntime(tagged())(Task(env="sessions", id="echo")) as runtime,
-        wire(runtime.url) as a,
-        wire(runtime.url) as b,
+        serving(tagged()) as runtime,
+        session(runtime.url) as a,
+        session(runtime.url) as b,
     ):
-        await a.call("tasks.start", {"id": "echo", "args": {"tag": "a"}})
-        await b.call("tasks.start", {"id": "echo", "args": {"tag": "b"}})
+        await a.call("tasks.setup", {"id": "echo", "args": {"tag": "a"}})
+        await b.call("tasks.setup", {"id": "echo", "args": {"tag": "b"}})
         graded = [
             (await peer.call("tasks.grade", {"answer": "x"}))["result"]["tag"] for peer in (a, b)
         ]
@@ -206,47 +309,23 @@ async def test_concurrent_sessions_each_grade_their_own_task() -> None:
     assert graded == ["a", "b"]
 
 
-async def test_a_session_dropped_before_its_prompt_is_resumed_by_its_id_and_graded() -> None:
-    async with LocalRuntime(tagged())(Task(env="sessions", id="echo")) as runtime:
-        async with wire(runtime.url) as a:
-            session = (await a.call("hello", {}))["result"]["session_id"]
-            await a.send("tasks.start", {"id": "echo", "args": {"tag": "parked"}})
-            await a.hang_up()
-        async with wire(runtime.url) as b:
-            resumed = (await b.call("hello", {"session_id": session}))["result"]["session_id"]
-            graded = await b.call("tasks.grade", {"answer": "x"})
-
-    assert (resumed, graded["result"]["tag"]) == (session, "parked")
-
-
-async def test_a_plain_grade_adopts_the_only_parked_session() -> None:
-    async with LocalRuntime(tagged())(Task(env="sessions", id="echo")) as runtime:
-        async with wire(runtime.url) as a:
-            await a.call("tasks.start", {"id": "echo", "args": {"tag": "parked"}})
-        async with wire(runtime.url) as b:
-            graded = await b.call("tasks.grade", {"answer": "x"})
-
-    assert graded["result"]["tag"] == "parked"
-
-
-async def test_a_session_with_a_live_connection_cannot_be_resumed() -> None:
+async def test_a_connection_cannot_name_another_connections_session() -> None:
     async with (
-        LocalRuntime(tagged())(Task(env="sessions", id="echo")) as runtime,
+        serving(tagged()) as runtime,
         wire(runtime.url) as a,
         wire(runtime.url) as b,
     ):
-        session = (await a.call("hello", {}))["result"]["session_id"]
-        await a.call("tasks.start", {"id": "echo", "args": {"tag": "a"}})
-        refused = await b.call("hello", {"session_id": session})
+        session_id = (await a.call("hello", {}))["result"]["session_id"]
+        await a.call("tasks.setup", {"id": "echo", "args": {"tag": "a"}})
+        refused = await b.call("hello", {"session_id": session_id})
         graded = await a.call("tasks.grade", {"answer": "x"})
 
-    assert refused["error"]["code"] == -32600
+    assert "hello takes no params" in refused["error"]["message"]
     assert graded["result"]["tag"] == "a"
 
 
 @pytest.fixture
 async def echo_port() -> AsyncIterator[int]:
-    """A daemon on the environment's network that echoes every byte back."""
 
     async def echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -263,10 +342,17 @@ async def echo_port() -> AsyncIterator[int]:
 
 
 def echo_env(port: int) -> Environment:
-    return Environment(
+    env = Environment(
         "echo-env",
-        capabilities=[Capability(name="echo", protocol="rfb/3.8", url=f"rfb://127.0.0.1:{port}")],
+        capabilities=[Capability(name="echo", protocol="rfb", url=f"rfb://127.0.0.1:{port}")],
     )
+
+    @env.template()
+    async def echo():
+        yield "echo"
+        yield 1.0
+
+    return env
 
 
 async def round_trip(host: str | None, port: int | None, payload: bytes) -> bytes:
@@ -284,10 +370,11 @@ async def test_concurrent_tunnel_streams_do_not_interleave(echo_port: int) -> No
 
     env = echo_env(echo_port)
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="scenario")) as runtime,
+        serving(env) as runtime,
         connect(runtime) as client,
+        client.setup("echo", {}) as setup,
     ):
-        binding = urlsplit(client.binding("echo").url)
+        binding = urlsplit(next(cap for cap in setup.capabilities if cap.name == "echo").url)
         echoed = await asyncio.gather(
             *(round_trip(binding.hostname, binding.port, payload) for payload in payloads)
         )
@@ -310,15 +397,40 @@ async def test_raw_bytes_sent_with_the_preface_reach_the_daemon(
     env = echo_env(echo_port)
 
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="tunnel")) as runtime,
+        serving(env) as runtime,
         wire(runtime.url) as stream,
     ):
         await stream.write(encode(preface) + b"raw bytes")
         opened = await stream.read()
         echoed = await asyncio.wait_for(stream.reader.readexactly(9), timeout=30)
 
-    assert opened == {"jsonrpc": "2.0", "id": 1, "result": {"capability": "echo"}}
+    assert opened == {"jsonrpc": "2.0", "id": 1, "result": {}}
     assert echoed == b"raw bytes"
+
+
+async def test_a_tunneled_stream_its_client_resets_ends_at_the_daemon() -> None:
+    ended = asyncio.Event()
+
+    async def daemon(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()
+        ended.set()
+        writer.close()
+
+    server = await asyncio.start_server(daemon, "127.0.0.1", 0)
+    try:
+        async with serving(echo_env(server.sockets[0].getsockname()[1])) as runtime:
+            async with wire(runtime.url) as stream:
+                opened = await stream.call("tunnel.open", {"capability": "echo"})
+                linger = struct.pack("ii", 1, 0)
+                stream.writer.get_extra_info("socket").setsockopt(
+                    socket.SOL_SOCKET, socket.SO_LINGER, linger
+                )
+                stream.writer.transport.abort()
+            await asyncio.wait_for(ended.wait(), timeout=5)
+    finally:
+        server.close()
+
+    assert opened["result"] == {}
 
 
 @pytest.mark.parametrize("frame", [b"\n", b"\xff\n", b"[]\n"], ids=["json", "encoding", "shape"])
@@ -327,7 +439,7 @@ async def test_malformed_frames_close_only_their_connection_without_a_traceback(
     frame: bytes, after_hello: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     env = Environment("malformed")
-    async with LocalRuntime(env)(Task(env="malformed", id="x")) as runtime:
+    async with serving(env) as runtime:
         async with wire(runtime.url) as peer:
             if after_hello:
                 await peer.call("hello")
@@ -335,7 +447,7 @@ async def test_malformed_frames_close_only_their_connection_without_a_traceback(
             assert await peer.read() is None
         async with wire(runtime.url) as healthy:
             response = await healthy.call("hello")
-            assert response["result"]["env"]["name"] == "malformed"
+            assert "session_id" in response["result"]
 
     warnings = [
         record
@@ -344,3 +456,61 @@ async def test_malformed_frames_close_only_their_connection_without_a_traceback(
     ]
     assert len(warnings) == 1
     assert not any(record.exc_info for record in caplog.records)
+
+
+async def test_a_capability_a_run_adds_is_reachable_only_inside_its_setup(echo_port: int) -> None:
+    env = Environment("slots")
+
+    @env.template()
+    async def claim():
+        slot = Capability(name="slot", protocol="rfb", url=f"rfb://127.0.0.1:{echo_port}")
+        yield Setup("go", capabilities=[slot])
+        yield 1.0
+
+    async with serving(env) as runtime, connect(runtime) as client:
+        async with client.setup("claim", {}) as setup:
+            (slot,) = setup.capabilities
+            address = urlsplit(slot.url)
+            echoed = await round_trip(address.hostname, address.port, b"ping")
+        with pytest.raises(OSError):
+            await round_trip(address.hostname, address.port, b"ping")
+
+    assert (echoed, slot.env_url) == (b"ping", f"rfb://127.0.0.1:{echo_port}")
+
+
+async def test_a_template_that_yields_a_frame_dict_is_told_to_yield_a_setup() -> None:
+    env = Environment("released-style")
+
+    @env.template()
+    async def framed():
+        yield {"prompt": "go", "data_files": []}
+        yield 1.0
+
+    async with serving(env) as runtime, connect(runtime) as client:
+        with pytest.raises(HudProtocolError, match=r"first yielded dict; yield a `hud.Setup`"):
+            async with client.setup("framed", {}):
+                pass
+
+
+# A task's annotations resolve in its module, so the hinted type lives at module level.
+Prompt = Annotated[str, Field(json_schema_extra={"x-hud-hint": "prompt"})]
+
+
+async def test_the_manifest_publishes_each_argument_schema_with_its_authors_hints() -> None:
+    env = Environment("hinted")
+
+    @env.template(description="Ask once.")
+    async def ask(prompt: Prompt, tries: int = 1):
+        yield prompt
+        yield 1.0
+
+    async with serving(env) as runtime, session(runtime.url) as peer:
+        listed = await peer.call("manifest")
+
+    (task,) = listed["result"]["tasks"]
+    assert (task["id"], task["description"]) == ("ask", "Ask once.")
+    assert task["args"]["properties"]["prompt"]["x-hud-hint"] == "prompt"
+    assert (task["args"]["required"], task["args"]["properties"]["tries"]["default"]) == (
+        ["prompt"],
+        1,
+    )

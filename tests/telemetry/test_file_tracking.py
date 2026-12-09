@@ -1,6 +1,3 @@
-"""File tracking in a trace: a rollout on a tracked workspace exports what the environment
-set up and what the agent changed as ``filetracking`` spans."""
-
 from __future__ import annotations
 
 import asyncio
@@ -26,12 +23,8 @@ SCHEMA = "hud.filetracking.v1"
 
 
 @pytest.fixture(autouse=True)
-def tracking_often(hud_env: HudEnv, tmp_path: Path) -> None:
-    hud_env.set(
-        HUD_TELEMETRY_ENABLED="1",
-        HUD_TELEMETRY_LOCAL_DIR=str(tmp_path / "spans"),
-        HUD_FILE_TRACKING_INTERVAL="0.05",
-    )
+def local_traces(hud_env: HudEnv, tmp_path: Path) -> None:
+    hud_env.set(HUD_TELEMETRY_ENABLED="1", HUD_TRACE_DIR=str(tmp_path / "spans"))
 
 
 class Writer(Agent):
@@ -50,7 +43,6 @@ class Writer(Agent):
 
 
 def tracked(root: Path, *, track_files: bool = True, seed: int = 0) -> Environment:
-    """A workspace whose task writes ``setup.txt``, and ``seed`` more files, as it starts."""
     env = Environment("tracked")
     env.workspace(root, track_files=track_files)
 
@@ -66,7 +58,6 @@ def tracked(root: Path, *, track_files: bool = True, seed: int = 0) -> Environme
 
 
 def exported(trace: Trace) -> list[tuple[str, dict[str, Any]]]:
-    """The run's file-tracking spans, in order, as (name, payload)."""
     return [
         (span["name"], span["attributes"]["hud.payload"])
         for span in spans(trace.trace_id)
@@ -100,6 +91,34 @@ async def test_a_tracked_rollout_exports_its_setup_a_snapshot_its_diffs_and_deli
     assert [f["path"] for f in payloads["filetracking.capture"]["files"]] == ["report.pdf"]
 
 
+async def test_every_tracked_workspace_reports_its_own_changes(tmp_path: Path) -> None:
+    env = Environment("tracked")
+    env.workspace(tmp_path / "code", track_files=True)
+    env.workspace(tmp_path / "data", name="data", track_files=True)
+
+    @env.template()
+    async def write():
+        yield "write your files"
+        yield 1.0
+
+    class WritesBoth(Agent):
+        async def __call__(self, run: Run) -> None:
+            (tmp_path / "code" / "main.py").write_text("print('hi')\n")
+            (tmp_path / "data" / "rows.csv").write_text("a,b\n")
+            await asyncio.sleep(0.2)
+            run.trace.content = "done"
+
+    trace = await rollout(write(), WritesBoth(), runtime=LocalRuntime(env))
+
+    changed = sorted(
+        patch["path"]
+        for name, payload in exported(trace)
+        if name == "filetracking.diff"
+        for patch in payload["patches"]
+    )
+    assert (trace.reward, changed) == (1.0, ["main.py", "rows.csv"])
+
+
 async def test_a_large_workspace_snapshot_arrives_whole(tmp_path: Path) -> None:
     root = tmp_path / "ws"
 
@@ -131,7 +150,12 @@ async def test_a_tracker_that_cannot_be_reached_exports_nothing_and_the_run_goes
 ) -> None:
     env = Environment("tracked")
     env.add_capability(
-        Capability(name="filetracking", protocol="filetracking/1", url="tcp://127.0.0.1:9")
+        Capability(
+            name="shell",
+            protocol="ssh",
+            url="ssh://127.0.0.1:9",
+            observations={"filetracking": SCHEMA},
+        )
     )
 
     @env.template()

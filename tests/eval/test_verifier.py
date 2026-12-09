@@ -1,8 +1,8 @@
 """Verifier tasks: an agent-less second task whose grade is the run's grade of record.
 
-The actor's ``solve`` grades 0.25 and hands its answer on; the judge's ``verify`` pays
-1.0 only when that answer was ``secret``. A reward of 1.0 proves the actor's result
-reached the verifier.
+The actor's ``solve`` grades 0.25; the judge's ``verify`` receives the actor's answer and
+pays 1.0 only when it was ``secret``. A reward of 1.0 proves the answer reached the
+verifier.
 """
 
 from __future__ import annotations
@@ -13,17 +13,16 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from hud import Environment, Grade, Task
+from hud import Environment, Task
 from hud.runtime import LocalRuntime, Runtime
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable
+    from collections.abc import AsyncGenerator
 
 
 def verified(actor: Environment, judge: Environment) -> Task:
-    """``actor``'s ``solve`` task, with ``judge``'s ``verify`` as its verifier."""
 
     @actor.template()
     async def solve():
@@ -32,8 +31,8 @@ def verified(actor: Environment, judge: Environment) -> Task:
 
     @judge.template()
     async def verify():
-        result = yield ""
-        yield 1.0 if result["answer"] == "secret" else 0.0
+        answer = yield ""
+        yield 1.0 if answer == "secret" else 0.0
 
     task = solve()
     task.verifier = verify()
@@ -88,9 +87,9 @@ async def test_a_verifier_on_the_actors_env_grades_on_the_same_host() -> None:
 
     @env.template()
     async def verify():
-        result = yield ""
+        answer = yield ""
         events.append("verifier graded")
-        yield 1.0 if result["answer"] == "secret" else 0.0
+        yield 1.0 if answer == "secret" else 0.0
 
     task = solve()
     task.verifier = verify()
@@ -98,44 +97,6 @@ async def test_a_verifier_on_the_actors_env_grades_on_the_same_host() -> None:
 
     assert job.traces[0].reward == 1.0
     assert events == ["up", "actor graded", "verifier graded", "down"]
-
-
-@pytest.mark.parametrize(
-    "actor_grade",
-    [
-        pytest.param(lambda answer: {"score": 0.25, "answer": answer}, id="a-frame"),
-        pytest.param(
-            lambda answer: {
-                "score": 0.25,
-                "answer": answer,
-                **dict.fromkeys(("reward", "is_error", "extra"), "kept"),
-            },
-            id="a-frame-with-keys-named-like-fields",
-        ),
-        pytest.param(lambda answer: Grade(reward=0.25, answer=answer), id="a-grade"),
-    ],
-)
-async def test_a_verifier_reads_the_keys_its_actor_grades_with(
-    actor_grade: Callable[[str], object],
-) -> None:
-    env = Environment("verified")
-
-    @env.template()
-    async def solve():
-        answer = yield "answer secret"
-        yield actor_grade(answer)
-
-    @env.template()
-    async def verify():
-        result = yield ""
-        kept = all(result.get(key, "kept") == "kept" for key in ("reward", "is_error", "extra"))
-        yield 1.0 if result["answer"] == "secret" and kept and not result["isError"] else 0.0
-
-    task = solve()
-    task.verifier = verify()
-    job = await task.run(ScriptedAgent("secret"))
-
-    assert job.traces[0].reward == 1.0
 
 
 @pytest.mark.parametrize(
@@ -153,7 +114,7 @@ async def test_a_verifier_reads_the_keys_its_actor_grades_with(
             "scoreless",
             "check",
             1.0,
-            ("[grading] ", "graded with a dict missing a numeric 'score' (keys: ['answer'])"),
+            ("[grading] ", "a grade needs a reward ('score'); got keys ['answer']"),
             True,
             id="a-scoreless-actor-grade",
         ),
@@ -169,7 +130,7 @@ async def test_a_verifier_reads_the_keys_its_actor_grades_with(
             "score",
             "scoreless",
             0.0,
-            ("[verifying] ", "graded with a dict missing a numeric 'score' (keys: ['verdict'])"),
+            ("[verifying] ", "a grade needs a reward ('score'); got keys ['verdict']"),
             False,
             id="a-scoreless-verdict",
         ),
@@ -191,13 +152,13 @@ async def test_the_verdict_is_the_grade_whichever_side_fails(
 
     @judge.template()
     async def verify(verdict: str):
-        result = yield ""
+        answer = yield ""
         if verdict == "raise":
             raise RuntimeError("verifier exploded")
         if verdict == "scoreless":
             yield {"verdict": "pass"}
         else:
-            yield 1.0 if verdict == "check" and result["answer"] == "secret" else 0.0
+            yield 1.0 if verdict == "check" and answer == "secret" else 0.0
 
     task = solve(grading=grading)
     task.verifier = verify(verdict=verdict)
@@ -288,5 +249,32 @@ async def test_a_rollout_timeout_in_teardown_returns_and_lets_teardown_finish(
     release.set()
 
     (trace,) = job.traces
-    assert (trace.reward, trace.stop_reason, trace.error) == (reward, "timeout", error)
+    assert (trace.reward, trace.status, trace.error) == (reward, "timeout", error)
     await eventually(lambda: seen == events)
+
+
+async def test_a_rollout_cancelled_in_the_actors_teardown_never_places_the_verifier() -> None:
+    tearing_down = asyncio.Event()
+    release = asyncio.Event()
+    judged = asyncio.Event()
+    actor = Environment("actor")
+    judge = Environment("judge")
+
+    @actor.shutdown
+    async def actor_down() -> None:
+        tearing_down.set()
+        await release.wait()
+
+    @judge.initialize
+    async def judge_up() -> None:
+        judged.set()
+
+    pending = asyncio.create_task(verified(actor, judge).run(ScriptedAgent("secret")))
+    await tearing_down.wait()
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    release.set()
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(judged.wait(), timeout=2)

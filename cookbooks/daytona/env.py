@@ -1,10 +1,3 @@
-"""A coding task graded by its tests: fix the seeded bugs in calc.py.
-
-Runs the same under LocalRuntime and DaytonaRuntime.
-
-Reward is binary — every test passes or the rollout scores zero.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from hud import Environment
-from hud.agents import ClaudeAgent
+from hud.agents import ClaudeCLIAgent
 from hud.runtime import LocalRuntime
 
 import bugs
@@ -34,11 +27,7 @@ def seed_bug(variant: int) -> list[str]:
 
 
 async def calc_passes() -> bool:
-    """Whether the agent's ``calc.py`` returns the expected value for every test case.
-
-    ``bugs.py`` imports ``calc.py`` in a separate process and prints what it returned;
-    the comparison runs here.
-    """
+    """Whether the agent's ``calc.py`` returns the expected value for every test case."""
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-I",
@@ -76,7 +65,7 @@ async def fix_calc(variant: int = 0):
 
 
 async def test() -> None:
-    job = await fix_calc(variant=0).run(ClaudeAgent(), runtime=LocalRuntime(__file__))
+    job = await fix_calc(variant=0).run(ClaudeCLIAgent(), runtime=LocalRuntime(__file__))
     print("reward:", job.reward)
 
 

@@ -1,29 +1,27 @@
-"""Controller-provided HTTP connections bound to trusted process executions."""
-
 from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import final
 from urllib.parse import urlsplit, urlunsplit
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+from pydantic import field_serializer
+from pydantic.dataclasses import dataclass
 
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 _HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Connection:
-    """An authenticated HTTP endpoint available only to one bound process.
+    """An authenticated HTTP endpoint only one bound process reaches.
 
-    ``url`` and ``headers`` describe the controller-selected upstream. The
-    process receives ``client_url`` instead and never receives the header
-    values. A runtime which cannot enforce process-bound connections must
-    reject the connection rather than expose it workspace-wide.
+    The process gets ``client_url``, never the header values. A runtime that cannot bind a
+    connection to one process must refuse it.
     """
 
     name: str
@@ -67,37 +65,9 @@ class Connection:
 
     @property
     def client_url(self) -> str:
-        """Credential-free URL configured in the bound process."""
         parts = urlsplit(self.url)
         return urlunsplit(("http", self.host, parts.path, "", ""))
 
-    def to_wire(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "capability": self.capability,
-            "url": self.url,
-            "headers": dict(self.headers),
-        }
-
-    @classmethod
-    def from_wire(cls, value: object) -> Connection:
-        if not isinstance(value, dict):
-            raise ValueError("connections must be objects")
-        name = value.get("name")
-        capability = value.get("capability")
-        url = value.get("url")
-        raw_headers = value.get("headers")
-        if not all(isinstance(item, str) for item in (name, capability, url)):
-            raise ValueError("connection name, capability, and url must be strings")
-        if not isinstance(raw_headers, dict) or not all(
-            isinstance(key, str) and isinstance(header_value, str)
-            for key, header_value in raw_headers.items()
-        ):
-            raise ValueError("connection headers must map strings to strings")
-        assert isinstance(name, str) and isinstance(capability, str) and isinstance(url, str)
-        return cls(
-            name=name,
-            capability=capability,
-            url=url,
-            headers=dict(cast("dict[str, str]", raw_headers)),
-        )
+    @field_serializer("headers")
+    def _as_dict(self, headers: Mapping[str, str]) -> dict[str, str]:
+        return dict(headers)

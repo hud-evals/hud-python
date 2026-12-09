@@ -1,5 +1,3 @@
-"""Tests for selected JUnit scoring."""
-
 from pathlib import Path
 
 import pytest

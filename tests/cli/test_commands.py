@@ -1,12 +1,3 @@
-"""What every ``hud`` command does alike: anonymous analytics, an interrupt, asking before it
-changes anything, the error document a failure prints, the error kind a platform status
-maps to, retrying a transient failure, one id per line under ``--quiet``, and never
-echoing a secret it was given.
-
-The CLI owns these contracts once, so each table holds one row per distinct way a command
-reaches them, not one row per command.
-"""
-
 from __future__ import annotations
 
 import json
@@ -18,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from dirty_equals import IsInt, IsStr, IsUUID
 
-from hud import Task, __version__
+from hud import __version__
 from tests.conftest import write_files
 from tests.fixtures.services import Reply
 
@@ -43,28 +34,17 @@ ENVIRONMENT = {
     "env.py": 'from hud import Environment\nenv = Environment("example")\n',
     "Dockerfile.hud": "FROM python:3.12\n",
 }
-MODEL = {
-    "id": "cccccccc-0000-4000-8000-000000000102",
-    "name": "My Sonnet",
-    "model_name": "team/my-sonnet",
-    "sdk_agent_type": "claude",
-    "is_trainable": True,
-    "provider": {"name": "anthropic"},
-}
-
-# name -> (an invocation that fails when signed out, the files it needs)
 FAILING: dict[str, tuple[list[str], dict[str, str]]] = {
-    "version": (["version", "--no-such-option"], {}),  # rejected while parsing
-    "set": (["set", "NOT_A_PAIR"], {}),  # the command raises a usage error
-    "task list": (["task", "list", "--source", "missing.json"], {}),  # a missing file
-    "jobs list": (["jobs", "list"], {}),  # a platform read
-    "deploy": (["deploy", "--no-env", "--yes"], ENVIRONMENT),  # an async command
+    "version": (["version", "--no-such-option"], {}),
+    "set": (["set", "NOT_A_PAIR"], {}),
+    "eval": (["eval", "missing.json", "--dry-run"], {}),
+    "jobs list": (["jobs", "list"], {}),
+    "deploy": (["deploy", "--no-env", "--yes"], ENVIRONMENT),
 }
-# name -> (invocation, files, platform replies read before any change)
 MUTATING: dict[str, tuple[list[str], dict[str, str], dict[str, Any]]] = {
     "deploy": (["deploy", "--no-env"], ENVIRONMENT, {}),
     "eval": (
-        ["eval", "Demo", "openai_compatible", "-m", "scripted"],
+        ["eval", "Demo", "pi"],
         {},
         {
             "GET /v2/tasksets": {"items": [{"id": TASKSET_ID, "name": "Demo"}], "total": 1},
@@ -75,14 +55,13 @@ MUTATING: dict[str, tuple[list[str], dict[str, str], dict[str, Any]]] = {
         },
     ),
     "sync tasks": (
-        ["sync", "tasks"],
-        {"tasks.py": TASKS_PY, ".hud/config.json": json.dumps({"taskset_id": TASKSET_ID})},
+        ["sync", "tasks", TASKSET_ID],
+        {"tasks.py": TASKS_PY},
         {
             f"GET /v2/tasksets/{TASKSET_ID}": {"id": TASKSET_ID, "name": "demo"},
             f"GET /v2/tasksets/{TASKSET_ID}/export": {"name": "demo", "tasks": []},
         },
     ),
-    # Packs the bundle before it asks.
     "harbor import": (
         ["harbor", "import", "tasks", "run-1", "--taskset", "tb2"],
         {"tasks/hello/task.toml": "version = '1.0'\n", "run-1/config.json": "{}"},
@@ -93,23 +72,9 @@ MUTATING: dict[str, tuple[list[str], dict[str, str], dict[str, Any]]] = {
             "GET /v2/tasksets": {"items": [], "total": 0},
         },
     ),
-    # Answers --dry-run before it reaches the platform.
     "jobs cancel": (["jobs", "cancel", JOB_ID], {}, {}),
-    # Asks only when --set changes the head.
-    "models head": (
-        ["models", "head", "team/my-sonnet", "--set", "ckpt-1"],
-        {},
-        {"GET /v2/models": {"items": [MODEL], "total": 1}},
-    ),
 }
-# name -> (invocation, files, platform replies, the ids it prints under ``--quiet``)
 LISTS: dict[str, tuple[list[str], dict[str, str], dict[str, Any], list[str]]] = {
-    "task list": (
-        ["task", "list", "--source", "tasks.py"],
-        {"tasks.py": TASKS_PY.replace("[solve(n=1)]", "[solve(n=1), solve(n=2)]")},
-        {},
-        [Task(env="example", id="solve", args={"n": n}).slug for n in (1, 2)],
-    ),
     "jobs list": (
         ["jobs", "list"],
         {},
@@ -120,7 +85,6 @@ LISTS: dict[str, tuple[list[str], dict[str, str], dict[str, Any], list[str]]] = 
 
 
 def serve(services: FakeServices, replies: dict[str, Any]) -> None:
-    """Answer each ``"METHOD /path"`` with its body, or with ``(status, body)``."""
     for route, reply in replies.items():
         method, path = route.split(" ", 1)
         status, body = reply if isinstance(reply, tuple) else (200, reply)
@@ -133,7 +97,6 @@ def answer_everything(services: FakeServices, reply: Reply) -> None:
 
 
 def failing(name: str, hud: Hud, hud_env: HudEnv) -> list[str]:
-    """The invocation of ``name`` that fails, run signed out."""
     argv, files = FAILING[name]
     write_files(hud.cwd, files)
     hud_env.set(HUD_API_KEY=None)
@@ -141,7 +104,6 @@ def failing(name: str, hud: Hud, hud_env: HudEnv) -> list[str]:
 
 
 def state(hud: Hud, hud_env: HudEnv) -> dict[Path, bytes]:
-    """Every file under the working directory and the user's ``~/.hud``."""
     return {
         path: path.read_bytes()
         for root in (hud.cwd, hud_env.home / ".hud")
@@ -153,7 +115,6 @@ def state(hud: Hud, hud_env: HudEnv) -> dict[Path, bytes]:
 
 @pytest.fixture
 def analytics(services: FakeServices, hud_env: HudEnv) -> FakeServices:
-    """CLI analytics on, posting to the telemetry service."""
     hud_env.set(HUD_CLI_ANALYTICS_ENABLED="1", CI=None)
     services.route("telemetry", "POST", "/sdk-events/cli", json={})
     return services
@@ -168,7 +129,6 @@ def events(services: FakeServices) -> list[dict[str, Any]]:
 
 
 def event(name: str, exit_code: int, error: Any) -> dict[str, Any]:
-    """The anonymous event an invocation of command ``name`` posts."""
     command, _, subcommand = name.partition(" ")
     return {
         "command": command,
@@ -189,9 +149,8 @@ def event(name: str, exit_code: int, error: Any) -> dict[str, Any]:
     [
         (["version"], [event("version", 0, None)]),
         (["secret-name", "arg"], [event("other", 2, "UsageError")]),
-        (["--version"], []),
     ],
-    ids=["a-command", "an-unknown-command-is-not-named", "the-version-flag"],
+    ids=["a-command", "an-unknown-command-is-not-named"],
 )
 def test_what_is_not_a_command_posts_nothing_that_names_it(
     argv: list[str], expected: list[dict[str, Any]], analytics: FakeServices, hud: Hud
@@ -372,8 +331,8 @@ SECRET = "s3cr3t-c0d3"
         ),
         (
             [
-                *("eval", "tasks.py", "openai_compatible", "-m", "custom"),
-                *("-c", f"api_key={SECRET}", "-c", "base_url=http://127.0.0.1:9", "--dry-run"),
+                *("eval", "tasks.py", "claude_cli"),
+                *("-c", f'env={{"TOKEN": "{SECRET}"}}', "--dry-run"),
             ],
             {"tasks.py": TASKS_PY},
             {},

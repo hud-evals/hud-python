@@ -1,11 +1,8 @@
-"""The ``hud`` command: the assembled tree and its entrypoint (``python -m hud.cli``)."""
-
 from __future__ import annotations
 
 import contextlib
 import io
 import json
-import os
 import sys
 import time
 import uuid
@@ -18,22 +15,21 @@ import typer
 from dotenv import dotenv_values
 from packaging.version import parse as parse_version
 
-from hud.cli import CLI, CliError, parse_key_value, set_env_values
-from hud.cli.deploy import deploy_command
-from hud.cli.eval import eval_command
+from hud.cli import CLI, CliError, CLISettings, Identity, parse_key_value, set_env_values
+from hud.cli.deploy import DEPLOY_HELP, deploy_command
+from hud.cli.eval import EVAL_HELP, eval_command
 from hud.cli.harbor import harbor_app
-from hud.cli.init import init_command
-from hud.cli.jobs import cancel_job_command, jobs_app
+from hud.cli.init import INIT_HELP, init_command
+from hud.cli.jobs import jobs_app
 from hud.cli.models import models_app
 from hud.cli.project import project_app
 from hud.cli.qa import qa_app
-from hud.cli.serve import serve_command
+from hud.cli.serve import SERVE_HELP, serve_command
 from hud.cli.sync import sync_app
-from hud.cli.task import task_app
 from hud.cli.trace import trace_app
-from hud.settings import Settings
 from hud.utils.exceptions import HudDeprecationWarning
 from hud.utils.hud_console import HUDConsole
+from hud.utils.platform import PlatformClient
 from hud.version import __version__
 
 if TYPE_CHECKING:
@@ -60,15 +56,6 @@ def set_command(
         ..., help="One or more KEY=VALUE pairs to persist in ~/.hud/.env"
     ),
 ) -> dict[str, object]:
-    """Persist API keys or other variables for HUD to use by default.
-
-    [not dim]Examples:
-        hud set ANTHROPIC_API_KEY=sk-... OPENAI_API_KEY=sk-...
-        hud set HUD_API_KEY=sk-... --json
-
-    Values are stored in ~/.hud/.env and have the lowest precedence: the
-    process environment and a project .env override them.[/not dim]
-    """
     hud_console = HUDConsole()
 
     updates: dict[str, str] = {}
@@ -91,13 +78,22 @@ def set_command(
     return result
 
 
-def version() -> dict[str, str]:
-    """Show HUD CLI version.
+def whoami() -> dict[str, object]:
+    platform = PlatformClient.from_settings()
+    identity = platform.get("/auth/me", Identity)
+    HUDConsole().key_value_table(
+        {
+            "API": platform.api_url,
+            "User": identity.email or str(identity.user_id),
+            "Team": f"{identity.team_name} ({identity.team_slug})",
+            "Role": identity.role,
+        },
+        stderr=False,
+    )
+    return {"api_url": platform.api_url, **identity.model_dump(mode="json")}
 
-    [not dim]Examples:
-        hud version
-        hud version --json[/not dim]
-    """
+
+def version() -> dict[str, str]:
     result = {"name": "hud", "version": __version__}
     HUDConsole().print(f"HUD CLI version: [cyan]{result['version']}[/cyan]", stderr=False)
     return result
@@ -107,20 +103,9 @@ def version() -> dict[str, str]:
 def root_command(
     ctx: typer.Context,
     show_help: bool = typer.Option(False, "--help", help="Show help."),
-    show_version: bool = typer.Option(
-        False, "--version", help="Show version (deprecated; use `hud version`)."
-    ),
 ) -> None:
     if show_help:
         typer.echo(ctx.get_help())
-        raise typer.Exit
-    if show_version:
-        warnings.warn(
-            "`hud --version` is deprecated and will be removed in hud v0.7.0; use `hud version`.",
-            HudDeprecationWarning,
-            stacklevel=2,
-        )
-        version()
         raise typer.Exit
     if ctx.invoked_subcommand is None:
         typer.echo(ctx.get_help())
@@ -128,12 +113,6 @@ def root_command(
 
 
 def underlying_error(error: BaseException) -> BaseException | None:
-    """The exception a command failed with, beneath the exits that report it.
-
-    Typer turns every failure into ``sys.exit(code)``; the original exception
-    survives only on the chain: ``raise Exit(code) from exc`` sets the cause, and
-    exiting inside an ``except`` block sets the context.
-    """
     current: BaseException | None = error
     while isinstance(current, (SystemExit, typer.Exit)):
         current = current.__cause__ or current.__context__
@@ -142,10 +121,6 @@ def underlying_error(error: BaseException) -> BaseException | None:
 
 @contextlib.contextmanager
 def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
-    """Send one anonymous analytics event for the wrapped CLI invocation, unless disabled.
-
-    Exceptions propagate unchanged.
-    """
     started = time.monotonic()
     exit_code = 0
     error_class: str | None = None
@@ -161,14 +136,10 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
         raise
     finally:
         with contextlib.suppress(Exception):
-            settings = Settings()
-            if settings.cli_analytics_enabled:
+            if CLISettings().cli_analytics_enabled:
                 words = [arg for arg in argv[1:] if not arg.startswith("-")]
                 if not words:
-                    flags = {arg.split("=", 1)[0] for arg in argv[1:] if arg.startswith("-")}
-                    tokens: tuple[str, str | None] | None = (
-                        None if "--version" in flags else ("help", None)
-                    )
+                    tokens: tuple[str, str | None] = ("help", None)
                 else:
                     registry = {
                         name: frozenset(getattr(command, "commands", {}))
@@ -182,50 +153,49 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
                             words[1] if len(words) > 1 and words[1] in registry[command] else None
                         )
                         tokens = (command, subcommand)
-                if tokens is not None:
-                    existing = (
-                        dotenv_values(Path.home() / ".hud" / ".env", interpolate=False).get(
-                            _INSTALL_ID_KEY
-                        )
-                        or ""
+                existing = (
+                    dotenv_values(Path.home() / ".hud" / ".env", interpolate=False).get(
+                        _INSTALL_ID_KEY
                     )
-                    try:
-                        install_id = str(uuid.UUID(existing))
-                    except ValueError:
-                        install_id = str(uuid.uuid4())
-                        set_env_values({_INSTALL_ID_KEY: install_id})
-                        sys.stderr.write(_FIRST_RUN_NOTICE + "\n")
-                    command, subcommand = tokens
-                    payload = {
-                        "events": [
-                            {
-                                "command": command,
-                                "subcommand": subcommand,
-                                "exit_code": exit_code,
-                                "error_class": error_class,
-                                "duration_ms": int((time.monotonic() - started) * 1000),
-                                "cli_version": __version__,
-                                "python_version": ".".join(map(str, sys.version_info[:3])),
-                                "os": (
-                                    sys.platform
-                                    if sys.platform in ("linux", "darwin", "win32")
-                                    else "other"
-                                ),
-                                "is_ci": "CI" in os.environ,
-                                "install_id": install_id,
-                            }
-                        ]
-                    }
-                    httpx2.post(
-                        f"{settings.hud_telemetry_url.rstrip('/')}/sdk-events/cli",
-                        json=payload,
-                        timeout=httpx2.Timeout(1.0, connect=0.5),
-                    )
+                    or ""
+                )
+                try:
+                    install_id = str(uuid.UUID(existing))
+                except ValueError:
+                    install_id = str(uuid.uuid4())
+                    set_env_values({_INSTALL_ID_KEY: install_id})
+                    sys.stderr.write(_FIRST_RUN_NOTICE + "\n")
+                command, subcommand = tokens
+                payload = {
+                    "events": [
+                        {
+                            "command": command,
+                            "subcommand": subcommand,
+                            "exit_code": exit_code,
+                            "error_class": error_class,
+                            "duration_ms": int((time.monotonic() - started) * 1000),
+                            "cli_version": __version__,
+                            "python_version": ".".join(map(str, sys.version_info[:3])),
+                            "os": (
+                                sys.platform
+                                if sys.platform in ("linux", "darwin", "win32")
+                                else "other"
+                            ),
+                            "is_ci": CLISettings().ci is not None,
+                            "install_id": install_id,
+                        }
+                    ]
+                }
+                httpx2.post(
+                    f"{PlatformClient.from_settings().telemetry_url.rstrip('/')}/sdk-events/cli",
+                    json=payload,
+                    timeout=httpx2.Timeout(1.0, connect=0.5),
+                )
 
 
 def notify_if_outdated(argv: list[str]) -> None:
-    """Print an upgrade hint when the installed hud is behind PyPI."""
-    if "CI" in os.environ or os.environ.get("HUD_SKIP_VERSION_CHECK"):
+    cli = CLISettings()
+    if cli.ci is not None or cli.skip_version_check:
         return
     if not any(not arg.startswith("-") for arg in argv[1:]):
         return
@@ -243,7 +213,7 @@ def notify_if_outdated(argv: list[str]) -> None:
         if parse_version(latest) > parse_version(__version__):
             tool_install = "uv/tools/" in sys.prefix.replace("\\", "/")
             in_project_venv = not tool_install and (
-                sys.prefix != sys.base_prefix or "VIRTUAL_ENV" in os.environ
+                sys.prefix != sys.base_prefix or cli.virtual_env is not None
             )
             upgrade = "uv sync --upgrade-package hud" if in_project_venv else "uv tool upgrade hud"
             sys.stderr.write(
@@ -292,21 +262,42 @@ def main() -> None:
         app()
 
 
-app.command(name="init")(init_command)
-app.command(name="serve")(serve_command)
-app.command(name="deploy")(deploy_command)
-app.command(name="eval")(eval_command)
-app.add_typer(task_app, name="task")
+app.command(name="init", help=INIT_HELP)(init_command)
+app.command(name="serve", help=SERVE_HELP)(serve_command)
+app.command(name="deploy", help=DEPLOY_HELP)(deploy_command)
+app.command(name="eval", help=EVAL_HELP)(eval_command)
 app.add_typer(project_app, name="project")
 app.add_typer(sync_app, name="sync")
 app.add_typer(harbor_app, name="harbor")
 app.add_typer(qa_app, name="qa")
 app.add_typer(jobs_app, name="jobs")
-app.command(name="cancel", hidden=True, deprecated=True)(cancel_job_command)
 app.add_typer(trace_app, name="trace")
 app.add_typer(models_app, name="models")
-app.command(name="set")(set_command)
-app.command()(version)
+app.command(
+    name="set",
+    help="""Persist API keys or other variables for HUD to use by default.
+
+    [not dim]Examples:
+        hud set ANTHROPIC_API_KEY=sk-... OPENAI_API_KEY=sk-...
+        hud set HUD_API_KEY=sk-... --json
+
+    Values are stored in ~/.hud/.env and have the lowest precedence: the
+    process environment and a project .env override them.[/not dim]""",
+)(set_command)
+app.command(
+    help="""Show the HUD API, user, and team the configured API key acts as.
+
+    [not dim]Examples:
+        hud whoami
+        hud whoami --json[/not dim]""",
+)(whoami)
+app.command(
+    help="""Show HUD CLI version.
+
+    [not dim]Examples:
+        hud version
+        hud version --json[/not dim]""",
+)(version)
 
 if __name__ == "__main__":
     main()

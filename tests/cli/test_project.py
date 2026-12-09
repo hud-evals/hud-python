@@ -1,6 +1,3 @@
-"""``hud project use``: choosing the Project a directory places new work in, and the
-directory link (``.hud/config.json``) that remembers the choice."""
-
 from __future__ import annotations
 
 import json
@@ -27,7 +24,6 @@ PROJECTS = [
 
 @pytest.fixture
 def projects(signed_in: FakeServices) -> FakeServices:
-    """The platform listing ``PROJECTS`` and answering each by id."""
     signed_in.route("api", "GET", "/v2/projects", json={"items": PROJECTS, "total": 3})
     for project in PROJECTS:
         signed_in.route("api", "GET", f"/v2/projects/{project['id']}", json=project)
@@ -107,22 +103,15 @@ def test_a_corrupt_link_is_refused_and_left_alone(projects: FakeServices, hud: H
     assert (hud.cwd / ".hud" / "config.json").read_text() == '{"broken":'
 
 
-def test_an_older_camelcase_link_keeps_its_ids_when_rewritten(
+def test_an_older_camelcase_link_is_refused_and_left_alone(
     projects: FakeServices, hud: Hud
 ) -> None:
     (hud.cwd / ".hud").mkdir()
-    (hud.cwd / ".hud" / "config.json").write_text(
-        json.dumps({"registryId": OTHER_ID, "tasksetId": DEFAULT, "registryName": "old"})
-    )
+    old = json.dumps({"registryId": OTHER_ID, "tasksetId": DEFAULT, "registryName": "old"})
+    (hud.cwd / ".hud" / "config.json").write_text(old)
 
     result = hud("project", "use", "browser-evals", "--json")
 
-    stored = linked(hud)
-    assert result.exit_code == 0, result
-    assert stored is not None
-    assert (stored["registry_id"], stored["taskset_id"], stored["project_id"]) == (
-        OTHER_ID,
-        DEFAULT,
-        BROWSER,
-    )
-    assert "registryName" not in stored
+    assert (result.exit_code, result.json["error"]) == (1, "failure"), result
+    assert "hud 0.6.17 format" in result.json["message"], result
+    assert (hud.cwd / ".hud" / "config.json").read_text() == old

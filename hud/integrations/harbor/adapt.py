@@ -1,5 +1,3 @@
-"""Adapt Harbor task directories into runnable HUD environments."""
-
 from __future__ import annotations
 
 import hashlib
@@ -14,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic_core import to_jsonable_python
 
 from hud.capabilities.base import Capability
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, VISITOR_PORT, Peer
@@ -38,13 +37,6 @@ from hud.runtime.core import (
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
 
-from .build import (
-    ImageResolutionError,
-    image_environment,
-    image_ports,
-    require_docker,
-    resolve_images,
-)
 from .config import (
     Artifact,
     Collect,
@@ -55,6 +47,13 @@ from .config import (
     PhasePolicy,
     VerifierImage,
 )
+from .images import (
+    ImageResolutionError,
+    image_environment,
+    image_ports,
+    require_docker,
+    resolve_images,
+)
 
 LOGGER = logging.getLogger(__name__)
 ASSETS = Path(__file__).parent
@@ -63,7 +62,6 @@ CONTROLLER_ROOT = Path("/controller")
 CONTROLLER_MODULE = "hud.integrations.harbor.env:env"
 MOUNTS_ROOT = Path("/mounts")
 TASK_ROOT = Path("/rootfs")
-# Ports HUD binds in the main service: the egress bridge, its visitor relay and the control channel.
 RESERVED_PORTS = frozenset({BRIDGE_PORT, VISITOR_PORT, DEFAULT_PORT})
 IGNORED = shutil.ignore_patterns(
     "__pycache__",
@@ -201,8 +199,6 @@ class AdaptFinding(BaseModel):
 
 
 class AdaptFailure(BaseModel):
-    """All findings for one Harbor task."""
-
     task: str
     path: Path
     findings: tuple[AdaptFinding, ...]
@@ -210,8 +206,6 @@ class AdaptFailure(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class AdaptResult:
-    """Successful task rows and structured failures from one adaptation."""
-
     taskset: Taskset
     failures: tuple[AdaptFailure, ...]
 
@@ -621,8 +615,6 @@ def adapt(
             isinstance(argument, str) for argument in entrypoint
         ):
             raise ValueError("OCI image Entrypoint must be a list of strings")
-        # Reserved ports an image EXPOSEs are not forwarded; _inspect_task rejects
-        # explicit Compose declarations of them.
         ports = compose_main.tcp_ports | (
             image_ports(resolved.main, image="main image") - RESERVED_PORTS
         )
@@ -669,15 +661,17 @@ def adapt(
                     else {**verifier_phase.environment.env, **verifier_phase.env}
                 ),
             ),
-            capabilities=[
-                Capability.mcp(
-                    name=server.name,
-                    url=cast("str", server.url),
-                    transport=server.transport,
-                ).to_manifest()
-                for server in environment.mcp_servers
-                if server.transport != "stdio"
-            ],
+            capabilities=to_jsonable_python(
+                [
+                    Capability.mcp(
+                        name=server.name,
+                        url=cast("str", server.url),
+                        transport=server.transport,
+                    )
+                    for server in environment.mcp_servers
+                    if server.transport != "stdio"
+                ]
+            ),
             local_aliases=["main"],
             peers=peers,
         )

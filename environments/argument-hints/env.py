@@ -1,18 +1,3 @@
-"""Minimal environment showing what argument hints do.
-
-Three of this template's arguments carry an ``x-hud-hint`` in their JSON
-Schema, which is all it takes for the console to edit them with purpose-built
-controls instead of JSON boxes:
-
-- ``prompt`` -> a text box
-- ``attachments`` -> a picker over the team's data files, with upload
-- ``criteria`` -> a table of grading rows
-
-The environment then does the ordinary work: it pulls the referenced data files
-into the solver's workspace, hands the agent the prompt, and passes the criteria
-straight to ``LLMJudgeGrader``, whose input shape they are.
-"""
-
 from __future__ import annotations
 
 import os
@@ -22,9 +7,9 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
 import httpx
-from hud import Environment
-from hud.graders import EvaluationResult, LLMJudgeGrader, combine
-from hud.settings import settings
+from hud import Environment, Grade
+from hud.graders import LLMJudgeGrader, combine
+from hud.utils.platform import PlatformClient
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 env = Environment(name="argument-hints")
@@ -54,7 +39,7 @@ class StrictModel(BaseModel):
 
 
 class DataFileRef(StrictModel):
-    """One uploaded data file to stage into the workspace."""
+    model_config = ConfigDict(json_schema_extra={"description": "One uploaded data file to stage into the workspace."})
 
     file_id: str = Field(description="Id of the uploaded data file.")
     path: str | None = Field(
@@ -64,12 +49,14 @@ class DataFileRef(StrictModel):
 
 
 class Criterion(StrictModel):
-    """One criterion, exactly as ``LLMJudgeGrader`` takes it."""
+    model_config = ConfigDict(
+        json_schema_extra={"description": "One criterion, exactly as ``LLMJudgeGrader`` takes it."}
+    )
 
     requirement: str = Field(description="What the answer has to do.")
     weight: float = Field(
         default=1.0,
-        description="Share of the score; negative marks an error to penalize.",
+        description="Share of the score, 0 or more.",
     )
 
 
@@ -82,12 +69,10 @@ _ATTACHMENTS = TypeAdapter(list[DataFileRef])
 _CRITERIA = TypeAdapter(list[Criterion])
 
 
-class DataFileError(RuntimeError):
-    """A referenced data file could not be staged."""
+class DataFileError(RuntimeError): ...
 
 
 def _destination(root: Path, relative: str) -> Path:
-    """Resolve a files-directory-relative path, refusing anything that escapes it."""
     candidate = PurePosixPath(relative)
     if candidate.is_absolute() or ".." in candidate.parts or "\\" in relative:
         raise DataFileError(f"unsafe data file path: {relative!r}")
@@ -97,17 +82,17 @@ def _destination(root: Path, relative: str) -> Path:
 async def _stage(
     refs: list[DataFileRef],
     root: Path,
-) -> list[dict[str, str]]:
-    """Pull each referenced file into ``root``; returns the start-frame declarations."""
+) -> list[str]:
     if not refs:
         return []
-    api_key = (settings.api_key or "").strip()
+    platform = PlatformClient.from_settings()
+    api_key = (platform.api_key or "").strip()
     if not api_key:
         raise DataFileError("HUD_API_KEY is unset; the environment cannot read data files")
 
-    base = settings.hud_api_url.rstrip("/")
+    base = platform.api_url.rstrip("/")
     headers = {"Authorization": f"Bearer {api_key}"}
-    declared: list[dict[str, str]] = []
+    staged: list[str] = []
 
     async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
 
@@ -128,7 +113,6 @@ async def _stage(
             url = (await read_json(f"/v2/data/{ref.file_id}/download")).get("url")
             if not isinstance(url, str) or not url:
                 raise DataFileError(f"data file {ref.file_id} has no download url")
-            # The presigned URL carries its own credentials; ours would be rejected.
             async with client.stream("GET", url) as response:
                 if response.is_error:
                     raise DataFileError(f"downloading data file {ref.file_id} failed: {response.status_code}")
@@ -136,17 +120,11 @@ async def _stage(
                     async for chunk in response.aiter_bytes(_CHUNK):
                         out.write(chunk)
 
-            declared.append(
-                {
-                    "path": str(destination.relative_to(WORKSPACE_ROOT)),
-                    "file_id": ref.file_id,
-                }
-            )
-    return declared
+            staged.append(str(destination.relative_to(WORKSPACE_ROOT)))
+    return staged
 
 
-async def _grade(answer: str, question: str, criteria: list[Criterion]) -> EvaluationResult:
-    """Judge the answer against the criteria, which are the grader's own input."""
+async def _grade(answer: str, question: str, criteria: list[Criterion]) -> Grade:
     return await combine(
         LLMJudgeGrader.grade(
             weight=1.0,
@@ -166,28 +144,20 @@ async def review_files(
     attachments: Attachments,
     criteria: Criteria,
 ):
-    """Answer a prompt about uploaded files, graded by weighted criteria."""
     refs = _ATTACHMENTS.validate_python(attachments)
     rows = _CRITERIA.validate_python(criteria)
 
     files_dir = WORKSPACE_ROOT / FILES_DIRNAME
-    # Clear prior tasks' leftovers so staging never writes through a stale symlink.
     shutil.rmtree(files_dir, ignore_errors=True)
     files_dir.mkdir(parents=True)
-    declared = await _stage(refs, files_dir)
+    staged = await _stage(refs, files_dir)
 
-    listing = "\n".join(f"- {entry['path']}" for entry in declared) or "- (none)"
-    # A template that declares no `returns` is sent the agent's final text.
-    answer = yield {
-        "prompt": (
-            f"You have a shell in {WORKSPACE_ROOT}. These files are staged for you:\n"
-            f"{listing}\n\n"
-            "Read what you need, then reply with your answer as your final message.\n\n"
-            f"{prompt}"
-        ),
-        # Declaring the staged files lets the trace viewer read back contents
-        # file tracking cannot carry, such as a PDF's bytes.
-        "data_files": declared,
-    }
+    listing = "\n".join(f"- {path}" for path in staged) or "- (none)"
+    answer = yield (
+        f"You have a shell in {WORKSPACE_ROOT}. These files are staged for you:\n"
+        f"{listing}\n\n"
+        "Read what you need, then reply with your answer as your final message.\n\n"
+        f"{prompt}"
+    )
 
     yield await _grade(str(answer or ""), prompt, rows)

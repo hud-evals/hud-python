@@ -1,11 +1,3 @@
-"""Run the environment the way HUD does, against a small fixture repository.
-
-Tests marked ``sandbox`` serve the real workspace, which refuses to run without
-isolation. They need Linux, root, bubblewrap, and this project's Python
-environment under /usr, the only prefix the sandbox shows the grader (the image
-installs it at /usr/local/venv). Run them in the coding container.
-"""
-
 import os
 import shutil
 import subprocess
@@ -44,7 +36,6 @@ def git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture(scope="session")
 def fixture_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A repository whose ``bug_baseline`` branch is broken and ``bug_golden`` fixes it."""
     repo = tmp_path_factory.mktemp("fixture-repo")
     (repo / "widget.py").write_text("BROKEN = True\n")
     for args in (
@@ -62,7 +53,6 @@ def fixture_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fixture_repo: Path) -> Path:
-    """Configure the environment to clone ``fixture_repo``; returns the agent's repository."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("HUD_TELEMETRY_ENABLED", "0")
     monkeypatch.setenv("REPO_URL", str(fixture_repo))
@@ -73,7 +63,6 @@ def repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fixture_repo: Path) ->
 
 @pytest.fixture
 async def workspace(tmp_path: Path):
-    """An isolated workspace like the environment's, for grading commands directly."""
     root = tmp_path / "workspace"
     served = Workspace(root, guest_path=str(root), network=False, shell_uid=1000, require_isolation=True)
     await served.start()

@@ -1,0 +1,12 @@
+from __future__ import annotations
+
+from pathlib import PurePosixPath
+
+SESSION_STATE_ROOT = PurePosixPath("/runtime/sessions")
+
+
+def session_dir(session_id: str) -> PurePosixPath:
+    """Raise ``ValueError`` unless ``session_id`` is one path component."""
+    if not session_id or session_id in {".", ".."} or "/" in session_id or "\\" in session_id:
+        raise ValueError("runtime session id must be a single path component")
+    return SESSION_STATE_ROOT / session_id

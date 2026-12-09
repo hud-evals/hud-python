@@ -1,9 +1,6 @@
-"""``combine`` — the native subscore combiner."""
-
 from __future__ import annotations
 
 import asyncio
-import warnings
 from collections import Counter
 from collections.abc import Awaitable
 
@@ -13,8 +10,8 @@ from .base import Grade, SubScore
 async def combine(*items: SubScore | Awaitable[SubScore]) -> Grade:
     """Combine subscores into a ``Grade``, awaiting any grader coroutines among them concurrently.
 
-    Positive weights are normalized to sum to ``1.0``; negative weights are penalties.
-    Duplicate names get numeric suffixes.
+    Positive weights must sum to ``1.0`` (within 0.01) and are normalized to it exactly;
+    negative weights are penalties. Duplicate names get numeric suffixes.
     """
     for item in items:
         if not isinstance(item, SubScore | Awaitable):
@@ -29,14 +26,9 @@ async def combine(*items: SubScore | Awaitable[SubScore]) -> Grade:
     positive_weight_sum = sum(item.weight for item in subscores if item.weight > 0)
     if positive_weight_sum <= 0:
         raise ValueError("subscores must include at least one positive weight")
-    # Normalizing silently would hide a likely authoring mistake (0.5/0.3/0.3 meant
-    # as 0.5/0.3/0.2), so warn when the declared weights don't already sum to 1.
     if abs(positive_weight_sum - 1.0) > 0.01:
-        warnings.warn(
-            f"grader weights sum to {positive_weight_sum:.4f}, not 1.0; "
-            f"normalizing, but the effective weights differ from what you set. "
-            f"Make the positive weights sum to 1.0 to silence this.",
-            stacklevel=2,
+        raise ValueError(
+            f"positive subscore weights must sum to 1.0, got {positive_weight_sum:.4f}"
         )
 
     normalized = [
@@ -62,7 +54,6 @@ async def _ready(subscore: SubScore) -> SubScore:
 
 
 def _unique_names(names: list[str]) -> list[str]:
-    """``names`` with every repeated name suffixed ``-1``, ``-2``, ..., skipping names in use."""
     counts = Counter(names)
     taken = set(names)
     last_suffix: dict[str, int] = {}

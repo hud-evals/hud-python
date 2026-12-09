@@ -1,5 +1,3 @@
-"""``LLMJudgeGrader``: per-criterion LLM evaluation through the HUD inference gateway."""
-
 from __future__ import annotations
 
 import asyncio
@@ -7,18 +5,14 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 from hud.utils.gateway import build_gateway_client
 
 from .base import Grader, SubScore
 
-if TYPE_CHECKING:
-    from openai import AsyncOpenAI
-
 logger = logging.getLogger(__name__)
 
-# A whole uppercase MET; an UN or NOT prefix ("not" in any case) makes it UNMET.
 _VERDICT = re.compile(r"\b(UN[_-]?|(?i:not)[\s_-]+)?MET\b")
 
 _SYSTEM_PROMPT = """You evaluate a response against a single criterion and decide \
@@ -51,12 +45,6 @@ class _Criterion:
 
 
 class LLMJudgeGrader(Grader):
-    """Grade an answer against weighted criteria with an LLM judge on the HUD gateway.
-
-    Criteria are judged concurrently, one call each. A negative weight marks an error the
-    answer must not make, and counts as a penalty when the judge finds it.
-    """
-
     name = "LLMJudgeGrader"
 
     @classmethod
@@ -68,16 +56,21 @@ class LLMJudgeGrader(Grader):
         model: str = "claude-sonnet-5-5",
         **unexpected: Any,
     ) -> SubScore:
-        """Evaluate ``answer`` against ``criteria`` via parallel LLM judgments."""
         if unexpected:
             raise TypeError(
                 f"LLMJudgeGrader got unexpected arguments: {', '.join(sorted(unexpected))}"
             )
         parsed = _parse_criteria(criteria)
         if not parsed:
-            return SubScore(name=cls.name, value=0.0, info={"error": "no criteria provided"})
+            raise ValueError("LLMJudgeGrader needs at least one criterion; got none")
+        if penalties := [c.requirement for c in parsed if c.weight < 0]:
+            raise ValueError(
+                f"LLMJudgeGrader criteria need weights of 0 or more, got negative weights for "
+                f"{penalties!r}; grade each penalty as its own negative-weight subscore in "
+                "`combine`"
+            )
 
-        client = cast("AsyncOpenAI", build_gateway_client("openai"))
+        client = build_gateway_client()
         answer_text = str(answer)
 
         async def _judge(criterion: _Criterion) -> SubScore:
@@ -118,10 +111,9 @@ def _parse_criteria(criteria: list[str | tuple[str, float]] | None) -> list[_Cri
 
 
 def _user_prompt(criterion: _Criterion, answer: str, question: str) -> str:
-    criterion_type = "negative" if criterion.weight < 0 else "positive"
     query = f"<query>\n{question}\n</query>\n\n" if question else ""
     return (
-        f"<criterion_type>\n{criterion_type}\n</criterion_type>\n\n"
+        "<criterion_type>\npositive\n</criterion_type>\n\n"
         f"<criterion>\n{criterion.requirement}\n</criterion>\n\n"
         f"{query}"
         f"<response>\n{answer}\n</response>"
@@ -129,7 +121,6 @@ def _user_prompt(criterion: _Criterion, answer: str, question: str) -> str:
 
 
 def _parse_verdict(content: str) -> tuple[bool, str]:
-    """Extract ``(met, explanation)`` from the judge's reply; raise if it has no verdict."""
     text = content.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     start, end = text.find("{"), text.rfind("}")
     if start != -1 and end > start:
@@ -151,15 +142,7 @@ def _parse_verdict(content: str) -> tuple[bool, str]:
 
 
 def _rubric_value(subscores: list[SubScore]) -> float:
-    """Met positive weight minus met penalty weight, over total positive weight, in ``[0, 1]``.
-
-    With only penalties, ``1.0`` minus the met share of penalty weight.
-    """
-    total_positive = sum(max(0.0, subscore.weight) for subscore in subscores)
-    total_negative = sum(abs(subscore.weight) for subscore in subscores if subscore.weight < 0)
-    weighted_sum = sum(subscore.value * subscore.weight for subscore in subscores)
-    if total_positive > 0:
-        return max(0.0, min(1.0, weighted_sum / total_positive))
-    if total_negative > 0:
-        return max(0.0, min(1.0, 1.0 + weighted_sum / total_negative))
-    return 0.0
+    total = sum(subscore.weight for subscore in subscores)
+    if total <= 0:
+        return 0.0
+    return sum(subscore.value * subscore.weight for subscore in subscores) / total

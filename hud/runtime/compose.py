@@ -1,5 +1,3 @@
-"""Typed Docker Compose data used by runtime adapters."""
-
 from __future__ import annotations
 
 import contextlib
@@ -27,6 +25,8 @@ from pydantic import (
     model_validator,
 )
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
+
+from .sessions import SESSION_STATE_ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -182,8 +182,6 @@ class ComposePort(BaseModel):
 
 
 class ComposeService(BaseModel):
-    """The normalized subset of a Compose service that HUD runtimes execute."""
-
     model_config = ConfigDict(extra="allow")
 
     image: str | None = None
@@ -287,8 +285,6 @@ class ComposeService(BaseModel):
 
 
 class ComposeConfig(BaseModel):
-    """Normalized Compose data with unknown fields preserved for native runtimes."""
-
     model_config = ConfigDict(extra="allow")
 
     name: str | None = None
@@ -474,8 +470,6 @@ class ComposeLaunchFiles:
 
 @dataclass(frozen=True, slots=True)
 class DockerBindMount:
-    """A provider-owned bind mount injected into a Docker environment."""
-
     source: Path
     target: PurePosixPath
     read_only: bool = True
@@ -593,12 +587,7 @@ class ComposeProject(BaseModel):
             raise ValueError("Compose project is not available on the local filesystem")
         compose = self.document.resolve()
         volumes: list[dict[str, str | bool]] = [
-            {
-                "type": "volume",
-                "source": "hud-runtime-sessions",
-                "target": target,
-            }
-            for target in ("/runtime/sessions", "/media/hud/sessions")
+            {"type": "volume", "source": "hud-runtime-sessions", "target": str(SESSION_STATE_ROOT)}
         ]
         volumes.extend(mount.compose_volume() for mount in bind_mounts)
         if service_socket is not None:

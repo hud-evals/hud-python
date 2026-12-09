@@ -1,5 +1,3 @@
-"""Example computer-use tasks."""
-
 from env import cua_task
 
 _open_website = cua_task(

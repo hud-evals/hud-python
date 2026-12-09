@@ -1,4 +1,3 @@
-# reward.json wins over reward.txt; only a finite, non-boolean number counts.
 [[case]]
 name = "reward.json over reward.txt"
 reward = 0.75

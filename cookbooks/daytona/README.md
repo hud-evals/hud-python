@@ -7,9 +7,9 @@ every rollout gets its own fresh [Daytona](https://daytona.io) sandbox. One
 The task: a small Python file with seeded bugs, graded by whether it passes
 its tests. The runtime: `runtime.py`, a provider that builds the environment's
 image into a Daytona snapshot, creates a sandbox per rollout, reaches its
-control channel over SSH, and deletes the sandbox afterwards. HUD ships no
-Daytona runtime; this file is the whole integration, and the same shape places
-rollouts on any infrastructure you can start a container on.
+control channel over SSH, and deletes the sandbox afterwards. This file is the
+whole integration, and the same shape places rollouts on any infrastructure you
+can start a container on.
 
 The full measured walkthrough — spin-up ladders to 256 concurrent, warm pools,
 and sizing rules — is [the guide on Daytona's docs](https://www.daytona.io/docs/guides/reinforcement-learning/hud-rl-cookbook). The
@@ -44,6 +44,9 @@ hud eval tasks.py claude                                   # one local rollout, 
 PYTHONPATH=. uv run bench/baseline.py --max-concurrent 24  # every variant on Daytona
 PYTHONPATH=. uv run bench/reap.py --delete                 # clean up stray sandboxes
 ```
+
+The agent is Claude Code: the local rollout needs `claude` on your `PATH`, and
+`Dockerfile.hud` installs it in the sandbox image.
 
 `DaytonaRuntime` builds the snapshot from `Dockerfile.hud` on first run and
 reuses it after. Size it with `resources=Resources(cpu=..., memory=...)`; a task

@@ -1,4 +1,3 @@
-# An image Docker cannot resolve is reported on its task, naming what failed.
 findings = [
   ["broken", "harbor.invalid.image"],
   ["missing-sidecar-image", "harbor.invalid.image"],
@@ -11,6 +10,5 @@ broken = ["registry.invalid/missing"]
 missing-sidecar-image = ["cache", "registry.invalid"]
 verifier-on-arm = ["--platform linux/amd64"]
 
-# A verifier that cannot build on a non-amd64 daemon says how to adapt for one platform.
 [mentions_off_amd64]
 verifier-on-arm = ["DOCKER_DEFAULT_PLATFORM=linux/amd64"]

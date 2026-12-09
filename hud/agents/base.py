@@ -1,9 +1,7 @@
-"""Agent ABC: the rollout contract."""
-
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, ClassVar, Generic, Self, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Self, cast
 
 from typing_extensions import TypeVar
 
@@ -17,11 +15,10 @@ ConfigT_co = TypeVar("ConfigT_co", bound=AgentConfig, covariant=True, default=Ag
 
 
 class Agent(ABC, Generic[ConfigT_co]):
-    """Drives a live ``Run`` by recording its trajectory and final answer.
+    """Drives a live ``Run``, recording its trajectory and final answer.
 
-    Stateless across runs, so one instance drives many concurrent rollouts; the caller owns
-    status, cancellation and grading. ``config`` is the serializable identity ``dump`` and
-    ``load`` round-trip, and subclasses set ``config_cls`` to their config type.
+    The parameters of ``__call__`` after ``run`` are its contract (see ``Run``). One instance
+    drives many concurrent rollouts; ``config`` is the identity ``dump`` and ``load`` round-trip.
     """
 
     config_cls: ClassVar[type[AgentConfig]] = AgentConfig
@@ -31,7 +28,7 @@ class Agent(ABC, Generic[ConfigT_co]):
         self.config = config or cast("ConfigT_co", self.config_cls())
 
     @abstractmethod
-    async def __call__(self, run: Run) -> None:
+    async def __call__(self, run: Run, *args: Any, **kwargs: Any) -> None:
         """Fill ``run.trace`` with the trajectory and final answer."""
 
     def dump(self) -> JsonObject:

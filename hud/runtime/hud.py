@@ -1,5 +1,3 @@
-"""HUD runtime tunnel provider."""
-
 from __future__ import annotations
 
 import contextlib
@@ -11,10 +9,11 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx2
 
-from hud.settings import settings
+from hud.telemetry import is_reporting
 from hud.telemetry.context import get_current_trace_id
+from hud.utils.platform import PlatformClient
 
-from .core import Runtime
+from .core import READY_TIMEOUT_SECONDS, Runtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -23,22 +22,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("hud.runtime")
 
-_RUNTIME_READY_TIMEOUT = 300.0
-
 
 class HUDRuntime:
-    """HUD tunnel placement: local agent loop against a HUD-hosted environment.
-
-    Each acquisition leases a runtime session by environment name and yields the
-    gateway's WebSocket tunnel to its control channel.
-    """
-
-    def __init__(
-        self,
-        *,
-        runtime_url: str | None = None,
-    ) -> None:
-        self.runtime_url = runtime_url
+    def __init__(self) -> None:
         self._warned_unsupported_config = False
 
     def __call__(self, task: Task) -> AbstractAsyncContextManager[Runtime]:
@@ -81,20 +67,14 @@ class HUDRuntime:
                     "defaults",
                     sorted(softly_ignored),
                 )
-        api_key = settings.api_key
-        if not api_key:
-            raise RuntimeError("HUD runtime tunnel requires HUD_API_KEY")
-        runtime_url = (self.runtime_url or settings.hud_runtime_url).rstrip("/")
+        platform = PlatformClient.from_settings()
+        api_key, runtime_url = platform.require_key(), platform.runtime_url
         session_id = await self._create_runtime_session(runtime_url, api_key, task)
         try:
             yield Runtime(
                 _runtime_tunnel_ws_url(runtime_url, session_id),
-                params={
-                    "headers": {"Authorization": f"Bearer {api_key}"},
-                    "session_id": session_id,
-                    "gateway_url": runtime_url,
-                    "ready_timeout": _RUNTIME_READY_TIMEOUT,
-                },
+                ready_timeout=READY_TIMEOUT_SECONDS,
+                headers={"Authorization": f"Bearer {api_key}"},
             )
         finally:
             await self._delete_runtime_session(runtime_url, api_key, session_id)
@@ -102,8 +82,7 @@ class HUDRuntime:
     async def _create_runtime_session(self, runtime_url: str, api_key: str, task: Task) -> str:
         payload: dict[str, Any] = {"environment": task.env}
         trace_id = get_current_trace_id()
-        # Only a trace the platform has registered can own the session.
-        if trace_id is not None and settings.reporting_enabled:
+        if trace_id is not None and is_reporting():
             with contextlib.suppress(ValueError):
                 payload["trace_id"] = str(uuid.UUID(trace_id))
         async with httpx2.AsyncClient(timeout=30.0) as client:

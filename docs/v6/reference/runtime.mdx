@@ -11,7 +11,7 @@ runtime changes.
 ```python
 from hud.runtime import LocalRuntime
 
-await taskset.run(agent, runtime=LocalRuntime("env.py"))   # serve env.py locally, run here
+await taskset.run(agent, runtime=LocalRuntime("env.py"))   # run env.py's tasks in this process
 ```
 
 ## Built-in runtimes
@@ -92,8 +92,30 @@ is best effort: `DockerRuntime` admits against available disk, while providers w
 sizing proceed with their default capacity.
 `HUDRuntime` proceeds on the deployed environment's defaults and warns when it ignores CPU, memory,
 or storage requirements; it rejects GPU, OS, TPU, and `limits`. Modal accepts one GPU type.
-`LocalRuntime` rejects a per-task `runtime_config`.
+Docker and Modal apply `startup_timeout_s` to starting the environment and to waiting for it to
+answer; without it, every runtime waits up to 300 seconds for the environment to answer.
+Docker and Modal tear the environment down after `run_timeout_s`. `LocalRuntime` rejects a
+per-task `runtime_config`.
 Only `HostedRuntime` mounts `data`; every other runtime rejects it.
+
+`run_timeout_s` bounds the lifetime of the provisioned environment, not the complete rollout.
+Without one, `DockerRuntime` sets no lifetime bound, while `ModalRuntime` and HUD-hosted Modal
+rollouts allow the task's agent timeout (`agent_config.timeout_seconds`) plus 3600 seconds for
+startup, grading, and teardown.
+The optional `rollout_timeout` passed to `Task.run` or `Taskset.run` is the execution deadline
+through grading, including submission, queueing, and provisioning. It is not an upper bound on
+method-return latency: cancellation and trace reporting still run after expiry, and `Taskset.run`
+then flushes telemetry. Once a runtime is placed, the limits it applied are checked: `startup_timeout_s` and
+`run_timeout_s` must be less than `rollout_timeout`, and the agent timeout less than the actor's
+`run_timeout_s`. A limit that does not fit ends the rollout as an error trace naming it. Only
+the agent timeout against `rollout_timeout` is checked before anything starts. When `rollout_timeout` is omitted, the
+SDK adds no overall deadline; configured phase limits and limits imposed by the selected runtime
+still apply.
+
+When the SDK owns the environment process, its output is part of the local eval:
+`SubprocessRuntime`, Docker image and Compose runtimes, and Modal image and Compose sandboxes
+stream stdout and stderr directly to the terminal without reformatting them. `LocalRuntime` already shares the eval process's terminal. HUD-hosted
+runtimes retain environment output on the hosted trace instead.
 
 ### Data mounts
 
@@ -120,24 +142,6 @@ RuntimeConfig(
 - `RuntimeDataMode.READONLY`: the folder cannot be written.
 - `RuntimeDataMode.OVERLAY`: the environment can edit, rename and delete freely; the changes are discarded when the rollout ends and never reach the stored folder.
 
-`run_timeout_s` bounds the lifetime of the provisioned environment, not the complete rollout.
-Without one, `DockerRuntime` sets no lifetime bound, while `ModalRuntime` and HUD-hosted Modal
-rollouts allow the task's agent timeout (`agent_config.timeout_seconds`) plus 3600 seconds for
-startup, grading, and teardown.
-The optional `rollout_timeout` passed to `Task.run` or `Taskset.run` is the execution deadline
-through grading, including submission, queueing, and provisioning. It is not an upper bound on
-method-return latency: cancellation and trace reporting still run after expiry, and `Taskset.run`
-then flushes telemetry. When both are set, `run_timeout_s` and other known phase limits must be less
-than `rollout_timeout`; an agent timeout must also be less than the actor environment's
-`run_timeout_s`. Contradictory values fail before execution. When `rollout_timeout` is omitted, the
-SDK adds no overall deadline; configured phase limits and limits imposed by the selected runtime
-still apply.
-
-When the SDK owns the environment process, its output is part of the local eval:
-`SubprocessRuntime`, Docker image and Compose runtimes, and Modal image and Compose sandboxes
-stream stdout and stderr directly to the terminal without reformatting them. `LocalRuntime` already shares the eval process's terminal. HUD-hosted
-runtimes retain environment output on the hosted trace instead.
-
 ## Runtime directory
 
 The constructor for each built-in runtime:
@@ -145,10 +149,12 @@ The constructor for each built-in runtime:
 ### `LocalRuntime`
 
 ```python
-LocalRuntime(source, *, env=None, ready_timeout=120.0)
+LocalRuntime(source, *, env=None, ready_timeout=300.0)
 ```
 
-Runs an environment in the current Python process. `source` can be:
+Runs an environment in the current Python process. The rollout drives its tasks directly, with no
+control channel or tunnels: the agent reaches each capability at the address the environment
+published. `source` can be:
 
 - **A `.py` file or directory:** load the environment from that source.
 - **An `Environment`:** reuse that instance.
@@ -168,7 +174,7 @@ separate Python processes.
 ### `SubprocessRuntime`
 
 ```python
-SubprocessRuntime(source, *, env=None, ready_timeout=120.0)
+SubprocessRuntime(source, *, env=None, ready_timeout=300.0)
 ```
 
 Starts a new process for each rollout and stops it afterward.
@@ -245,10 +251,8 @@ Requires the `modal` extra and a configured token.
 ### `HUDRuntime`
 
 ```python
-HUDRuntime(*, runtime_url=None)
+HUDRuntime()
 ```
-
-- **`runtime_url`** - override the runtime endpoint the tunnel connects to.
 
 The SDK leases your deployed env by name and tunnels to its control channel; the agent loop runs local.
 
@@ -274,16 +278,25 @@ custom `model_client` must use `HUDRuntime` or `LocalRuntime`.
 ### `Runtime`
 
 ```python
-Runtime(url, params=..., config=...)
+Runtime(url, ready_timeout=300, config=None, headers={})
 ```
 
-- **`url`** - control-channel address of an already-running host: `tcp://host:8765`, `tls://host:443` (the same stream inside TLS), or `ws://` / `wss://` (a WebSocket whose binary messages carry it). A WebSocket address sends `params["headers"]` with its handshake.
-- **`params`** - connection-time data a transport may need (auth token, sandbox id).
+- **`url`** - control-channel address of an already-running host: `tcp://host:8765`, `tls://host:443` (the same stream inside TLS), or `ws://` / `wss://` (a WebSocket whose binary messages carry it).
+- **`ready_timeout`** - seconds to keep retrying until the environment answers; a forwarded port
+  can accept before the environment behind it serves.
+- **`config`** - the `RuntimeConfig` its provider applied, when known.
+- **`headers`** - sent with a WebSocket address's handshake, e.g. an `Authorization` header.
 
 Provisioned runtimes expose `snapshot_session(session_id)` and
 `restore_session(session_id, archive)` for transferring session files to an
 independent verifier. The base runtime is a no-op; providers such as Docker and
 Modal implement the transfer directly on their provisioned endpoint.
+
+The files transferred are the session's directory, `/runtime/sessions/<session id>`
+(`hud.runtime.sessions.session_dir`), where task code writes what a verifier placed elsewhere
+needs. A provider that implements the transfer mounts `SESSION_STATE_ROOT` where every process of
+the environment sees it, archives the directory from the actor's host, and restores it at the same
+path on the verifier's.
 
 ### `Shared`
 

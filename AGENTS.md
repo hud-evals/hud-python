@@ -107,13 +107,18 @@ Before calling a change done, check its diff:
 - Public APIs expose user operations and domain concepts, not construction
   stages or compatibility scaffolding.
 - Every new `if`, `try`, nullable mode, or compatibility path earns its keep.
-  Before finishing, remove slop: obvious comments, abnormal defensive checks,
-  broad `try` blocks, type bypasses, deep nesting, and thin wrappers.
-- Comments are rare and explain non-obvious intent. Delete dead code. Decompose
-  a file past 1000 lines when a focused module is there to extract.
-- Docstrings are a one-line summary plus any contract a caller cannot read off
-  the signature. Refer to code as double-backtick literals; skip Sphinx and
-  reStructuredText markup (`:class:` roles, `#:` comments, `::` blocks), since
+  Before finishing, remove slop: abnormal defensive checks, broad `try`
+  blocks, type bypasses, deep nesting, and thin wrappers.
+- No comments. Names, types and structure say what the code means; what code
+  cannot say is a test. Tool directives (`noqa`, `type: ignore`) are not
+  comments and carry no justification. Delete dead code. Decompose a file past
+  1000 lines when a focused module is there to extract.
+- A docstring is a one-line summary, only on public names: none on modules,
+  private names or tests. A contract is a type, validation that fails loud, or
+  a test, never prose; rationale belongs in the design doc or the user docs.
+  Text the code reads at runtime (command help, tool descriptions, schema
+  descriptions) is an explicit argument, not a docstring. Refer to code as
+  double-backtick literals; skip Sphinx and reStructuredText markup, since
   nothing here renders it.
 - Use `uv` for Python commands; do not rely on an activated virtualenv. Run
   commands from the repository root.
@@ -132,10 +137,10 @@ uv run ty check
 
 ## Repository map
 
-- Core flow: `hud/environment/` (spec: capabilities, tasks, serving) →
-  `hud/eval/` (engine: rollout, jobs) placing work through `hud/runtime/`
-  (providers) → `hud/agents/` (harnesses), connected by `hud/capabilities/`
-  and `hud/clients/`.
+- Core flow: `hud/environment/` (spec: capabilities, tasks, serving, and
+  its sessions, in process or over the control channel) → `hud/eval/`
+  (engine: rollout, jobs) placing work through `hud/runtime/` (providers and
+  transport) → `hud/agents/` (harnesses), connected by `hud/capabilities/`.
 - `hud/cli/` is the Typer surface over the same modules.
 - `hud/integrations/` holds adapters for external task formats.
 - `tests/` mirrors the SDK's subsystems; `tests/fixtures` holds fixture

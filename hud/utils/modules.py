@@ -1,5 +1,3 @@
-"""Load authored Python source files and directories."""
-
 from __future__ import annotations
 
 import contextlib
@@ -17,8 +15,6 @@ LOGGER = logging.getLogger(__name__)
 
 _SKIP_STEMS = {"conftest", "setup", "__init__", "__main__"}
 
-# Import roots of loaded sources. A cached module from another of these belongs to
-# another source; one from the stdlib or an installed package does not.
 _source_roots: set[Path] = set()
 
 

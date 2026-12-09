@@ -1,5 +1,3 @@
-"""Agents with fixed answers."""
-
 from __future__ import annotations
 
 import asyncio
@@ -12,8 +10,6 @@ if TYPE_CHECKING:
 
 
 class ScriptedAgent(Agent):
-    """Answers every run with ``answer``, after waiting ``delay`` seconds."""
-
     def __init__(self, answer: str = "", *, delay: float = 0.0) -> None:
         super().__init__()
         self._answer = answer

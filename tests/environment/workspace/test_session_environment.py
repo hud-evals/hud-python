@@ -1,25 +1,18 @@
-"""What environment a process the workspace starts sees.
-
-HUD's own variables in the serving process are a credential leak where they hold
-a key, and a tell everywhere else: an agent that finds ``HUD_`` anything knows
-what is running it. So no entry point hands them on. What the task declares is
-the task's, HUD-shaped name or not, and the image's ``PATH`` (the interpreters
-and tools the task installed) reaches every process.
-"""
-
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Environment, Task
+from hud import Environment
 from hud.capabilities import Connection, SSHClient
-from hud.clients import connect
+from hud.environment.client import connect
 from hud.environment.process_guard import process_connections_supported
 from hud.runtime import LocalRuntime
+from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX
+from tests.fixtures.environments import scenario
 
 from .conftest import shell
 
@@ -31,8 +24,6 @@ if TYPE_CHECKING:
 
 TASK_ENV = {"WORKSPACE_ENV": "present", "HUD_TASK_DECLARED": "mine"}
 
-# What the workspace handed the session's shell, read before a login profile
-# rewrites it where /proc shows it (Debian's /etc/profile resets PATH).
 SHELL_ENV = "if [ -r /proc/$$/environ ]; then tr '\\0' '\\n' < /proc/$$/environ; else env; fi"
 
 
@@ -69,7 +60,7 @@ async def bound_connection_session(root: Path) -> dict[str, str]:
         pytest.skip("process connection guards are unavailable")
     connection = Connection(
         name="inference",
-        capability="ssh",
+        capability="shell",
         url="http://127.0.0.1:9",
         headers={"Authorization": "Bearer scoped-runtime-token"},
     )
@@ -77,12 +68,13 @@ async def bound_connection_session(root: Path) -> dict[str, str]:
     env.workspace(
         root, env=TASK_ENV, allowed_hosts={"pypi.org"}, require_isolation=True, track_files=False
     )
+    task = scenario(env)
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="bound")) as runtime,
+        LocalRuntime(env)(task) as runtime,
         connect(runtime) as client,
+        client.setup(task.id, task.args) as setup,
+        SSHClient.open(next(cap for cap in setup.capabilities if cap.name == "shell")) as ssh,
     ):
-        await client.bind((connection,))
-        ssh = cast("SSHClient", await client.open("shell"))
         process = await ssh.create_process(SHELL_ENV, connections=(connection,))
         return parsed((await process.wait(check=True)).stdout or b"")
 
@@ -164,7 +156,7 @@ async def test_hud_configuration_never_reaches_a_process_but_the_task_env_and_pa
     hud_env.set(
         HUD_API_KEY="super-secret",
         ORDINARY="kept",
-        PATH=f"/task/bin{os.pathsep}{os.environ['PATH']}",
+        PATH=f"/task/bin{os.pathsep}{inherit_environment()['PATH']}",
     )
 
     seen = await entry(tmp_path / "root")

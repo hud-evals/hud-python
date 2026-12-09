@@ -1,5 +1,3 @@
-"""``hud qa run``: run QA checks and exit on their verdicts."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
@@ -40,14 +38,12 @@ CHECKS = [
 
 @pytest.fixture(autouse=True)
 def catalog(signed_in: FakeServices) -> FakeServices:
-    """The platform's QA check catalog, which ``hud qa`` reads to place checks by level."""
     signed_in.route("api", "GET", "/v2/qa/checks", json={"checks": CHECKS})
     signed_in.route("api", "POST", "/v2/qa/runs", json={"results": []})
     return signed_in
 
 
 def row(status: str = "completed", **fields: Any) -> dict[str, Any]:
-    """One ``/v2/qa/results`` row as the platform returns it."""
     return {
         "id": "00000000-0000-4000-a000-000000000003",
         "check_key": CHECK,
@@ -64,7 +60,6 @@ def row(status: str = "completed", **fields: Any) -> dict[str, Any]:
 
 
 def verdict(tag: str, *, check_key: str = CHECK) -> dict[str, Any]:
-    """A completed ``qa_agent_result.v1`` row."""
     result = {"schema_version": "qa_agent_result.v1", "verdict": tag, "summary": "", "findings": []}
     return row(check_key=check_key, verdict=tag, result=result)
 

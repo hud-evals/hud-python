@@ -1,9 +1,3 @@
-"""An actor that leaves its answer in its session's directory, and a verifier that reads it there.
-
-Placed in two containers, a reward of 1 proves the runtime moved the actor's
-session files into the verifier's container.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

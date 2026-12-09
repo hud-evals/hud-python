@@ -1,6 +1,3 @@
-"""``Shared``: one host per environment and runtime configuration, leased to at most
-``width`` rollouts at once for the life of its scope."""
-
 from __future__ import annotations
 
 import asyncio

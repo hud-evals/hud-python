@@ -1,22 +1,33 @@
-"""browser-use as a HUD agent: it drives the browser an environment publishes as ``cdp``.
-
-The agent reads the ``cdp/1.3`` binding's URL off the run and hands it to browser-use,
-which drives the browser over its own CDP client and runs its own loop. The run
-records one coarse agent step with browser-use's final answer.
-"""
-
-from __future__ import annotations
-
-import contextlib
 import os
+from typing import ClassVar, Self
 from urllib.parse import urlsplit, urlunsplit
 
 from browser_use import Agent as BrowserUse
 from browser_use import Browser, ChatAnthropic
 
+from hud import Run
 from hud.agents import Agent
 from hud.agents.types import AgentConfig, AgentStep
-from hud import Run
+from hud.capabilities import Capability, CapabilityClient
+
+
+class BrowserCDP(CapabilityClient):
+    """A ``cdp`` capability as a browser-use ``Browser``, stopped on close."""
+
+    protocol: ClassVar[str] = "cdp"
+
+    def __init__(self, browser: Browser) -> None:
+        self.browser = browser
+
+    @classmethod
+    async def connect(cls, cap: Capability) -> Self:
+        # browser-use dials the DevTools HTTP endpoint, not the WebSocket one.
+        url = urlsplit(cap.url)
+        scheme = {"ws": "http", "wss": "https"}.get(url.scheme, url.scheme)
+        return cls(Browser(cdp_url=urlunsplit((scheme, *url[1:]))))
+
+    async def close(self) -> None:
+        await self.browser.stop()
 
 
 class BrowserUseConfig(AgentConfig):
@@ -27,18 +38,12 @@ class BrowserUseConfig(AgentConfig):
 class BrowserUseAgent(Agent[BrowserUseConfig]):
     config_cls = BrowserUseConfig
 
-    async def __call__(self, run: Run) -> None:
-        cdp = urlsplit(run.client.binding("cdp/1.3").url)
-        scheme = {"ws": "http", "wss": "https"}.get(cdp.scheme, cdp.scheme)
-        browser = Browser(cdp_url=urlunsplit((scheme, *cdp[1:])))
+    async def __call__(self, run: Run, task: str, browser: Capability[BrowserCDP]) -> None:
         llm = ChatAnthropic(model=self.config.model, api_key=os.environ["ANTHROPIC_API_KEY"])
-        try:
-            history = await BrowserUse(task=run.prompt_text, llm=llm, browser=browser).run(
+        async with BrowserCDP.open(browser) as cdp:
+            history = await BrowserUse(task=task, llm=llm, browser=cdp.browser).run(
                 max_steps=self.config.max_steps
             )
-        finally:
-            with contextlib.suppress(Exception):
-                await browser.stop()
 
         run.trace.content = history.final_result() or ""
         run.trace.extra.update(
@@ -48,4 +53,4 @@ class BrowserUseAgent(Agent[BrowserUseConfig]):
                 "urls": history.urls(),
             }
         )
-        run.record(AgentStep(content=run.trace.content, done=history.is_done()))
+        run.record(AgentStep(content=run.trace.content))

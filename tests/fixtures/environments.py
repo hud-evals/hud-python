@@ -1,12 +1,8 @@
-"""Environments built in the test process: ``checked`` (a task the agent passes by
-answering ``yes``) and ``workspace_task`` (the task of a real workspace served over SSH).
-Environments loaded from a file are in ``tests/fixtures/envs``."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from hud import Environment
+from hud import Environment, Task
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -15,7 +11,6 @@ if TYPE_CHECKING:
 
 
 def checked() -> Environment:
-    """The ``checked`` environment: its ``check`` task pays 1.0 when the agent answers ``yes``."""
     env = Environment("checked")
 
     @env.template()
@@ -26,13 +21,17 @@ def checked() -> Environment:
     return env
 
 
-def workspace_task(root: Path, *, capabilities: tuple[Capability, ...] = (), **workspace: Any):
-    """The ``task`` template of an environment serving ``root`` over SSH; ``task.env`` is
-    that environment.
+def scenario(env: Environment) -> Task:
 
-    The task scores 1.0. ``workspace`` goes to ``Environment.workspace`` (``env=`` for the
-    shell environment).
-    """
+    @env.template(id="scenario")
+    async def run():
+        yield "scenario"
+        yield 1.0
+
+    return run()
+
+
+def workspace_task(root: Path, *, capabilities: tuple[Capability, ...] = (), **workspace: Any):
     env = Environment("ws", capabilities=capabilities)
     env.workspace(root, guest_path=str(root), **workspace)
 

@@ -1,12 +1,10 @@
-"""Universal SDK shapes, including the trajectory contract."""
-
 from __future__ import annotations
 
-import contextlib
 import json
 import uuid
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias, final
 
 from pydantic import (
     AnyUrl,
@@ -20,17 +18,6 @@ from pydantic import (
 from typing_extensions import TypeVar
 
 from hud.graders.base import Grade
-from hud.telemetry.context import get_current_trace_id
-from hud.telemetry.exporter import queue_span
-from hud.telemetry.span import (
-    PAYLOAD_ATTRIBUTE,
-    SCHEMA_ATTRIBUTE,
-    TASK_RUN_ID_ATTRIBUTE,
-    Span,
-    new_span_id,
-    normalize_trace_id,
-)
-from hud.utils.deprecation import moved_to, resolve_retired
 from hud.utils.serialization import JsonObject
 from hud.utils.time import now_iso
 
@@ -53,87 +40,55 @@ class AgentType(StrEnum):
     PI = "pi"
 
     @property
-    def is_cli(self) -> bool:
-        from hud.agents.cli import CLIAgent
-
-        return issubclass(self.cls, CLIAgent)
-
-    @property
     def cls(self) -> type[Agent]:
         match self:
-            case AgentType.CLAUDE:
-                from hud.agents.claude.agent import ClaudeAgent
-
-                return ClaudeAgent
-            case AgentType.CLAUDE_CLI:
+            case AgentType.CLAUDE | AgentType.CLAUDE_CLI:
                 from hud.agents.claude.cli.agent import ClaudeCLIAgent
 
                 return ClaudeCLIAgent
-            case AgentType.CODEX_CLI:
+            case AgentType.OPENAI | AgentType.CODEX_CLI:
                 from hud.agents.codex.agent import CodexCLIAgent
 
                 return CodexCLIAgent
-            case AgentType.OPENAI:
-                from hud.agents.openai.agent import OpenAIAgent
-
-                return OpenAIAgent
-            case AgentType.GEMINI:
-                from hud.agents.gemini.agent import GeminiAgent
-
-                return GeminiAgent
-            case AgentType.OPENAI_COMPATIBLE:
-                from hud.agents.openai_compatible.agent import OpenAIChatAgent
-
-                return OpenAIChatAgent
-            case AgentType.PI:
+            case AgentType.OPENAI_COMPATIBLE | AgentType.PI:
                 from hud.agents.pi.agent import PiAgent
 
                 return PiAgent
+            case AgentType.GEMINI:
+                raise ValueError(_NO_GEMINI_AGENT)
 
     @property
     def config_cls(self) -> type[AgentConfig]:
         """The agent's config class, without importing the agent."""
-        from hud.agents.types import (
-            ClaudeCLIConfig,
-            ClaudeConfig,
-            CodexCLIConfig,
-            GeminiConfig,
-            OpenAIChatConfig,
-            OpenAIConfig,
-            PiConfig,
-        )
+        from hud.agents.types import ClaudeCLIConfig, CodexCLIConfig, PiConfig
 
         match self:
-            case AgentType.CLAUDE:
-                return ClaudeConfig
-            case AgentType.CLAUDE_CLI:
+            case AgentType.CLAUDE | AgentType.CLAUDE_CLI:
                 return ClaudeCLIConfig
-            case AgentType.CODEX_CLI:
+            case AgentType.OPENAI | AgentType.CODEX_CLI:
                 return CodexCLIConfig
-            case AgentType.OPENAI:
-                return OpenAIConfig
-            case AgentType.GEMINI:
-                return GeminiConfig
-            case AgentType.OPENAI_COMPATIBLE:
-                return OpenAIChatConfig
-            case AgentType.PI:
+            case AgentType.OPENAI_COMPATIBLE | AgentType.PI:
                 return PiConfig
+            case AgentType.GEMINI:
+                raise ValueError(_NO_GEMINI_AGENT)
 
     @classmethod
     def of(cls, agent: object) -> AgentType | None:
-        """The registered agent type ``agent`` is an instance of, or ``None``.
+        """The agent type ``agent`` is an instance of, or ``None``.
 
-        A type whose agent extra isn't installed is skipped.
+        It names the CLI agents ``claude_cli``, ``codex_cli`` and ``pi``, the names every
+        hud release resolves to the same agent.
         """
-        for agent_type in cls:
-            with contextlib.suppress(ImportError):
-                if isinstance(agent, agent_type.cls):
-                    return agent_type
+        for agent_type in (cls.CLAUDE_CLI, cls.CODEX_CLI, cls.PI):
+            if isinstance(agent, agent_type.cls):
+                return agent_type
         return None
 
 
-# The shapes traces record keep MCP's camelCase field names (mimeType, isError), the
-# wire format the platform stores; MCP clients and servers convert at their boundary.
+_NO_GEMINI_AGENT = (
+    "agent type 'gemini' has no agent in this hud release; the Gemini CLI agent it will run "
+    "is not available yet"
+)
 
 
 class TextContent(BaseModel):
@@ -191,8 +146,6 @@ class PromptMessage(BaseModel):
 
 
 class Tool(BaseModel):
-    """A tool an environment offers the agent."""
-
     name: str
     description: str | None = None
     inputSchema: dict[str, Any]
@@ -204,10 +157,7 @@ class ToolCall(BaseModel):
     arguments: dict[str, Any] | str | None = None
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     annotation: str | None = None
-    # The provider's own name for the tool, when it differs from ``name``.
     provider_name: str | None = None
-    # Whether the call's text and PDF results go back to Claude as citable documents.
-    citations_enabled: bool = False
 
     def __str__(self) -> str:
         args_str = ""
@@ -261,19 +211,14 @@ class ToolResult(BaseModel):
             return f"✓ {content_summary}"
 
 
-# Schema tag of the core step stream (the tool-agent family shares it).
-STEP_SCHEMA = "hud.step.v1"
+STEP_SCHEMA = "hud.step.v2"
 
 StepSource: TypeAlias = Literal["user", "agent", "tool", "task", "subagent", "system"]
 SourceT_co = TypeVar("SourceT_co", covariant=True, default=StepSource)
 
 
 class TaskCall(BaseModel):
-    """The task-lifecycle RPC a ``task`` step records.
-
-    ``setup`` is ``tasks.start`` (result carries the opening prompt payload);
-    ``evaluate`` is ``tasks.grade`` (result carries the evaluation dict).
-    """
+    """The task call a ``task`` step records: ``setup`` or ``evaluate`` (``tasks.grade``)."""
 
     phase: Literal["setup", "evaluate"]
     name: str
@@ -307,66 +252,34 @@ class Step(BaseModel, Generic[SourceT_co]):
 
     model_config = ConfigDict(extra="forbid")
 
-    def emit(self, *, trace_id: str | None = None) -> None:
-        """Export this step as a span with its schema; a no-op without a trace context.
 
-        Pass ``trace_id`` when emitting outside the rollout's context, such as from a thread.
-        """
-
-        task_run_id = trace_id or get_current_trace_id()
-        if not task_run_id:
-            return
-
-        now = now_iso()
-        payload = cast("JsonObject", self.model_dump(mode="json", exclude_none=True))
-        span = Span(
-            name=f"step.{self.source}",
-            trace_id=normalize_trace_id(task_run_id),
-            span_id=new_span_id(),
-            start_time=self.started_at or now,
-            end_time=self.ended_at or now,
-            status_code="ERROR" if self.error else "OK",
-            status_message=self.error,
-            attributes={
-                SCHEMA_ATTRIBUTE: self.schema_tag,
-                TASK_RUN_ID_ATTRIBUTE: task_run_id,
-                PAYLOAD_ATTRIBUTE: payload,
-            },
-        )
-        queue_span(span.model_dump(mode="json"))
+TraceStatus: TypeAlias = Literal["completed", "error", "cancelled", "timeout"]
 
 
-TraceStatus: TypeAlias = Literal["completed", "error", "cancelled"]
+@final
+@dataclass(frozen=True, slots=True)
+class Observation:
+    """One schema-tagged record a session makes of a run; exported as a span named ``name``."""
 
-# Why the rollout stopped; anything but "done" means a limit cut it off.
-StopReason: TypeAlias = Literal["done", "max_steps", "length", "timeout", "malformed_tool_call"]
-
-# The configurable subset of stop reasons (``ToolAgentConfig.stop_on``): policy
-# conditions the loop may either stop on or answer with an error result.
-StopCondition: TypeAlias = Literal["length", "malformed_tool_call"]
+    name: str
+    schema: str
+    payload: JsonObject
+    started_at: str
 
 
 class Trace(BaseModel):
-    """The record of one evaluation: its ordered steps, the agent's answer and the grade.
-
-    Summaries such as ``error`` derive from the steps through ``final`` and ``collect``.
-    """
-
     steps: list[SerializeAsAny[Step]] = Field(default_factory=list[Step])
 
     status: TraceStatus | None = None
-    stop_reason: StopReason | None = None
     content: str | None = Field(default=None)
     grade: Grade = Field(default_factory=Grade.ungraded)
 
-    # Metadata with no structured home, such as provider session info.
     extra: JsonObject = Field(default_factory=dict)
 
     trace_id: str | None = Field(default=None)
     job_id: str | None = None
     group_id: str | None = None
     slug: str | None = None
-    # The control-channel url the evaluation ran over, or hud://trace/<id> when hosted.
     runtime: str | None = None
 
     model_config = ConfigDict(extra="forbid")
@@ -379,10 +292,6 @@ class Trace(BaseModel):
     @property
     def reward(self) -> float:
         return self.grade.reward
-
-    @property
-    def evaluation(self) -> dict[str, Any]:
-        return self.grade.evaluation
 
     def final(self, get: Callable[[Step], T | None]) -> T | None:
         """The newest step's non-``None`` answer to ``get``; falsy answers count."""
@@ -397,30 +306,11 @@ class Trace(BaseModel):
 
     @property
     def is_error(self) -> bool:
-        return self.status == "error"
-
-    @property
-    def is_truncated(self) -> bool:
-        """Whether a limit (step budget, token cap, timeout) cut the rollout off."""
-        return self.stop_reason is not None and self.stop_reason != "done"
+        return self.status in ("error", "timeout")
 
     @property
     def error(self) -> str | None:
-        """The most recent step error."""
         return self.final(lambda step: step.error)
-
-    @property
-    def prompt_text(self) -> str | None:
-        """The prompt's text turns joined by blank lines (images and resources dropped), or
-        ``None`` when no prompt was recorded."""
-        user = next((step for step in self.steps if step.source == "user"), None)
-        if user is None:
-            return None
-        return "\n\n".join(
-            message.content.text
-            for message in user.messages
-            if isinstance(message.content, TextContent) and message.content.text
-        )
 
     @model_validator(mode="after")
     def _number_steps(self) -> Trace:
@@ -429,19 +319,8 @@ class Trace(BaseModel):
         return self
 
     def record(self, step: Step) -> None:
-        """Number, append and stream one step; callers stamp its ``started_at``."""
+        """Number and append one step; callers stamp its ``started_at``."""
         step.step_id = len(self.steps) + 1
         if step.ended_at is None:
             step.ended_at = now_iso()
         self.steps.append(step)
-        step.emit()
-
-    def __len__(self) -> int:
-        return len(self.steps)
-
-
-_RETIRED = moved_to("hud.graders", "EvaluationResult", "SubScore")
-
-
-def __getattr__(name: str) -> Any:
-    return resolve_retired(__name__, name, _RETIRED)

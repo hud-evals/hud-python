@@ -1,23 +1,13 @@
-"""HUD environment authoring: workspaces, mounts, typed answers, and ``load_environment``.
-
-``read_frame``, ``send_frame``, ``reply`` and ``error`` are the control channel's
-framing (newline-delimited JSON-RPC 2.0), for a process that speaks it to the env.
-
-``Environment`` itself is exported from ``hud``; ``hud.environment.server`` is the
-serving entry point hosts run.
-"""
-
 from __future__ import annotations
 
 import importlib
 from pathlib import Path
 from typing import Any
 
-from hud.utils.deprecation import moved_to, resolve_retired
 from hud.utils.modules import iter_modules
 
-from .env import Answer, Environment
-from .utils import error, read_frame, reply, send_frame
+from .env import Answer, Environment, Setup
+from .wire import HudProtocolError, error, read_frame, reply, send_frame
 from .workspace import Mount, Workspace
 
 
@@ -55,7 +45,6 @@ def load_environment(
         and (path / "__init__.py").is_file()
     )
     if path.exists() and not package_attribute:
-        # Avoid the environment -> eval -> runtime import cycle.
         from hud.eval.taskset import module_tasks
 
         if args:
@@ -93,7 +82,9 @@ def load_environment(
 
 __all__ = [
     "Answer",
+    "HudProtocolError",
     "Mount",
+    "Setup",
     "Workspace",
     "error",
     "load_environment",
@@ -101,17 +92,3 @@ __all__ = [
     "reply",
     "send_frame",
 ]
-
-_RETIRED = {
-    **moved_to("hud.capabilities", "Capability"),
-    **moved_to("hud.environment.egress", "Peer", "WorkspaceRoute"),
-    **moved_to("hud.environment.workspace", "DEFAULT_SYSTEM_MOUNTS", "MountKind"),
-}
-
-
-def __getattr__(name: str) -> Any:
-    # The argument-hint helpers load on first use, so ``import hud`` never builds them.
-    retired = (
-        _RETIRED if name in _RETIRED else importlib.import_module(".arguments", __name__).RETIRED
-    )
-    return resolve_retired(__name__, name, retired)

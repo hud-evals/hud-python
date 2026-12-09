@@ -3,9 +3,6 @@
 Each function is self-contained — no function calls another — so an injected bug
 fails only its own tests. That keeps difficulty a function of how many bugs are
 present rather than of which dependency chain happened to break.
-
-A variant breaks a deterministic subset of ``FUNCS`` of size k, k cycling 4/5/6
-(``K_CYCLE``).
 """
 
 from __future__ import annotations
@@ -124,7 +121,6 @@ def cv(xs):
     },
 }
 
-# Each function's tests: test name -> calls as (args, expected return value).
 TESTS: dict[str, dict[str, list[tuple[tuple[Any, ...], float]]]] = {
     "mean": {"test_mean": [(([1, 2, 3, 4],), 2.5)]},
     "median": {
@@ -154,7 +150,6 @@ def broken_for(variant: int) -> list[str]:
 
 
 def build(variant: int) -> tuple[str, str, list[str]]:
-    """Return (calc.py source, test_calc.py source, names broken)."""
     broken = broken_for(variant)
     calc = HEADER + "".join(
         "\n" + FUNCS[name]["buggy" if name in broken else "correct"].strip("\n") + "\n"
@@ -171,7 +166,6 @@ def build(variant: int) -> tuple[str, str, list[str]]:
 
 
 def cases() -> list[tuple[str, tuple[Any, ...], float]]:
-    """Every call the tests make, as (function, args, expected return value)."""
     return [
         (name, args, expected)
         for name in NAMES

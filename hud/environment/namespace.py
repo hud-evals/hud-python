@@ -1,5 +1,3 @@
-"""Trusted namespace host for Workspace processes."""
-
 from __future__ import annotations
 
 import argparse
@@ -19,13 +17,13 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import asyncssh
 
-from hud.environment.utils import forward_output, splice
+from hud.environment.streams import forward_output, splice
 from hud.utils.process import ProcessGroup, ProcessOutput, ProcessResult, create_process_group_exec
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-if sys.platform != "win32":  # the pty a session runs on has no Windows analogue
+if sys.platform != "win32":
     import pty
 
 _AF_NETLINK = getattr(socket, "AF_NETLINK", 16)
@@ -67,7 +65,6 @@ def _child_pids(pid: int) -> list[int]:
         return sorted(children)
 
 
-# What a process can enter of a view, and the view's /proc entry that names it.
 _ENTRIES = {"user": "ns/user", "mnt": "ns/mnt", "net": "ns/net", "cwd": "cwd"}
 
 
@@ -80,7 +77,6 @@ def unshare() -> str:
 
 
 def _scope_proc_argv() -> list[str]:
-    """A private mount namespace whose /proc is the pid namespace it is entered from."""
     return [unshare(), "--mount", "--propagation", "private", "--mount-proc", "--"]
 
 
@@ -128,12 +124,7 @@ async def start_holder(
     map_identities: bool = False,
     launcher_depth: int = 0,
 ) -> tuple[ProcessGroup, int]:
-    """Start a bwrap holder whose payload prints ``ready``; the holder and its child's pid.
-
-    ``launcher_depth`` counts the processes from the one ``argv`` starts down to
-    bwrap's child, for a bwrap in a pid namespace of its own whose reported
-    pid means nothing out here; 0 trusts the reported pid.
-    """
+    """Start a bwrap holder whose payload prints ``ready``; the holder and its child's pid."""
     read_fd, write_fd = os.pipe()
     block_read = block_write = -1
     holder: ProcessGroup | None = None
@@ -284,8 +275,6 @@ def _map_identities(pid: int) -> None:
 
 
 class NamespaceProcess:
-    """A process launched by a ``NamespaceHost``."""
-
     def __init__(self, process: asyncssh.SSHClientProcess[bytes]) -> None:
         self._process = process
         self.stdin = process.stdin
@@ -336,7 +325,7 @@ async def _relay_stdin(reader: asyncssh.SSHReader[bytes], writer: asyncio.Stream
         writer.close()
 
 
-class NamespaceHost:
+class NamespaceHostClient:
     """Client for the trusted process which owns a Workspace namespace."""
 
     def __init__(self, socket_path: Path) -> None:
@@ -599,6 +588,7 @@ class _NamespaceHost:
             else:
                 process.exit(await self._spawn(request, process))
         except Exception as exc:
+            LOGGER.warning("namespace request failed", exc_info=True)
             if not process.channel.is_closing():
                 notes = getattr(exc, "__notes__", ())
                 process.stderr.write("\n".join([f"{type(exc).__name__}: {exc}", *notes]).encode())
@@ -696,7 +686,7 @@ class _NamespaceHost:
                 if process is not None:
                     try:
                         await process.terminate()
-                    except Exception as cleanup_exc:
+                    except OSError as cleanup_exc:
                         exc.add_note(f"failed to terminate spawned process: {cleanup_exc}")
                 raise
             finally:
@@ -744,7 +734,7 @@ class _NamespaceHost:
                 if process is not None:
                     try:
                         await process.terminate()
-                    except Exception as cleanup_exc:
+                    except OSError as cleanup_exc:
                         exc.add_note(f"failed to terminate spawned process: {cleanup_exc}")
                 raise
             finally:
@@ -788,7 +778,7 @@ class _NamespaceHost:
         except BaseException as exc:
             try:
                 await process.terminate()
-            except Exception as cleanup_exc:
+            except OSError as cleanup_exc:
                 exc.add_note(f"failed to terminate spawned process: {cleanup_exc}")
             raise
         finally:
