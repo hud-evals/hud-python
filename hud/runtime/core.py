@@ -164,7 +164,7 @@ class RuntimeDataMount(BaseModel):
     @classmethod
     def _absolute_mount_path(cls, value: str) -> str:
         path = PurePosixPath(value)
-        if not path.is_absolute() or path == PurePosixPath("/") or ".." in path.parts:
+        if path.root != "/" or path == PurePosixPath("/") or ".." in path.parts:
             raise ValueError("mount_path must be an absolute path other than /")
         if not all(_MOUNT_PATH_SEGMENT.fullmatch(part) for part in path.parts[1:]):
             raise ValueError("mount_path segments may use only letters, digits, '.', '_' and '-'")
