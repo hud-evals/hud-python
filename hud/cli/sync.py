@@ -1,17 +1,13 @@
-"""``hud sync`` command group: sync tasks and environments to the platform."""
-
 from __future__ import annotations
 
 import csv
 import json
 import sys
-import warnings
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
 import typer
-from typer.core import TyperGroup
 
 from hud.cli import (
     CLI,
@@ -25,20 +21,37 @@ from hud.cli.deploy import RegistryEnvironment
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.cli.tasksets import diff, find_taskset, upload_taskset
 from hud.eval.taskset import Taskset
-from hud.settings import settings
-from hud.utils.exceptions import HudDeprecationWarning, HudRequestError
+from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import Page, PlatformClient
 
 sync_app = CLI(
     name="sync",
-    help="Sync tasks and environments to the HUD platform",
+    help="Sync tasks to a platform taskset and link directories to platform environments",
     add_completion=False,
     rich_markup_mode="rich",
+    no_args_is_help=True,
 )
 
 
-@sync_app.command("tasks")
+@sync_app.command(
+    "tasks",
+    help="""Sync local task definitions to a platform taskset.
+
+    [not dim]Collects Task objects from Python files, directories, or JSON,
+    diffs against the remote taskset, and uploads changes.
+
+    Examples:
+        hud sync tasks my-taskset              # scan cwd, sync to 'my-taskset'
+        hud sync tasks my-taskset tasks.py     # from specific file
+        hud sync tasks my-taskset tasks/       # from directory
+        hud sync tasks                         # use stored taskset ID from .hud/config.json
+        hud sync tasks my-taskset --dry-run    # preview without uploading
+        hud sync tasks my-taskset --yes        # skip confirmation (CI)
+        hud sync tasks my-taskset --export tasks.csv   # export to CSV
+        hud sync tasks my-taskset --export tasks.json  # export to JSON
+        hud sync tasks my-taskset --dry-run --json     # machine-readable plan[/not dim]""",
+)
 def sync_tasks_command(
     taskset: str | None = typer.Argument(
         None,
@@ -75,7 +88,7 @@ def sync_tasks_command(
     force: bool = typer.Option(
         False,
         "--force",
-        help="Upload all tasks regardless of diff (skip signature comparison)",
+        help="Upload every task, including those whose content matches the remote taskset",
     ),
     export: str | None = typer.Option(
         None,
@@ -83,22 +96,6 @@ def sync_tasks_command(
         help="Export remote tasks to a file instead of syncing. Supports .json, .jsonl, and .csv",
     ),
 ) -> Any:
-    """Sync local task definitions to a platform taskset.
-
-    [not dim]Collects Task objects from Python files, directories, or JSON,
-    diffs against the remote taskset, and uploads changes.
-
-    Examples:
-        hud sync tasks my-taskset              # scan cwd, sync to 'my-taskset'
-        hud sync tasks my-taskset tasks.py     # from specific file
-        hud sync tasks my-taskset tasks/       # from directory
-        hud sync tasks                         # use stored taskset ID from .hud/config.json
-        hud sync tasks my-taskset --dry-run    # preview without uploading
-        hud sync tasks my-taskset --yes        # skip confirmation (CI)
-        hud sync tasks my-taskset --export tasks.csv   # export to CSV
-        hud sync tasks my-taskset --export tasks.json  # export to JSON
-        hud sync tasks my-taskset --dry-run --json     # machine-readable plan[/not dim]
-    """
     hud_console = HUDConsole()
     hud_console.header("Sync Tasks", icon="")
 
@@ -179,9 +176,6 @@ def sync_tasks_command(
 
     placement = Placement.resolve(platform, link, flag=project)
 
-    # The remote taskset to diff against. --force diffs against an empty one so
-    # every task uploads. A missing remote is created only for an explicit name,
-    # never for an id.
     record = find_taskset(platform, target_ref)
     if record is not None:
         remote_taskset = (
@@ -228,7 +222,6 @@ def sync_tasks_command(
     CLI.confirm_or_abort("Proceed?", yes=yes, default=False)
     placement.require_writable()
 
-    # The platform validates the environments the tasks reference.
     hud_console.progress_message("Uploading tasks...")
     try:
         result = upload_taskset(
@@ -244,7 +237,9 @@ def sync_tasks_command(
     if link_target or (link.taskset_id is None and project is None):
         if state.update(DirectoryLink(taskset_id=UUID(result["taskset_id"]))):
             hud_console.dim_info("Taskset ID saved to:", str(CONFIG_PATH))
-        hud_console.info(f"  {settings.hud_web_url}/tasksets/{result['taskset_id']}")
+        hud_console.info(
+            f"  {PlatformClient.from_settings().web_url}/tasksets/{result['taskset_id']}"
+        )
 
     hud_console.success("Sync complete")
     hud_console.info(f"  + {result['tasks_created']} created, ~ {result['tasks_updated']} updated")
@@ -257,7 +252,18 @@ def sync_tasks_command(
     }
 
 
-@sync_app.command("env")
+@sync_app.command(
+    "env",
+    help="""Link local directory to a platform environment.
+
+    [not dim]Resolves an environment by name or ID, verifies it exists, and stores
+    the registry ID in .hud/config.json for task sync checks.
+
+    Examples:
+        hud sync env my-env               # link cwd to the environment named my-env
+        hud sync env <environment-id> ./my-env  # link specific directory
+        hud sync env                      # interactive: pick from your envs[/not dim]""",
+)
 def sync_env_command(
     name: str | None = typer.Argument(
         None,
@@ -277,16 +283,6 @@ def sync_env_command(
         False, "--dry-run", help="Print the planned action without making changes."
     ),
 ) -> Any:
-    """Link local directory to a platform environment.
-
-    [not dim]Resolves an environment by name or ID, verifies it exists, and stores
-    the registry ID in .hud/config.json for task sync checks.
-
-    Examples:
-        hud sync env my-env               # link cwd to the environment named my-env
-        hud sync env <environment-id> ./my-env  # link specific directory
-        hud sync env                      # interactive: pick from your envs[/not dim]
-    """
     hud_console = HUDConsole()
     hud_console.header("Sync Environment", icon="")
 
@@ -357,50 +353,6 @@ def sync_env_command(
         "short_id": str(selected.id)[:8],
         "changed": changed,
     }
-
-
-@sync_app.callback(invoke_without_command=True)
-def sync_callback(
-    ctx: typer.Context,
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip confirmation prompts (required in non-interactive terminals).",
-    ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
-) -> Any:
-    """Sync tasks and environments to the HUD platform.
-
-    [not dim]Examples:
-        hud sync tasks                   # sync tasks using .hud/config.json
-        hud sync tasks --yes             # without the confirmation prompt
-        hud sync tasks my-taskset        # sync tasks to specific taskset
-        hud sync env my-env              # link to a deployed environment[/not dim]
-    """
-    if ctx.invoked_subcommand is not None:
-        if yes or dry_run:
-            raise CliError(
-                error="usage",
-                message="Pass --yes and --dry-run after the subcommand.",
-                suggestion=f"hud sync {ctx.invoked_subcommand} --yes",
-            )
-        return
-
-    warnings.warn(
-        "`hud sync` without a subcommand is deprecated and will be removed in hud v0.7.0; "
-        "use `hud sync tasks`.",
-        HudDeprecationWarning,
-        stacklevel=2,
-    )
-    assert isinstance(ctx.command, TyperGroup)
-    command = ctx.command.get_command(ctx, "tasks")
-    assert command is not None
-    forwarded = [flag for flag, on in (("--yes", yes), ("--dry-run", dry_run)) if on]
-    with command.make_context("tasks", forwarded, parent=ctx) as task_context:
-        return command.invoke(task_context)
 
 
 def _is_id(ref: str) -> bool:

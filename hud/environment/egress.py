@@ -1,5 +1,3 @@
-"""The ways out of a bounded workspace, and the policy on them."""
-
 from __future__ import annotations
 
 import base64
@@ -22,7 +20,7 @@ import urllib.parse
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -31,11 +29,8 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("hud.environment.egress")
 
-# In an allowlist, the entry that permits everything.
 ANY_HOST = "*"
 
-# Headers for one hop only. A relayed body arrives de-chunked, so forwarding
-# ``transfer-encoding`` would leave the client parsing chunk headers out of plain bytes.
 _HOP_BY_HOP = frozenset(
     {
         "connection",
@@ -50,41 +45,27 @@ _HOP_BY_HOP = frozenset(
     }
 )
 
-# Dropped from relayed requests: the connection relay injects the real credential, so a
-# process-side value is a placeholder that must not reach the upstream.
 _CLIENT_CREDENTIALS = frozenset({"authorization", "x-api-key", "api-key", "x-goog-api-key"})
 
 
-# RFC 9110 header grammar, matched positively: no control characters, so a relayed
-# header can never end itself and begin another.
 _FIELD_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 _FIELD_VALUE = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
 
 
-class _Unrelayable(ValueError):
-    """An upstream response that cannot be relayed as the upstream sent it."""
+class _Unrelayable(ValueError): ...
 
 
-class _BlockedAddress(OSError):
-    """A destination outside the public internet."""
+class _BlockedAddress(OSError): ...
 
 
 def _field(name: str, value: str) -> tuple[str, str]:
-    """``(name, value)`` as a header, or raise ``_Unrelayable``.
-
-    ``http.client`` keeps a folded value's CRLF, so a verbatim header could smuggle
-    others into the response. It is refused rather than silently repaired.
-    """
     if not _FIELD_NAME.fullmatch(name) or not _FIELD_VALUE.fullmatch(value):
         raise _Unrelayable(f"header {name[:32]!r} is not relayable")
     return name, value
 
 
-# The proxy port on the workspace's loopback.
 BRIDGE_PORT = 3128
 
-# The proxy for a visitor, which joins the workspace network without being a session and
-# keeps its own policy. It exists only while the visitor does, or the agent could use it.
 VISITOR_PORT = 3129
 
 # Runs in the workspace's network namespace, one listener per route out. Each stdin line
@@ -139,12 +120,6 @@ asyncio.run(main())
 
 @dataclass(frozen=True, slots=True)
 class Peer:
-    """A host service a bounded workspace may reach.
-
-    ``name`` and ``port`` are what the workspace calls it; ``target`` is where it
-    answers on the host (its own port on loopback by default).
-    """
-
     name: str
     port: int
     target: tuple[str, int] | None = None
@@ -153,59 +128,6 @@ class Peer:
     def address(self) -> tuple[str, int]:
         """Where the service actually listens, on the host."""
         return self.target or ("127.0.0.1", self.port)
-
-
-@dataclass(frozen=True, slots=True)
-class WorkspaceRoute:
-    """A controller-provided host route exposed through one workspace capability."""
-
-    capability: str
-    host: str
-    port: int
-
-    def __post_init__(self) -> None:
-        if not self.capability or self.capability.strip() != self.capability:
-            raise ValueError("workspace route capability must not be empty or padded")
-        if not self.host or self.host.strip() != self.host or any(c.isspace() for c in self.host):
-            raise ValueError("workspace route host must be a hostname without whitespace")
-        try:
-            ipaddress.ip_address(self.host)
-        except ValueError:
-            pass
-        else:
-            raise ValueError("workspace routes require a hostname, not an IP address")
-        if not 1 <= self.port <= 65535:
-            raise ValueError("workspace route port must be between 1 and 65535")
-
-    def to_wire(self) -> dict[str, str | int]:
-        return {"capability": self.capability, "host": self.host, "port": self.port}
-
-    @classmethod
-    def from_url(cls, capability: str, url: str) -> WorkspaceRoute:
-        """Build a host route for one HTTP(S) endpoint."""
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme not in {"http", "https"} or parts.hostname is None:
-            raise ValueError("workspace route URL must be HTTP(S) with a hostname")
-        if parts.username is not None or parts.password is not None:
-            raise ValueError("workspace route URL must not contain credentials")
-        return cls(
-            capability=capability,
-            host=parts.hostname,
-            port=parts.port or (443 if parts.scheme == "https" else 80),
-        )
-
-    @classmethod
-    def from_wire(cls, value: object) -> WorkspaceRoute:
-        if not isinstance(value, dict):
-            raise ValueError("workspace routes must be objects")
-        capability = value.get("capability")
-        host = value.get("host")
-        port = value.get("port")
-        if not isinstance(capability, str) or not isinstance(host, str):
-            raise ValueError("workspace route capability and host must be strings")
-        if isinstance(port, bool) or not isinstance(port, int):
-            raise ValueError("workspace route port must be an integer")
-        return cls(capability=capability, host=host, port=port)
 
 
 def bind_addresses(
@@ -259,11 +181,6 @@ def hosts_text(
     *,
     local_aliases: Collection[str] = (),
 ) -> str:
-    """``base`` (the host's ``/etc/hosts``) plus a line per local alias and peer.
-
-    Only the workspace's mount namespace sees these names; a process joining just its
-    network (such as the Harbor verifier) reaches peers by address only.
-    """
     lines = "".join(
         [
             *(f"127.0.0.1\t{name}\n" for name in local_aliases),
@@ -280,11 +197,6 @@ def proxy_environment(
     local_aliases: Collection[str] = (),
     token: str | None = None,
 ) -> dict[str, str]:
-    """Proxy variables for a process on a workspace's loopback.
-
-    Peers bypass the proxy, which would resolve them on the host. ``no_proxy`` names
-    each one because most clients, curl among them, match 127.0.0.0/8 literally.
-    """
     credentials = f"hud:{urllib.parse.quote(token, safe='')}@" if token else ""
     url = f"http://{credentials}127.0.0.1:{port}"
     bypass = ",".join(
@@ -336,7 +248,6 @@ def _connect_public(host: str, port: int, timeout: float) -> socket.socket:
 
 
 def _relay(one: socket.socket, other: socket.socket, timeout: float = 300.0) -> None:
-    """Copy bytes until both directions reach EOF, error, or the connection stalls."""
     readers = [one, other]
     while readers:
         ready, _, _ = select.select(readers, [], [], timeout)
@@ -364,11 +275,9 @@ class _Proxy(BaseHTTPRequestHandler):
     allowed: Collection[str] = ()
     token: str | None = None
 
-    def log_message(self, format: str, *args: Any) -> None:
-        """The workspace's traffic is not the host's log."""
+    def log_message(self, format: str, *args: Any) -> None: ...
 
     def _fail(self, status: int, reason: str) -> None:
-        # The reason header keeps a refusal from reading as a merely broken network.
         self.send_response(status)
         self.send_header("X-Proxy-Error", reason)
         self.send_header("Content-Length", "0")
@@ -475,7 +384,6 @@ class _Proxy(BaseHTTPRequestHandler):
             for k, v in self.headers.items()
             if k.lower() not in _HOP_BY_HOP and k.lower() != "host"
         }
-        # Rebuilt from the parsed URL, so the request sent is the one the policy checked.
         path = urllib.parse.urlunsplit(("", "", parts.path or "/", parts.query, ""))
         host = parts.hostname or ""
         connection = http.client.HTTPConnection(host, port, timeout=60)
@@ -484,7 +392,6 @@ class _Proxy(BaseHTTPRequestHandler):
             connection.sock = _connect_public(host, port, timeout=60)
             connection.request(self.command, path, body=body, headers=headers)
             response = connection.getresponse()
-            # Validate every field before writing any: the status line commits the response.
             relayed = [
                 _field(key, value)
                 for key, value in response.getheaders()
@@ -501,7 +408,6 @@ class _Proxy(BaseHTTPRequestHandler):
                 assert length is not None
                 self.send_header("Content-Length", length.strip())
             else:
-                # Nothing upstream framed the body, so the close delimits it.
                 self.send_header("Connection", "close")
                 self.close_connection = True
             self.end_headers()
@@ -529,8 +435,6 @@ class _Proxy(BaseHTTPRequestHandler):
 
 
 class _Forward(socketserver.BaseRequestHandler):
-    """One peer's socket: everything on it goes to that service, unread."""
-
     target: tuple[str, int] = ("127.0.0.1", 0)
 
     def handle(self) -> None:
@@ -579,7 +483,7 @@ class _RelayServer(_Severable, ThreadingHTTPServer):
     daemon_threads = True
 
 
-if sys.platform != "win32":  # the sockets this serves on have no Windows analogue
+if sys.platform != "win32":
 
     class _UnixServer(_Severable, socketserver.ThreadingUnixStreamServer):
         daemon_threads = True
@@ -592,7 +496,6 @@ if sys.platform != "win32":  # the sockets this serves on have no Windows analog
 
 
 def _is_canonical_path(path: str) -> bool:
-    """No dot segments or encoded separators an upstream could resolve out of the prefix."""
     lowered = path.lower()
     if "\\" in path or any(encoded in lowered for encoded in ("%2e", "%2f", "%5c")):
         return False
@@ -600,13 +503,10 @@ def _is_canonical_path(path: str) -> bool:
 
 
 class _ConnectionProxy(BaseHTTPRequestHandler):
-    """Fixed-upstream reverse proxy which replaces controller-owned headers."""
-
     protocol_version = "HTTP/1.1"
-    binding: Connection
+    target: Connection
 
-    def log_message(self, format: str, *args: Any) -> None:
-        """The bound process's traffic is not the environment's log."""
+    def log_message(self, format: str, *args: Any) -> None: ...
 
     def _fail(self, status: int, reason: str) -> None:
         self.send_response(status)
@@ -658,7 +558,7 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
         if request_target.scheme or request_target.netloc:
             self._fail(400, "absolute-request-target")
             return
-        upstream = urllib.parse.urlsplit(self.binding.url)
+        upstream = urllib.parse.urlsplit(self.target.url)
         base_path = upstream.path.rstrip("/")
         request_path = request_target.path or "/"
         if not _is_canonical_path(request_path):
@@ -674,7 +574,7 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
             return
 
         replacements = {
-            name.casefold(): (name, value) for name, value in self.binding.headers.items()
+            name.casefold(): (name, value) for name, value in self.target.headers.items()
         }
         headers = {
             key: value
@@ -743,14 +643,14 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
 
 
 class ConnectionRelay:
-    """Credential-owning HTTP relay for one controller-provided connection."""
+    """An HTTP relay holding one connection's credential, serving while its ``with`` block runs."""
 
     def __init__(self, connection: Connection) -> None:
         self.connection = connection
         handler = type(
             f"_{connection.name.title().replace('_', '')}ConnectionProxy",
             (_ConnectionProxy,),
-            {"binding": connection},
+            {"target": connection},
         )
         self._server = _RelayServer(("127.0.0.1", 0), handler)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
@@ -759,10 +659,11 @@ class ConnectionRelay:
     def port(self) -> int:
         return int(self._server.server_address[1])
 
-    def start(self) -> None:
+    def __enter__(self) -> Self:
         self._thread.start()
+        return self
 
-    def stop(self) -> None:
+    def __exit__(self, *exc_info: object) -> None:
         self._server.shutdown()
         self._server.server_close()
         self._thread.join()
@@ -790,8 +691,6 @@ class Egress:
         self.allowed = frozenset(allowed)
         self.peers = tuple(peers)
         self._reserved_ports = tuple(reserved_ports)
-        # A peer keeps its address for the bridge's life: adding or removing one
-        # moves no other.
         self._addresses = bind_addresses(self.peers, reserved_ports=self._reserved_ports)
         self.local_aliases = tuple(local_aliases)
         self.token = token
@@ -800,7 +699,6 @@ class Egress:
 
     @property
     def addresses(self) -> Mapping[str, str]:
-        """Which loopback address each peer name answers on in the workspace."""
         return self._addresses
 
     @property
@@ -809,8 +707,6 @@ class Egress:
         return self.socket_dir / "egress.sock"
 
     def _peer_socket(self, peer: Peer) -> Path:
-        # Named for its address, not the peer: a peer's name comes from the task, which must
-        # not choose paths here. A later peer given the same address shares the listener.
         return self.socket_dir / f"peer-{self._addresses[peer.name]}-{peer.port}.sock"
 
     def start(self) -> None:
@@ -846,11 +742,6 @@ class Egress:
         return path
 
     def remove_peer(self, peer: Peer) -> None:
-        """Stop serving ``peer`` and end its open connections.
-
-        Its bridge listener stays bound and closes whatever connects to it until
-        another peer is given its address.
-        """
         server, path = self._peer_servers.pop(peer)
         self._servers.remove((server, path))
         _close(server, path)
@@ -870,7 +761,6 @@ class Egress:
         return server, path
 
     def _bridge_spec(self, port: int) -> list[tuple[str, int, str]]:
-        """Where each route out is offered inside the workspace."""
         addresses = self._addresses
         return [
             *([("127.0.0.1", port, str(self.socket_path))] if self.allowed else []),
@@ -891,7 +781,7 @@ class Egress:
         if visitor_socket is not None:
             routes.append(("127.0.0.1", VISITOR_PORT, str(visitor_socket)))
         config = json.dumps(routes).encode() + b"\n"
-        return [sys.executable, "-c", _BRIDGE], config
+        return [sys.executable, "-I", "-c", _BRIDGE], config
 
     def environment(self, port: int = BRIDGE_PORT) -> dict[str, str]:
         """Proxy variables for what this serves, or none when no host is permitted.
@@ -910,7 +800,6 @@ class Egress:
         )
 
     def stop(self) -> None:
-        """Take the routes away."""
         for server, path in self._servers:
             _close(server, path)
         self._servers = []

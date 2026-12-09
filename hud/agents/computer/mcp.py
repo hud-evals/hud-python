@@ -1,18 +1,16 @@
-"""The computer-use MCP server, bridged into a CLI agent's workspace over SSH."""
-
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
-import os
 import secrets
 import shlex
 import sys
 from contextlib import asynccontextmanager
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, final
 
 import asyncssh
 import fastmcp
@@ -24,9 +22,11 @@ from hud.agents.computer.claude import ACTIONS, ClaudeComputer
 from hud.agents.computer.screen import Screen
 from hud.capabilities.base import Capability
 from hud.capabilities.rfb import RFBClient, ScreenshotEncoding
+from hud.settings import HudSettings
+from hud.utils.process import inherit_environment
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Mapping
+    from collections.abc import AsyncGenerator
 
     from hud.capabilities.ssh import SSHClient
 
@@ -40,12 +40,14 @@ logger = logging.getLogger(__name__)
 
 
 def create_computer_mcp(rfb: RFBClient, screenshot_encoding: ScreenshotEncoding) -> fastmcp.FastMCP:
-    """Build a FastMCP server with one ``computer`` tool backed by ``rfb``."""
 
     mcp = fastmcp.FastMCP("computer-use")
     computer_actions = ClaudeComputer(Screen(rfb, screenshot_encoding))
 
-    @mcp.tool()
+    @mcp.tool(
+        description="Control a remote screen — screenshot, click, type, key, scroll, move, drag, "
+        "wait, zoom.\n\nReturns the resulting screenshot image so you can see the screen state."
+    )
     async def computer(
         action: Annotated[str, Field(json_schema_extra={"enum": list(ACTIONS)})],
         coordinate: list[int] | None = None,
@@ -57,10 +59,6 @@ def create_computer_mcp(rfb: RFBClient, screenshot_encoding: ScreenshotEncoding)
         repeat: int | None = None,
         region: list[int] | None = None,
     ) -> mcp_types.CallToolResult:
-        """Control a remote screen — screenshot, click, type, key, scroll, move, drag, wait, zoom.
-
-        Returns the resulting screenshot image so you can see the screen state.
-        """
         arguments = {
             name: value
             for name, value in {
@@ -84,12 +82,22 @@ def create_computer_mcp(rfb: RFBClient, screenshot_encoding: ScreenshotEncoding)
     return mcp
 
 
-async def run_computer_mcp(environ: Mapping[str, str] = os.environ) -> None:
+@final
+class _BridgeSettings(HudSettings):
+    """What ``bridge_computer_mcp`` hands its child, through the environment rather than argv.
+
+    Argv is visible to every user of the host, and a capability's params can hold credentials.
+    """
+
+    capability: str = Field(validation_alias=RFB_CAPABILITY_ENV)
+    screenshot_encoding: str = Field(validation_alias=SCREENSHOT_ENCODING_ENV)
+
+
+async def run_computer_mcp() -> None:
     """Run computer-use over stdio in a controller-side child process."""
-    capability = Capability.from_manifest(json.loads(environ[RFB_CAPABILITY_ENV]))
-    screenshot_encoding = TypeAdapter(ScreenshotEncoding).validate_json(
-        environ[SCREENSHOT_ENCODING_ENV]
-    )
+    bridge = _BridgeSettings()
+    capability = Capability(**json.loads(bridge.capability))
+    screenshot_encoding = TypeAdapter(ScreenshotEncoding).validate_json(bridge.screenshot_encoding)
 
     rfb = await RFBClient.connect(capability)
     try:
@@ -109,7 +117,6 @@ async def bridge_computer_mcp(
     *,
     shell: str,
 ) -> AsyncGenerator[dict[str, Any]]:
-    """Bridge a controller-side computer MCP process into a remote POSIX shell."""
     if shell in WINDOWS_SHELLS:
         raise RuntimeError(f"computer use needs a POSIX workspace, not a {shell} shell")
 
@@ -132,11 +139,13 @@ async def bridge_computer_mcp(
             detail = ready.decode("utf-8", "replace").strip()
             raise RuntimeError(detail or "computer MCP SSH bridge did not become ready")
 
-        environ = {
-            **os.environ,
-            RFB_CAPABILITY_ENV: json.dumps(capability.to_manifest(), separators=(",", ":")),
-            SCREENSHOT_ENCODING_ENV: screenshot_encoding.model_dump_json(),
-        }
+        environ = inherit_environment(
+            {
+                # ``asdict``, not the published form: the child dials the routed ``url``.
+                RFB_CAPABILITY_ENV: json.dumps(dataclasses.asdict(capability)),
+                SCREENSHOT_ENCODING_ENV: screenshot_encoding.model_dump_json(),
+            }
+        )
         local = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",

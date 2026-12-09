@@ -1,5 +1,3 @@
-"""Runtime placement and provider configuration."""
-
 from .compose import ComposeProject, DockerBindMount
 from .core import (
     Provider,

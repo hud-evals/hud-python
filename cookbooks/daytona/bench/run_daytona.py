@@ -1,11 +1,3 @@
-"""One rollout of the smoke task on a Daytona sandbox, with timings.
-
-    PYTHONPATH=. uv run bench/run_daytona.py
-
-Separates the two costs the guide needs to quote: sandbox spin-up (snapshot
-resolve + create + serve + ssh forward) and agent time.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -21,7 +13,6 @@ from timing import TimedProvider
 
 SNAPSHOT = snapshot_name()
 
-# Any gateway model works.
 MODEL = "claude-haiku-4-5"
 
 

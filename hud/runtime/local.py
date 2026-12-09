@@ -1,5 +1,3 @@
-"""Local in-process and subprocess runtime providers."""
-
 from __future__ import annotations
 
 import asyncio
@@ -14,7 +12,7 @@ from weakref import WeakValueDictionary
 
 from hud.environment import load_environment
 from hud.environment.env import Environment
-from hud.environment.server import PORT_ANNOUNCEMENT, bind, unbind
+from hud.environment.server import PORT_ANNOUNCEMENT, bind
 from hud.utils.process import (
     OUTPUT_DRAIN_TIMEOUT,
     create_process_group_exec,
@@ -23,7 +21,7 @@ from hud.utils.process import (
     stream_output,
 )
 
-from .core import Runtime
+from .core import READY_TIMEOUT_SECONDS, Runtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
@@ -31,20 +29,16 @@ if TYPE_CHECKING:
     from hud.eval.task import Task
 
 
-# Acquisitions hold their locks; completed environments are not retained here.
 _ENVIRONMENT_LOCKS: WeakValueDictionary[Environment, asyncio.Lock] = WeakValueDictionary()
 
 
 class LocalRuntime:
-    """The local provider: serve an environment in this process.
+    """Run an environment in this process, serving its control channel on a loopback port.
 
-    ``source`` is a ``.py`` file or directory loaded per acquisition (``env`` picks
-    one of several environments, defaulting to the task's), a live ``Environment``,
-    or a ``(task) -> Environment`` constructor called per acquisition.
-
-    ``ready_timeout`` bounds ``@env.initialize``. Acquisitions of one environment
-    instance are serialized. Hooks share this event loop, so blocking env code stalls
-    concurrent rollouts; ``SubprocessRuntime`` isolates them in a process.
+    ``source`` is a ``.py`` file or directory (``env`` picks among several), a live
+    ``Environment``, or a ``(task) -> Environment`` constructor. ``ready_timeout`` bounds
+    ``@env.initialize``. Hooks share this event loop, so blocking env code stalls concurrent
+    rollouts; ``SubprocessRuntime`` isolates them.
     """
 
     def __init__(
@@ -52,7 +46,7 @@ class LocalRuntime:
         source: str | Path | Environment | Callable[[Task], Environment],
         *,
         env: str | None = None,
-        ready_timeout: float = 120.0,
+        ready_timeout: float = READY_TIMEOUT_SECONDS,
     ) -> None:
         self.ready_timeout = ready_timeout
         self._source_dir: Path | None = None
@@ -99,19 +93,13 @@ class LocalRuntime:
                 ) from e
             if not isinstance(env, Environment):
                 raise TypeError(f"LocalRuntime: constructor returned {env!r}, not an Environment")
+
             async with _ENVIRONMENT_LOCKS.setdefault(env, asyncio.Lock()):
                 try:
                     await asyncio.wait_for(env.start(), self.ready_timeout)
-                    server = await bind(env, "127.0.0.1", 0)
-                    host, port = server.sockets[0].getsockname()[:2]
-                    serve_task = asyncio.create_task(server.serve_forever())
-                    try:
-                        yield Runtime(f"tcp://{host}:{port}")
-                    finally:
-                        serve_task.cancel()
-                        await unbind(server)
-                        with contextlib.suppress(asyncio.CancelledError):
-                            await serve_task
+                    async with bind(env) as server:
+                        port = server.sockets[0].getsockname()[1]
+                        yield Runtime(f"tcp://127.0.0.1:{port}")
                 finally:
                     await env.stop()
         finally:
@@ -135,7 +123,7 @@ class SubprocessRuntime:
         source: str | Path | Environment,
         *,
         env: str | None = None,
-        ready_timeout: float = 120.0,
+        ready_timeout: float = READY_TIMEOUT_SECONDS,
     ) -> None:
         if isinstance(source, Environment):
             if env is not None:
@@ -188,7 +176,6 @@ class SubprocessRuntime:
             )
 
             async def read_port() -> int | None:
-                """The port the child announces, or ``None`` once stdout ends without one."""
                 line_continues = False
                 while True:
                     eof = False
@@ -217,8 +204,6 @@ class SubprocessRuntime:
                 async with asyncio.timeout(self.ready_timeout):
                     await asyncio.wait((reading, exited), return_when=asyncio.FIRST_COMPLETED)
                     if not reading.done():
-                        # The child exited without announcing a port, and a process
-                        # it started may still hold stdout open: take what is there.
                         await asyncio.wait((reading,), timeout=OUTPUT_DRAIN_TIMEOUT)
             finally:
                 exited.cancel()
@@ -227,8 +212,6 @@ class SubprocessRuntime:
                 finish_stdout()
             port = None if reading.cancelled() else reading.result()
             if port is None:
-                # Stdout ends as the child exits; give it a moment to be reaped
-                # so the error reports its exit code rather than a closed pipe.
                 with contextlib.suppress(TimeoutError):
                     async with asyncio.timeout(1.0):
                         await proc.wait()

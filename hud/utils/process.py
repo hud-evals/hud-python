@@ -1,5 +1,3 @@
-"""Managed subprocess helpers, and running a coroutine as this process's main task."""
-
 from __future__ import annotations
 
 import array
@@ -19,12 +17,22 @@ if sys.platform != "win32":
     import termios
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterable, Callable, Coroutine
+    from collections.abc import AsyncIterable, Callable, Coroutine, Mapping
     from typing import TextIO
 
 T = TypeVar("T")
 
 _PROCESS_EXIT_POLL_INTERVAL = 0.05
+
+
+def inherit_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    return {**os.environ, **(extra or {})}
+
+
+def export_environment(values: Mapping[str, str]) -> None:
+    os.environ.update(values)
+
+
 OUTPUT_DRAIN_TIMEOUT = 1.0
 TRUNCATION_MARKER = "[truncated]"
 
@@ -52,7 +60,7 @@ def output_writer(
             elif text:
                 output.write(text)
                 output.flush()
-        except Exception:
+        except (OSError, ValueError):
             sink_failed = True
 
     def finish() -> None:
@@ -65,7 +73,7 @@ def output_writer(
         try:
             output.write(text)
             output.flush()
-        except Exception:
+        except (OSError, ValueError):
             sink_failed = True
 
     return write, finish
@@ -135,8 +143,6 @@ class _OutputProtocol(asyncio.StreamReaderProtocol):
 
 
 class ProcessOutput:
-    """Capture a command's pipe, retaining bytes pending when its leader exits."""
-
     def __init__(self, fd: int) -> None:
         self.file = os.fdopen(fd, "rb", buffering=0)
         self.reader = asyncio.StreamReader()
@@ -158,8 +164,6 @@ class ProcessOutput:
             return
         transport.pause_reading()
         try:
-            # Descendants may retain the write end. Capture bytes already in
-            # the pipe without waiting for those descendants to exit.
             available = array.array("i", [0])
             fcntl.ioctl(self.file.fileno(), termios.FIONREAD, available, True)
             remaining = available[0]
@@ -175,8 +179,6 @@ class ProcessOutput:
 
 @dataclass(frozen=True, slots=True)
 class ProcessResult:
-    """Captured outcome of a managed process group."""
-
     returncode: int | None
     stdout: bytes
     stderr: bytes
@@ -236,13 +238,6 @@ class ProcessGroup:
         *,
         max_wait: float | None = None,
     ) -> ProcessResult:
-        """Wait up to ``max_wait`` for the leader, tear the group down, and return its output.
-
-        A timeout sets ``timed_out`` instead of raising.
-
-        The deadline follows the process leader rather than pipe EOF: a
-        background child may inherit the pipes after the leader has finished.
-        """
         stdout = bytearray()
         stderr = bytearray()
 

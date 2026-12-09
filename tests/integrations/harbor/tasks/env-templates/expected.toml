@@ -1,4 +1,3 @@
-# An empty runtime value falls back to the template default.
 base = "agent-answer"
 [runtime.env_vars]
 HARBOR_GREETING = ""

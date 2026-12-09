@@ -1,8 +1,5 @@
-"""``hud jobs`` — list jobs, inspect traces, and cancel rollouts."""
-
 from __future__ import annotations
 
-import warnings
 from typing import Any
 from uuid import UUID
 
@@ -15,11 +12,9 @@ from typing_extensions import TypedDict
 from hud.cli import (
     CLI,
     CliError,
-    CLIGroup,
     map_exception,
 )
-from hud.settings import settings
-from hud.utils.exceptions import HudDeprecationWarning, HudException, HudRequestError
+from hud.utils.exceptions import HudException, HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import Page, PlatformClient
 
@@ -54,41 +49,31 @@ class _JobCancelled(TypedDict):
     cancelled: int
 
 
-class _JobsGroup(CLIGroup):
-    def resolve_command(self, ctx: Any, args: list[str]) -> tuple[Any, Any, list[str]]:
-        try:
-            UUID(args[0])
-        except ValueError:
-            return super().resolve_command(ctx, args)
-        ctx.default_map = {"get": ctx.params}
-        return "get", self.commands["get"], args
-
-
 jobs_app = CLI(
-    cls=_JobsGroup,
     name="jobs",
     help="List jobs, inspect their traces, and cancel rollouts.",
     add_completion=False,
     rich_markup_mode="rich",
-    no_args_is_help=False,
+    no_args_is_help=True,
 )
 
 
-@jobs_app.command("list")
+@jobs_app.command(
+    "list",
+    help="""List recent jobs.
+
+    [not dim]Examples:
+        hud jobs list
+        hud jobs list --json
+        hud jobs list --quiet | xargs -n1 hud jobs get
+        hud jobs list -n 50[/not dim]""",
+)
 def list_command(
     quiet: bool = typer.Option(
         False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
     ),
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
-    """List recent jobs.
-
-    [not dim]Examples:
-        hud jobs list
-        hud jobs list --json
-        hud jobs list --quiet | xargs -n1 hud jobs get
-        hud jobs list -n 50[/not dim]
-    """
     items = PlatformClient.from_settings().get("/jobs", Page[_Row], params={"limit": limit}).items
     if quiet:
         for job in items:
@@ -114,13 +99,21 @@ def list_command(
             str(job.get("created_at") or ""),
         )
     hud_console.stdout.print(table)
-    web = settings.hud_web_url.rstrip("/")
+    web = PlatformClient.from_settings().web_url
     hud_console.stdout.print(f"\n[dim]View: {web}/jobs[/dim]")
     hud_console.stdout.print("[dim]Tip: hud jobs get <id> to see traces for a specific job[/dim]")
     return items
 
 
-@jobs_app.command("get")
+@jobs_app.command(
+    "get",
+    help="""Show traces for a specific job.
+
+    [not dim]Examples:
+        hud jobs get <job-id>
+        hud jobs get <job-id> --json
+        hud jobs get <job-id> --quiet[/not dim]""",
+)
 def get_command(
     job_id: str = typer.Argument(..., help="Job ID"),
     quiet: bool = typer.Option(
@@ -128,13 +121,6 @@ def get_command(
     ),
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
-    """Show traces for a specific job.
-
-    [not dim]Examples:
-        hud jobs get <job-id>
-        hud jobs get <job-id> --json
-        hud jobs get <job-id> --quiet[/not dim]
-    """
     client = PlatformClient.from_settings()
     job_id = str(UUID(job_id))
     try:
@@ -146,7 +132,7 @@ def get_command(
             typer.echo(trace["id"])
         return items
 
-    view = f"{settings.hud_web_url.rstrip('/')}/jobs/{job_id}"
+    view = f"{PlatformClient.from_settings().web_url}/jobs/{job_id}"
     if not items:
         hud_console.stdout.print("[yellow]No traces found for this job.[/yellow]")
         hud_console.stdout.print(f"[dim]View: {view}[/dim]")
@@ -178,7 +164,16 @@ def get_command(
     return items
 
 
-@jobs_app.command("cancel")
+@jobs_app.command(
+    "cancel",
+    help="""Cancel remote rollouts for a job, a trace, or every active job.
+
+    [not dim]Examples:
+        hud jobs cancel <job-id>
+        hud jobs cancel <job-id> --trace-id <trace-id> --yes --json
+        hud jobs cancel --all --yes
+        hud jobs cancel <job-id> --dry-run --json[/not dim]""",
+)
 def cancel_job_command(
     job_id: str | None = typer.Argument(
         None, help="Job ID to cancel. Omit to cancel all active jobs with --all."
@@ -199,14 +194,6 @@ def cancel_job_command(
         False, "--dry-run", help="Print the planned action without making changes."
     ),
 ) -> Any:
-    """Cancel remote rollouts for a job, a trace, or every active job.
-
-    [not dim]Examples:
-        hud jobs cancel <job-id>
-        hud jobs cancel <job-id> --trace-id <trace-id> --yes --json
-        hud jobs cancel --all --yes
-        hud jobs cancel <job-id> --dry-run --json[/not dim]
-    """
     if not job_id and not all_jobs:
         raise CliError(
             error="usage",
@@ -278,30 +265,3 @@ def cancel_job_command(
     except HudException as exc:
         raise map_exception(exc, input={"job_id": job_id, "trace_id": trace_id}) from exc
     return {"action": action, "job_id": job_id, "trace_id": trace_id, **result}
-
-
-@jobs_app.callback(invoke_without_command=True)
-def jobs_command(
-    ctx: typer.Context,
-    quiet: bool = typer.Option(
-        False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
-    ),
-    limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
-) -> Any:
-    """List jobs, inspect their traces, and cancel rollouts.
-
-    [not dim]Examples:
-        hud jobs list
-        hud jobs list --json
-        hud jobs get <job-id>
-        hud jobs cancel <job-id> --yes[/not dim]
-    """
-    if ctx.invoked_subcommand is not None:
-        return None
-    warnings.warn(
-        "`hud jobs` without a subcommand is deprecated and will be removed in hud v0.7.0; "
-        "use `hud jobs list`.",
-        HudDeprecationWarning,
-        stacklevel=2,
-    )
-    return list_command(quiet=quiet, limit=limit)

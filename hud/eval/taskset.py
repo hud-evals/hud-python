@@ -1,5 +1,3 @@
-"""Task collections and the scheduler that runs them."""
-
 from __future__ import annotations
 
 import asyncio
@@ -10,12 +8,11 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hud.runtime.core import resolve_runtime_config
 from hud.runtime.docker import DockerRuntime
 from hud.runtime.hosted import HostedRuntime
 from hud.runtime.hud import HUDRuntime
 from hud.runtime.local import LocalRuntime
-from hud.telemetry.exporter import flush
+from hud.telemetry import flush
 from hud.utils.exceptions import HudRequestError
 from hud.utils.modules import iter_modules
 from hud.utils.platform import PlatformClient
@@ -26,11 +23,11 @@ from .run import rollout, validate_rollout_timeouts
 from .task import Task
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
     from contextlib import AbstractAsyncContextManager
 
     from hud.agents.base import Agent
-    from hud.runtime.core import Provider, Runtime, RuntimeConfig
+    from hud.runtime.core import Provider, Runtime
     from hud.types import Trace
 
 logger = logging.getLogger("hud.eval.taskset")
@@ -52,9 +49,19 @@ def taskset_id_for(platform: PlatformClient, name_or_id: str) -> str | None:
     return items[0]["id"] if items else None
 
 
-def _is_container_row(task: Task) -> bool:
+def is_container_row(task: Task) -> bool:
     config = task.runtime_config
     return config is not None and (config.image is not None or config.compose is not None)
+
+
+def containers_or(run_env: Callable[[Task], AbstractAsyncContextManager[Runtime]]) -> Provider:
+    """Image and Compose rows start under Docker; ``run_env`` starts every other row."""
+    docker = DockerRuntime()
+
+    def place(task: Task) -> AbstractAsyncContextManager[Runtime]:
+        return docker(task) if is_container_row(task) else run_env(task)
+
+    return place
 
 
 def _job_name(taskset_name: str, tasks: list[Task], group: int) -> str:
@@ -133,7 +140,6 @@ class Taskset:
             )
         target.parent.mkdir(parents=True, exist_ok=True)
         context = {"base_path": target.parent.resolve()}
-        # None fields are omitted; defaults restore them on load.
         data = [task.model_dump(mode="json", exclude_none=True, context=context) for task in self]
 
         if target.suffix == ".json":
@@ -215,40 +221,35 @@ class Taskset:
             task.verifier.env for task in self if task.verifier is not None
         }
 
-    def _resolve_placement(self) -> Provider:
-        """Pick the provider for this taskset's rows.
+    def placed_rows(self) -> list[Task]:
+        """Every row a placement starts: each task, and each verifier that runs apart from it."""
+        return [
+            *self,
+            *(
+                task.verifier
+                for task in self
+                if task.verifier is not None and not task.shares_verifier_runtime
+            ),
+        ]
 
-        A platform taskset runs on HUD; otherwise image or Compose rows run under Docker
-        and rows an env minted run against that env. Any other row raises ``ValueError``.
-        """
+    def _resolve_placement(self) -> Provider:
         if self.taskset_id is not None:
             return HUDRuntime()
-        rows = list(self)
-        # A verifier sharing its task's host is placed with that task, not on its own.
-        rows.extend(
-            task.verifier
-            for task in self
-            if task.verifier is not None and not task.shares_verifier_runtime
-        )
-        placeable = [_is_container_row(task) or task.environment is not None for task in rows]
-        if not rows or not all(placeable):
+        rows = self.placed_rows()
+        if not rows or not all(
+            is_container_row(task) or task.environment is not None for task in rows
+        ):
             raise ValueError(
                 "no placement: pass runtime= — "
                 'LocalRuntime("env.py") (a source file), LocalRuntime(env) (a live env), '
                 "LocalRuntime(build) (a (task) -> Environment constructor), Runtime(url) "
                 "(a served host), or HUDRuntime() (your deployed env)"
             )
-        docker = DockerRuntime()
         live: dict[int, LocalRuntime] = {}
         for task in rows:
-            if not _is_container_row(task) and id(task.environment) not in live:
-                assert task.environment is not None
+            if task.environment is not None and id(task.environment) not in live:
                 live[id(task.environment)] = LocalRuntime(task.environment)
-
-        def place(task: Task) -> AbstractAsyncContextManager[Runtime]:
-            return docker(task) if _is_container_row(task) else live[id(task.environment)](task)
-
-        return place
+        return containers_or(lambda task: live[id(task.environment)](task))
 
     async def run(
         self,
@@ -260,12 +261,6 @@ class Taskset:
         job: Job | None = None,
         rollout_timeout: float | None = None,
     ) -> Job:
-        """Run each task ``group`` times and return the job holding their traces.
-
-        Without ``runtime``, a platform taskset runs on HUD, image or Compose rows
-        run under Docker, and rows made by a live environment run against it.
-        ``job.traces`` is in task order with each task's repeats together.
-        """
         if max_concurrent is not None and max_concurrent < 1:
             raise ValueError("max_concurrent must be >= 1")
 
@@ -275,24 +270,9 @@ class Taskset:
         if group < 1:
             raise ValueError("group must be >= 1")
 
-        def runtime_config(row: Task) -> RuntimeConfig | None:
-            if isinstance(placement, HostedRuntime):
-                return row.runtime_config
-            assert placement is not None
-            return resolve_runtime_config(placement, row)
-
         for task in task_list:
-            validate_rollout_timeouts(
-                task,
-                agent,
-                rollout_timeout,
-                actor_runtime_config=runtime_config(task),
-                verifier_runtime_config=(
-                    runtime_config(task.verifier) if task.verifier is not None else None
-                ),
-            )
+            validate_rollout_timeouts(task, agent, rollout_timeout)
 
-        # A task's repeats share a group_id (the GRPO group).
         expanded: list[tuple[Task, str]] = []
         for task in task_list:
             group_id = uuid.uuid4().hex
@@ -300,12 +280,11 @@ class Taskset:
 
         if job is None:
             job = Job(
-                id=uuid.uuid4().hex,
                 name=_job_name(self.name, task_list, group),
                 group=group,
                 taskset_id=self.taskset_id,
             )
-            await job_enter(job.id, name=job.name, group=group, taskset_id=self.taskset_id)
+        await job_enter(job.id, name=job.name, group=job.group, taskset_id=job.taskset_id)
         job_id = job.id
         limit = asyncio.Semaphore(max_concurrent) if max_concurrent else contextlib.nullcontext()
 
@@ -338,20 +317,16 @@ class Taskset:
             f", max_concurrent={max_concurrent}" if max_concurrent else "",
         )
         async with contextlib.AsyncExitStack() as stack:
-            # A pooled placement such as Shared lives for this call unless already open.
             if isinstance(placement, contextlib.AbstractAsyncContextManager):
                 await stack.enter_async_context(placement)
             traces = await asyncio.gather(*(_one(t, gid) for t, gid in expanded))
         job.traces.extend(traces)
-        # flush waits for in-flight uploads; the timeout only caps a wedged network.
         if not await asyncio.to_thread(flush, timeout=120.0):
             logger.warning("telemetry flush did not fully drain within 120s; some spans may lag")
         return job
 
 
 def module_tasks(module: Any) -> list[Task]:
-    """The tasks a module declares: its public ``Task`` globals, ``Taskset`` members, and
-    ``Task`` items of public lists and tuples, ordered by attribute name."""
     tasks: list[Task] = []
     for name in dir(module):
         if name.startswith("_"):

@@ -1,9 +1,3 @@
-"""What the Harbor adapter hands the controller each image serves.
-
-The adapter writes a ``ControllerConfig`` as ``config.json`` and binds each
-task row's ``task`` argument as a ``TaskSpec``; ``env.py`` reads both back.
-"""
-
 from __future__ import annotations
 
 import re
@@ -113,7 +107,7 @@ class HealthcheckConfig(BaseModel):
 
 
 class Network(BaseModel):
-    """Whether a phase has a network, and the hosts it may reach (``*`` for any)."""
+    """``allowed_hosts`` entry ``*`` allows any host."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -122,7 +116,7 @@ class Network(BaseModel):
 
 
 class PhasePolicy(BaseModel):
-    """Who a phase runs as (``None`` is root) and what it may reach."""
+    """``user`` ``None`` runs the phase as root."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -167,9 +161,14 @@ class ControllerConfig(BaseModel):
 
 
 class TaskSpec(BaseModel):
-    """One Harbor task's grading contract, bound as the ``task`` template argument."""
-
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "description": (
+                "One Harbor task's grading contract, bound as the ``task`` template argument."
+            )
+        },
+    )
 
     id: str
     description: str

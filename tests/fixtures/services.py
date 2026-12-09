@@ -1,15 +1,3 @@
-"""A local stand-in for every HUD service the SDK talks to.
-
-One HTTP and WebSocket server answers for the API, telemetry, inference gateway,
-runtime gateway, training service and web app, each under its own path prefix.
-Every request is recorded. Tests declare the replies they need with
-``FakeServices.route``; anything undeclared answers 404, so a test notices
-traffic it did not expect.
-
-The server runs on its own thread and event loop, so the SDK reaches it the
-same way from an in-process rollout and from a ``hud`` subprocess.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,7 +26,6 @@ SERVICE_ENV = {
     "telemetry": "HUD_TELEMETRY_URL",
     "gateway": "HUD_GATEWAY_URL",
     "runtime": "HUD_RUNTIME_URL",
-    "rl": "HUD_RL_URL",
     "web": "HUD_WEB_URL",
 }
 
@@ -47,8 +34,6 @@ METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 @dataclass(frozen=True)
 class Request:
-    """One recorded request, addressed relative to its service's prefix."""
-
     service: str
     method: str
     path: str
@@ -69,8 +54,6 @@ class Request:
 
 @dataclass
 class Reply:
-    """What a route answers. ``stream`` sends server-sent events or other chunks as they come."""
-
     status: int = 200
     json: Any = None
     body: bytes | str | None = None
@@ -89,15 +72,12 @@ class _Route:
 
 
 def _compile(path: str) -> re.Pattern[str]:
-    """``/trace/{id}`` matches one segment per name; ``{rest:path}`` matches the remainder."""
     regex = re.sub(r"\{(\w+):path\}", r"(?P<\1>.*)", path)
     regex = re.sub(r"\{(\w+)\}", r"(?P<\1>[^/]+)", regex)
     return re.compile(f"^{regex}$")
 
 
 class FakeServices:
-    """The fake HUD backend. Use the ``services`` fixture rather than constructing one."""
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._routes: list[_Route] = []
@@ -129,7 +109,6 @@ class FakeServices:
 
     def stop(self) -> None:
         self._server.should_exit = True
-        # A delayed reply a test walked away from must not hold up the end of the session.
         self._server.force_exit = True
         self._thread.join(timeout=10)
 
@@ -145,7 +124,6 @@ class FakeServices:
         return f"http://127.0.0.1:{self.port}/{service}"
 
     def env(self) -> dict[str, str]:
-        """``HUD_*_URL`` variables pointing every service here."""
         return {var: self.url(service) for service, var in SERVICE_ENV.items()}
 
     def route(
@@ -158,13 +136,6 @@ class FakeServices:
         json: Any = None,
         status: int = 200,
     ) -> None:
-        """Answer ``method path`` on ``service``.
-
-        ``replies`` are served in order and the last repeats; ``handler`` computes a
-        reply from each ``Request``; with neither, the route answers ``json``
-        with ``status``. Later routes win over earlier ones, so a test can override
-        a fixture's default.
-        """
         if handler is not None and replies:
             raise ValueError("a route takes replies or a handler, not both")
         answer = handler or _Sequence(list(replies) or [Reply(status=status, json=json)])
@@ -179,7 +150,6 @@ class FakeServices:
     def requests(
         self, service: str | None = None, method: str | None = None, path: str | None = None
     ) -> list[Request]:
-        """Recorded requests, filtered; ``path`` accepts the same ``{name}`` patterns as routes."""
         pattern = _compile(path) if path is not None else None
         with self._lock:
             recorded = list(self._requests)

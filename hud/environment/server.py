@@ -1,5 +1,3 @@
-"""The control-channel server for an Environment (``python -m hud.environment.server``)."""
-
 from __future__ import annotations
 
 import argparse
@@ -7,300 +5,139 @@ import asyncio
 import contextlib
 import inspect
 import logging
-import secrets
-import sys
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, final
 from urllib.parse import urlsplit
-from weakref import WeakKeyDictionary
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model
 
-from hud.capabilities.connection import Connection
+from hud.capabilities.base import Capability
 from hud.environment import load_environment
-from hud.graders import EvaluationResult
-from hud.graders.base import Grade, grade_problems
+from hud.utils.futures import settle
 from hud.utils.process import run_until_terminated
 
-from .egress import WorkspaceRoute
-from .env import Answer, current_session_id
-from .utils import (
+from .session import Session
+from .streams import splice
+from .wire import (
     CONTROL_FRAME_LIMIT_BYTES,
+    OBSERVATION_FRAME_LIMIT_BYTES,
     FrameTooLargeError,
+    HelloResult,
+    HudProtocolError,
     InvalidFrameError,
-    encode_frame,
+    Method,
+    ObservationReply,
+    Observe,
+    Result,
+    TaskGrade,
+    TaskSetup,
+    TunnelOpen,
     error,
     read_frame,
     reply,
     send_frame,
-    splice,
+    validation_problems,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator
+    from collections.abc import AsyncGenerator, Coroutine
 
-    from .env import Environment, TaskTemplate
+    from hud.graders.base import Grade
+
+    from .env import Environment, Setup, TaskTemplate
 
 LOGGER = logging.getLogger("hud.environment.server")
 
-# Line a serving process prints once its control channel is bound; runtimes that
-# spawn the server read it from stdout.
+
 PORT_ANNOUNCEMENT = "HUD_SERVE_PORT="
 
-# The port a served environment's control channel listens on unless told otherwise.
 DEFAULT_PORT = 8765
 
 
 def default_serve_command(port: int = DEFAULT_PORT) -> str:
-    """The shell command a runtime starts an image's ``env.py`` with when given none.
-
-    A project venv in the working directory comes first on ``PATH``, so it serves both
-    an image that installs into ``.venv`` (as ``hud init`` scaffolds) and one that
-    installs onto ``PATH``.
-    """
     return f'PATH="$PWD/.venv/bin:$PATH" hud serve env.py --host 0.0.0.0 --port {port}'
 
 
-@dataclass
-class _ServerState:
-    handlers: set[asyncio.Task[None]]
-    channel: _ControlChannel
+@final
+class _Request(BaseModel):
+    jsonrpc: Literal["2.0"] = "2.0"
+    id: int | str | None = None
+    method: str
+    params: dict[str, Any] = Field(default_factory=dict)
 
 
-_SERVER_STATES: WeakKeyDictionary[asyncio.Server, _ServerState] = WeakKeyDictionary()
+@final
+class _TaskEntry(BaseModel):
+    id: str
+    description: str | None
+    args: dict[str, Any]
+    input: dict[str, Any] | None = None
+    returns: dict[str, Any] | None = None
 
 
-def _jsonable(value: Any) -> Any:
-    if isinstance(value, BaseModel):
-        return value.model_dump(mode="json", by_alias=True)
-    if isinstance(value, dict):
-        return {k: _jsonable(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_jsonable(v) for v in value]
-    return value
+@final
+class _Manifest(BaseModel):
+    tasks: list[_TaskEntry]
+    capabilities: list[Capability]
 
 
-def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:
-    coerced: dict[str, Any] = {}
-    for name, value in args.items():
-        param = sig.parameters.get(name)
-        annotation = param.annotation if param is not None else inspect.Parameter.empty
-        if annotation in (inspect.Parameter.empty, Any):
-            coerced[name] = value
-            continue
-        adapter = TypeAdapter(annotation)
-        try:
-            coerced[name] = adapter.validate_python(value)
-        except ValidationError:
-            if not isinstance(value, str):
-                coerced[name] = value
-                continue
-            try:
-                coerced[name] = adapter.validate_json(value)
-            except ValidationError:
-                coerced[name] = value
-    return coerced
-
-
-def _build_answer(return_type: Any, payload: dict[str, Any]) -> Any:
-    if return_type is None:
-        return payload.get("answer")
-
-    raw_text = payload.get("answer", "")
-    adapter = TypeAdapter(return_type)
+async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
+    frame = await read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
+    if frame is None:
+        return None
     try:
-        content = (
-            adapter.validate_json(raw_text)
-            if isinstance(raw_text, str)
-            else adapter.validate_python(raw_text)
+        return _Request.model_validate(frame)
+    except ValidationError as exc:
+        raise InvalidFrameError(f"frame is not a request: {validation_problems(exc)}") from exc
+
+
+def _params(model: type[Result], request: _Request) -> Result:
+    try:
+        return model.model_validate(request.params)
+    except ValidationError as exc:
+        raise HudProtocolError(f"{request.method}: {validation_problems(exc)}") from exc
+
+
+async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, message: str) -> None:
+    try:
+        await send_frame(
+            writer, error(msg_id, -32000, message), max_bytes=CONTROL_FRAME_LIMIT_BYTES
         )
-    except ValidationError:
-        content = raw_text  # an unparseable answer still reaches the task to grade
-    return Answer(
-        content=content,
-        raw=raw_text if isinstance(raw_text, str) else str(raw_text),
-    )
+    except FrameTooLargeError as exc:
+        await send_frame(writer, error(msg_id, -32000, str(exc)))
 
 
-class TaskRunner:
-    """Holds one task's suspended generator between ``tasks.start`` and ``tasks.grade``."""
+@final
+class _Connection:
+    """One control connection, and the session its first ``hello`` opened, closed with it.
 
-    def __init__(self, task: TaskTemplate[Any], args: dict[str, Any] | None = None) -> None:
-        self.task = task
-        self._args = args or {}
-        self._gen: AsyncGenerator[Any, Any] | None = None
-
-        # Fail fast on bad args (TypeError before any side-effects run).
-        try:
-            task.sig.bind(**self._args)
-        except TypeError as exc:
-            raise TypeError(
-                f"task {task.id!r}: bad args {sorted(self._args)}: {exc}",
-            ) from exc
-
-    async def start(self) -> dict[str, Any]:
-        self._gen = self.task.func(**_coerce_args(self.task.sig, self._args))
-        prompt = await self._gen.__anext__()
-        frame = prompt if isinstance(prompt, dict) and "prompt" in prompt else {"prompt": prompt}
-        return cast("dict[str, Any]", _jsonable(frame))
-
-    async def grade(self, payload: dict[str, Any]) -> dict[str, Any]:
-        if self._gen is None:
-            raise RuntimeError("task not started")
-        try:
-            evaluation = await self._gen.asend(_build_answer(self.task.return_type, payload))
-        except StopAsyncIteration:
-            evaluation = 0.0
-        finally:
-            await self.cancel()
-        if isinstance(evaluation, (int, float)):
-            evaluation = {"score": float(evaluation)}
-        elif isinstance(evaluation, EvaluationResult):
-            evaluation = {**evaluation.model_dump(exclude={"reward"}), "score": evaluation.reward}
-        if isinstance(evaluation, dict) and not isinstance(evaluation.get("score"), (int, float)):
-            raise TypeError(
-                f"task {self.task.id!r} graded with a dict missing a numeric "
-                f"'score' (keys: {sorted(evaluation)})"
-            )
-        try:
-            grade = Grade.model_validate(_jsonable(evaluation), by_name=False)
-        except ValidationError as exc:
-            raise ValueError(f"task {self.task.id!r} graded with {grade_problems(exc)}") from exc
-        return grade.model_dump(mode="json")
-
-    async def cancel(self) -> None:
-        if self._gen is not None:
-            with contextlib.suppress(Exception):
-                await self._gen.aclose()
-            self._gen = None
-        await self.task.env.end_task()
-
-
-class _NoTaskInProgress(RuntimeError):
-    pass
-
-
-async def _frames(
-    first: dict[str, Any],
-    reader: asyncio.StreamReader,
-) -> AsyncIterator[dict[str, Any]]:
-    """Yield ``first`` and then every subsequent frame until the peer hangs up."""
-    msg: dict[str, Any] | None = first
-    while msg is not None:
-        yield msg
-        msg = await read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-
-
-class _ControlChannel:
-    """One bound server's suspended tasks, one per session id.
-
-    A dropped connection parks its session's task; a later connection grades it by
-    resuming the session (``hello`` with its id) or, when it is the only parked
-    session, by a plain ``tasks.grade``.
+    Task calls and ``observe`` run beside the read loop, so a hang-up still reaches them; any
+    other request meanwhile is refused.
     """
 
-    def __init__(self, env: Environment) -> None:
-        self.env = env
-        # A runner whose session is not in ``live`` is parked.
-        self.runners: dict[str, TaskRunner] = {}
-        self.live: set[str] = set()
-
-    async def start(self, session_id: str, task_id: str, args: dict[str, Any]) -> dict[str, Any]:
-        await self._cancel_runner(session_id)
-        runner = TaskRunner(self.env.tasks[task_id], args)
-        self.runners[session_id] = runner
-        try:
-            return await runner.start()
-        except BaseException:
-            self.runners.pop(session_id, None)
-            await runner.cancel()
-            raise
-
-    async def grade(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        runner = self.runners.pop(session_id, None)
-        claim_sid = session_id
-        if runner is None:
-            # Grade under the parked session's id, so its session-keyed state is
-            # released, not this connection's.
-            claim_sid, runner = self._adopt_parked()
-        token = current_session_id.set(claim_sid)
-        try:
-            return await runner.grade(payload)
-        finally:
-            current_session_id.reset(token)
-            self.release_if_idle(claim_sid)
-
-    def _adopt_parked(self) -> tuple[str, TaskRunner]:
-        """Claim the parked session iff unambiguous — the blind-reconnect grade path."""
-        parked = sorted(sid for sid in self.runners if sid not in self.live)
-        if not parked:
-            raise _NoTaskInProgress("no task in progress")
-        if len(parked) > 1:
-            raise _NoTaskInProgress(
-                f"{len(parked)} parked sessions ({', '.join(parked)}); "
-                "resume one by sending hello with its session_id"
-            )
-        sid = parked[0]
-        return sid, self.runners.pop(sid)
-
-    async def _cancel_runner(self, session_id: str) -> None:
-        runner = self.runners.pop(session_id, None)
-        if runner is None:
-            return
-        # Bind the session id so teardown hooks release that session's state.
-        token = current_session_id.set(session_id)
-        try:
-            await runner.cancel()
-        finally:
-            current_session_id.reset(token)
-
-    async def cancel(self, session_id: str) -> None:
-        await self._cancel_runner(session_id)
-        self.release_if_idle(session_id)
-
-    def release_if_idle(self, session_id: str) -> None:
-        """Release the session's connections and routes unless it is live or has a parked task."""
-        if session_id not in self.live and session_id not in self.runners:
-            self.env.release_session(session_id)
-
-    async def cancel_all(self) -> None:
-        """Tear down every suspended/live task (server shutdown)."""
-        for session_id in list(self.runners):
-            await self.cancel(session_id)
-
-    async def session(
-        self,
-        first: dict[str, Any],
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
+    def __init__(
+        self, env: Environment, sessions: dict[str, Session], writer: asyncio.StreamWriter
     ) -> None:
-        """One control session: JSON-RPC dispatch for the connection's lifetime."""
-        await _Session(self, writer).run(first, reader)
-
-
-class _Session:
-    """One control connection: the session it speaks for, and the task call it runs.
-
-    tasks.start and tasks.grade run the task's own code, which can take as long as it
-    likes; they run beside the read loop so a cancel or a bye still reaches them. A
-    hang-up lets a start finish and park for resume, and ends a grade, whose result
-    nobody is left to receive.
-    """
-
-    def __init__(self, channel: _ControlChannel, writer: asyncio.StreamWriter) -> None:
-        self.channel = channel
-        self.env = channel.env
+        self.env = env
+        self.sessions = sessions
         self.writer = writer
-        self.id = "sess-" + secrets.token_hex(4)
-        channel.live.add(self.id)
-        self._token = current_session_id.set(self.id)
+        self.session: Session | None = None
         self._work: asyncio.Task[None] | None = None
-        self._work_id: int | str | None = None
-        self._work_method = ""
+        self._call: asyncio.Task[Setup | Grade] | None = None
 
-    async def run(self, first: dict[str, Any], reader: asyncio.StreamReader) -> None:
-        frames = aiter(_frames(first, reader))
-        next_frame: asyncio.Future[dict[str, Any]] = asyncio.ensure_future(anext(frames))
+    async def close(self) -> None:
+        if (session := self.session) is None:
+            return
+        self.session = None
+        del self.sessions[session.session_id]
+        if (call := self._call) is not None:
+            self._call = None
+            call.cancel()
+            await asyncio.wait((call,))
+        await session.cancel()
+
+    async def serve(self, first: _Request, reader: asyncio.StreamReader) -> None:
+        next_frame: asyncio.Future[_Request | None] = asyncio.get_running_loop().create_future()
+        next_frame.set_result(first)
         try:
             while True:
                 waiting: set[asyncio.Future[Any]] = {next_frame}
@@ -308,295 +145,212 @@ class _Session:
                     waiting.add(self._work)
                 done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
                 if self._work is not None and self._work in done:
-                    # A failure that escaped the handler ends the session.
                     finished, self._work = self._work, None
                     finished.result()
                 if next_frame not in done:
                     continue
-                try:
-                    msg = next_frame.result()
-                except StopAsyncIteration:
-                    if self._work is not None and self._work_method == "tasks.start":
-                        starting, self._work = self._work, None
-                        await starting
+                request = next_frame.result()
+                if request is None:
                     return
-                next_frame = asyncio.ensure_future(anext(frames))
-                if not await self._receive(msg):
-                    return
+                next_frame = asyncio.ensure_future(_read_request(reader))
+                if self._work is not None:
+                    if request.id is not None:
+                        await _send_error(
+                            self.writer,
+                            request.id,
+                            f"{request.method}: a task call is still running",
+                        )
+                elif request.method in (Method.TASKS_SETUP, Method.TASKS_GRADE, Method.OBSERVE):
+                    self._work = asyncio.create_task(self._respond(request))
+                else:
+                    await self._respond(request)
         finally:
             next_frame.cancel()
-            await self._stop_work()
-            self.channel.live.discard(self.id)
-            # A started task stays parked for resume or a blind grade; its session's
-            # bindings are released only once nothing is parked or live, so callers
-            # that abort must cancel first.
-            self.channel.release_if_idle(self.id)
-            current_session_id.reset(self._token)
+            if (stopping := self._work) is not None:
+                self._work = None
+                stopping.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await stopping
 
-    async def _receive(self, msg: dict[str, Any]) -> bool:
-        """Act on one frame; False once the peer has said goodbye."""
-        method = msg.get("method", "")
-        msg_id = msg.get("id")
-        if method in ("tasks.cancel", "bye"):
-            if self._work is not None:
-                await self._stop_work()
-                await self._error(self._work_id, -32000, f"{method} interrupted the task")
-            await self.channel.cancel(self.id)
-            if method == "bye":
-                await self._reply(msg_id, {"goodbye": True})
-                return False
-            await self._reply(msg_id, {"cancelled": True})
-        elif self._work is not None:
-            await self._error(msg_id, -32600, f"{method}: a task call is still running")
-        elif method in ("tasks.start", "tasks.grade"):
-            self._work = asyncio.create_task(self._handle(msg))
-            self._work_id, self._work_method = msg_id, method
-        else:
-            await self._handle(msg)
-        return True
-
-    async def _stop_work(self) -> None:
-        if self._work is None:
-            return
-        stopping, self._work = self._work, None
-        stopping.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await stopping
-
-    async def _reply(self, msg_id: int | str | None, result: dict[str, Any]) -> None:
-        if msg_id is not None:
-            await send_frame(
-                self.writer, reply(msg_id, result), max_bytes=CONTROL_FRAME_LIMIT_BYTES
-            )
-
-    async def _error(self, msg_id: int | str | None, code: int, message: str) -> None:
-        if msg_id is not None:
-            await _send_control_error(self.writer, msg_id, code, message)
-
-    async def _handle(self, msg: dict[str, Any]) -> None:
-        method = msg.get("method", "")
-        params = msg.get("params") or {}
-        msg_id = msg.get("id")
+    async def _respond(self, request: _Request) -> None:
         try:
-            match method:
-                case "hello":
-                    await self._hello(msg_id, params)
-                case "tasks.list":
-                    await self._reply(
-                        msg_id, {"tasks": [t.manifest_entry() for t in self.env.tasks.values()]}
+            result: BaseModel
+            match request.method:
+                case Method.HELLO:
+                    if request.params:
+                        raise HudProtocolError(
+                            f"hello takes no params, got {sorted(request.params)}"
+                        )
+                    if self.session is None:
+                        await self.env.open_session()
+                        self.session = Session(self.env)
+                        self.sessions[self.session.session_id] = self.session
+                    result = HelloResult(session_id=self.session.session_id)
+                case Method.MANIFEST:
+                    result = _Manifest(
+                        tasks=[_task_entry(task) for task in self.env.tasks.values()],
+                        capabilities=self.env.capabilities,
                     )
-                case "tasks.start":
-                    await self._start(msg_id, params)
-                case "tasks.grade":
-                    try:
-                        evaluation = await self.channel.grade(self.id, params)
-                    except _NoTaskInProgress as exc:
-                        await self._error(msg_id, -32600, str(exc))
-                        return
-                    await self._reply(msg_id, evaluation)
+                case Method.TASKS_SETUP | Method.TASKS_GRADE:
+                    if (session := self.session) is None:
+                        raise HudProtocolError(f"{request.method}: send hello first")
+                    call: Coroutine[Any, Any, Setup | Grade]
+                    if request.method == Method.TASKS_SETUP:
+                        params = _params(TaskSetup, request)
+                        call = session.setup(params.id, params.args)
+                    else:
+                        call = session.grade(_params(TaskGrade, request).answer)
+                    self._call = running = asyncio.create_task(call)
+                    result = await asyncio.shield(running)
+                case Method.OBSERVE:
+                    if (session := self.session) is None:
+                        raise HudProtocolError(f"{request.method}: send hello first")
+                    observe = _params(Observe, request)
+                    result = ObservationReply(records=await session.observe(final=observe.final))
                 case _:
-                    await self._error(msg_id, -32601, f"method not found: {method}")
+                    raise HudProtocolError(f"method not found: {request.method}")
+            if request.id is None:
+                return
+            try:
+                await send_frame(
+                    self.writer,
+                    reply(request.id, result.model_dump(mode="json")),
+                    max_bytes=OBSERVATION_FRAME_LIMIT_BYTES
+                    if request.method == Method.OBSERVE
+                    else CONTROL_FRAME_LIMIT_BYTES,
+                )
+            except FrameTooLargeError:
+                if request.method == Method.TASKS_SETUP and self.session is not None:
+                    await self.session.cancel()
+                raise
+        except HudProtocolError as exc:
+            if request.id is not None:
+                await _send_error(self.writer, request.id, exc.message)
         except Exception as exc:
-            LOGGER.exception("error handling %s", method)
-            await self._error(msg_id, -32000, str(exc))
-
-    async def _hello(self, msg_id: int | str | None, params: dict[str, Any]) -> None:
-        requested = params.get("session_id")
-        if requested is not None and requested != self.id:
-            if not isinstance(requested, str):
-                await self._error(msg_id, -32602, "hello: 'session_id' must be a string")
-                return
-            if requested in self.channel.live:
-                await self._error(msg_id, -32600, f"session {requested!r} has a live connection")
-                return
-            if requested not in self.channel.runners:
-                await self._error(msg_id, -32600, f"unknown session: {requested!r}")
-                return
-            # Resume: this connection becomes the parked session.
-            self.channel.live.discard(self.id)
-            self.id = requested
-            self.channel.live.add(self.id)
-            current_session_id.reset(self._token)
-            self._token = current_session_id.set(self.id)
-        raw_routes = params.get("workspace_routes", [])
-        if not isinstance(raw_routes, list):
-            await self._error(msg_id, -32602, "hello: 'workspace_routes' must be a list")
-            return
-        try:
-            workspace_routes = [WorkspaceRoute.from_wire(route) for route in raw_routes]
-        except ValueError as exc:
-            await self._error(msg_id, -32602, f"hello: {exc}")
-            return
-        raw_connections = params.get("connections", [])
-        if not isinstance(raw_connections, list):
-            await self._error(msg_id, -32602, "hello: 'connections' must be a list")
-            return
-        try:
-            connections = [Connection.from_wire(connection) for connection in raw_connections]
-        except ValueError as exc:
-            await self._error(msg_id, -32602, f"hello: {exc}")
-            return
-        await self.env.bind_connections(connections, session=self.id)
-        await self.env.bind_workspace_routes(workspace_routes, session=self.id)
-        if requested is None:
-            # Only a new session: a resume or a rebind must answer within its heartbeat.
-            await self.env.open_session()
-        # env.start() ran before serving, so hook-published capabilities (e.g. a
-        # workspace's ssh address) are already concrete here.
-        bindings = [c.to_manifest() for c in self.env.capabilities]
-        await self._reply(
-            msg_id,
-            {
-                "session_id": self.id,
-                "env": {"name": self.env.name, "version": self.env.version},
-                "bindings": bindings,
-            },
-        )
-
-    async def _start(self, msg_id: int | str | None, params: dict[str, Any]) -> None:
-        task_id = params.get("id")
-        if not isinstance(task_id, str):
-            await self._error(msg_id, -32602, "tasks.start: 'id' must be a string")
-            return
-        args = params.get("args")
-        if args is None:
-            args = {}
-        if not isinstance(args, dict):
-            await self._error(msg_id, -32602, "tasks.start: 'args' must be an object")
-            return
-        if task_id not in self.env.tasks:
-            await self._error(msg_id, -32602, f"unknown task: {task_id!r}")
-            return
-        prompt = await self.channel.start(self.id, task_id, args)
-        try:
-            await self._reply(msg_id, prompt)
-        except FrameTooLargeError:
-            await self.channel.cancel(self.id)
-            raise
+            LOGGER.exception("error handling %s", request.method)
+            if request.id is not None:
+                await _send_error(self.writer, request.id, str(exc))
 
 
-async def _send_control_error(
-    writer: asyncio.StreamWriter, msg_id: int | str | None, code: int, message: str
-) -> None:
-    try:
-        frame = encode_frame(error(msg_id, code, message), max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-    except FrameTooLargeError as exc:
-        try:
-            frame = encode_frame(
-                error(msg_id, -32000, str(exc)), max_bytes=CONTROL_FRAME_LIMIT_BYTES
-            )
-        except FrameTooLargeError:
-            frame = encode_frame(error(None, -32000, str(exc)), max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-    writer.write(frame)
-    await writer.drain()
+def _task_entry(task: TaskTemplate[Any]) -> _TaskEntry:
+    fields: dict[str, Any] = {}
+    allow_additional = False
+    for name, param in task.sig.parameters.items():
+        if param.kind is inspect.Parameter.VAR_KEYWORD:
+            allow_additional = True
+            continue
+        if param.kind is inspect.Parameter.VAR_POSITIONAL:
+            continue
+        annotation = Any if param.annotation is inspect.Parameter.empty else param.annotation
+        default = ... if param.default is inspect.Parameter.empty else param.default
+        fields[name] = (annotation, default)
+    args = create_model("TaskArgs", **fields).model_json_schema()
+    args.pop("title", None)
+    args["additionalProperties"] = allow_additional
+    declared = {
+        key: TypeAdapter(typ).json_schema()
+        for key, typ in (("input", task.input_type), ("returns", task.return_type))
+        if typ is not None
+    }
+    return _TaskEntry(id=task.id, description=task.description, args=args, **declared)
 
 
 async def _stream(
     env: Environment,
-    msg: dict[str, Any],
+    sessions: dict[str, Session],
+    request: _Request,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
-    """One capability stream: dial the resolved daemon and splice raw bytes."""
-    msg_id = msg.get("id")
     try:
-        name = (msg.get("params") or {}).get("capability")
-        if not isinstance(name, str):
-            raise ValueError("tunnel.open: 'capability' must be a string")
-        cap = env.capability(name)
-        parts = urlsplit(cap.url)
+        tunnel = _params(TunnelOpen, request)
+        name = tunnel.capability
+        if tunnel.session_id is None:
+            capability = env.capability(name)
+        elif (session := sessions.get(tunnel.session_id)) is None:
+            raise ValueError(f"tunnel.open: unknown session {tunnel.session_id!r}")
+        else:
+            capability = session.capability(name)
+        parts = urlsplit(capability.url)
         if parts.hostname is None or parts.port is None:
             raise ValueError(f"capability {name!r} has no host:port to tunnel to")
-        response = (
-            encode_frame(reply(msg_id, {"capability": name}), max_bytes=CONTROL_FRAME_LIMIT_BYTES)
-            if msg_id is not None
-            else None
-        )
-        backend = await asyncio.open_connection(parts.hostname, parts.port)
-    except Exception as exc:
-        LOGGER.warning("refusing capability stream: %s", exc)
-        if msg_id is not None:
-            code = -32602 if isinstance(exc, ValueError) else -32000
-            await _send_control_error(writer, msg_id, code, str(exc))
+        target = await asyncio.open_connection(parts.hostname, parts.port)
+    except (HudProtocolError, KeyError, ValueError, OSError) as exc:
+        refusal = exc.message if isinstance(exc, HudProtocolError) else str(exc)
+        LOGGER.warning("refusing capability stream: %s", refusal)
+        if request.id is not None:
+            await _send_error(writer, request.id, refusal)
         return
     try:
-        if response is not None:
-            writer.write(response)
-            await writer.drain()
-        await splice((reader, writer), backend)
+        if request.id is not None:
+            await send_frame(writer, reply(request.id, {}), max_bytes=CONTROL_FRAME_LIMIT_BYTES)
+        await splice((reader, writer), target)
     finally:
-        backend[1].close()
-        with contextlib.suppress(Exception):
-            await backend[1].wait_closed()
+        target[1].close()
+        with contextlib.suppress(OSError):
+            await target[1].wait_closed()
 
 
-async def bind(env: Environment, host: str = "127.0.0.1", port: int = 0) -> asyncio.Server:
-    """Bind a control-channel server for ``env`` without serving it yet.
+@contextlib.asynccontextmanager
+async def bind(
+    env: Environment, host: str = "127.0.0.1", port: int = 0
+) -> AsyncGenerator[asyncio.Server]:
+    """Accept control connections for the started ``env`` until the block exits.
 
-    A connection's first frame decides what it is: ``tunnel.open`` opens one raw
-    capability stream; anything else begins a JSON-RPC control session.
+    A ``tunnel.open`` first frame opens a capability stream; any other begins a control
+    session. On exit, open sessions close, cancelling their tasks.
     """
-    channel = _ControlChannel(env)
-    # Tracked so shutdown cancels handlers instead of abandoning them mid-splice.
-    active: set[asyncio.Task[None]] = set()
+    sessions: dict[str, Session] = {}
+    handlers: set[asyncio.Task[None]] = set()
 
     async def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
-        if task is not None:
-            active.add(task)
-            task.add_done_callback(active.discard)
+        assert task is not None
+        handlers.add(task)
+        task.add_done_callback(handlers.discard)
         try:
-            first = await read_frame(reader, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
+            first = await _read_request(reader)
             if first is None:
                 return
-            if first.get("method") == "tunnel.open":
-                await _stream(env, first, reader, writer)
+            if first.method == Method.TUNNEL_OPEN:
+                await _stream(env, sessions, first, reader, writer)
             else:
-                await channel.session(first, reader, writer)
+                connection = _Connection(env, sessions, writer)
+                try:
+                    await connection.serve(first, reader)
+                finally:
+                    await connection.close()
         except InvalidFrameError as exc:
             LOGGER.warning("rejecting control frame: %s", exc)
         except FrameTooLargeError as exc:
-            await _send_control_error(writer, None, -32000, str(exc))
+            await _send_error(writer, None, str(exc))
         finally:
-            with contextlib.suppress(Exception):
-                writer.close()
+            writer.close()
+            with contextlib.suppress(OSError):
                 await writer.wait_closed()
 
     server = await asyncio.start_server(accept, host=host, port=port)
-    _SERVER_STATES[server] = _ServerState(handlers=active, channel=channel)
     sock = server.sockets[0].getsockname()
     LOGGER.info("env %r bound on %s:%s", env.name, sock[0], sock[1])
-    return server
-
-
-async def unbind(server: asyncio.Server) -> None:
-    """Close a server from ``bind``: cancel its handlers and task sessions, then wait."""
-    server.close()
-    state = _SERVER_STATES.pop(server)
-    handlers = list(state.handlers)
-    for task in handlers:
-        task.cancel()
-    await asyncio.gather(*handlers, return_exceptions=True)
-    await state.channel.cancel_all()
-    await server.wait_closed()
+    try:
+        yield server
+    finally:
+        server.close()
+        for task in list(handlers):
+            task.cancel()
+        await settle(handlers)
+        await server.wait_closed()
 
 
 async def serve(env: Environment, host: str = "127.0.0.1", port: int = 0) -> None:
     """Start ``env``'s daemons and serve its control channel until cancelled."""
     await env.start()
-    server: asyncio.Server | None = None
     try:
-        server = await bind(env, host, port)
-        port_line = f"{PORT_ANNOUNCEMENT}{server.sockets[0].getsockname()[1]}"
-        # The runtimes that spawn this process read the port from its stdout.
-        sys.stdout.write(f"{port_line}\n")
-        sys.stdout.flush()
-        # The bound server is already accepting. Not serve_forever(): cancelling it
-        # waits for open connections to close, and only unbind() closes them.
-        await asyncio.Event().wait()
+        async with bind(env, host, port) as server:
+            port_line = f"{PORT_ANNOUNCEMENT}{server.sockets[0].getsockname()[1]}"
+            print(port_line, flush=True)  # noqa: T201 - SubprocessRuntime reads this from stdout
+            await asyncio.Event().wait()
     finally:
-        if server is not None:
-            await unbind(server)
         await env.stop()
 
 

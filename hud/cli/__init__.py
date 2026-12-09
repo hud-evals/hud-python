@@ -1,5 +1,3 @@
-"""CLI infrastructure: the JSON output contract, error mapping, and ``.hud/config.json`` links."""
-
 from __future__ import annotations
 
 import contextlib
@@ -9,16 +7,17 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, final
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import typer
 from dotenv import set_key
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typer._click.exceptions import UsageError
 from typer.core import TyperCommand, TyperGroup
 
+from hud.settings import HudSettings
 from hud.utils.exceptions import HudAuthenticationError, HudRequestError, HudTimeoutError
 from hud.utils.hud_console import HUDConsole
 
@@ -28,9 +27,15 @@ if TYPE_CHECKING:
 CONFIG_PATH = Path(".hud") / "config.json"
 
 
-class _Identity(BaseModel):
+class Identity(BaseModel):
+    """The user and team a HUD API key acts as, as ``GET /auth/me`` reports them."""
+
     user_id: UUID
+    email: str | None = None
     team_id: UUID
+    team_name: str
+    team_slug: str
+    role: str
 
 
 class AuthScope(BaseModel):
@@ -42,7 +47,7 @@ class AuthScope(BaseModel):
 
     @classmethod
     def resolve(cls, platform: PlatformClient) -> AuthScope:
-        identity = platform.get("/auth/me", _Identity)
+        identity = platform.get("/auth/me", Identity)
         url = urlsplit(platform.api_url)
         if url.scheme not in {"http", "https"} or not url.hostname:
             raise ValueError("HUD API URL must be an HTTP origin")
@@ -56,25 +61,15 @@ class AuthScope(BaseModel):
 
 
 class DirectoryLink(BaseModel):
-    """``.hud/config.json``: platform ids plus the credentials that wrote them.
-
-    camelCase ids (``registryId``, ``tasksetId``, ``projectId``) also validate; a file
-    without ``scope`` reads as an unscoped link, which the next update rewrites.
-    """
+    """``.hud/config.json``: platform ids plus the credentials that wrote them."""
 
     model_config = ConfigDict(extra="ignore")
 
     version: Literal[1] = 1
     scope: AuthScope | None = None
-    registry_id: UUID | None = Field(
-        default=None, validation_alias=AliasChoices("registry_id", "registryId")
-    )
-    taskset_id: UUID | None = Field(
-        default=None, validation_alias=AliasChoices("taskset_id", "tasksetId")
-    )
-    project_id: UUID | None = Field(
-        default=None, validation_alias=AliasChoices("project_id", "projectId")
-    )
+    registry_id: UUID | None = None
+    taskset_id: UUID | None = None
+    project_id: UUID | None = None
 
 
 class DirectoryState:
@@ -121,7 +116,15 @@ class DirectoryState:
                 f"{path} is not a valid HUD workspace config.",
                 suggestion="Delete the file and run the command again.",
             ) from exc
-        if stored.scope is not None and stored.scope != self.scope:
+        if stored.scope is None:
+            raise CliError(
+                "failure",
+                f"{path} is in the hud 0.6.17 format (camelCase ids, no scope), which hud no "
+                "longer reads.",
+                suggestion="Delete the file, then link this directory again with hud sync env, "
+                "hud sync tasks or hud project use.",
+            )
+        if stored.scope != self.scope:
             if stored.scope.origin != self.scope.origin:
                 detail = (
                     f"{path} was linked against {stored.scope.origin}, not {self.scope.origin}."
@@ -137,6 +140,36 @@ class DirectoryState:
                 suggestion="Switch credentials, or delete the file and run the command again.",
             )
         return stored
+
+
+@final
+class CLISettings(HudSettings):
+    default_project: str | None = Field(
+        default=None,
+        description="Default HUD Project name or ID for directories without a saved Project",
+        validation_alias="HUD_DEFAULT_PROJECT",
+    )
+    cli_analytics_enabled: bool = Field(
+        default=True,
+        description="Send anonymous HUD CLI usage analytics",
+        validation_alias="HUD_CLI_ANALYTICS_ENABLED",
+    )
+    skip_version_check: bool = Field(
+        default=False,
+        description="Skip the check for a newer hud release",
+        validation_alias="HUD_SKIP_VERSION_CHECK",
+    )
+    ci: str | None = Field(
+        default=None, description="Set by CI systems; any value means CI", validation_alias="CI"
+    )
+    virtual_env: str | None = Field(
+        default=None, description="The active virtualenv, if any", validation_alias="VIRTUAL_ENV"
+    )
+    github_token: str | None = Field(
+        default=None,
+        description="Token for fetching examples from GitHub",
+        validation_alias="GITHUB_TOKEN",
+    )
 
 
 def parse_key_value(item: str) -> tuple[str, str] | None:
@@ -169,8 +202,6 @@ class Result(NamedTuple):
 
 
 class CliError(Exception):
-    """A CLI failure with a machine-readable type and an exit code."""
-
     def __init__(
         self,
         error: str,
@@ -285,7 +316,10 @@ def _json_option() -> Any:
 
 
 class CLIContext(typer.Context):
-    """Records the deepest command reached, for usage errors the root reports."""
+    """Records the deepest command reached, for usage errors the root reports.
+
+    Click shares ``meta`` across a command's nested contexts, so the deepest one writes last.
+    """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -310,16 +344,15 @@ class CLIGroup(TyperGroup):
         "serve",
         "deploy",
         "eval",
-        "task",
         "project",
         "sync",
         "harbor",
         "qa",
         "jobs",
-        "cancel",
         "trace",
         "models",
         "set",
+        "whoami",
         "version",
     )
 

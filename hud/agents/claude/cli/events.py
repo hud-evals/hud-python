@@ -1,12 +1,10 @@
-"""Claude CLI stream translation."""
-
 from __future__ import annotations
 
 import json
 import logging
 from typing import TYPE_CHECKING, Any
 
-from hud.agents.types import AgentStep, ToolStep, Usage
+from hud.agents.types import AgentStep, FinishReason, ToolStep, Usage
 from hud.types import (
     BlobResourceContents,
     ContentBlock,
@@ -23,6 +21,24 @@ if TYPE_CHECKING:
     from hud.eval.run import Run
 
 logger = logging.getLogger(__name__)
+
+_FINISH_REASONS: dict[str, FinishReason] = {
+    "end_turn": "stop",
+    "stop_sequence": "stop",
+    "max_tokens": "length",
+    "model_context_window_exceeded": "length",
+    "tool_use": "tool_calls",
+    "pause_turn": "tool_calls",
+    "refusal": "refusal",
+}
+
+
+def _finish_reason(stop_reason: str | None) -> FinishReason | None:
+    if stop_reason is None:
+        return None
+    if stop_reason not in _FINISH_REASONS:
+        raise ValueError(f"Claude Code reported an unknown stop_reason {stop_reason!r}")
+    return _FINISH_REASONS[stop_reason]
 
 
 def agent_step(message: dict[str, Any]) -> AgentStep:
@@ -54,9 +70,8 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
         )
         or None,
         tool_calls=calls,
-        done=not calls,
         model=message["model"],
-        finish_reason=stop_reason,
+        finish_reason=_finish_reason(stop_reason),
         refusal=refusal,
         usage=Usage(
             prompt_tokens=usage["input_tokens"]
@@ -69,8 +84,6 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
 
 
 class ClaudeEvents:
-    """Translate Claude CLI stream messages into canonical HUD steps."""
-
     def __init__(self, run: Run, *, started_at: str) -> None:
         self.run = run
         self.agent_started_at = started_at
@@ -124,7 +137,6 @@ class ClaudeEvents:
                                     )
                                 )
                             case "document" if item["source"]["type"] in ("base64", "text"):
-                                # The CLI's Read on a PDF.
                                 source = item["source"]
                                 uri = f"document://{call_id}/{index}"
                                 resource: TextResourceContents | BlobResourceContents = (
@@ -168,10 +180,7 @@ class ClaudeEvents:
                 result = message.get("result")
                 if isinstance(result, str):
                     trace.content = result
-                # The CLI reports its --max-turns limit as an error; it is the step budget.
-                if message.get("subtype") == "error_max_turns":
-                    trace.stop_reason = "max_steps"
-                elif message.get("is_error"):
+                if message.get("is_error"):
                     self.error = trace.content or "claude CLI reported an error"
                 for key in (
                     "subtype",
@@ -185,7 +194,7 @@ class ClaudeEvents:
                     if (value := message.get(key)) is not None:
                         trace.extra[key] = value
 
-    def finish(self, *, returncode: int, stderr: str) -> None:
+    def finish(self, returncode: int, stderr: str) -> None:
         """Fail the rollout unless the CLI delivered a complete terminal result.
 
         After a result event, a nonzero exit is an error only when stderr is non-empty; the

@@ -39,7 +39,7 @@ becomes part of what the environment advertises when it serves.
 | `env.task_teardown` | Decorator registering a hook run each time a task session ends: cancelled, closed or graded. A hook that fails is logged and the rest still run. |
 | `env.add_capability(cap)` | Publish concrete wire data, replacing any same-named entry. Call it from an `@env.initialize` hook once a daemon the env runs is up. |
 | `env.capability(name)` | Look up a published [capability](/v6/reference/capabilities) by name. |
-| `env.workspace(root, *, name="shell", track_files=None, **kwargs)` | Attach a [`Workspace`](/v6/reference/capabilities#workspace) serving `name` over `ssh/2`, wiring its start, publish, and stop lifecycle. File tracking runs by default (`track_files` defaults to `HUD_FILE_TRACKING_ENABLED`). |
+| `env.workspace(root, *, name="shell", track_files=True, **kwargs)` | Attach a [`Workspace`](/v6/reference/capabilities#workspace) serving `name` over `ssh`, wiring its start, publish, and stop lifecycle. File tracking runs unless `track_files=False`. |
 | `await env.end_task()` | Run the `@env.task_teardown` hooks directly; one that fails is logged and the rest still run. |
 | `env.start()` / `env.stop()` | Run the `@env.initialize` / `@env.shutdown` hooks directly (`start` is idempotent until `stop`). |
 | `env.tasks` | The registered templates by id. |
@@ -79,7 +79,7 @@ await serve(load_environment("env.py"), host="0.0.0.0", port=8765)
 | Function | Description |
 |----------|-------------|
 | `await serve(env, host="127.0.0.1", port=0)` | Start daemons and serve the control channel until cancelled (blocks). |
-| `await bind(env, host="127.0.0.1", port=0)` | Bind the control-channel socket and return an `asyncio.Server` without serving. |
+| `async with bind(env, host="127.0.0.1", port=0) as server` | Bind the control-channel socket and yield its `asyncio.Server`; leaving the block closes it and cancels its sessions' suspended tasks. Does not start daemons. |
 | `load_environment(path, *, name=None)` | Return the one `Environment` defined at `path` (a `.py` file or directory); `name` selects among several. |
 
 A process that talks to the environment over its control channel, such as a simulator the

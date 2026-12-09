@@ -1,5 +1,3 @@
-"""Capability declarations + clients."""
-
 from __future__ import annotations
 
 from .base import Capability, CapabilityClient

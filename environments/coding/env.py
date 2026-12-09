@@ -1,5 +1,3 @@
-"""A repository workspace graded by hidden tests."""
-
 from __future__ import annotations
 
 import logging
@@ -11,9 +9,9 @@ import tempfile
 from pathlib import Path
 from typing import Annotated
 
-from hud import Environment
+from hud import Environment, Grade
 from hud.environment import Workspace
-from hud.graders import EvaluationResult, combine
+from hud.graders import combine
 from pydantic import Field
 
 from grader import check_selection, grade_tests
@@ -33,7 +31,7 @@ else:
 REPO_SOURCE = os.environ.get("REPO_URL") or str(Path(__file__).with_name("flask.bundle"))
 TEST_TIMEOUT = float(os.environ.get("GRADING_TIMEOUT", "3600"))
 AGENT_UID = 1000
-AGENT_HOME = Path("/tmp/agent-home")  # the sandbox's own writable /tmp
+AGENT_HOME = Path("/tmp/agent-home")
 AGENT_ENV = {"HOME": str(AGENT_HOME)}
 VENV_ACTIVATE = Path(sys.executable).with_name("activate")
 if VENV_ACTIVATE.is_file():
@@ -117,7 +115,7 @@ async def _grade(
     fail_to_pass: list[str] | None,
     pass_to_pass: list[str] | None,
     binary: bool,
-) -> EvaluationResult:
+) -> Grade:
     await workspace.terminate_sessions()
     agent_git = REPO_DIR / ".git"
     if agent_git.is_symlink() or agent_git.is_file():
@@ -148,10 +146,10 @@ async def _grade(
         check=False,
     )
     if applied.returncode != 0:
-        return EvaluationResult(
+        return Grade(
             content="hidden tests failed to apply",
             info={"git_apply": applied.stderr[-4000:]},
-            isError=True,
+            is_error=True,
         )
 
     test_result = await grade_tests(

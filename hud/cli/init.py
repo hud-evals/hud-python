@@ -1,9 +1,6 @@
-"""``hud init``: start a project from an example HUD environment."""
-
 from __future__ import annotations
 
 import io
-import os
 import shutil
 import sys
 import tarfile
@@ -14,12 +11,11 @@ import httpx2
 import typer
 from packaging.version import Version
 
-from hud.cli import CliError
+from hud.cli import CliError, CLISettings
 from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
 
-# ``environments/<id>`` in the SDK repository, with the picker's description.
 EXAMPLES: dict[str, str] = {
     "coding": "Coding — A repository workspace with a SWE-bench task and hidden-test grading.",
     "cua": "Computer Use — A virtual Linux desktop with deterministic and model-judged grading.",
@@ -29,6 +25,18 @@ EXAMPLES: dict[str, str] = {
     ),
     "blank": "Blank — A minimal letter-counting task for building an environment from scratch.",
 }
+
+
+INIT_HELP = """Create a new HUD environment package.
+
+[not dim]Choose an example environment and copy it into ./NAME. Examples come from the
+matching HUD SDK source. Pass --template to skip the picker.
+
+Examples:
+    hud init                              # choose an example interactively
+    hud init my-env                       # choose an example → ./my-env
+    hud init my-env --template cua        # computer use → ./my-env
+    hud init my-env --template blank      # minimal scaffold → ./my-env[/not dim]"""
 
 
 def init_command(
@@ -44,24 +52,11 @@ def init_command(
     preset: str | None = typer.Option(
         None,
         "--template",
-        "--preset",
         "-t",
-        "-p",
         help="Example environment to use. Omit to choose interactively; non-interactive runs with "
         "a NAME use coding.",
     ),
 ) -> Any:
-    """Create a new HUD environment package.
-
-    [not dim]Choose an example environment and copy it into ./NAME. Examples come from the
-    matching HUD SDK source. Pass --template to skip the picker.
-
-    Examples:
-        hud init                              # choose an example interactively
-        hud init my-env                       # choose an example → ./my-env
-        hud init my-env --template cua        # computer use → ./my-env
-        hud init my-env --template blank      # minimal scaffold → ./my-env[/not dim]
-    """
     hud_console = HUDConsole()
 
     if preset is None:
@@ -103,7 +98,6 @@ def init_command(
             raise ValueError(f"cannot copy an example environment over symlink {target}")
         local_source = Path(__file__).resolve().parents[2] / "environments" / preset
         if local_source.is_dir():
-            # A source checkout: copy the example straight from the repository.
             if any(path.is_symlink() for path in target.rglob("*")):
                 raise ValueError(f"cannot copy an example environment over symlinks in {target}")
             shutil.copytree(
@@ -115,10 +109,9 @@ def init_command(
                 ),
             )
         else:
-            # An installed SDK: fetch the example from this version's release tag.
             version = Version(__version__)
             headers = {}
-            if token := os.environ.get("GITHUB_TOKEN"):
+            if token := CLISettings().github_token:
                 headers["Authorization"] = f"Bearer {token}"
             response = httpx2.get(
                 f"https://codeload.github.com/hud-evals/hud-python/tar.gz/refs/tags/v{version.public}",

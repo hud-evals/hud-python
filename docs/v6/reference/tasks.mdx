@@ -43,8 +43,26 @@ This shape is deliberate. Everything the agent does - every step, tool call, and
 in the gap between the two yields, so you describe a task as plain Python: ask on one line, score on the
 next. The agent loop in the middle is HUD's job, not yours.
 
+The first yield is the run's `Setup`: its prompt and any capabilities that belong to this run alone. A
+string or a list of `PromptMessage` is shorthand for a `Setup` with no capabilities of its own. A run
+capability named like one of the environment's replaces it for the run, such as a robot slot carrying
+its token; the agent reaches it only until the run ends.
+
+```python
+from dataclasses import replace
+
+from hud import Setup
+
+@env.template()
+async def pick(cube: str):
+    slot = await claim_slot()
+    answer = yield Setup(f"Pick up the {cube} cube.", capabilities=[replace(robot, params={"token": slot})])
+    yield await score(slot)
+```
+
 The second yield can be a bare `float`, a [`Grade`](/v6/reference/types#grade), or a dict with a
-numeric `score`; the env layer normalizes any of them to the reward.
+numeric `score`; the env layer normalizes any of them to the reward. A template that returns without
+a second yield grades as an error naming the task, not as `0.0`.
 
 ## Template
 
@@ -93,7 +111,7 @@ it is never serialized.
 | `slug` | `str` | Stable id for sync, filtering, and lookup. Defaults to `id`, plus a hash of `args` when there are any. |
 | `columns` | `dict \| None` | Metadata surfaced as filter/leaderboard facets. |
 | `validation` | `list[dict] \| None` | Platform/sync metadata. |
-| `agent_config` | `dict \| None` | Per-task agent overrides (e.g. `{"max_steps": 50, "timeout_seconds": 900}`). |
+| `agent_config` | `dict \| None` | Per-task agent overrides (e.g. `{"timeout_seconds": 900}`). |
 | `runtime_config` | `RuntimeConfig \| None` | Per-row launch requirements; the [runtime](/v6/reference/runtime) applies what it supports. |
 | `verifier` | `Task \| None` | Agent-less task whose evaluation replaces the actor task's grade. Nested verifiers are rejected. |
 | `environment` | `Environment \| None` | The live environment whose template minted the row; never serialized. |
@@ -172,9 +190,10 @@ run is marked as timed out but grading still runs against any completed work.
 It is not a wall-clock bound on `Task.run` or `Taskset.run` returning: after expiry, local execution
 may wait up to two seconds for cancellation and still reports the trace, and `Taskset.run` can spend
 up to 120 seconds flushing telemetry. Runtime cleanup may finish in the background. When both are
-set, the agent timeout must be less than the rollout timeout and any explicit actor
-`run_timeout_s`. Limits imposed by the selected runtime still apply when `rollout_timeout` is
-omitted. Grader-specific limits, such as `BashGrader.timeout_seconds`, remain local to that grader.
+set, the agent timeout must be less than the rollout timeout; a run that breaks this fails
+before it starts. Once the runtime is placed, the limits it applied are checked too (see
+[Runtime](/v6/reference/runtime)). Limits imposed by the selected runtime still apply when
+`rollout_timeout` is omitted. Grader-specific limits, such as `BashGrader.timeout_seconds`, remain local to that grader.
 
 A crashed rollout comes back as a failed [`Trace`](/v6/reference/types#trace) inside the job rather than
 raising, so one bad rollout never collapses a batch. For the end-to-end workflow see

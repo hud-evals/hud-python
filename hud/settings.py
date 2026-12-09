@@ -2,15 +2,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic_settings.sources import DotEnvSettingsSource, PydanticBaseSettingsSource
+from dotenv import dotenv_values
+from pydantic_settings import (
+    BaseSettings,
+    InitSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 
-class Settings(BaseSettings):
-    """Global settings for the HUD SDK."""
-
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="allow")
+class HudSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="ignore")
 
     @classmethod
     def settings_customise_sources(
@@ -21,152 +23,26 @@ class Settings(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        """Layer ``~/.hud/.env`` (from ``hud set``) under the process env and the CWD ``.env``."""
-        user_dotenv_settings = DotEnvSettingsSource(
-            settings_cls,
-            env_file=Path.home() / ".hud" / ".env",
-            env_file_encoding="utf-8",
-        )
-
         return (
             init_settings,
             env_settings,
-            dotenv_settings,
-            user_dotenv_settings,
+            InitSettingsSource(settings_cls, _dotenv(Path.cwd() / ".env")),
+            InitSettingsSource(settings_cls, _dotenv(Path.home() / ".hud" / ".env")),
             file_secret_settings,
         )
 
-    hud_telemetry_url: str = Field(
-        default="https://telemetry.hud.ai/v3/api",
-        description="Base URL for HUD telemetry ingestion",
-        validation_alias="HUD_TELEMETRY_URL",
-    )
 
-    hud_api_url: str = Field(
-        default="https://api.hud.ai",
-        description="Base URL (origin) for the HUD API server",
-        validation_alias="HUD_API_URL",
-    )
-
-    hud_web_url: str = Field(
-        default="https://hud.ai",
-        description="Base URL of the HUD web app, used for the links the CLI and job logs print",
-        validation_alias="HUD_WEB_URL",
-    )
-
-    hud_gateway_url: str = Field(
-        default="https://inference.hud.ai",
-        description="Base URL for the HUD inference gateway",
-        validation_alias="HUD_GATEWAY_URL",
-    )
-
-    hud_runtime_url: str = Field(
-        default="https://mcp.hud.ai",
-        description="Base URL for the HUD runtime tunnel gateway",
-        validation_alias="HUD_RUNTIME_URL",
-    )
-
-    hud_rl_url: str = Field(
-        default="https://rl.hud.ai",
-        description="Base URL for the HUD training (RL) service",
-        validation_alias="HUD_RL_URL",
-    )
-
-    api_key: str | None = Field(
-        default=None,
-        description="API key for authentication with the HUD API",
-        validation_alias="HUD_API_KEY",
-    )
-
-    default_project: str | None = Field(
-        default=None,
-        description="Default HUD Project name or ID for directories without a saved Project",
-        validation_alias="HUD_DEFAULT_PROJECT",
-    )
-
-    anthropic_api_key: str | None = Field(
-        default=None,
-        description="API key for Anthropic models",
-        validation_alias="ANTHROPIC_API_KEY",
-    )
-
-    aws_access_key_id: str | None = Field(
-        default=None,
-        description="AWS access key ID for Bedrock",
-        validation_alias="AWS_ACCESS_KEY_ID",
-    )
-
-    aws_secret_access_key: str | None = Field(
-        default=None,
-        description="AWS secret access key for Bedrock",
-        validation_alias="AWS_SECRET_ACCESS_KEY",
-    )
-
-    aws_region: str | None = Field(
-        default=None,
-        description="AWS region for Bedrock (e.g., us-east-1)",
-        validation_alias="AWS_REGION",
-    )
-
-    openai_api_key: str | None = Field(
-        default=None,
-        description="API key for OpenAI models",
-        validation_alias="OPENAI_API_KEY",
-    )
-
-    gemini_api_key: str | None = Field(
-        default=None,
-        description="API key for Google Gemini models",
-        validation_alias="GEMINI_API_KEY",
-    )
-
-    telemetry_enabled: bool = Field(
-        default=True,
-        description="Enable telemetry for the HUD SDK",
-        validation_alias="HUD_TELEMETRY_ENABLED",
-    )
-
-    cli_analytics_enabled: bool = Field(
-        default=True,
-        description="Send anonymous HUD CLI usage analytics",
-        validation_alias="HUD_CLI_ANALYTICS_ENABLED",
-    )
-
-    telemetry_local_dir: str | None = Field(
-        default=None,
-        description="If set, also write each telemetry span to <dir>/<trace_id>.jsonl "
-        "locally. Independent of the backend exporter — works with no API key. "
-        "When unset and telemetry is disabled, spans go to ~/.hud/spans.",
-        validation_alias="HUD_TELEMETRY_LOCAL_DIR",
-    )
-
-    file_tracking_enabled: bool = Field(
-        default=True,
-        description="Publish a workspace's filetracking/1 capability and stream setup changes, "
-        "agent file-change diffs, and final artifacts to telemetry.",
-        validation_alias="HUD_FILE_TRACKING_ENABLED",
-    )
-
-    file_tracking_interval: float = Field(
-        default=2.0,
-        gt=0,
-        description="Seconds between rollout-level file-tracking snapshots. Each snapshot "
-        "diffs the workspace against the previous one and emits a hud.filetracking.v1 span.",
-        validation_alias="HUD_FILE_TRACKING_INTERVAL",
-    )
-
-    @property
-    def reporting_enabled(self) -> bool:
-        """Whether runs and spans reach the platform: telemetry is on and an API key is set."""
-        return bool(self.telemetry_enabled and self.api_key)
-
-    @property
-    def span_dir(self) -> str | None:
-        if self.telemetry_local_dir:
-            return self.telemetry_local_dir
-        if not self.telemetry_enabled:
-            return str(Path.home() / ".hud" / "spans")
-        return None
+_PARSED: dict[Path, tuple[tuple[int, int], dict[str, str]]] = {}
 
 
-settings = Settings()
+def _dotenv(path: Path) -> dict[str, str]:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return {}
+    seen = (stat.st_mtime_ns, stat.st_size)
+    cached = _PARSED.get(path)
+    if cached is None or cached[0] != seen:
+        values = {name: value for name, value in dotenv_values(path).items() if value is not None}
+        _PARSED[path] = cached = (seen, values)
+    return cached[1]

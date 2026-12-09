@@ -1,5 +1,3 @@
-"""SSHClient — asyncssh connection wrapper."""
-
 from __future__ import annotations
 
 import asyncio
@@ -11,6 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 from urllib.parse import urlsplit
 
 import asyncssh
+from pydantic_core import to_jsonable_python
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -30,13 +29,7 @@ class SSHConnectionError(ConnectionError):
 
 
 class SSHClient(CapabilityClient):
-    """asyncssh session that reconnects a dropped transport; ``conn`` is the raw connection.
-
-    File helpers pass paths verbatim, so a path names what it would in a shell
-    command: relative paths resolve against the session cwd.
-    """
-
-    protocol: ClassVar[str] = "ssh/2"
+    protocol: ClassVar[str] = "ssh"
 
     def __init__(self, capability: Capability, conn: asyncssh.SSHClientConnection) -> None:
         self.capability = capability
@@ -75,7 +68,6 @@ class SSHClient(CapabilityClient):
 
     @property
     def conn(self) -> asyncssh.SSHClientConnection:
-        """Raw asyncssh connection for commands and port forwarding."""
         return self._conn
 
     async def create_process(
@@ -84,34 +76,27 @@ class SSHClient(CapabilityClient):
         *,
         connections: Sequence[Connection] = (),
     ) -> asyncssh.SSHClientProcess[bytes]:
-        """Open a binary exec channel, reconnecting a dropped transport first.
-
-        ``connections`` are exposed to this process only. The capability must set
-        ``process_connections``, and each connection's ``capability`` must name this one.
-        """
+        """Open a binary exec channel, reconnecting a dropped transport first."""
         if connections and self.capability.params.get("process_connections") is not True:
             raise ValueError("SSH capability does not support process-bound connections")
-        capability_refs = {
-            self.capability.name,
-            self.capability.protocol,
-            self.capability.protocol.split("/", 1)[0],
-        }
         if mismatched := [
             connection.name
             for connection in connections
-            if connection.capability not in capability_refs
+            if connection.capability != self.capability.name
         ]:
             raise ValueError(
                 f"connections do not belong to SSH capability {self.capability.name!r}: "
                 f"{', '.join(mismatched)}"
             )
-        requested = list(dict.fromkeys(connection.name for connection in connections))
         try:
             conn = await self._connection()
             kwargs: dict[str, Any] = {"encoding": None}
-            if requested:
+            if connections:
                 kwargs["env"] = {
-                    PROCESS_CONNECTIONS_REQUEST: json.dumps(requested, separators=(",", ":"))
+                    PROCESS_CONNECTIONS_REQUEST: json.dumps(
+                        to_jsonable_python(connections),
+                        separators=(",", ":"),
+                    )
                 }
             return await conn.create_process(command, **kwargs)
         except asyncssh.ChannelOpenError as exc:
@@ -203,11 +188,9 @@ class SSHClient(CapabilityClient):
             ) from last_error
 
     async def read_text(self, path: str, *, timeout_s: float | None = None) -> str:
-        """Read a UTF-8 text file through the exec channel."""
         return _decode(await self.read_bytes(path, timeout_s=timeout_s))
 
     async def read_bytes(self, path: str, *, timeout_s: float | None = None) -> bytes:
-        """Read a file through the exec channel without decoding it."""
         if self._is_windows:
             quoted = _powershell_quote(path)
             script = f"[Convert]::ToBase64String([IO.File]::ReadAllBytes({quoted}))"
@@ -257,7 +240,6 @@ class SSHClient(CapabilityClient):
         await self.run(f"cat > {shlex.quote(path)}", check=True, timeout=timeout_s, **run_kwargs)
 
     async def listdir(self, path: str, *, timeout_s: float | None = None) -> list[str]:
-        """List direct children through the exec channel."""
         if self._is_windows:
             script = f"Get-ChildItem -Force -Name -LiteralPath {_powershell_quote(path)}"
             result = await self.run(_powershell(script), check=True, timeout=timeout_s)

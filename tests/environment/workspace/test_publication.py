@@ -1,10 +1,3 @@
-"""A workspace publishes its ``ssh/2`` binding when the environment serves, never before.
-
-``env.workspace(root)`` is pure declaration: keys, sockets and the directory
-materialize at serve time, the manifest carries the published address, and
-stopping the environment takes the daemon down.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -16,10 +9,11 @@ from urllib.parse import urlsplit
 import asyncssh
 import pytest
 
-from hud import Environment, Task
-from hud.clients import connect
+from hud import Environment
 from hud.environment import Workspace
+from hud.environment.client import connect
 from hud.runtime import LocalRuntime
+from tests.fixtures.environments import scenario
 
 from .conftest import shell
 
@@ -31,11 +25,16 @@ async def test_a_workspace_lives_exactly_while_its_environment_serves(tmp_path: 
     env.workspace(tmp_path / "root")
     created_before_serving = (tmp_path / "root").exists()
 
-    async with LocalRuntime(env)(Task(env=env.name, id="test")) as runtime:
-        async with connect(runtime) as client:
-            first = client.binding("shell").params["host_pubkey"]
-        async with connect(runtime) as client:
-            again = client.binding("shell").params["host_pubkey"]
+    task = scenario(env)
+    async with LocalRuntime(env)(task) as runtime:
+        async with connect(runtime) as client, client.setup(task.id, task.args) as setup:
+            first = next(cap for cap in setup.capabilities if cap.name == "shell").params[
+                "host_pubkey"
+            ]
+        async with connect(runtime) as client, client.setup(task.id, task.args) as setup:
+            again = next(cap for cap in setup.capabilities if cap.name == "shell").params[
+                "host_pubkey"
+            ]
         backing_port = urlsplit(env.capability("shell").url).port
 
     assert not created_before_serving
@@ -46,7 +45,6 @@ async def test_a_workspace_lives_exactly_while_its_environment_serves(tmp_path: 
 
 
 async def test_session_credentials_live_privately_outside_the_served_root(tmp_path: Path) -> None:
-    """The agent's shell root must not hold its own SSH key material."""
     async with shell(tmp_path / "root") as (workspace, client):
         credentials = Path(client.capability.params["client_key_path"]).parent
         mode = stat.S_IMODE(credentials.stat().st_mode)
@@ -61,6 +59,14 @@ async def test_session_credentials_live_privately_outside_the_served_root(tmp_pa
     assert other_credentials != credentials
     assert listing.stdout == ""
     assert not credentials.exists()
+
+
+async def test_the_session_credentials_directory_does_not_name_hud(tmp_path: Path) -> None:
+    workspace = Workspace(tmp_path / "root")
+    credentials = workspace.ssh_client_key_path.parent
+    await workspace.stop()
+
+    assert not credentials.name.lower().startswith("hud")
 
 
 async def test_the_ssh_daemon_serves_no_sftp_subsystem(tmp_path: Path) -> None:

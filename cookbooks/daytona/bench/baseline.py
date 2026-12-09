@@ -1,12 +1,3 @@
-"""Pass rate across the bug variants on Daytona, broken down by bug count.
-
-    PYTHONPATH=. uv run bench/baseline.py  # 24 variants, 1 rollout each
-    PYTHONPATH=. uv run bench/baseline.py --variants 24 --group 2
-
-A 15-55% pass rate means the task separates stronger attempts from weaker ones;
-near 0% or near 100% means retune the task.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -27,7 +18,7 @@ MODEL = "claude-haiku-4-5"
 
 
 async def main(*, variants: int, group: int, max_concurrent: int, start: int, model: str) -> None:
-    agent = create_agent(model, completion_kwargs={"max_tokens": 2048})
+    agent = create_agent(model)
     variant_ids = list(range(start, start + variants))
     taskset = Taskset("calc", [fix_calc(variant=v) for v in variant_ids])
     runtime = DaytonaRuntime(snapshot_name(), image=Image.from_dockerfile("Dockerfile.hud"))
@@ -35,7 +26,7 @@ async def main(*, variants: int, group: int, max_concurrent: int, start: int, mo
     print(
         f"model={model} variants={variant_ids} group={group} rollouts={len(variant_ids) * group} tests={bugs.test_count()}"
     )
-    session = await Job.start(f"calc-baseline-{start}-{start + variants - 1}", group=group)
+    session = Job(name=f"calc-baseline-{start}-{start + variants - 1}", group=group)
     t0 = time.perf_counter()
     await taskset.run(agent, runtime=runtime, job=session, max_concurrent=max_concurrent)
     wall = time.perf_counter() - t0
@@ -49,7 +40,7 @@ async def main(*, variants: int, group: int, max_concurrent: int, start: int, mo
     unattributed = 0
     variant_by_slug = {task.slug: task.args["variant"] for task in taskset}
     for trace in traces:
-        if trace.prompt_text is None:  # never launched, so no difficulty signal
+        if not any(step.source == "user" for step in trace.steps):
             unattributed += 1
             continue
         k = len(bugs.broken_for(variant_by_slug[trace.slug]))

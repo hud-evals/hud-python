@@ -1,25 +1,16 @@
-"""Shared runtime configuration and placement contracts."""
-
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import itertools
 import json
+import math
 import re
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import PurePosixPath
-from typing import (
-    TYPE_CHECKING,
-    Annotated,
-    Any,
-    ClassVar,
-    Protocol,
-    Self,
-    runtime_checkable,
-)
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Protocol, Self
 
 from pydantic import (
     BaseModel,
@@ -33,17 +24,18 @@ from pydantic import (
 )
 
 from .compose import ComposeProject
+from .sessions import session_dir
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Mapping
     from pathlib import Path
 
     from hud.eval.task import Task
 
+READY_TIMEOUT_SECONDS = 300
+
 
 class RuntimeGPU(BaseModel):
-    """Requested GPU resources, provider-neutral where possible."""
-
     model_config = ConfigDict(extra="forbid")
 
     type: str | list[str] | None = Field(default=None, min_length=1)
@@ -57,8 +49,6 @@ class RuntimeGPU(BaseModel):
 
 
 class RuntimeTPU(BaseModel):
-    """Requested TPU slice."""
-
     model_config = ConfigDict(extra="forbid")
 
     type: str = Field(min_length=1)
@@ -66,8 +56,6 @@ class RuntimeTPU(BaseModel):
 
 
 class RuntimeResources(BaseModel):
-    """Provider-neutral runtime placement requests."""
-
     model_config = ConfigDict(extra="forbid")
 
     cpu: float | None = Field(default=None, gt=0)
@@ -90,8 +78,6 @@ class RuntimeResources(BaseModel):
 
 
 class RuntimeLimits(BaseModel):
-    """Runtime lifecycle limits in seconds."""
-
     model_config = ConfigDict(extra="forbid")
 
     startup_timeout_s: int | None = Field(default=None, gt=0)
@@ -193,11 +179,6 @@ RuntimeDataName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]
 
 
 class RuntimeConfig(BaseModel):
-    """Typed task-environment launch requirements.
-
-    ``Task.runtime_config`` is the requested config; ``Runtime.config`` is the one applied.
-    """
-
     model_config = ConfigDict(extra="forbid")
 
     image: str | None = Field(default=None, min_length=1)
@@ -252,52 +233,32 @@ class RuntimeConfig(BaseModel):
 
 
 class Provider(Protocol):
-    """Places a task: an async context manager yielding a connectable ``Runtime`` for its scope."""
-
     def __call__(self, task: Task, /) -> AbstractAsyncContextManager[Runtime]: ...
-
-
-@runtime_checkable
-class _ConfiguredProvider(Protocol):
-    runtime_config: RuntimeConfig | None
-
-
-def validate_session_id(session_id: str) -> None:
-    if not session_id or session_id in {".", ".."} or "/" in session_id or "\\" in session_id:
-        raise ValueError("runtime session id must be a single path component")
 
 
 @dataclass(frozen=True)
 class Runtime:
-    """A provisioned host's control-channel ``url`` plus connection-time ``params``.
-
-    Constructed directly, it is also a provider that yields itself and leaves teardown
-    to whoever provisioned the host.
-    """
-
     url: str
-    params: dict[str, Any] = field(default_factory=dict)
     config: RuntimeConfig | None = None
+    ready_timeout: float = field(default=READY_TIMEOUT_SECONDS, kw_only=True)
+    headers: Mapping[str, str] = field(default_factory=dict, kw_only=True)
 
-    # Whether ``snapshot_session`` can export a control session for another
-    # runtime to restore. Without it, a verifier must run beside the actor.
     transports_sessions: ClassVar[bool] = False
+
+    def __post_init__(self) -> None:
+        if not 0 < self.ready_timeout < math.inf:
+            raise ValueError("Runtime ready_timeout must be a positive, finite number of seconds")
 
     def __call__(self, task: Task) -> AbstractAsyncContextManager[Runtime]:
         return nullcontext(self)
 
     @asynccontextmanager
     async def snapshot_session(self, session_id: str) -> AsyncGenerator[Path | None]:
-        """Yield a portable archive of one control session's files when present.
-
-        ``None`` means this runtime cannot export the session.
-        """
-        validate_session_id(session_id)
+        session_dir(session_id)
         yield None
 
     async def restore_session(self, session_id: str, source: Path) -> None:
-        """Restore a portable archive into one control session."""
-        validate_session_id(session_id)
+        session_dir(session_id)
 
 
 class Shared:
@@ -363,32 +324,14 @@ class Shared:
                     self._deadlines.pop(key)
                     await self._contexts.pop(key).aclose()
                 if key not in self._addresses:
-                    # A failed boot retains nothing: it fails only its own rollout,
-                    # and the next lease retries.
-                    config = resolve_runtime_config(self.inner, task)
-                    run_timeout = (
-                        config.limits.run_timeout_s
-                        if config is not None and config.limits is not None
-                        else None
-                    )
                     context = contextlib.AsyncExitStack()
                     address = await context.enter_async_context(self.inner(task))
                     self._contexts[key] = context
                     self._addresses[key] = address
-                    if run_timeout is not None:
-                        self._deadlines[key] = asyncio.get_running_loop().time() + run_timeout
+                    limits = address.config.limits if address.config is not None else None
+                    if limits is not None and limits.run_timeout_s is not None:
+                        self._deadlines[key] = (
+                            asyncio.get_running_loop().time() + limits.run_timeout_s
+                        )
                 addr = self._addresses[key]
             yield addr
-
-
-def resolve_runtime_config(provider: Provider, task: Task) -> RuntimeConfig | None:
-    """Return the runtime configuration a provider will apply to a task."""
-    if isinstance(provider, Shared):
-        return resolve_runtime_config(provider.inner, task)
-    if isinstance(provider, Runtime):
-        return provider.config if provider.config is not None else task.runtime_config
-    if isinstance(provider, _ConfiguredProvider) and provider.runtime_config is not None:
-        base = provider.runtime_config
-        config = base.with_overrides(task.runtime_config)
-        return config if config.model_dump(exclude_none=True) else None
-    return task.runtime_config

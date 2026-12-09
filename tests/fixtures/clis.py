@@ -1,20 +1,12 @@
-"""Stand-ins for the ``claude``, ``codex`` and ``pi`` executables a CLI agent launches.
-
-Each records what the agent handed it (argv, the variables it set, stdin, ``.hud_*``
-files), prints the JSONL stream the real CLI would, and exits as told. Like the real
-CLIs, each is a native executable: a compiled launcher that runs the stub script in its
-own process. ``answer`` and ``prompt`` speak either CLI's stream
-by its executable name.
-"""
-
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+
+from hud.utils.process import inherit_environment
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -47,7 +39,7 @@ int main(int argc, char **argv) {
 """
 
 STUB = """#!/usr/bin/env python3
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, tempfile, time
 
 behavior = json.load(open({behavior!r}))
 record = {{
@@ -63,7 +55,12 @@ record = {{
         name: open(name).read() for name in sorted(os.listdir(".")) if name.startswith(".hud_")
     }},
     "pid": os.getpid(),
+    "temp": sorted(os.listdir(tempfile.gettempdir())),
 }}
+# Pi reads its model, endpoint and request settings from models.json in its agent directory.
+_pi_home = os.environ.get("PI_CODING_AGENT_DIR")
+if _pi_home and os.path.exists(os.path.join(_pi_home, "models.json")):
+    record["pi_models"] = json.load(open(os.path.join(_pi_home, "models.json")))
 
 
 def drive_computer(server, actions):
@@ -127,8 +124,15 @@ def mcp_server(name):
     for flag, value in zip(sys.argv[1:], sys.argv[2:]):
         if flag == "-c" and value.startswith(prefix):
             key, _, raw = value[len(prefix):].partition("=")
-            config[key] = json.loads(raw)
-    headers = {{}}
+            # A JSON-quoted string, or a TOML inline table of JSON-quoted strings.
+            config[key] = (
+                {{json.loads(k): json.loads(v) for k, v in re.findall(
+                    r'("(?:[^"\\\\]|\\\\.)*")=("(?:[^"\\\\]|\\\\.)*")', raw
+                )}}
+                if raw.startswith("{{")
+                else json.loads(raw)
+            )
+    headers = dict(config.get("http_headers", {{}}))
     if "bearer_token_env_var" in config:
         headers["Authorization"] = "Bearer " + os.environ[config["bearer_token_env_var"]]
     return config["url"], headers
@@ -174,6 +178,35 @@ if behavior.get("computer"):
 if behavior.get("mcp"):
     record["mcp"] = [call_mcp_tool(**call) for call in behavior["mcp"]]
 
+
+# Ask the model Pi's --provider and --model name in models.json, over Chat Completions as
+# an ``openai-completions`` provider is; a failed request fails the CLI, as Pi's would.
+def ask_model():
+    import urllib.request
+
+    name = sys.argv[sys.argv.index("--model") + 1]
+    provider = record["pi_models"]["providers"][sys.argv[sys.argv.index("--provider") + 1]]
+    (model,) = [entry for entry in provider["models"] if entry["id"] == name]
+    key = provider["apiKey"]
+    key = os.environ[key[1:]] if key.startswith("$") else key
+    body = {{"model": name, "messages": [{{"role": "user", "content": record["stdin"]}}],
+            **model.get("samplingParams", {{}})}}
+    request = urllib.request.Request(
+        provider["baseUrl"].rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode(),
+        method="POST",
+    )
+    for header, value in {{**provider.get("headers", {{}}),
+                          "Authorization": "Bearer " + key,
+                          "Content-Type": "application/json"}}.items():
+        request.add_header(header, value)
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)["choices"][0]["message"]["content"]
+
+
+if behavior.get("model"):
+    record["model_reply"] = ask_model()
+
 # Named by time, not pid: sandboxed invocations share pids across pid namespaces.
 with open(os.path.join({captures!r}, f"{{time.time_ns()}}-{{os.getpid()}}.json"), "w") as capture:
     json.dump(record, capture)
@@ -190,13 +223,6 @@ sys.exit(behavior.get("exit", 0))
 
 @dataclass
 class Stub:
-    """A stub CLI installed in ``bin``; ``captures()`` reads what each invocation recorded.
-
-    For an agent in a sandbox, ``root`` goes inside the workspace: besides /usr and /etc,
-    the workspace is the only host path a sandbox shows. ``shebang`` installs the stub
-    script itself, as an npm package's launcher script is.
-    """
-
     root: Path
     name: str
     stdout: str = ""
@@ -207,6 +233,8 @@ class Stub:
     # Each ``{"name": server, "tool": ..., "arguments": {...}}`` is called on the MCP
     # server the CLI was configured with.
     mcp: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    # Pi only: send one model request, as Pi does, before printing ``stdout``.
+    model: bool = False
     shebang: bool = False
 
     @property
@@ -218,7 +246,6 @@ class Stub:
         return self.root / "captures"
 
     def install(self) -> None:
-        """Write the stub and its behavior, discarding what earlier invocations recorded."""
         self.bin.mkdir(parents=True, exist_ok=True)
         self.captures_dir.mkdir(parents=True, exist_ok=True)
         for capture in self.captures_dir.glob("*.json"):
@@ -233,6 +260,7 @@ class Stub:
                     "hang": self.hang,
                     "computer": self.computer,
                     "mcp": self.mcp,
+                    "model": self.model,
                 }
             )
         )
@@ -266,23 +294,16 @@ class Stub:
         return [json.loads(path.read_text()) for path in sorted(self.captures_dir.glob("*.json"))]
 
     def shell_env(self, *, path: str | None = None) -> dict[str, str]:
-        """The workspace shell environment, with every agent variable this process holds
-        blanked so a capture shows only what the agent set.
-
-        Workspace sessions are login shells, and system profiles prepend their own
-        directories (where a real ``claude`` may live), so the session's home gets a
-        profile that puts ``path`` (default: the stub, then the system) on ``PATH`` last.
-        """
+        """The shell env: this process's agent variables blanked, ``path`` last on ``PATH``."""
         home = self.root / "home"
         home.mkdir(parents=True, exist_ok=True)
         search = path or f"{self.bin}:/usr/local/bin:/usr/bin:/bin"
         (home / ".bash_profile").write_text(f"export PATH={search}\n")
-        blanked = {key: "" for key in os.environ if key.startswith(AGENT_VARIABLES)}
+        blanked = {key: "" for key in inherit_environment() if key.startswith(AGENT_VARIABLES)}
         return {**blanked, "HOME": str(home)}
 
 
 def process_exited(pid: int, *, within: float = 10.0) -> bool:
-    """Whether ``pid`` has exited (gone or a zombie), polling for up to ``within`` seconds."""
     deadline = time.monotonic() + within
     while time.monotonic() < deadline:
         state = subprocess.run(
@@ -325,20 +346,6 @@ def claude_result(text: str = "done", *, is_error: bool = False) -> dict[str, An
         "num_turns": 2,
         "total_cost_usd": 0.01,
     }
-
-
-CLAUDE_TURN_LIMIT = {
-    "type": "result",
-    "subtype": "error_max_turns",
-    "is_error": True,
-    "errors": ["Reached maximum number of turns (1)"],
-    "terminal_reason": "max_turns",
-    "stop_reason": "tool_use",
-    "session_id": "session-1",
-    "duration_ms": 5,
-    "num_turns": 2,
-    "total_cost_usd": 0.01,
-}
 
 
 def codex_item(kind: str, item_id: str, **fields: Any) -> dict[str, Any]:
@@ -391,7 +398,6 @@ PI_ABORTED = {"type": "agent_settled", "aborted": True}
 
 
 def answer(cli: str, text: str) -> str:
-    """The stream ``cli`` prints when it answers ``text``."""
     if cli == "claude":
         return jsonl(claude_assistant({"type": "text", "text": text}), claude_result(text))
     if cli == "pi":
@@ -402,8 +408,6 @@ def answer(cli: str, text: str) -> str:
 
 
 def prompt(cli: str, stdin: str) -> str:
-    """The prompt ``cli`` read from its stdin: Claude's stream-json message, or the text
-    codex and pi read."""
     if cli == "claude":
         return json.loads(stdin)["message"]["content"][0]["text"]
     return stdin

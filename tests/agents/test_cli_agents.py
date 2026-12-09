@@ -1,7 +1,3 @@
-"""What the coding-CLI agents do with their CLI: one CLI per concurrent rollout, the agent
-timeout stopping it, how its exit ends the run, and what Claude Code, Codex and Pi each
-reach and record. A stand-in on the workspace's ``PATH`` plays each CLI."""
-
 from __future__ import annotations
 
 import asyncio
@@ -21,6 +17,7 @@ from hud.environment.egress import ANY_HOST
 from hud.environment.workspace import usable_bwrap
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime, Shared
+from hud.telemetry.context import get_mcp_trace_id
 from hud.types import AgentType
 from tests.conftest import SANDBOX
 from tests.fixtures import clis
@@ -29,13 +26,11 @@ from tests.fixtures.environments import workspace_task
 from tests.fixtures.screen import fake_screen
 
 if TYPE_CHECKING:
-    from hud import Run
     from tests.conftest import HudEnv
 
 UNSANDBOXED = pytest.mark.skipif(
     usable_bwrap() is not None, reason="this host sandboxes the workspace"
 )
-# (agent type, the executable it launches).
 EVERY_CLI = pytest.mark.parametrize(
     ("agent_type", "cli"),
     [
@@ -44,12 +39,8 @@ EVERY_CLI = pytest.mark.parametrize(
         pytest.param("pi", "pi", id="pi"),
     ],
 )
-# The variable each CLI reads its model key from.
 MODEL_KEY = {"claude": "ANTHROPIC_API_KEY", "codex": "INFERENCE_API_KEY", "pi": "INFERENCE_API_KEY"}
-# The variable naming the directory each CLI reads its login and settings from.
 CONFIG_HOME = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "pi": "PI_CODING_AGENT_DIR"}
-# Where a workspace runs: unsandboxed where the host gives no sandbox, and in the
-# sandbox lane, where its CLI reaches its model through a process-bound relay.
 BACKINGS = pytest.mark.parametrize(
     "backing",
     [
@@ -89,15 +80,12 @@ async def test_one_agent_drives_concurrent_rollouts_each_with_its_own_cli(
 async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_lives_on(
     agent_type: str, cli: str, tmp_path: Path
 ) -> None:
-    """A pooled workspace outlives the run, so only the agent can end the CLI it started."""
     kind = AgentType(agent_type).cls
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
     started = time.monotonic()
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
     await task().run(kind())
-    # One second plus twice a measured full run, so the hung CLI has started before the
-    # timeout lands.
     timeout = 1.0 + 2 * (time.monotonic() - started)
     hung = clis.Stub(
         tmp_path / "ws" / ".stub",
@@ -117,7 +105,7 @@ async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_li
         (capture,) = hung.captures()
         exited = clis.process_exited(capture["pid"])
 
-    assert (trace.status, trace.stop_reason, exited) == ("error", "timeout", True)
+    assert (trace.status, exited) == ("timeout", True)
 
 
 WRITE = clis.claude_assistant(
@@ -180,26 +168,6 @@ async def test_how_the_cli_exits_decides_how_the_run_ends(
 
     assert (trace.status, trace.content) == (status, content)
     assert trace.error == (None if error is None else f"[agent loop] RuntimeError: {error}")
-
-
-async def test_a_cli_run_that_reaches_its_turn_limit_stops_at_max_steps(tmp_path: Path) -> None:
-    stub = clis.Stub(
-        tmp_path / "ws" / ".stub",
-        "claude",
-        stdout=clis.jsonl(DONE, clis.CLAUDE_TURN_LIMIT),
-        exit=1,
-    )
-    stub.install()
-
-    task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(ClaudeCLIAgent(ClaudeCLIConfig(max_steps=1)))).traces
-
-    assert (trace.status, trace.stop_reason, trace.content, trace.error) == (
-        "completed",
-        "max_steps",
-        "done",
-        None,
-    )
 
 
 @BACKINGS
@@ -284,15 +252,15 @@ async def test_without_a_sandbox_the_cli_holds_its_model_key(
 
 @UNSANDBOXED
 @EVERY_CLI
-async def test_the_cli_calls_the_tools_of_the_environments_mcp_server(
+async def test_the_cli_calls_the_tools_of_the_environments_mcp_server_under_its_trace(
     agent_type: str, cli: str, tmp_path: Path
 ) -> None:
-    received: list[str] = []
+    received: list[tuple[str, str | None]] = []
     notes = FastMCP("notes")
 
     @notes.tool
     def echo(text: str) -> str:
-        received.append(text)
+        received.append((text, get_mcp_trace_id()))
         return f"echo: {text}"
 
     call = {"name": "notes", "tool": "echo", "arguments": {"text": "hi"}}
@@ -305,7 +273,7 @@ async def test_the_cli_calls_the_tools_of_the_environments_mcp_server(
 
     (capture,) = stub.captures()
     assert trace.status == "completed"
-    assert (received, capture["mcp"]) == (["hi"], [["echo: hi"]])
+    assert (received, capture["mcp"]) == ([("hi", trace.trace_id)], [["echo: hi"]])
 
 
 @UNSANDBOXED
@@ -361,7 +329,7 @@ async def test_in_a_sandbox_the_cli_is_handed_the_relay_and_never_the_hud_key(
 @pytest.mark.e2e
 @pytest.mark.sandbox
 @EVERY_CLI
-async def test_cli_rollouts_one_after_another_on_a_shared_sandbox_are_each_handed_the_relay(
+async def test_cli_rollouts_one_after_another_on_a_shared_sandbox_get_the_relay_and_no_old_home(
     agent_type: str, cli: str, tmp_path: Path
 ) -> None:
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
@@ -379,9 +347,11 @@ async def test_cli_rollouts_one_after_another_on_a_shared_sandbox_are_each_hande
         traces = [await rollout(task(), agent, runtime=runtime) for _ in range(2)]
 
     assert [trace.status for trace in traces] == ["completed", "completed"]
-    assert [capture["env"][MODEL_KEY[cli]] for capture in stub.captures()] == [
+    first, second = stub.captures()
+    assert [first["env"][MODEL_KEY[cli]], second["env"][MODEL_KEY[cli]]] == [
         "hud-process-bound"
     ] * 2
+    assert Path(first["env"][CONFIG_HOME[cli]]).name not in second["temp"]
 
 
 @pytest.mark.e2e
@@ -405,28 +375,6 @@ async def test_in_a_sandbox_an_agent_on_its_provider_key_is_refused_rather_than_
     assert trace.error is not None
     assert "isn't given the agent's model key" in trace.error
     assert stub.captures() == []
-
-
-class SeesConnections(Agent):
-    def __init__(self) -> None:
-        super().__init__()
-        self.seen: list[str] | None = None
-
-    async def __call__(self, run: Run) -> None:
-        self.seen = list(run.connections)
-
-
-@pytest.mark.e2e
-@pytest.mark.sandbox
-async def test_in_a_sandbox_an_agent_that_runs_no_cli_is_given_no_relay(tmp_path: Path) -> None:
-    task = workspace_task(
-        tmp_path / "ws", allowed_hosts={ANY_HOST}, require_isolation=True, track_files=False
-    )
-    agent = SeesConnections()
-
-    await rollout(task(), agent, runtime=LocalRuntime(task.env))
-
-    assert agent.seen == []
 
 
 async def test_a_sandboxed_workspace_that_cannot_relay_is_refused_the_model_key() -> None:
@@ -753,7 +701,10 @@ async def test_pi_records_each_model_call_with_its_token_usage(tmp_path: Path) -
     )
 
 
-async def test_pi_calls_the_environments_mcp_tools_with_their_token(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("agent_type", "cli"), [("pi", "pi"), ("codex_cli", "codex")])
+async def test_the_cli_calls_the_environments_mcp_tools_with_a_token_kept_out_of_its_argv(
+    agent_type: str, cli: str, tmp_path: Path
+) -> None:
     server = FastMCP(name="lookup")
 
     @server.tool
@@ -770,8 +721,8 @@ async def test_pi_calls_the_environments_mcp_tools_with_their_token(tmp_path: Pa
     inner = server.http_app(path="/mcp")
     stub = clis.Stub(
         tmp_path / "ws" / ".stub",
-        "pi",
-        stdout=clis.answer("pi", "done"),
+        cli,
+        stdout=clis.answer(cli, "done"),
         mcp=[{"name": "lookup", "tool": "lookup", "arguments": {"key": "k"}}],
     )
     stub.install()
@@ -786,7 +737,7 @@ async def test_pi_calls_the_environments_mcp_tools_with_their_token(tmp_path: Pa
                 ),
             ),
         )
-        (trace,) = (await task().run(PiAgent())).traces
+        (trace,) = (await task().run(AgentType(agent_type).cls())).traces
 
     (capture,) = stub.captures()
     assert trace.status == "completed"
@@ -831,6 +782,24 @@ async def test_a_run_pi_aborts_ends_as_an_error(tmp_path: Path) -> None:
     )
 
 
+async def test_claude_code_records_why_a_model_call_ended_in_the_sdks_words(
+    tmp_path: Path,
+) -> None:
+    stdout = clis.jsonl(
+        WRITE,
+        clis.claude_assistant({"type": "text", "text": "par"}, stop="max_tokens"),
+        clis.claude_result("par"),
+    )
+    stub = clis.Stub(tmp_path / "ws" / ".stub", "claude", stdout=stdout)
+    stub.install()
+
+    task = workspace_task(tmp_path / "ws", env=stub.shell_env())
+    (trace,) = (await task().run(ClaudeCLIAgent())).traces
+
+    recorded = [step.finish_reason for step in trace.steps if isinstance(step, AgentStep)]
+    assert recorded == ["tool_calls", "length"]
+
+
 async def test_a_pi_answer_cut_off_at_the_output_limit_stops_for_length(tmp_path: Path) -> None:
     stdout = clis.jsonl(
         clis.PI_STARTED,
@@ -843,7 +812,8 @@ async def test_a_pi_answer_cut_off_at_the_output_limit_stops_for_length(tmp_path
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
     (trace,) = (await task().run(PiAgent())).traces
 
-    assert (trace.status, trace.stop_reason, trace.content) == ("completed", "length", "par")
+    last = trace.final(lambda step: step.finish_reason if isinstance(step, AgentStep) else None)
+    assert (trace.status, last, trace.content) == ("completed", "length", "par")
 
 
 @pytest.mark.parametrize(
@@ -857,6 +827,11 @@ async def test_a_pi_answer_cut_off_at_the_output_limit_stops_for_length(tmp_path
 def test_pi_config_refuses_what_pi_cannot_honor(fields: dict[str, Any], named: str) -> None:
     with pytest.raises(ValidationError, match=named):
         PiConfig.model_validate(fields)
+
+
+def test_an_agent_loaded_with_a_key_its_config_lacks_is_refused_naming_it() -> None:
+    with pytest.raises(ValidationError, match="max_token"):
+        PiAgent.load({"model": "my-model", "max_token": 2048})
 
 
 ECHO_EXTENSION = """
@@ -885,7 +860,6 @@ export default function (pi: ExtensionAPI) {
 async def test_a_configured_pi_extension_adds_its_tool_and_hooks_its_calls(
     live: HudEnv, tmp_path: Path
 ) -> None:
-    """The model asks to echo banana; only the extension's hook can make the answer pineapple."""
     env = Environment("ext")
     env.workspace(tmp_path, guest_path=str(tmp_path))
 

@@ -1,5 +1,3 @@
-"""Task-row tests for the bundled coding tasks."""
-
 import tasks
 from env import env
 

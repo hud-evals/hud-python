@@ -49,7 +49,7 @@ hud init my-custom-env --template blank
 
 ## The protocol
 
-HUD is **protocol-first**. An agent and an environment exchange just three things: a **manifest** (the environment's capabilities and tasks), **`tasks.start`** that returns the prompt, and **`tasks.grade`** that returns the reward. In between, the agent just *works*, driving the capabilities itself. HUD owns only that thin envelope, so any model or harness plugs into any environment.
+HUD is **protocol-first**. An agent and an environment exchange just two things: **`tasks.setup`**, which returns the prompt and the run's capabilities, and **`tasks.grade`**, which returns the reward. In between, the agent just *works*, driving the capabilities itself. The environment's **manifest** (its tasks and capabilities) is readable on its own, for introspection. HUD owns only that thin envelope, so any model or harness plugs into any environment.
 
 ```mermaid
 sequenceDiagram
@@ -58,13 +58,13 @@ sequenceDiagram
     participant Caps as Capabilities (ssh · mcp · cdp · rfb)
     Note over Env,Caps: environment holds & serves these
     Agent->>Env: hello
-    Env-->>Agent: manifest (capabilities)
-    Agent->>Env: tasks.start
-    Env-->>Agent: prompt
+    Env-->>Agent: session id
+    Agent->>Env: tasks.setup
+    Env-->>Agent: prompt + capabilities
     rect rgb(238,238,238)
     Note over Agent,Caps: the agent works, driving capabilities directly
     Agent->>Caps: shell · browser · GUI · tools
-    Caps-->>Agent: observations
+    Caps-->>Agent: results
     end
     Agent->>Env: tasks.grade
     Env-->>Agent: reward
@@ -79,7 +79,7 @@ A built image is the **end product for your tasks**: one build packs every task 
 ```bash
 hud deploy
 hud sync tasks my-taskset
-hud eval my-taskset --remote
+hud eval my-taskset --runtime hosted
 ```
 
 → [Run & deploy](https://docs.hud.ai/v6/reference/runtime)
@@ -124,7 +124,7 @@ A **capability** is a connection the environment exposes; a **harness** attaches
 | **`cdp`** | Browser control over the Chrome DevTools Protocol |
 | **`rfb`** | Full computer-use over VNC: screen + keyboard/mouse |
 
-**Ships natively:** Claude, OpenAI (Responses), OpenAI-compatible endpoints, and Gemini via `create_agent("claude-sonnet-4-5")` (or `gpt-…`, `gemini-…`). The harness wires capability-backed tools for the model you choose at run time.
+**Ships natively:** Claude Code, Codex, and Pi (any OpenAI-compatible endpoint) via `create_agent("claude-sonnet-4-5")` (or `gpt-…`). Each runs its CLI in the environment's `ssh` workspace.
 
 **Bring your own:** a harness attaches to a capability and defines a tool spec — wrap `browser-use` on `cdp`, or your own agent on `ssh` / `mcp`. No protocol work required.
 

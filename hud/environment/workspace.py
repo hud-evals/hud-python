@@ -1,10 +1,9 @@
-"""Workspace: a directory + bwrap-isolated SSH server."""
-
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import ctypes
+import functools
 import json
 import logging
 import os
@@ -18,23 +17,26 @@ import sys
 import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal
 
 import asyncssh
+from pydantic import TypeAdapter
 
 from hud.capabilities.base import Capability
+from hud.capabilities.connection import Connection
 from hud.capabilities.ssh import PROCESS_CONNECTIONS_REQUEST
 from hud.environment.egress import (
     VISITOR_PORT,
+    ConnectionRelay,
     Egress,
     Peer,
     bind_addresses,
     hosts_text,
     proxy_environment,
 )
-from hud.environment.file_tracker import FileTracker, serve_file_tracking
+from hud.environment.file_tracker import OBSERVATION, SCHEMA, FileTracker
 from hud.environment.namespace import (
-    NamespaceHost,
+    NamespaceHostClient,
     NamespaceProcess,
     Privileges,
     entry_argv,
@@ -42,10 +44,16 @@ from hud.environment.namespace import (
     unshare,
 )
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
-from hud.environment.utils import forward_output
-from hud.utils.process import ProcessGroup, ProcessOutput, ProcessResult, create_process_group_exec
+from hud.environment.streams import forward_output
+from hud.utils.process import (
+    ProcessGroup,
+    ProcessOutput,
+    ProcessResult,
+    create_process_group_exec,
+    inherit_environment,
+)
 
-if sys.platform != "win32":  # the pty a session runs on has no Windows analogue
+if sys.platform != "win32":
     import fcntl
     import pty
     import termios
@@ -55,6 +63,7 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("hud.environment.workspace")
 
+_CONNECTION_REQUEST = TypeAdapter(list[Connection])
 _PROCESS_CLOSE_TIMEOUT_S = 5.0
 _SANDBOX_TMP = "/tmp"  # noqa: S108
 _CREATE_SUSPENDED = 0x00000004
@@ -107,8 +116,6 @@ def _guarded_process_argv(
 
 
 class _WindowsJob:
-    """Windows Job Object which owns a subprocess and all of its descendants."""
-
     def __init__(self, kernel32: Any | None = None) -> None:
         from ctypes import wintypes
 
@@ -210,7 +217,6 @@ class _WindowsJob:
             raise OSError(int(self._kernel32.GetLastError()), "AssignProcessToJobObject failed")
 
     def resume(self, process: subprocess.Popen[bytes]) -> None:
-        """Resume the primary thread of a process created with CREATE_SUSPENDED."""
         snapshot = self._kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPTHREAD, 0)
         if snapshot == ctypes.c_void_p(-1).value:
             raise OSError(int(self._kernel32.GetLastError()), "thread snapshot failed")
@@ -250,29 +256,29 @@ class _WindowsJob:
 class Bubblewrap:
     path: str
     pid_unshare: str | None = None
-    # Whether ``--perms`` can set a tmpfs mode (bubblewrap 0.5+).
     tmpfs_modes: bool = False
 
 
-# Cached probe of this host: a ``Bubblewrap`` launch mode, or the failure reason
-# when none works.
-_bwrap_usable: Bubblewrap | str | None = None
-
-
 def usable_bwrap() -> Bubblewrap | None:
-    """A working bubblewrap launch mode for this host, if one exists."""
-    global _bwrap_usable
-    if isinstance(_bwrap_usable, Bubblewrap):
-        return _bwrap_usable
-    if isinstance(_bwrap_usable, str):
-        return None
+    probe = _probe_bwrap()
+    return probe if isinstance(probe, Bubblewrap) else None
 
+
+@functools.cache
+def _probe_bwrap() -> Bubblewrap | str:
     path = shutil.which("bwrap")
     if path is None:
-        return None
+        if sys.platform != "win32":
+            # On macOS no bubblewrap exists, so it is an expected state there.
+            log = LOGGER.warning if sys.platform == "linux" else LOGGER.info
+            log(
+                "bwrap not on PATH; SSH sessions will run WITHOUT isolation. "
+                "Install bubblewrap, or run inside a Linux container that has it.",
+            )
+        return "bwrap is not on PATH"
     probe_binary = shutil.which("true")
     if probe_binary is None:
-        return None
+        return "`true` is not on PATH to probe bwrap with"
 
     direct = Bubblewrap(path)
     launches = [
@@ -332,28 +338,25 @@ def usable_bwrap() -> Bubblewrap | None:
                     timeout=15,
                     check=False,
                 )
-                _bwrap_usable = replace(launch, tmpfs_modes=modes.returncode == 0)
-                if not _bwrap_usable.tmpfs_modes:
+                usable = replace(launch, tmpfs_modes=modes.returncode == 0)
+                if not usable.tmpfs_modes:
                     LOGGER.warning(
                         "bwrap cannot set tmpfs modes (bubblewrap 0.5+ is required); "
                         "the /tmp of commands the environment runs is not writable by "
                         "unprivileged users."
                     )
-                return _bwrap_usable
+                return usable
             detail = probe.stderr.decode("utf-8", "replace").strip()[:120]
             failures.append(f"{mode} exited with code {probe.returncode}: {detail}")
         except (OSError, subprocess.SubprocessError) as exc:
             failures.append(f"{mode}: {type(exc).__name__}: {str(exc)[:120]}")
 
-    _bwrap_usable = "; ".join(failures)
+    reason = "; ".join(failures)
     LOGGER.warning(
         "bwrap is installed but cannot sandbox here (%s); sessions will run WITHOUT isolation.",
-        _bwrap_usable,
+        reason,
     )
-    return None
-
-
-_warned_no_bwrap = False
+    return reason
 
 
 def _is_root() -> bool:
@@ -363,42 +366,39 @@ def _is_root() -> bool:
 MountKind = Literal["ro", "rw", "tmpfs", "symlink", "proc", "dev"]
 
 
-class _MountFlags(NamedTuple):
-    flag: str
-    # The flag that skips a missing source, for kinds that have one.
-    optional_flag: str | None
-    takes_source: bool
-
-
-_MOUNT_FLAGS: dict[MountKind, _MountFlags] = {
-    "ro": _MountFlags("--ro-bind", "--ro-bind-try", takes_source=True),
-    "rw": _MountFlags("--bind", "--bind-try", takes_source=True),
-    "symlink": _MountFlags("--symlink", None, takes_source=True),
-    "tmpfs": _MountFlags("--tmpfs", None, takes_source=False),
-    "proc": _MountFlags("--proc", None, takes_source=False),
-    "dev": _MountFlags("--dev", None, takes_source=False),
-}
-
-
 @dataclass(slots=True, frozen=True)
 class Mount:
-    """One bubblewrap mount in the workspace sandbox; an ``optional`` bind skips missing sources."""
+    """One bubblewrap mount in the workspace sandbox."""
 
     kind: MountKind
     src: str = ""
     dst: str = ""
     optional: bool = False
-    # Permission bits for a ``tmpfs`` mount, applied where bwrap supports ``--perms``.
     mode: int | None = None
 
+    def __post_init__(self) -> None:
+        if self.optional and self.kind not in ("ro", "rw"):
+            raise ValueError(f"optional applies to ro and rw mounts, not {self.kind!r}")
+        if self.mode is not None and self.kind != "tmpfs":
+            raise ValueError(f"mode applies to tmpfs mounts, not {self.kind!r}")
+
     def to_bwrap_args(self, *, bind_devices: bool = False, tmpfs_modes: bool = False) -> list[str]:
-        if self.kind == "dev" and bind_devices:
-            return ["--dev-bind", "/dev", self.dst]
-        if self.kind == "tmpfs" and self.mode is not None and tmpfs_modes:
-            return ["--perms", f"{self.mode:04o}", "--tmpfs", self.dst]
-        flags = _MOUNT_FLAGS[self.kind]
-        flag = flags.optional_flag if (self.optional and flags.optional_flag) else flags.flag
-        return [flag, self.src, self.dst] if flags.takes_source else [flag, self.dst]
+        match self.kind:
+            case "ro" | "rw":
+                flag = "--ro-bind" if self.kind == "ro" else "--bind"
+                return [f"{flag}-try" if self.optional else flag, self.src, self.dst]
+            case "symlink":
+                return ["--symlink", self.src, self.dst]
+            case "tmpfs" if self.mode is not None and tmpfs_modes:
+                return ["--perms", f"{self.mode:04o}", "--tmpfs", self.dst]
+            case "tmpfs":
+                return ["--tmpfs", self.dst]
+            case "proc":
+                return ["--proc", self.dst]
+            case "dev" if bind_devices:
+                return ["--dev-bind", "/dev", self.dst]
+            case "dev":
+                return ["--dev", self.dst]
 
 
 # Slim distros merge ``/lib`` into ``/usr/lib`` with symlinks; the sandbox mirrors them.
@@ -411,7 +411,6 @@ DEFAULT_SYSTEM_MOUNTS: tuple[Mount, ...] = (
     Mount("symlink", src="usr/sbin", dst="/sbin"),
     Mount("proc", dst="/proc"),
     Mount("dev", dst="/dev"),
-    # World-writable like a host /tmp, so unprivileged sessions get scratch space.
     Mount("tmpfs", dst=_SANDBOX_TMP, mode=0o1777),
 )
 
@@ -430,7 +429,6 @@ _DEFAULT_USER = "agent"
 # pid alone can land in a root that is still half-assembled. The payload runs
 # only once setup is done, so its own output is the proof.
 _SANDBOX_HOLDER = ["sh", "-c", "echo ready; exec sleep 2147483647"]
-_SANDBOX_READY = b"ready\n"
 
 
 def _without_harness_config(environ: Mapping[str, str]) -> dict[str, str]:
@@ -447,27 +445,17 @@ def _without_harness_config(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def _env_argv(env: Mapping[str, str]) -> list[str]:
-    """``env -i`` and its assignments: an exact environment for what follows.
-
-    Understood by every bubblewrap, unlike ``--clearenv``, which 0.4 lacks.
-    """
     env_bin = shutil.which("env") or "/usr/bin/env"
     return [env_bin, "-i", *(f"{k}={v}" for k, v in env.items())]
 
 
 def _open_pty(process: asyncssh.SSHServerProcess[bytes]) -> tuple[int, int]:
-    """A terminal pair sized to what the client asked for: (master, slave)."""
     master_fd, slave_fd = pty.openpty()
     _set_winsize(slave_fd, *process.get_terminal_size())
     return master_fd, slave_fd
 
 
 def _set_winsize(fd: int, width: int, height: int, pixwidth: int, pixheight: int) -> None:
-    """Tell the terminal how big it is.
-
-    Full-screen programs lay out against this and never re-measure, so a stale
-    size leaves them drawing to the wrong shape for the rest of the session.
-    """
     with contextlib.suppress(OSError):
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, pixwidth, pixheight))
 
@@ -489,7 +477,6 @@ def _ctty_argv() -> list[str]:
 
 
 async def _pty_streams(master_fd: int) -> tuple[asyncio.StreamWriter, ProcessOutput]:
-    """Async input and bounded output capture for a terminal."""
     loop = asyncio.get_running_loop()
     output = ProcessOutput(master_fd)
     await output.start()
@@ -502,7 +489,6 @@ async def _pty_streams(master_fd: int) -> tuple[asyncio.StreamWriter, ProcessOut
 def _payload_argv(
     command: str | list[str] | None, env: Mapping[str, str], *, ctty: bool = False
 ) -> list[str]:
-    """The session itself: a login shell (or an exact argv) under ``env``."""
     argv = [*(_ctty_argv() if ctty else []), *_env_argv(env)]
     if isinstance(command, str):
         return [*argv, "bash", "-lc", command]
@@ -512,20 +498,12 @@ def _payload_argv(
 
 
 class Workspace:
-    """A directory served over bubblewrap-isolated SSH as an ``ssh/2`` capability.
+    """A directory served over bubblewrap-isolated SSH as an ``ssh`` capability.
 
-    ``env.workspace(root)`` attaches one to an ``Environment``, which starts it and
-    publishes the capability when the env serves. Construction writes nothing:
-    keys, sockets and the root directory are created on first use. Drive it
-    directly with ``start()``, ``capability()`` and ``stop()`` to publish the
-    capability yourself.
-
-    When the server runs as root on Linux, ``shell_uid`` and ``shell_gid`` drop
-    agent sessions to that identity: the privilege wall for hosts where bwrap
-    is unavailable and the env process holds secrets the agent must not read. Off
-    root they do nothing; as root on another platform, ``start`` refuses. Unless
-    ``hand_over_root`` is false, only the root directory itself is handed to that
-    uid; content staged in the image is the author's to chown.
+    ``env.workspace(root)`` attaches one; construction writes nothing. As root on Linux,
+    ``shell_uid`` and ``shell_gid`` drop agent sessions to that identity (off root they do
+    nothing; as root elsewhere ``start`` refuses), and unless ``hand_over_root`` is false the
+    root directory is handed to that uid.
     """
 
     def __init__(
@@ -544,8 +522,6 @@ class Workspace:
         host: str = "127.0.0.1",
         port: int = 0,
         user: str = _DEFAULT_USER,
-        host_key_path: Path | None = None,
-        authorized_client_keys: list[Path] | None = None,
         track_files: bool = False,
         shell_uid: int | None = None,
         shell_gid: int | None = None,
@@ -585,8 +561,6 @@ class Workspace:
         self.local_aliases = frozenset(local_aliases)
         self.ports = frozenset(ports)
         self._egress: Egress | None = None
-        # The workspace's own /etc/hosts (the host's, plus its peers),
-        # materialized alongside the session keys when there is one to write.
         self._hosts_path: Path | None = None
         self.env: dict[str, str] = dict(env or {})
         self._system_mounts: tuple[Mount, ...] = tuple(
@@ -604,12 +578,8 @@ class Workspace:
         self._ssh_user = user
         self._shell_uid = shell_uid
         self._shell_gid = shell_gid
-        # Whether the root is chowned to the shell identity at start. Off where the
-        # image staged it already: whose it is, is the image's statement.
         self._hand_over_root = hand_over_root
         self._require_isolation = require_isolation
-        self._ssh_host_key_path = host_key_path
-        self._ssh_authorized_client_keys = list(authorized_client_keys or [])
         self._acceptor: asyncssh.SSHAcceptor | None = None
         self._client_key_path: Path | None = None
         self._host_key: asyncssh.SSHKey | None = None
@@ -618,24 +588,13 @@ class Workspace:
         self._sock: socket.socket | None = None
         self._bound_host: str | None = None
         self._bound_port: int | None = None
-        # File tracking: an observation-only filetracking/1 server over the same
-        # root. Materialized at start() when enabled.
         self._track_files = track_files
         self._file_tracker: FileTracker | None = None
-        self._ft_server: asyncio.Server | None = None
-        self._ft_host: str | None = None
-        self._ft_port: int | None = None
-        # The sandbox sessions run in, spawned on first use and held until
-        # discard_sandbox(). Its namespaces are what makes a process the agent
-        # backgrounds outlive the command that started it.
         self._sandbox: asyncio.subprocess.Process | None = None
         self._sandbox_init: int | None = None
-        self._namespace: NamespaceHost | None = None
+        self._namespace: NamespaceHostClient | None = None
         self._bridge: NamespaceProcess | None = None
-        # The ``(host, port)`` addresses the bridge listens on.
         self._listening: set[tuple[str, int]] = set()
-        # Sessions start concurrently (an agent can issue parallel tool calls),
-        # and two that each started a sandbox would not share one.
         self._sandbox_lock = asyncio.Lock()
         # The bridge has one fixed visitor route, so its socket and policy have
         # one owner for the full lifetime of each visiting command.
@@ -671,8 +630,6 @@ class Workspace:
             egress = Egress(self._credentials_dir() / "visitor", allowed, token=token)
             egress.start()
             try:
-                # The peers are the workspace's, bound by its own bridge: a visitor
-                # reaches them at those addresses, so they stay out of its proxy.
                 yield proxy_environment(
                     VISITOR_PORT,
                     self.addresses,
@@ -684,21 +641,11 @@ class Workspace:
 
     @property
     def owns_netns(self) -> bool:
-        """Whether the workspace has a network of its own.
-
-        True when the task severed the network, and true when it declared what
-        may be reached — a policy needs somewhere to apply. False leaves
-        sessions on the host's network, where they can address whatever
-        else is listening on it.
-        """
+        """Whether the workspace has a network of its own."""
         return not self.network or self.allowed_hosts is not None
 
     async def add_peer(self, peer: Peer, *, first: bool = False) -> None:
-        """Add a host service, to a running sandbox too.
-
-        Its address answers and its name resolves before this returns, and every
-        other peer keeps the address it was bound at.
-        """
+        """Add a host service, to a running sandbox too."""
         async with self._sandbox_lock:
             if self._egress is not None:
                 host, port, path = self._egress.add_peer(peer)
@@ -713,11 +660,7 @@ class Workspace:
                 self._hosts_path = self._write_hosts()
 
     def remove_peer(self, peer: Peer) -> None:
-        """Remove a host service, from a running sandbox too.
-
-        Its name stops resolving and its address stops answering, while every other
-        peer keeps the address it was bound at.
-        """
+        """Remove a host service, from a running sandbox too."""
         self.peers = tuple(candidate for candidate in self.peers if candidate != peer)
         if self._egress is not None and peer in self._egress.peers:
             self._egress.remove_peer(peer)
@@ -726,11 +669,7 @@ class Workspace:
 
     @property
     def addresses(self) -> Mapping[str, str]:
-        """The loopback address each peer name answers on inside the workspace.
-
-        That is where the running sandbox's bridge bound it, or where the next
-        sandbox will.
-        """
+        """The loopback address each peer name answers on inside the workspace."""
         if self._egress is not None:
             return self._egress.addresses
         return bind_addresses(self.peers, reserved_ports=self.ports)
@@ -744,51 +683,48 @@ class Workspace:
             and process_connections_supported()
         )
 
-    def add_process_connection(self, name: str, peer: Peer) -> None:
-        if name in self._process_connections:
-            raise RuntimeError(f"process connection {name!r} was already bound")
-        if peer not in self.peers:
-            raise RuntimeError("process connection peer must be installed first")
-        self._process_connections[name] = peer
-
-    def remove_process_connection(self, name: str, peer: Peer) -> None:
-        if self._process_connections.get(name) != peer:
-            raise RuntimeError(f"process connection {name!r} is not bound to that peer")
-        del self._process_connections[name]
+    @contextlib.asynccontextmanager
+    async def _connections_installed(
+        self, connections: Sequence[Connection]
+    ) -> AsyncGenerator[tuple[str, ...]]:
+        if connections and not self.supports_process_connections:
+            raise RuntimeError("this workspace does not support process-bound connections")
+        with contextlib.ExitStack() as installed:
+            for connection in connections:
+                if connection.name in self._process_connections:
+                    raise RuntimeError(
+                        f"connection {connection.name!r} is in use by another process"
+                    )
+                if any(
+                    peer.name == connection.host and peer.port == connection.port
+                    for peer in self.peers
+                ):
+                    raise RuntimeError(
+                        f"connection endpoint {connection.host}:{connection.port} conflicts "
+                        "with an authored peer"
+                    )
+                relay = installed.enter_context(ConnectionRelay(connection))
+                peer = Peer(connection.host, connection.port, target=("127.0.0.1", relay.port))
+                # Claimed before the await, so a concurrent process cannot take the name.
+                self._process_connections[connection.name] = peer
+                installed.callback(self._process_connections.pop, connection.name)
+                installed.callback(self.remove_peer, peer)
+                await self.add_peer(peer, first=True)
+            yield tuple(connection.name for connection in connections)
 
     def _shell_identity(self) -> tuple[int, int] | None:
-        """The (uid, gid) agent sessions drop to, if they drop at all.
-
-        Only when serving as root on Linux: off root the option is a
-        documented no-op.
-        """
         if self._shell_uid is None or not _is_root() or sys.platform != "linux":
             return None
         return self._shell_uid, self._shell_uid if self._shell_gid is None else self._shell_gid
 
     def _prepare_runtime(self) -> None:
-        """Materialize filesystem credentials and bind the SSH socket."""
         if self._sock is not None:
             return
         if self._shell_uid is not None and _is_root() and self._shell_identity() is None:
-            # Fail closed: serving as root while unable to drop would run every
-            # agent shell as root, exactly what shell_uid exists to prevent.
             raise RuntimeError(
                 "shell_uid is set and the server is root, but privileges can only be "
                 "dropped on Linux. Refusing to serve agent shells as root."
             )
-        if self._bwrap is None and sys.platform != "win32" and shutil.which("bwrap") is None:
-            # Once per process: repeating this for every Workspace is noise, and
-            # on macOS (no bubblewrap exists) it is an expected state. The
-            # present-but-unusable case is diagnosed by usable_bwrap itself.
-            global _warned_no_bwrap
-            if not _warned_no_bwrap:
-                _warned_no_bwrap = True
-                log = LOGGER.warning if sys.platform == "linux" else LOGGER.info
-                log(
-                    "bwrap not on PATH; SSH sessions will run WITHOUT isolation. "
-                    "Install bubblewrap, or run inside a Linux container that has it.",
-                )
         self.root.mkdir(parents=True, exist_ok=True)
         if (identity := self._shell_identity()) is not None and self._hand_over_root:
             # The root only, never recursively: this runs before the control port
@@ -813,12 +749,10 @@ class Workspace:
         )
 
     async def start(self) -> None:
-        """Ensure the SSH accept loop is running. Idempotent.
-
-        Returns only after every published workspace service is accepting clients.
-        """
+        """Ensure the SSH accept loop is running. Idempotent."""
         if self._require_isolation and self._bwrap is None:
-            detail = f" Probe failures: {_bwrap_usable}" if isinstance(_bwrap_usable, str) else ""
+            probe = _probe_bwrap()
+            detail = f" Probe failures: {probe}" if isinstance(probe, str) else ""
             raise RuntimeError(
                 "isolation was required but bwrap cannot sandbox here: it needs "
                 "bubblewrap installed, unprivileged user namespaces, and a container "
@@ -839,35 +773,21 @@ class Workspace:
                     keepalive_interval=30,
                     encoding=None,
                 )
-            if self._track_files and self._ft_server is None:
+            if self._track_files and self._file_tracker is None:
                 await self._start_file_tracking()
         except BaseException:
             await self.stop()
             raise
 
     async def _start_file_tracking(self) -> None:
-        """Take the baseline snapshot and bind the filetracking/1 server."""
         tracker = FileTracker(self.root)
-        # The baseline walk is CPU-bound; keep it off the event loop.
         await asyncio.get_running_loop().run_in_executor(None, tracker.take_baseline)
         self._file_tracker = tracker
-        self._ft_server = await serve_file_tracking(tracker, host=self._ssh_host)
-        self._ft_host, self._ft_port = self._ft_server.sockets[0].getsockname()[:2]
 
     async def stop(self) -> None:
-        """Stop accepting SSH sessions and release the socket.
-
-        Credentials stay on disk; a later ``start`` re-binds (fresh port
-        unless one was pinned) and reuses them.
-        """
+        """Stop accepting SSH sessions and release the socket."""
         await self.discard_sandbox()
-        if self._ft_server is not None:
-            self._ft_server.close()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(self._ft_server.wait_closed(), 5.0)
-            self._ft_server = None
-            self._ft_host = self._ft_port = None
-            self._file_tracker = None
+        self._file_tracker = None
         if self._acceptor is not None:
             self._acceptor.close()
             # close() initiates shutdown; wait_closed() can hang on Windows when a
@@ -904,9 +824,9 @@ class Workspace:
         return self._host_pubkey_str
 
     @property
-    def ssh_client_key_path(self) -> Path | None:
-        """Ephemeral client private key path (None if external keys supplied)."""
+    def ssh_client_key_path(self) -> Path:
         self._prepare_runtime()
+        assert self._client_key_path is not None
         return self._client_key_path
 
     @property
@@ -914,40 +834,31 @@ class Workspace:
         return self._ssh_user
 
     def capability(self, name: str = "shell") -> Capability:
-        """The concrete ``ssh`` capability — materializes keys + bind.
-
-        Carries the managed client key's *content*, so the binding
-        authenticates from anywhere the daemon is reachable — including a
-        client on the other side of a container boundary.
-        """
+        """The concrete ``ssh`` capability, carrying the client key's content."""
         key_path = self.ssh_client_key_path
-        return Capability.ssh(
+        capability = Capability.ssh(
             name=name,
             url=self.ssh_url,
             user=self.ssh_user,
             host_pubkey=self.ssh_host_pubkey,
-            client_key=key_path.read_text() if key_path else None,
+            client_key=key_path.read_text(),
             client_key_path=key_path,
             cwd=self._guest_path,
             isolation="bwrap" if self.bwrap_available else "none",
             process_connections=self.supports_process_connections,
         )
+        if not self._track_files:
+            return capability
+        return replace(capability, observations={OBSERVATION: SCHEMA})
 
     @property
     def tracks_files(self) -> bool:
-        """Whether this workspace serves a ``filetracking/1`` capability."""
         return self._track_files
 
-    def file_tracking_capability(self, name: str = "filetracking") -> Capability:
-        """The concrete ``filetracking/1`` capability (requires ``track_files=True``)."""
-        if self._ft_host is None or self._ft_port is None:
-            raise RuntimeError("file tracking not started; call start() with track_files=True")
-        return Capability(
-            name=name,
-            protocol="filetracking/1",
-            url=f"tcp://{self._ft_host}:{self._ft_port}",
-            params={"root": self.root.as_posix(), "setup_diff": True},
-        )
+    @property
+    def file_tracker(self) -> FileTracker | None:
+        """The tracker over ``root``, set while a tracking workspace is started."""
+        return self._file_tracker
 
     async def run(
         self,
@@ -1045,7 +956,7 @@ class Workspace:
                     privileges=self._privileges(identity, no_new_privs=no_new_privs),
                 ),
                 cwd=self.root,
-                env={**os.environ, **process_env},
+                env=inherit_environment(process_env),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 pass_fds=view_fds,
@@ -1079,7 +990,7 @@ class Workspace:
                 self._command_env(process_env, inherit_workspace_env=inherit_workspace_env),
             ),
             cwd=self.root,
-            env={**os.environ, **process_env},
+            env=inherit_environment(process_env),
             mount_view=self._view_argv(
                 cwd=cwd,
                 network=True,
@@ -1176,29 +1087,16 @@ class Workspace:
     def _command_env(
         self, env: Mapping[str, str] | None = None, *, inherit_workspace_env: bool = True
     ) -> dict[str, str]:
-        """The environment a workspace command starts from.
-
-        The serving process's minus ``HUD_`` variables, then the workspace's own
-        unless ``inherit_workspace_env`` is false, then ``env``.
-        """
         workspace_env = self.env if inherit_workspace_env else {}
-        return {**_without_harness_config(os.environ), **workspace_env, **(env or {})}
+        return {**_without_harness_config(inherit_environment()), **workspace_env, **(env or {})}
 
     def _full_env(self, env: Mapping[str, str] | None = None) -> dict[str, str]:
-        """The environment a session starts from, however it is placed.
-
-        A session dropped to ``shell_uid`` starts from a minimal environment
-        built from scratch; any other starts from a command's. Both carry the
-        egress proxy, the workspace network's only route out.
-        """
         proxy = self._egress.environment() if self._egress is not None else {}
         if self._shell_identity() is not None:
             base = {
-                "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-                # The server's HOME (/root) is unreadable by the dropped uid;
-                # the workspace is the one directory guaranteed writable.
+                "PATH": inherit_environment().get("PATH", "/usr/local/bin:/usr/bin:/bin"),
                 "HOME": self._guest_path,
-                "TERM": os.environ.get("TERM", "xterm"),
+                "TERM": inherit_environment().get("TERM", "xterm"),
             }
             return {**base, **self.env, **proxy, **(env or {})}
         return self._command_env({**proxy, **(env or {})})
@@ -1226,20 +1124,14 @@ class Workspace:
         return Privileges(no_new_privs=no_new_privs)
 
     async def sandbox_pid(self) -> int | None:
-        """The live sandbox's init pid, starting one if none is running.
-
-        ``None`` where bwrap cannot sandbox: sessions then run directly, and
-        nothing persists between them beyond the files.
-        """
+        """The live sandbox's init pid, starting one if none is running."""
         if self._bwrap is None:
             return None
         if (live := self._live_sandbox_pid()) is not None:
             return live
         async with self._sandbox_lock:
-            # Another session may have started it while this one waited.
             if (live := self._live_sandbox_pid()) is not None:
                 return live
-            # A sandbox whose owner died leaves processes and state behind.
             await self.discard_sandbox()
             return await self._start_sandbox()
 
@@ -1250,7 +1142,6 @@ class Workspace:
         return self._sandbox_init
 
     async def _start_sandbox(self) -> int:
-        """Start the trusted namespace owner and its agent-visible holder."""
         bwrap = self._bwrap
         assert bwrap is not None
         try:
@@ -1329,7 +1220,7 @@ class Workspace:
             if not ready:
                 raise RuntimeError(f"the sandbox never became ready: {await self._sandbox_error()}")
             pid = int(json.loads(ready)["holder_pid"])
-            self._namespace = NamespaceHost(socket_path)
+            self._namespace = NamespaceHostClient(socket_path)
             await self._namespace.connect()
             for port in sorted(self.ports):
                 await self._namespace.forward(port)
@@ -1340,7 +1231,7 @@ class Workspace:
                 self._bridge = await self._namespace.spawn(
                     argv,
                     cwd=self.root,
-                    env=dict(os.environ),
+                    env=inherit_environment(),
                     mount_view="host",
                     scope="environment",
                 )
@@ -1352,7 +1243,6 @@ class Workspace:
             raise
 
     async def _route_out(self, routes: bytes) -> None:
-        """Have the bridge listen on ``routes``, one line of its stdin."""
         assert self._bridge is not None
         self._bridge.stdin.write(routes)
         await self._bridge.stdin.drain()
@@ -1365,7 +1255,6 @@ class Workspace:
         self._listening.update((host, port) for host, port, _path in json.loads(routes))
 
     async def _sandbox_error(self) -> str:
-        """Whatever the sandbox said on the way down, for a failure message."""
         if self._sandbox is None or self._sandbox.stderr is None:
             return "no output"
         with contextlib.suppress(Exception):
@@ -1421,14 +1310,9 @@ class Workspace:
         shutil.rmtree(root)
 
     def _shared_tmpfs(self, mount: Mount) -> Path:
-        """The host directory backing ``mount`` in every session view of the sandbox."""
         return self._credentials_dir() / "tmpfs" / mount.dst.strip("/").replace("/", "-")
 
     def _create_shared_tmpfs(self) -> None:
-        """Fresh, empty directories for the sandbox's tmpfs mounts, with their declared modes.
-
-        A ``credentials_dir`` the caller configured can hold a previous process's.
-        """
         self._remove_shared_tmpfs()
         for mount in self._system_mounts:
             if mount.kind == "tmpfs":
@@ -1458,8 +1342,6 @@ class Workspace:
                 self._configured_cred_dir.chmod(0o700)
                 self._cred_dir = self._configured_cred_dir
             else:
-                # No ``hud`` in the name: a session that can list the temp directory
-                # should not learn what runs it.
                 self._cred_dir = Path(tempfile.mkdtemp(prefix="ssh-"))
         return self._cred_dir
 
@@ -1490,43 +1372,33 @@ class Workspace:
         return path
 
     def _load_or_generate_host_key(self) -> tuple[asyncssh.SSHKey, str]:
-        if self._ssh_host_key_path is not None:
-            key = asyncssh.read_private_key(self._ssh_host_key_path)
+        key_path = self._credentials_dir() / "host_ed25519"
+        if key_path.exists():
+            key = asyncssh.read_private_key(key_path)
         else:
-            key_path = self._credentials_dir() / "host_ed25519"
-            if key_path.exists():
-                key = asyncssh.read_private_key(key_path)
-            else:
-                key = asyncssh.generate_private_key("ssh-ed25519")
-                key.write_private_key(str(key_path))
-                key.write_public_key(str(key_path.with_suffix(".pub")))
+            key = asyncssh.generate_private_key("ssh-ed25519")
+            key.write_private_key(str(key_path))
+            key.write_public_key(str(key_path.with_suffix(".pub")))
         return key, key.export_public_key().decode("ascii").strip()
 
     def _ensure_authorized_keys_file(self) -> Path:
-        """Write the authorized_keys file asyncssh wants on disk."""
         creds = self._credentials_dir()
         auth_path = creds / "authorized_keys"
-        pub_lines: list[str] = []
+        priv_path = creds / "client_ed25519"
+        pub_path = priv_path.with_suffix(".pub")
+        if not (priv_path.exists() and pub_path.exists()):
+            client = asyncssh.generate_private_key("ssh-ed25519")
+            client.write_private_key(str(priv_path))
+            client.write_public_key(str(pub_path))
+        self._client_key_path = priv_path
 
-        if self._ssh_authorized_client_keys:
-            pub_lines.extend(Path(p).read_text().strip() for p in self._ssh_authorized_client_keys)
-        else:
-            priv_path = creds / "client_ed25519"
-            pub_path = priv_path.with_suffix(".pub")
-            if not (priv_path.exists() and pub_path.exists()):
-                client = asyncssh.generate_private_key("ssh-ed25519")
-                client.write_private_key(str(priv_path))
-                client.write_public_key(str(pub_path))
-            pub_lines.append(pub_path.read_text().strip())
-            self._client_key_path = priv_path
-
-        auth_path.write_text("\n".join(pub_lines) + "\n", encoding="ascii")
+        auth_path.write_text(pub_path.read_text().strip() + "\n", encoding="ascii")
         return auth_path
 
-    def _requested_process_connections(
-        self,
+    @staticmethod
+    def _requested_connections(
         process: asyncssh.SSHServerProcess[bytes],
-    ) -> tuple[str, ...]:
+    ) -> tuple[Connection, ...]:
         raw = getattr(process, "env", {}).get(PROCESS_CONNECTIONS_REQUEST)
         if raw is None:
             return ()
@@ -1534,13 +1406,10 @@ class Workspace:
             requested = json.loads(raw)
         except json.JSONDecodeError as exc:
             raise ValueError("invalid process connection request") from exc
-        if not isinstance(requested, list) or not all(isinstance(name, str) for name in requested):
-            raise ValueError("process connection request must be a list of names")
-        names = tuple(dict.fromkeys(str(name) for name in requested))
-        missing = [name for name in names if name not in self._process_connections]
-        if missing:
-            raise ValueError(f"process connection is not bound: {', '.join(missing)}")
-        return names
+        connections = tuple(_CONNECTION_REQUEST.validate_python(requested))
+        if len({connection.name for connection in connections}) != len(connections):
+            raise ValueError("process connection request names a connection twice")
+        return connections
 
     def _process_connection_targets(self, names: Sequence[str]) -> frozenset[tuple[str, int]]:
         addresses = self.addresses
@@ -1553,7 +1422,6 @@ class Workspace:
     async def _run_windows_session(
         self, process: asyncssh.SSHServerProcess[bytes], env: dict[str, str]
     ) -> None:
-        """Run a session command on Windows in a worker thread, inside a job object."""
         # On Windows, asyncio.create_subprocess_exec uses the ProactorEventLoop's
         # IOCP machinery for process-exit notification.  When the IOCP event fires
         # after the subprocess coroutine has already returned (a race that can
@@ -1659,18 +1527,30 @@ class Workspace:
         process.exit(child.returncode)
 
     async def _handle_process(self, process: asyncssh.SSHServerProcess[bytes]) -> None:
+        async with contextlib.AsyncExitStack() as scope:
+            try:
+                names = await scope.enter_async_context(
+                    self._connections_installed(self._requested_connections(process))
+                )
+            except (ValueError, RuntimeError) as exc:
+                LOGGER.warning("workspace session setup failed: %s", exc)
+                if not process.channel.is_closing():
+                    process.stderr.write(f"workspace: cannot prepare shell: {exc}\n".encode())
+                    process.exit(1)
+                return
+            await self._serve_process(process, names)
+
+    async def _serve_process(
+        self, process: asyncssh.SSHServerProcess[bytes], requested_connections: tuple[str, ...]
+    ) -> None:
         guard: ProcessConnectionGuard | None = None
         mount_view: Literal["workspace"] | list[str] = "workspace"
         privileges: Privileges | None = None
         try:
             pid = await self.sandbox_pid()
-            # Sessions start from an exact environment, so a terminal's TERM has to
-            # be put there deliberately: without it curses and tput have no
-            # terminal description and fall back or fail outright.
             term_type = process.term_type
             wants_tty = bool(term_type)
             session_env = {"TERM": term_type} if term_type else None
-            requested_connections = self._requested_process_connections(process)
             if self._process_connections:
                 guard_interpreter = _process_guard_interpreter()
                 if (
@@ -1719,18 +1599,15 @@ class Workspace:
                 elif (identity := self._shell_identity()) is not None:
                     argv = entry_argv(argv, into=[], privileges=Privileges(identity=identity))
             if sys.platform != "win32":
-                # Namespace/process wrappers must not receive caller-controlled
-                # loader variables or server secrets. The inner payload injects
-                # the session's actual environment after those wrappers.
                 proc_env: dict[str, str] | None = {
-                    "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+                    "PATH": inherit_environment().get("PATH", "/usr/local/bin:/usr/bin:/bin"),
                 }
             else:
                 proc_env = self._full_env(session_env)
         except Exception as exc:
             if guard is not None:
                 guard.close()
-            LOGGER.warning("workspace session setup failed: %s", exc)
+            LOGGER.exception("workspace session setup failed")
             if not process.channel.is_closing():
                 process.stderr.write(f"workspace: cannot prepare shell: {exc}\n".encode())
                 process.exit(1)
@@ -1812,7 +1689,6 @@ class Workspace:
 
         assert sub is not None
         if pty_pair is not None:
-            # The child holds the terminal now; this side keeps only the master.
             os.close(pty_pair[1])
             stdin_writer, output = await _pty_streams(pty_pair[0])
             local_outputs.append(output)
@@ -1871,7 +1747,6 @@ class Workspace:
                         stdin_writer.close()
 
         stdin_task = asyncio.create_task(relay_stdin())
-        # One stream on a terminal, where stderr shares the tty, two otherwise.
         output_tasks = [asyncio.create_task(forward_output(stdout_reader, process.stdout))]
         if stderr_reader is not None:
             output_tasks.append(asyncio.create_task(forward_output(stderr_reader, process.stderr)))

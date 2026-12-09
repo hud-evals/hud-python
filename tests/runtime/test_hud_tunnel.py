@@ -1,21 +1,15 @@
-"""``HUDRuntime``: the agent loop runs here against an environment the platform hosts,
-reached through a runtime session and a WebSocket tunnel.
-
-The fake runtime service relays each tunnel's bytes to an environment served in this
-process, so a tunneled rollout really completes and its reward proves it.
-"""
-
 from __future__ import annotations
 
 import uuid
 from typing import TYPE_CHECKING
 
 from hud import Task, Taskset
-from hud.runtime import HUDRuntime, LocalRuntime
+from hud.runtime import HUDRuntime
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked
 from tests.runtime.conftest import SESSION, SESSIONS, TUNNEL, host_on_runtime
+from tests.serving import serving
 
 if TYPE_CHECKING:
     from starlette.websockets import WebSocket
@@ -29,7 +23,7 @@ async def test_a_reported_run_opens_its_hosted_environment_under_its_trace(
 ) -> None:
     row = Task(env="checked", id="check")
 
-    async with LocalRuntime(checked())(row) as served:
+    async with serving(checked()) as served:
         host_on_runtime(reporting, served.url)
         job = await Taskset("remote", [row], taskset_id="ts-1").run(ScriptedAgent("yes"))
 
@@ -52,7 +46,7 @@ async def test_with_telemetry_off_the_hosted_environment_opens_without_a_trace(
     hud_env.set(HUD_API_KEY="k", HUD_TELEMETRY_ENABLED="0")
     row = Task(env="checked", id="check")
 
-    async with LocalRuntime(checked())(row) as served:
+    async with serving(checked()) as served:
         host_on_runtime(services, served.url)
         job = await Taskset("remote", [row], taskset_id="ts-1").run(ScriptedAgent("yes"))
 
@@ -103,7 +97,7 @@ async def test_a_tunnel_that_keeps_dropping_ends_at_the_deadline_and_releases_th
     )
 
     (trace,) = job.traces
-    assert trace.stop_reason == "timeout"
+    assert trace.status == "timeout"
     assert trace.error is not None
     assert "during starting task" in trace.error
     await eventually(lambda: len(services.requests("runtime", "DELETE", SESSION)) == 1)

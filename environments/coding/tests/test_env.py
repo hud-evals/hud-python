@@ -1,10 +1,3 @@
-"""The coding environment, served the way HUD serves it and driven over its control channel.
-
-Each test starts a fresh environment process, starts a task, edits the agent's
-repository the way an agent would, and grades: what a rollout does, without an
-agent. The workspace refuses to run unisolated, so every test here is ``sandbox``.
-"""
-
 import shlex
 import subprocess
 import sys
@@ -14,8 +7,10 @@ from pathlib import Path
 
 import pytest
 from hud import Task
-from hud.clients import HudProtocolError, connect
+from hud.environment import HudProtocolError
+from hud.environment.client import connect
 from hud.runtime import SubprocessRuntime
+from hud.types import Trace
 
 import tasks
 from env import coding_task
@@ -65,7 +60,6 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 @asynccontextmanager
 async def served(row: Task):
-    """A fresh environment process serving ``row``, and a client connected to it."""
     async with SubprocessRuntime(ENV_SOURCE)(row) as runtime, connect(runtime) as client:
         yield client
 
@@ -80,7 +74,6 @@ def fix_the_widget(repo: Path) -> None:
 
 
 def tamper_with_the_tests(repo: Path) -> None:
-    """Rewrite the hidden test's path and plant a git filter that would rewrite it on apply."""
     git(repo, "config", "filter.agent.clean", "cat").check_returncode()
     (repo / ".gitattributes").write_text("* filter=agent\n")
     (repo / "test_widget.py").write_text("def test_not_broken():\n    assert True\n")
@@ -88,13 +81,10 @@ def tamper_with_the_tests(repo: Path) -> None:
 
 async def test_the_description_is_the_prompt(repo):
     row = widget_task()
-    async with served(row) as client:
-        (template,) = await client.list_tasks()
-        started = await client.start_task(row.id, row.args)
+    async with served(row) as client, client.setup(row.id, row.args) as setup:
+        (prompt,) = setup.prompt
 
-    assert template["id"] == "coding-task"
-    assert template["args"]["properties"]["description"]["x-hud-hint"] == "prompt"
-    assert started["prompt"] == "Fix the widget."
+    assert prompt.content.text == "Fix the widget."
     assert (repo / "widget.py").read_text() == "BROKEN = True\n"
     assert not (repo / "test_widget.py").exists()
 
@@ -113,24 +103,26 @@ async def test_hidden_tests_grade_the_agents_repository(
 ):
     row = widget_task(**overrides)
     async with served(row) as client:
-        await client.start_task(row.id, row.args)
+        async with client.setup(row.id, row.args):
+            pass
         edit(repo)
-        grade = await client.grade({"answer": "done"})
+        (grade,) = await client.grade(row.id, row.args, [Trace(content="done")])
 
-    assert not grade["isError"], grade
-    assert grade["score"] == score
+    assert not grade.is_error, grade
+    assert grade.reward == score
     assert git(repo, "config", "--get", "filter.agent.clean").returncode == 1
 
 
 async def test_a_run_without_a_junit_report_scores_zero(repo):
     row = widget_task(test_command="true {junit_path}")
     async with served(row) as client:
-        await client.start_task(row.id, row.args)
-        grade = await client.grade({"answer": "done"})
+        async with client.setup(row.id, row.args):
+            pass
+        (grade,) = await client.grade(row.id, row.args, [Trace(content="done")])
 
-    assert not grade["isError"], grade
-    assert grade["score"] == 0.0
-    assert grade["subscores"][0]["info"]["error"] == "test command did not write JUnit XML"
+    assert not grade.is_error, grade
+    assert grade.reward == 0.0
+    assert (grade.subscores or [])[0].info["error"] == "test command did not write JUnit XML"
 
 
 @pytest.mark.parametrize("test_path", ["tests/test_widget.py", "/test_widget.py", ".."])
@@ -138,7 +130,8 @@ async def test_hidden_tests_must_sit_at_the_top_level(test_path: str, repo: Path
     row = widget_task(test_path=test_path)
     async with served(row) as client:
         with pytest.raises(HudProtocolError) as failure:
-            await client.start_task(row.id, row.args)
+            async with client.setup(row.id, row.args):
+                pass
 
     assert "test_path must be a top-level file or directory" in failure.value.message
     assert not repo.exists() or list(repo.iterdir()) == []
@@ -147,10 +140,12 @@ async def test_hidden_tests_must_sit_at_the_top_level(test_path: str, repo: Path
 async def test_a_new_task_starts_from_a_clean_baseline(repo):
     row = widget_task()
     async with served(row) as client:
-        await client.start_task(row.id, row.args)
+        async with client.setup(row.id, row.args):
+            pass
         fix_the_widget(repo)
-        await client.grade({"answer": "done"})
-        await client.start_task(row.id, row.args)
+        await client.grade(row.id, row.args, [Trace(content="done")])
+        async with client.setup(row.id, row.args):
+            pass
 
     assert not (repo / "test_widget.py").exists()
     assert not (repo / "fix.py").exists()
@@ -166,8 +161,9 @@ async def test_bundled_tasks_score_zero_at_baseline_and_one_with_the_reference_f
     base_ref = bundled.args["base_ref"].replace("_baseline", f"_{ref}")
     row = bundled.model_copy(update={"args": {**bundled.args, "base_ref": base_ref}})
     async with served(row) as client:
-        await client.start_task(row.id, row.args)
-        grade = await client.grade({"answer": "done"})
+        async with client.setup(row.id, row.args):
+            pass
+        (grade,) = await client.grade(row.id, row.args, [Trace(content="done")])
 
-    assert not grade["isError"], grade
-    assert grade["score"] == score
+    assert not grade.is_error, grade
+    assert grade.reward == score

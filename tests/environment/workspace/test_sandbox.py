@@ -1,11 +1,3 @@
-"""The sandbox a workspace's processes run in, observed from inside them.
-
-Sessions run as the identity the workspace was given, in one sandbox they all
-share, behind the network the task declared. Most rows here need Linux, root
-and bubblewrap (the sandbox lane); the probe that decides whether bubblewrap
-can sandbox at all runs anywhere, against stand-in ``bwrap`` executables.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -20,14 +12,30 @@ from typing import Any
 
 import pytest
 
+from hud import Environment, Task
 from hud.environment import Mount, Workspace
+from hud.environment.client import connect
 from hud.environment.egress import Peer
-from hud.environment.workspace import usable_bwrap
+from hud.environment.workspace import MountKind, usable_bwrap
+from hud.runtime import LocalRuntime
+from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX
 
 from .conftest import shell
 
 IDENTITY = "echo $(id -u) $(id -g) $(id -G)"
+
+
+@pytest.mark.parametrize(
+    ("kind", "option"),
+    [("tmpfs", {"optional": True}), ("symlink", {"optional": True}), ("ro", {"mode": 0o755})],
+    ids=["optional-tmpfs", "optional-symlink", "mode-on-a-bind"],
+)
+def test_a_mount_refuses_an_option_its_kind_ignores(
+    kind: MountKind, option: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match=f"not {kind!r}"):
+        Mount(kind, src="/src", dst="/dst", **option)
 
 
 def namespace(kind: str) -> str:
@@ -70,7 +78,6 @@ async def test_a_session_runs_as_the_identity_the_workspace_was_given(
         assert str(identity).split()[0] == str(0 if sandboxed else os.getuid())
     else:
         assert str(identity).strip() == expected
-        # A setuid binary must not let the dropped shell regain root.
         assert str(no_new_privs).split() == ["NoNewPrivs:", "1"]
 
 
@@ -86,9 +93,6 @@ async def test_a_dropped_session_has_a_world_writable_tmp(tmp_path: Path) -> Non
 @pytest.mark.e2e
 @pytest.mark.sandbox
 async def test_only_the_workspace_directory_is_handed_to_the_shell_uid(tmp_path: Path) -> None:
-    """The handoff is O(1): recursing over baked content (node_modules, a venv)
-    on the serving path would delay the control-port bind past the deploy
-    readiness probe, so pre-staged content stays its author's."""
     root = tmp_path / "root"
     (root / "pkg").mkdir(parents=True)
     (root / "pkg" / "mod.py").write_text("x = 1\n")
@@ -164,11 +168,34 @@ async def test_the_shell_user_reads_and_writes_the_guest_workspace(
     assert (root / "output.txt").read_text() == "written\n"
 
 
+def sandboxes_over(root: Path) -> list[int]:
+    pids = []
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            argv = (proc / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if argv and Path(argv[0].decode()).name == "bwrap" and str(root).encode() in argv:
+            pids.append(int(proc.name))
+    return pids
+
+
+@pytest.mark.e2e
+@pytest.mark.sandbox
+async def test_a_new_session_starts_the_sandbox_before_its_first_command(tmp_path: Path) -> None:
+    env = Environment("warm")
+    env.workspace(tmp_path, track_files=False, require_isolation=True)
+    async with LocalRuntime(env)(Task(env=env.name, id="scenario")) as runtime:
+        assert sandboxes_over(tmp_path) == []
+        async with connect(runtime):
+            assert sandboxes_over(tmp_path) != []
+
+
 @pytest.mark.e2e
 @pytest.mark.sandbox
 async def test_concurrent_sessions_share_one_sandbox(tmp_path: Path) -> None:
-    """An agent issues parallel tool calls; if each started its own sandbox,
-    what one backgrounds would be invisible to the next."""
     async with shell(
         tmp_path / "root", guest_path="/app", network=True, require_isolation=True
     ) as (_, client):
@@ -420,7 +447,6 @@ asyncio.run(main())
 def test_a_workspace_publishes_bwrap_isolation_only_when_bubblewrap_works(
     tmp_path: Path, refused: str, isolation: str, staged: bool
 ) -> None:
-    """An installed bwrap that cannot create namespaces must not be used."""
     tools = tmp_path / "bin"
     tools.mkdir()
     for name, script in {
@@ -437,7 +463,7 @@ def test_a_workspace_publishes_bwrap_isolation_only_when_bubblewrap_works(
 
     probe = subprocess.run(
         [sys.executable, "-c", PUBLISHED_ISOLATION, str(tmp_path / "root")],
-        env={**os.environ, "PATH": str(tools)},
+        env=inherit_environment({"PATH": str(tools)}),
         capture_output=True,
         text=True,
         check=True,

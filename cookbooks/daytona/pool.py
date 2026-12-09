@@ -29,7 +29,6 @@ def _state(sandbox) -> str:
 
 
 async def _live_ids(snapshot: str, *, include_warm: bool) -> set[str]:
-    """Live sandbox ids on ``snapshot``, paginated (``limit`` caps at 200)."""
     ids: set[str] = set()
     cursor = None
     async with _api() as api:
@@ -46,21 +45,14 @@ async def _live_ids(snapshot: str, *, include_warm: bool) -> set[str]:
 
 
 async def unclaimed(snapshot: str) -> int:
-    """Warm sandboxes nobody has claimed yet, as a set difference so it cannot
-    overshoot when a sandbox is deleted between the two listings."""
+    """Warm sandboxes nobody has claimed yet."""
     warm = await _live_ids(snapshot, include_warm=True)
     claimed = await _live_ids(snapshot, include_warm=False)
     return len(warm - claimed)
 
 
 async def region_of(sandbox_id: str) -> str:
-    """The region a sandbox actually landed in.
-
-    DaytonaRuntime creates sandboxes without a target, so they go to the org
-    default. Daytona only serves a pooled sandbox when the create request's
-    region matches the pool's, so a hardcoded region silently bills for a pool
-    nobody claims. Read it off a real sandbox instead.
-    """
+    """The region a sandbox landed in; a warm pool serves only creates in its own region."""
     async with _api() as api:
         sandbox = await SandboxApi(api).get_sandbox(sandbox_id)
     return str(sandbox.target)

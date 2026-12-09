@@ -1,5 +1,3 @@
-"""Example coding tasks."""
-
 from env import coding_task
 
 _flask_config_from_file = coding_task(

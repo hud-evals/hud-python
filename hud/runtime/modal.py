@@ -1,5 +1,3 @@
-"""Modal runtime provider."""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,7 +16,12 @@ from hud.environment.server import DEFAULT_PORT, default_serve_command
 from hud.utils.process import finish_output, stream_output
 
 from .compose import SECCOMP_PROFILE, ComposeConfig
-from .core import Runtime, RuntimeConfig, validate_session_id
+from .core import (
+    READY_TIMEOUT_SECONDS,
+    Runtime,
+    RuntimeConfig,
+)
+from .sessions import SESSION_STATE_ROOT, session_dir
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
@@ -31,14 +34,11 @@ logger = logging.getLogger("hud.runtime")
 
 _MODAL_COMPOSE_CPU = 4.0
 _MODAL_COMPOSE_MEMORY_MB = 8192
-_SESSION_ROOT = "/runtime/sessions"
 _SESSION_ARCHIVE = "/runtime/session.tar.gz"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModalEndpoint(Runtime):
-    """The ``Runtime`` a ``ModalRuntime`` yields: its control channel and Modal ``sandbox``."""
-
     transports_sessions: ClassVar[bool] = True
 
     sandbox: modal.Sandbox
@@ -65,10 +65,9 @@ class ModalEndpoint(Runtime):
 
     @asynccontextmanager
     async def snapshot_session(self, session_id: str) -> AsyncGenerator[Path | None]:
-        validate_session_id(session_id)
+        session = str(session_dir(session_id))
         with tempfile.TemporaryDirectory(prefix="hud-session-") as directory:
             destination = Path(directory) / "session.tar.gz"
-            session = f"{_SESSION_ROOT}/{session_id}"
             if self.compose is None:
                 root = session
                 command = ""
@@ -97,8 +96,7 @@ class ModalEndpoint(Runtime):
             yield destination
 
     async def restore_session(self, session_id: str, source: Path) -> None:
-        validate_session_id(session_id)
-        session = f"{_SESSION_ROOT}/{session_id}"
+        session = str(session_dir(session_id))
         await self.sandbox.filesystem.copy_from_local.aio(source, _SESSION_ARCHIVE)
         if self.compose is None:
             command = (
@@ -117,12 +115,10 @@ class ModalEndpoint(Runtime):
 
 
 class ModalRuntime:
-    """The Modal provider: each acquisition ``Sandbox.create``s a fresh container.
+    """Each acquisition creates a fresh Modal ``Sandbox``, terminated on exit.
 
-    The control channel is exposed as a raw TCP tunnel, the only kind ``connect``
-    dials, and the sandbox terminates on exit. ``image_name`` names a published image;
-    an ``image`` is built once, on first use. Requires the ``modal`` extra and a
-    configured token.
+    ``image_name`` names a published image; an ``image`` is built once, on first use.
+    Requires the ``modal`` extra and a configured Modal token.
     """
 
     def __init__(
@@ -148,7 +144,6 @@ class ModalRuntime:
         self.sandbox_secrets = tuple(sandbox_secrets or ())
         self.registry_secret = registry_secret
         self.workdir = workdir
-        # An unset workdir keeps the image WORKDIR.
         self.command = (
             tuple(command) if command is not None else ("sh", "-c", default_serve_command(port))
         )
@@ -158,7 +153,6 @@ class ModalRuntime:
         if runtime_config is not None:
             config = RuntimeConfig.model_validate(runtime_config)
         self.runtime_config = config
-        # The lock makes concurrent first acquisitions build image exactly once.
         self._image = image
         self._resolved: modal.Image | None = None
         self._image_lock = asyncio.Lock()
@@ -253,11 +247,9 @@ class ModalRuntime:
             gpu = gpu_type if resources.gpu.count == 1 else f"{gpu_type}:{resources.gpu.count}"
             sandbox_kwargs["gpu"] = gpu
 
-        # Without a declared run limit, the sandbox outlives the task's agent budget by the
-        # default allowance for startup, grading, and teardown.
         agent_timeout = (task.agent_config or {}).get("timeout_seconds")
         run_timeout = 3600 + (math.ceil(agent_timeout) if agent_timeout is not None else 0)
-        ready_timeout = 600
+        ready_timeout = READY_TIMEOUT_SECONDS
         if config.limits is not None:
             run_timeout = config.limits.run_timeout_s or run_timeout
             ready_timeout = config.limits.startup_timeout_s or ready_timeout
@@ -268,10 +260,7 @@ class ModalRuntime:
             else (
                 "sh",
                 "-c",
-                "mkdir -p /runtime/sessions /media/hud && "
-                "rm -rf /media/hud/sessions && "
-                "ln -s /runtime/sessions /media/hud/sessions && "
-                'exec "$@"',
+                f'mkdir -p {SESSION_STATE_ROOT} && exec "$@"',
                 "hud-runtime",
                 *self.command,
             )
@@ -379,11 +368,7 @@ class ModalRuntime:
             host, port = (await sb.tunnels.aio())[self.port].tcp_socket
             yield ModalEndpoint(
                 url=f"tcp://{host}:{port}",
-                params={
-                    "provider": "modal",
-                    "instance_id": sb.object_id,
-                    **({"ready_timeout": ready_timeout} if compose is not None else {}),
-                },
+                ready_timeout=ready_timeout,
                 config=config if config.model_dump(exclude_none=True) else None,
                 sandbox=sb,
                 compose=compose_path,

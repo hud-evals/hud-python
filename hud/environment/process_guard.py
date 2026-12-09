@@ -1,5 +1,3 @@
-"""Linux process-bound network connection enforcement."""
-
 from __future__ import annotations
 
 import argparse
@@ -8,8 +6,10 @@ import asyncio
 import contextlib
 import ctypes
 import errno
+import functools
 import ipaddress
 import json
+import logging
 import os
 import platform
 import select
@@ -78,8 +78,7 @@ if sys.platform == "linux":
     _LIBC = ctypes.CDLL(None, use_errno=True)
     _LIBC.ptrace.restype = ctypes.c_long
 GuardBackend = Literal["notify", "ptrace"]
-_backend: GuardBackend | None = None
-_backend_probed = False
+_LOGGER = logging.getLogger("hud.environment.process_guard")
 
 
 class _SockFilter(ctypes.Structure):
@@ -191,7 +190,6 @@ def _connect_filter(connect_action: int) -> tuple[_SockFprog, object]:
         _SockFilter(_BPF_JMP_JEQ_K, 4, 0, arch.sendmsg),
         _SockFilter(_BPF_JMP_JEQ_K, 1, 0, arch.sendto),
         _SockFilter(_BPF_JMP_JEQ_K, 0, 4, arch.sendmmsg),
-        # sendto and sendmmsg take their flags fourth, sendmsg third.
         _SockFilter(_BPF_LD_W_ABS, 0, 0, _SECCOMP_DATA_ARGS + 8 * 3),
         _SockFilter(_BPF_JMP_JSET_K, 4, 2, _MSG_FASTOPEN),
         _SockFilter(_BPF_LD_W_ABS, 0, 0, _SECCOMP_DATA_ARGS + 8 * 2),
@@ -234,11 +232,8 @@ def _install_connect_trace() -> None:
         raise OSError(ctypes.get_errno(), "seccomp(TRACE)")
 
 
+@functools.cache
 def _detected_backend() -> GuardBackend | None:
-    global _backend, _backend_probed
-    if _backend_probed:
-        return _backend
-    _backend_probed = True
     if sys.platform != "linux":
         return None
     try:
@@ -253,8 +248,8 @@ def _detected_backend() -> GuardBackend | None:
         return None
     candidate = probe.stdout.strip()
     if probe.returncode == 0 and candidate in {"notify", "ptrace"}:
-        _backend = cast("GuardBackend", candidate)
-    return _backend
+        return cast("GuardBackend", candidate)
+    return None
 
 
 def process_connections_supported() -> bool:
@@ -318,7 +313,6 @@ def _refused(
     if target is None:
         return False
     host, port = target
-    # Linux delivers a connect to an unspecified address to a loopback listener on its port.
     if ipaddress.ip_address(host).is_unspecified:
         reached = [entry for entry in protected if entry[1] == port]
     else:
@@ -442,7 +436,6 @@ def _forward_signals(original: int) -> None:
 
 
 def _drop_to(identity: tuple[int, int] | None) -> None:
-    """Become ``identity``, with no supplementary groups; no-new-privs is already set."""
     if identity is None:
         return
     assert sys.platform == "linux"
@@ -472,14 +465,14 @@ def _trace_exec(
         raise RuntimeError("ptrace process connections currently require x86_64")
     original = os.fork()
     if original == 0:
-        channel.close()
         try:
+            channel.close()
             _ptrace(_PTRACE_TRACEME, 0)
             os.kill(os.getpid(), signal.SIGSTOP)
             _install_connect_trace()
             _drop_to(identity)
             os.execvp(argv[0], list(argv))  # noqa: S606 - exact controller-built argv
-        except BaseException:
+        finally:
             os._exit(127)
     try:
         _, status = os.waitpid(original, 0)
@@ -530,8 +523,7 @@ def _probe_ptrace() -> bool:
                 descriptor.connect(("127.0.0.1", 9))
             except OSError as exc:
                 os._exit(0 if exc.errno == errno.EPERM else 1)
-            os._exit(1)
-        except BaseException:
+        finally:
             os._exit(1)
     try:
         _, status = os.waitpid(original, 0)
@@ -663,6 +655,8 @@ class ProcessConnectionGuard:
             else:
                 self._ready.set()
         except BaseException as exc:
+            # Before readiness ``wait_ready`` raises it; after, the log is all that sees it.
+            _LOGGER.exception("process connection guard failed")
             self._error = exc
             self._ready.set()
 

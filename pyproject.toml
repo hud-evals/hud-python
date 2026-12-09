@@ -18,8 +18,6 @@ dependencies = [
     "mcp>=2.2.0,<3",
     "fastmcp>=4.1.2,<4.3",
     "openai>=2.45.0,<4",
-    "anthropic>=2.1,<3",
-    "google-genai>=3.0.0,<4",
     "typer>=0.29.0,<0.30",
     "rich>=13.0.0,<16",
     "asyncssh>=2.23.0,<3",
@@ -74,27 +72,19 @@ exclude = [
 packages = ["hud"]
 
 [project.optional-dependencies]
-bedrock = [
-    "anthropic[bedrock]>=2.1,<3",
-]
-
 modal = [
     "modal>=1.0,<2",
 ]
 
-train = [
-    "torch>=2,<3",
-]
-
 [dependency-groups]
 dev = [
-    "ruff==0.17.5",
+    "ruff==0.17.6",
     "pytest>=8.1.1",
     "pytest-asyncio",
     "pytest-xdist",
     "pytest-timeout",
     "dirty-equals",
-    "ty==0.0.105",
+    "ty==0.0.108",
 ]
 
 [tool.uv]
@@ -106,6 +96,9 @@ cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true 
 target-version = "py311"
 line-length = 100
 lint.select = [
+    "BLE001",
+    "PLW0603",
+    "TID251",
     "I",
     "F",
     "ANN",
@@ -141,22 +134,18 @@ lint.ignore = [
 
 [tool.ruff.lint.extend-per-file-ignores]
 "**/tests/**/*.py" = ["PYI", "B", "S", "ANN"]
-# Typer reads command annotations at runtime.
 "hud/cli/*.py" = ["TC003"]
 # Imports inside functions: optional extras and provider SDKs load where they are used.
 "hud/runtime/modal.py" = ["PLC0415"]
-"hud/train/client.py" = ["PLC0415"]
-"hud/utils/gateway.py" = ["PLC0415"]
-"hud/clients/client.py" = ["PLC0415"]
 "tests/conftest.py" = ["PLC0415"]
 "tests/runtime/test_runtimes.py" = ["PLC0415"]
-# Imports inside functions: modules that import each other (shapes and agents, environment and engine).
 "hud/types.py" = ["PLC0415"]
 "hud/environment/__init__.py" = ["PLC0415"]
 "hud/environment/env.py" = ["PLC0415"]
 "hud/eval/task.py" = ["PLC0415"]
 # Imports inside functions: Windows-only modules.
 "hud/environment/workspace.py" = ["PLC0415"]
+"hud/utils/process.py" = ["TID251"]
 "*.ipynb" = ["ALL"]
 "**/cookbooks/**/*.py" = ["ALL"]
 
@@ -164,11 +153,16 @@ lint.ignore = [
 [tool.ruff.format]
 docstring-code-format = true
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.environ".msg = "Configuration is a HudSettings model in the module that owns it; a spawned process's environment is hud.utils.process.inherited_environment"
+"os.getenv".msg = "Configuration is a HudSettings model in the module that owns it"
+
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["typer.Argument", "typer.Option"]
 
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = ["pydantic.BaseModel", "fastmcp.tools.Tool"]
+runtime-evaluated-decorators = ["pydantic.dataclasses.dataclass"]
 
 [tool.ty.src]
 include = ["hud", "tests"]

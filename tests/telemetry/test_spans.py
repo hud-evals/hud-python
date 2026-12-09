@@ -1,6 +1,3 @@
-"""Where a run's spans go: local span files and the HUD telemetry service, and when an
-upload is flushed."""
-
 from __future__ import annotations
 
 import subprocess
@@ -11,22 +8,21 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from hud import Environment, Task, Taskset
-from hud.agents import OpenAIChatAgent
-from hud.agents.types import OpenAIChatConfig
+from hud.agents import Agent
+from hud.agents.types import ToolStep
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from hud.telemetry import flush
+from hud.types import ImageContent, ToolCall, ToolResult
 from tests.conftest import ROOT, spans
 from tests.fixtures.agents import ScriptedAgent
-from tests.fixtures.models import Turn, call
 from tests.fixtures.services import Reply
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from hud import Trace
+    from hud import Run, Trace
     from tests.conftest import HudEnv
-    from tests.fixtures.models import Models
     from tests.fixtures.services import FakeServices
 
 UPLOAD = "/trace/{id}/telemetry-upload"
@@ -50,8 +46,9 @@ TASK = Task(env="spans", id="answer")
     ("uploads", "local_dir", "written_to", "uploaded"),
     [
         pytest.param("0", None, "home", False, id="uploads-off"),
+        pytest.param("1", None, "home", True, id="uploads-on"),
         pytest.param("1", "spans", "spans", True, id="uploads-on-with-dir"),
-        pytest.param("1", None, None, True, id="uploads-on"),
+        pytest.param("1", "", None, True, id="local-files-off"),
     ],
 )
 async def test_spans_are_written_where_the_configuration_says(
@@ -65,9 +62,9 @@ async def test_spans_are_written_where_the_configuration_says(
 ) -> None:
     hud_env.set(
         HUD_TELEMETRY_ENABLED=uploads,
-        HUD_TELEMETRY_LOCAL_DIR=str(tmp_path / local_dir) if local_dir else None,
+        HUD_TRACE_DIR=str(tmp_path / local_dir) if local_dir else local_dir,
     )
-    directories = {"home": hud_env.home / ".hud" / "spans", "spans": tmp_path / "spans"}
+    directories = {"home": hud_env.home / ".hud" / "traces", "spans": tmp_path / "spans"}
 
     job = await Taskset("t", [TASK]).run(ScriptedAgent("ok"), runtime=LocalRuntime(spans_env()))
 
@@ -76,6 +73,38 @@ async def test_spans_are_written_where_the_configuration_says(
     assert written == {name: name == written_to for name in directories}
     assert flush(timeout=10)
     assert bool(reporting.requests("telemetry", "POST", UPLOAD)) is uploaded
+
+
+async def test_the_old_trace_directory_setting_still_places_local_files(
+    hud_env: HudEnv, tmp_path: Path
+) -> None:
+    hud_env.set(HUD_TELEMETRY_LOCAL_DIR=str(tmp_path / "old"))
+
+    trace = await rollout(TASK, ScriptedAgent("ok"), runtime=LocalRuntime(spans_env()))
+
+    assert spans(trace.trace_id, tmp_path / "old") != []
+
+
+async def test_a_recorded_tool_result_keeps_mcps_camel_case_field_names(
+    hud_env: HudEnv, tmp_path: Path
+) -> None:
+    class Looker(Agent):
+        async def __call__(self, run: Run) -> None:
+            image = ImageContent(type="image", data="aW1n", mimeType="image/png")
+            run.record(ToolStep(call=ToolCall(name="look"), result=ToolResult(content=[image])))
+            run.trace.content = "ok"
+
+    hud_env.set(HUD_TRACE_DIR=str(tmp_path / "spans"))
+
+    trace = await rollout(TASK, Looker(), runtime=LocalRuntime(spans_env()))
+
+    (result,) = [
+        span["attributes"]["hud.payload"]["result"]
+        for span in spans(trace.trace_id, tmp_path / "spans")
+        if span["name"] == "step.tool"
+    ]
+    assert result["isError"] is False
+    assert result["content"][0]["mimeType"] == "image/png"
 
 
 def upload_env() -> Environment:
@@ -95,10 +124,9 @@ def upload_env() -> Environment:
     ("broken", "reward"), [(False, 1.0), (True, 0.0)], ids=["graded", "grading-error"]
 )
 async def test_every_rollout_step_is_uploaded_to_its_own_trace(
-    reporting: FakeServices, models: Models, broken: bool, reward: float
+    reporting: FakeServices, broken: bool, reward: float
 ) -> None:
-    models.script([call("missing_tool", x=1), Turn(text="ok")])
-    agent = OpenAIChatAgent(OpenAIChatConfig(model="scripted", max_steps=4))
+    agent = ScriptedAgent("ok")
     task = Task(env="upload", id="answer", args={"broken": broken})
 
     job = await Taskset("t", [task]).run(agent, runtime=LocalRuntime(upload_env()), group=2)
@@ -118,7 +146,7 @@ async def test_every_rollout_step_is_uploaded_to_its_own_trace(
         step_statuses = {
             span["status_code"]
             for span in sent
-            if span["attributes"].get("hud.schema") == "hud.step.v1"
+            if span["attributes"].get("hud.schema") == "hud.step.v2"
         }
         assert ("ERROR" in step_statuses) is broken
 

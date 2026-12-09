@@ -1,5 +1,3 @@
-"""A virtual Linux desktop exposed through an RFB capability."""
-
 import asyncio
 import os
 from collections.abc import Awaitable
@@ -8,14 +6,13 @@ from typing import Annotated, Any
 from hud import Environment
 from hud.capabilities import Capability
 from hud.graders import BashGrader, LLMJudgeGrader, SubScore, combine
-from hud.settings import settings
+from hud.utils.platform import PlatformClient
 from pydantic import Field
 
 env = Environment(name="cua")  # literal name - `hud deploy` static-parses it
 _task_started = False
 
 _HOST = "127.0.0.1"
-# supervisord runs the VNC server on 5900; tests point this at their own VNC listener.
 _VNC_PORT = int(os.environ.get("VNC_PORT", "5900"))
 
 
@@ -40,13 +37,12 @@ async def _up() -> None:
     env.add_capability(Capability.rfb(name="screen", url=f"rfb://{_HOST}:{_VNC_PORT}"))
 
 
-@env.template()
+@env.template(description="Run a computer-use task with shell checks, an LLM judge, or both.")
 async def cua_task(
     prompt: Annotated[str, Field(json_schema_extra={"x-hud-hint": "prompt"})],
     bash_checks: list[dict[str, Any]] | None = None,
     grading_criteria: list[str] | None = None,
 ):
-    """Run a computer-use task with shell checks, an LLM judge, or both."""
     global _task_started
 
     if not bash_checks and not grading_criteria:
@@ -56,7 +52,7 @@ async def cua_task(
     bash_total = sum(c.get("weight", 1.0) for c in (bash_checks or []))
     if bash_checks and bash_total <= 0:
         raise ValueError("bash check weights must sum to a positive value")
-    if grading_criteria and not settings.api_key:
+    if grading_criteria and not PlatformClient.from_settings().api_key:
         raise RuntimeError("HUD_API_KEY is required for CUA tasks with grading_criteria")
     if _task_started:
         raise RuntimeError("CUA supports one task per host; start a fresh runtime")

@@ -1,5 +1,3 @@
-"""HUD imports: upload a bundle and import it into a taskset."""
-
 from __future__ import annotations
 
 import time
@@ -70,7 +68,6 @@ class Import(_Record):
     taskset_id: str
     file: ImportFile
     status: ImportStatus
-    # Set once the import completed or stopped.
     summary: str | None = None
     metrics: dict[str, float] | None = None
     error: str | None = None
@@ -92,7 +89,6 @@ class _ImportPage(_Record):
 
 
 def list_formats(platform: PlatformClient) -> list[ImportFormat]:
-    """The bundle formats this platform imports."""
     return platform.get("/imports/formats", _Formats).formats
 
 
@@ -130,7 +126,6 @@ def upload_bundle(
                 headers={"Content-Type": content_type, "Content-Length": str(size)},
             )
         if response.is_error:
-            # The URL is presigned, so the error names only the status.
             raise HudNetworkError(f"Storage refused the upload: HTTP {response.status_code}")
         platform.post(f"/data/{file_id}/complete")
     except BaseException as exc:
@@ -178,10 +173,7 @@ def cancel_import(platform: PlatformClient, import_id: str) -> Import:
 
 
 def get_report(platform: PlatformClient, import_id: str, reply: type[T]) -> T | None:
-    """The report a completed or stopped import published, read as its format's ``reply``.
-
-    None when the import published no report.
-    """
+    """The report an import published, parsed as ``reply``; None when it published none."""
     try:
         return platform.get(f"/imports/{import_id}/report", reply)
     except HudRequestError as exc:
@@ -197,7 +189,6 @@ def wait_for_import(
     poll_seconds: float = 3.0,
     on_update: Callable[[Import], None] | None = None,
 ) -> Import:
-    """Poll an import until it ends; ``on_update`` sees every poll."""
     while True:
         imported = get_import(platform, import_id)
         if on_update is not None:

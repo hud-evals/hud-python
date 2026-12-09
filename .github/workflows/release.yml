@@ -4,7 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Stable version to release (X.Y.Z). Leave empty to publish this commit's dev build.
+        description: >-
+          Stable version to release (X.Y.Z). Leave empty to publish this commit's dev build; a
+          maintenance branch release/X.Y publishes X.Y.Z versions only.
         required: false
         type: string
 
@@ -13,34 +15,53 @@ permissions:
 
 jobs:
   version:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      newest: ${{ steps.version.outputs.newest }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
 
       - name: Choose the version
         id: version
         env:
           RELEASE: ${{ inputs.version }}
         run: |
+          stable() { git tag --list "$1" | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1; }
+          newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+          tags='v*'
+          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
+            line=${GITHUB_REF#refs/heads/release/}
+            if ! [[ "$line" =~ ^[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Branch release/$line is not a maintenance branch; name it release/X.Y."
+              exit 1
+            fi
+            if [[ "$RELEASE" != "$line".* ]]; then
+              echo "::error::release/$line publishes stable $line.Z versions only; got '$RELEASE'."
+              exit 1
+            fi
+            tags="v$line.*"
+          fi
           if [ -n "$RELEASE" ]; then
-            latest=$(git tag --list 'v*' | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
             if ! [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "::error::Release version '$RELEASE' must be a stable X.Y.Z."
               exit 1
             fi
-            if [ "$(printf '%s\n' "$latest" "v$RELEASE" | sort -V | tail -n 1)" != "v$RELEASE" ] || [ "$latest" = "v$RELEASE" ]; then
+            latest=$(stable "$tags")
+            if ! newer "v$RELEASE" "$latest"; then
               echo "::error::Release version $RELEASE must be newer than $latest."
               exit 1
             fi
             echo "version=${RELEASE}" >> "$GITHUB_OUTPUT"
+            if newer "v$RELEASE" "$(stable 'v*')"; then
+              echo "newest=true" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           version=$(uvx --from hatchling --with hatch-vcs hatchling version)
@@ -65,7 +86,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
 
       - name: Require credentials
         env:
@@ -102,21 +123,21 @@ jobs:
     environment: pypi
     permissions:
       contents: write
+      id-token: write
     env:
       TAG: v${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
 
       - name: Build and publish 'hud' to PyPI
         env:
           SETUPTOOLS_SCM_PRETEND_VERSION: ${{ needs.version.outputs.version }}
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         run: |
           uv build
-          uv publish --check-url https://pypi.org/simple/
+          uv publish --trusted-publishing always --check-url https://pypi.org/simple/
 
       - name: Tag the published commit
         run: |
@@ -125,11 +146,15 @@ jobs:
 
       # docs.hud.ai builds the SDK tab from the docs branch.
       - name: Point docs at this release
-        if: inputs.version
+        if: needs.version.outputs.newest
         run: git push --force origin "${GITHUB_SHA}:refs/heads/docs"
 
       - name: Draft the GitHub release for its notes
         if: inputs.version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes ""
+          NEWEST: ${{ needs.version.outputs.newest }}
+        run: |
+          flags=()
+          [ "$NEWEST" = true ] || flags=(--latest=false)
+          gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes "" "${flags[@]}"

@@ -1,5 +1,3 @@
-"""Train a Fireworks LoRA directly from rewards produced by a HUD taskset."""
-
 from __future__ import annotations
 
 import argparse
@@ -19,6 +17,7 @@ from hud import Run, Taskset, Trace
 from hud.agents import Agent
 from hud.agents.types import AgentStep, Sample, Usage
 from hud.runtime import HUDRuntime, LocalRuntime, Provider
+from hud.types import PromptMessage, TextContent
 from tinker_cookbook.renderers import get_renderer, get_text_content
 from tinker_cookbook.tokenizer_utils import get_tokenizer
 
@@ -28,7 +27,6 @@ HERE = Path(__file__).resolve().parent
 SERVERLESS_URL = "https://api.fireworks.ai/training/v1/serverless"
 DEFAULT_BASE_MODEL = "accounts/fireworks/models/qwen3p8-27b"
 DEFAULT_TOKENIZER_MODEL = "Qwen/Qwen3.8-27B"
-# Reserve the generation budget for the answer rather than hidden reasoning.
 DEFAULT_RENDERER = "qwen3_8_disable_thinking"
 
 
@@ -54,12 +52,7 @@ def group_relative_advantages(rewards: list[float]) -> list[float]:
 
 
 def within_group_reward_std(traces: list[Trace]) -> float:
-    """Mean per-group reward std: the spread GRPO actually trains on.
-
-    Advantages are computed within each group, so a group whose rollouts all
-    score the same produces zero gradient even if the overall mean looks
-    healthy.
-    """
+    """Mean per-group reward std: the spread GRPO trains on, since advantages are per group."""
     grouped: dict[str, list[float]] = {}
     for trace in traces:
         if trace.group_id:
@@ -213,10 +206,13 @@ class FireworksAgent(Agent):
             stop=renderer.get_stop_sequences(),
         )
 
-    async def __call__(self, run: Run) -> None:
-        prompt = self.renderer.build_generation_prompt(
-            [{"role": "user", "content": run.prompt_text}]
-        )
+    async def __call__(self, run: Run, prompt: list[PromptMessage]) -> None:
+        turns = []
+        for message in prompt:
+            if not isinstance(message.content, TextContent):
+                raise ValueError(f"this sampler takes text turns, got {message.content.type}")
+            turns.append({"role": message.role, "content": message.content.text})
+        prompt = self.renderer.build_generation_prompt(turns)
         if prompt.length + self.sampling_params.max_tokens > self.max_seq_len:
             raise ValueError(
                 "rendered prompt plus max_tokens exceeds max_seq_len "
@@ -244,7 +240,6 @@ class FireworksAgent(Agent):
         run.record(
             AgentStep(
                 content=content,
-                done=True,
                 model=self.model,
                 sample=Sample(
                     prompt_token_ids=prompt_tokens,
@@ -258,7 +253,6 @@ class FireworksAgent(Agent):
             )
         )
         run.trace.content = content
-        run.trace.stop_reason = "done"
 
 
 def _sample(trace: Trace) -> Sample | None:
@@ -429,7 +423,14 @@ async def evaluate_policy(
         output_tokens = len(sample.output_token_ids)
         samples.append(
             {
-                "prompt": trace.prompt_text,
+                "prompt": next(
+                    (
+                        [message.model_dump(mode="json") for message in step.messages]
+                        for step in trace.steps
+                        if step.source == "user"
+                    ),
+                    None,
+                ),
                 "reward": trace.reward,
                 "info": trace.grade.info,
                 "answer": trace.content,
@@ -676,7 +677,7 @@ async def train(args: argparse.Namespace) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description=__doc__,
+        description="Train a Fireworks LoRA directly from rewards produced by a HUD taskset.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(

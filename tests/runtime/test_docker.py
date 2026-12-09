@@ -1,12 +1,3 @@
-"""DockerRuntime: a row runs in a confined container or Compose project, removed after.
-
-The scenarios run real containers from the fixture image (this checkout's SDK
-serving a fixture environment) on the local Docker daemon, and check what the
-daemon reports about them. What every runtime does (outcomes, deadlines, cancel,
-cleanup, session files for a verifier) runs on Docker as a row of the
-rollout tables; this module holds what only Docker does.
-"""
-
 from __future__ import annotations
 
 import io
@@ -64,7 +55,6 @@ def volume_exists(name: str) -> bool:
 
 
 def labelled() -> tuple[str, list[str]]:
-    """A label unique to this test and the ``docker run`` flags that set it."""
     label = uuid.uuid4().hex
     return label, ["--label", f"hud-test={label}"]
 

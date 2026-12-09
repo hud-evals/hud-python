@@ -1,5 +1,3 @@
-# The fixture environments as containers: this checkout's SDK and one fixture env,
-# served the way a deployed environment image serves its own.
 FROM python:3.12-slim
 COPY *.whl /tmp/
 RUN pip install --no-cache-dir /tmp/*.whl && rm /tmp/*.whl
