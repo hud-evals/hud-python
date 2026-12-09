@@ -86,7 +86,6 @@ class RuntimeLimits(BaseModel):
 
 _MOUNT_PATH_SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
 _PREFIX_MAX_LENGTH = 512
-# A bind mount's options are comma-separated, so these cannot appear in a file's key.
 _UNBINDABLE = re.compile(r'[,"\x00-\x1f\x7f]')
 
 
@@ -132,10 +131,7 @@ class RuntimeDataFile(BaseModel):
 
 
 class RuntimeDataMount(BaseModel):
-    """One folder of the team's shared data, mounted at ``mount_path``.
-
-    With ``files``, only those files of the folder appear under the mount.
-    """
+    """One folder of the team's shared data, mounted at ``mount_path``."""
 
     model_config = ConfigDict(extra="forbid")
 
