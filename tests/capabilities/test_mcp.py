@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import httpx2
 import pytest
-from fastmcp import FastMCP
+from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 
@@ -62,6 +62,27 @@ async def test_tool_calls_return_canonical_results_over_each_transport(
     assert [block.model_dump(include={"type", "text"}) for block in refused.content] == [
         {"type": "text", "text": "not today"}
     ]
+
+
+async def test_a_reply_over_a_mebibyte_streamed_as_sse_reaches_the_caller() -> None:
+    server = FastMCP("frames")
+
+    @server.tool
+    async def frames(ctx: Context) -> str:
+        await ctx.info("rendering")
+        return "x" * (2 * 1024 * 1024)
+
+    app = server.http_app(path="/mcp", json_response=False)
+    async with serve_asgi(app) as port:
+        client = await MCPClient.connect(Capability.mcp(url=f"http://127.0.0.1:{port}/mcp"))
+        try:
+            reply = await client.call_tool("frames", {})
+        finally:
+            await client.close()
+
+    assert not reply.isError
+    text = "".join(block.text for block in reply.content if block.type == "text")
+    assert len(text) == 2 * 1024 * 1024
 
 
 def bearer_only(app: ASGIApp, token: str, seen: list[str]) -> ASGIApp:

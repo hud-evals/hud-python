@@ -13,6 +13,8 @@ from hud.types import Tool, ToolResult
 
 from .base import Capability, CapabilityClient
 
+MAX_SSE_EVENT_BYTES = 64 * 1024 * 1024
+
 
 class MCPClient(CapabilityClient):
     protocol: ClassVar[str] = "mcp"
@@ -35,7 +37,9 @@ class MCPClient(CapabilityClient):
         if transport == "sse":
             client: fastmcp.Client[Any] = fastmcp.Client(SSETransport(cap.url, auth=auth))
         elif transport == "streamable-http":
-            client = fastmcp.Client(StreamableHttpTransport(cap.url, auth=auth))
+            client = fastmcp.Client(
+                StreamableHttpTransport(cap.url, auth=auth, max_sse_event_size=MAX_SSE_EVENT_BYTES)
+            )
         else:
             client = fastmcp.Client(cap.url, auth=auth)
         stack = AsyncExitStack()
