@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
+import re
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, runtime_checkable
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, Self, runtime_checkable
 
 from pydantic import (
     BaseModel,
@@ -15,6 +18,7 @@ from pydantic import (
     Field,
     SerializationInfo,
     field_serializer,
+    field_validator,
     model_validator,
 )
 
@@ -84,6 +88,43 @@ class RuntimeLimits(BaseModel):
     run_timeout_s: int | None = Field(default=None, gt=0)
 
 
+_VOLUME_PATH_SEGMENT = re.compile(r"(?!\.{1,2}\Z)[A-Za-z0-9._-]+")
+
+
+class Volume(BaseModel):
+    """A named volume, or ``sub_path`` inside it, mounted at ``path`` in the environment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
+    path: str = Field(max_length=255)
+    sub_path: str | None = Field(default=None, max_length=512)
+    mode: Literal["readonly"] = "readonly"
+
+    @field_validator("path")
+    @classmethod
+    def _absolute_path(cls, value: str) -> str:
+        path = PurePosixPath(value)
+        if path.root != "/" or path == PurePosixPath("/") or ".." in path.parts:
+            raise ValueError("path must be an absolute path other than /")
+        if not all(_VOLUME_PATH_SEGMENT.fullmatch(part) for part in path.parts[1:]):
+            raise ValueError("path segments may use only letters, digits, '.', '_' and '-'")
+        return str(path)
+
+    @field_validator("sub_path")
+    @classmethod
+    def _relative_sub_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        sub_path = value.removesuffix("/")
+        if not all(_VOLUME_PATH_SEGMENT.fullmatch(part) for part in sub_path.split("/")):
+            raise ValueError(
+                "sub_path must be a relative path whose segments use only letters, digits, "
+                "'.', '_' and '-', and none is '.' or '..'"
+            )
+        return sub_path
+
+
 class RuntimeConfig(BaseModel):
     """Typed task-environment launch requirements.
 
@@ -96,6 +137,15 @@ class RuntimeConfig(BaseModel):
     compose: ComposeProject | None = None
     resources: RuntimeResources | None = None
     limits: RuntimeLimits | None = None
+    volumes: list[Volume] | None = Field(default=None, min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def _separate_volume_paths(self) -> Self:
+        paths = sorted(PurePosixPath(volume.path) for volume in self.volumes or ())
+        for outer, inner in itertools.pairwise(paths):
+            if inner == outer or outer in inner.parents:
+                raise ValueError(f"volumes at {outer} and {inner} overlap")
+        return self
 
     @field_serializer("resources", "limits", when_used="json")
     def _serialize_options(
