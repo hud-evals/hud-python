@@ -229,6 +229,60 @@ async def test_a_tool_call_after_the_connection_drops_reconnects() -> None:
     assert flaky.accepted > accepted
 
 
+async def test_a_tool_call_after_the_server_closes_a_reused_connection_reconnects() -> None:
+    async with (
+        mcp_server(tools()) as served,
+        relayed(served) as (capability, flaky),
+    ):
+        client = await MCPClient.connect(capability)
+        try:
+            await client.call_tool("add", {"a": 2, "b": 3})
+            flaky.drop_next_request()
+            with pytest.raises(MCPError):
+                await client.call_tool("add", {"a": 2, "b": 3})
+            added = await client.call_tool("add", {"a": 2, "b": 3})
+            listed = await client.list_tools()
+        finally:
+            await client.close()
+
+    assert added.structuredContent == {"result": 5}
+    assert {tool.name for tool in listed} == {"add", "refuse"}
+
+
+async def test_a_call_after_close_raises_instead_of_reconnecting() -> None:
+    async with (
+        mcp_server(tools()) as served,
+        relayed(served) as (capability, flaky),
+    ):
+        client = await MCPClient.connect(capability)
+        await client.call_tool("add", {"a": 2, "b": 3})
+        await client.close()
+        accepted = flaky.accepted
+
+        with pytest.raises(ConnectionError, match="is closed"):
+            await client.call_tool("add", {"a": 2, "b": 3})
+        with pytest.raises(ConnectionError, match="is closed"):
+            await client.list_tools()
+
+    assert flaky.accepted == accepted
+
+
+async def test_close_ends_a_session_that_another_task_reconnected() -> None:
+    async with (
+        mcp_server(tools()) as served,
+        relayed(served) as (capability, flaky),
+    ):
+        client = await MCPClient.connect(capability)
+        await client.call_tool("add", {"a": 2, "b": 3})
+        flaky.drop_next_request()
+        with pytest.raises(MCPError):
+            await asyncio.create_task(client.call_tool("add", {"a": 2, "b": 3}))
+        await asyncio.create_task(client.call_tool("add", {"a": 2, "b": 3}))
+        await client.close()
+
+        await eventually(lambda: flaky.open == 0, within=2)
+
+
 async def test_a_cancelled_and_a_timed_out_tool_call_end_and_the_next_one_runs() -> None:
     started: list[str] = []
     server = tools()
