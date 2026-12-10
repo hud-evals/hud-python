@@ -1162,6 +1162,7 @@ class Workspace:
             socket_path = self._credentials_dir() / "namespace.sock"
             host_argv = [
                 sys.executable,
+                "-P",
                 str(Path(__file__).with_name("namespace.py")),
                 str(socket_path),
                 *(("--setup-loopback",) if self.owns_netns else ()),

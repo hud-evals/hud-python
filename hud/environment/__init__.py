@@ -2,13 +2,25 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from hud.utils.modules import iter_modules
+if TYPE_CHECKING:
+    from .env import Answer, Environment, Setup
+    from .wire import HudProtocolError, error, read_frame, reply, send_frame
+    from .workspace import Mount, Workspace
 
-from .env import Answer, Environment, Setup
-from .wire import HudProtocolError, error, read_frame, reply, send_frame
-from .workspace import Mount, Workspace
+_LAZY_EXPORTS = {
+    "Answer": "hud.environment.env",
+    "Environment": "hud.environment.env",
+    "HudProtocolError": "hud.environment.wire",
+    "Mount": "hud.environment.workspace",
+    "Setup": "hud.environment.env",
+    "Workspace": "hud.environment.workspace",
+    "error": "hud.environment.wire",
+    "read_frame": "hud.environment.wire",
+    "reply": "hud.environment.wire",
+    "send_frame": "hud.environment.wire",
+}
 
 
 def load_environment(
@@ -25,6 +37,10 @@ def load_environment(
     attribute ``name`` (default ``env``): an ``Environment``, or a factory called
     with ``args``. Raises when nothing resolves.
     """
+    from hud.utils.modules import iter_modules
+
+    from .env import Environment
+
     # Three forms of reference, decided by what the target *is* rather than by
     # importability — every directory in the working tree is an importable
     # namespace package, and ``env.py`` imports as ``env``, so that signal
@@ -92,3 +108,17 @@ __all__ = [
     "reply",
     "send_frame",
 ]
+
+
+def __getattr__(name: str) -> object:
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module 'hud.environment' has no attribute {name!r}")
+
+    value = getattr(importlib.import_module(module_name), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY_EXPORTS))
