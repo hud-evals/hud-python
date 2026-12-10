@@ -86,10 +86,7 @@ _VOLUME_PATH_SEGMENT = re.compile(r"(?!\.{1,2}\Z)[A-Za-z0-9._-]+")
 
 
 class Volume(BaseModel):
-    """A named volume, or ``sub_path`` inside it, mounted at ``path`` in the environment.
-
-    The runtime that provisions the environment resolves ``name`` in its own storage.
-    """
+    """A named volume, or ``sub_path`` inside it, mounted at ``path`` in the environment."""
 
     model_config = ConfigDict(extra="forbid")
 
