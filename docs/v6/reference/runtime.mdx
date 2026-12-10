@@ -136,7 +136,7 @@ RuntimeConfig(
 |-------|---------|
 | `name` | The volume. Letters, digits, `.`, `_` and `-`, starting with a letter or digit, up to 63 characters. Two entries can name the same volume. |
 | `path` | Absolute path in the environment, built from letters, digits, `.`, `_` and `-`. Paths cannot be equal or nested. HUD-hosted rollouts accept only `/data` and paths under it. |
-| `sub_path` | Optional folder inside the volume to mount instead of all of it. A relative path without `.` or `..`. |
+| `sub_path` | Optional folder inside the volume to mount instead of all of it. A relative path whose segments use only letters, digits, `.`, `_` and `-`; a `.` or `..` segment is refused, so it cannot point outside the volume. |
 | `mode` | Optional. `"readonly"` (default) is the only mode: the environment cannot write to a volume. |
 
 A config holds up to 8 volumes.

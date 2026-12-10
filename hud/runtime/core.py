@@ -82,7 +82,7 @@ class RuntimeLimits(BaseModel):
     run_timeout_s: int | None = Field(default=None, gt=0)
 
 
-_VOLUME_PATH_SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
+_VOLUME_PATH_SEGMENT = re.compile(r"(?!\.{1,2}\Z)[A-Za-z0-9._-]+")
 
 
 class Volume(BaseModel):
@@ -111,10 +111,15 @@ class Volume(BaseModel):
     @field_validator("sub_path")
     @classmethod
     def _relative_sub_path(cls, value: str | None) -> str | None:
-        parts = [part for part in (value or "").split("/") if part]
-        if any(part in (".", "..") for part in parts):
-            raise ValueError("sub_path must be a relative path without '.' or '..'")
-        return "/".join(parts) or None
+        if value is None:
+            return None
+        sub_path = value.removesuffix("/")
+        if not all(_VOLUME_PATH_SEGMENT.fullmatch(part) for part in sub_path.split("/")):
+            raise ValueError(
+                "sub_path must be a relative path whose segments use only letters, digits, "
+                "'.', '_' and '-', and none is '.' or '..'"
+            )
+        return sub_path
 
 
 class RuntimeConfig(BaseModel):

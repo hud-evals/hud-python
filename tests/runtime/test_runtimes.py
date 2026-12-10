@@ -314,7 +314,7 @@ def test_runtime_config_lists_the_volumes_a_task_needs_and_where() -> None:
     config = RuntimeConfig.model_validate(
         {
             "volumes": [
-                {"name": "datasets", "path": "/data/set", "sub_path": "/sets//a/"},
+                {"name": "datasets", "path": "/data/set", "sub_path": "sets/a/"},
                 {"name": "datasets", "path": "/data/other/", "sub_path": "sets/b"},
                 {"name": "tasks", "path": "/data/task", "mode": "readonly"},
             ],
@@ -341,7 +341,6 @@ def test_runtime_config_lists_the_volumes_a_task_needs_and_where() -> None:
         [{"name": "a", "path": "/data"}, {"name": "b", "path": "/data"}],
         [{"name": "bad name", "path": "/data"}],
         [{"name": "../other", "path": "/data"}],
-        [{"name": "a", "path": "/data", "sub_path": "../other"}],
         [{"name": "a", "path": "data"}],
         [{"name": "a", "path": "/"}],
         [{"name": "a", "path": "//"}],
@@ -357,7 +356,6 @@ def test_runtime_config_lists_the_volumes_a_task_needs_and_where() -> None:
         "same-path",
         "name-space",
         "name-climbs",
-        "sub-path-climbs",
         "relative-path",
         "root",
         "double-slash-root",
@@ -374,3 +372,31 @@ def test_runtime_config_rejects_volumes_that_cannot_be_mounted(
 ) -> None:
     with pytest.raises(ValidationError):
         RuntimeConfig.model_validate({"volumes": volumes})
+
+
+@pytest.mark.parametrize(
+    "sub_path",
+    [
+        "..",
+        "../other",
+        "sets/../other",
+        "sets/..",
+        "./sets",
+        "/sets/a",
+        "sets//a",
+        "",
+        "sets\\..\\other",
+        "sets/%2e%2e/other",
+        "sets/a b",
+        "sets/a,readonly=false",
+        "sets/a\x00",
+        "sets/a\n",
+        "sets/~",
+        "sets/$HOME",
+    ],
+)
+def test_a_volume_sub_path_cannot_leave_its_volume_or_carry_special_characters(
+    sub_path: str,
+) -> None:
+    with pytest.raises(ValidationError):
+        Volume(name="datasets", path="/data/set", sub_path=sub_path)
