@@ -16,9 +16,10 @@ import socket
 import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from pydantic import ValidationError
 
 from hud import Task
 from hud.agents.base import Agent
@@ -28,10 +29,12 @@ from hud.runtime import (
     HUDRuntime,
     LocalRuntime,
     ModalRuntime,
+    Provider,
     Runtime,
     RuntimeConfig,
     Shared,
     SubprocessRuntime,
+    Volume,
 )
 from hud.runtime.modal import ModalEndpoint
 from tests.conftest import eventually
@@ -290,3 +293,110 @@ async def test_a_verifier_in_its_own_sandbox_receives_the_actors_session_files(
     (trace,) = job.traces
     assert trace.reward == reward
     assert ("runtime session contains" in (trace.error or "")) is link
+
+
+@pytest.mark.parametrize("runtime", [DockerRuntime(), HUDRuntime()], ids=["docker", "hud"])
+async def test_runtimes_that_cannot_mount_volumes_refuse_them(runtime: Provider) -> None:
+    task = Task(
+        env="echo",
+        id="echo",
+        runtime_config=RuntimeConfig(
+            volumes=[Volume(name="datasets", path="/data/set", sub_path="sets/a")],
+        ),
+    )
+
+    with pytest.raises(ValueError, match="volumes"):
+        async with runtime(task):
+            pass
+
+
+def test_runtime_config_lists_the_volumes_a_task_needs_and_where() -> None:
+    config = RuntimeConfig.model_validate(
+        {
+            "volumes": [
+                {"name": "datasets", "path": "/data/set", "sub_path": "sets/a/"},
+                {"name": "datasets", "path": "/data/other/", "sub_path": "sets/b"},
+                {"name": "tasks", "path": "/data/task", "mode": "readonly"},
+            ],
+        },
+    )
+
+    assert config.volumes is not None
+    assert [(v.name, v.path, v.sub_path, v.mode) for v in config.volumes] == [
+        ("datasets", "/data/set", "sets/a", "readonly"),
+        ("datasets", "/data/other", "sets/b", "readonly"),
+        ("tasks", "/data/task", None, "readonly"),
+    ]
+    assert config.model_dump(mode="json", exclude_unset=True)["volumes"] == [
+        {"name": "datasets", "path": "/data/set", "sub_path": "sets/a"},
+        {"name": "datasets", "path": "/data/other", "sub_path": "sets/b"},
+        {"name": "tasks", "path": "/data/task", "mode": "readonly"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "volumes",
+    [
+        [{"name": "a", "path": "/data"}, {"name": "b", "path": "/data/b"}],
+        [{"name": "a", "path": "/data"}, {"name": "b", "path": "/data"}],
+        [{"name": "bad name", "path": "/data"}],
+        [{"name": "../other", "path": "/data"}],
+        [{"name": "a", "path": "data"}],
+        [{"name": "a", "path": "/"}],
+        [{"name": "a", "path": "//"}],
+        [{"name": "a", "path": "//data"}],
+        [{"name": "a", "path": "/data,readonly=false"}],
+        [{"name": "a", "path": "/data/my files"}],
+        [{"name": "a", "path": "/data", "mode": "overlay"}],
+        [{"name": "a", "path": f"/data/{n}"} for n in range(9)],
+        [],
+    ],
+    ids=[
+        "nested",
+        "same-path",
+        "name-space",
+        "name-climbs",
+        "relative-path",
+        "root",
+        "double-slash-root",
+        "double-slash",
+        "path-comma",
+        "path-space",
+        "writable-mode",
+        "nine-volumes",
+        "empty",
+    ],
+)
+def test_runtime_config_rejects_volumes_that_cannot_be_mounted(
+    volumes: list[dict[str, Any]],
+) -> None:
+    with pytest.raises(ValidationError):
+        RuntimeConfig.model_validate({"volumes": volumes})
+
+
+@pytest.mark.parametrize(
+    "sub_path",
+    [
+        "..",
+        "../other",
+        "sets/../other",
+        "sets/..",
+        "./sets",
+        "/sets/a",
+        "sets//a",
+        "",
+        "sets\\..\\other",
+        "sets/%2e%2e/other",
+        "sets/a b",
+        "sets/a,readonly=false",
+        "sets/a\x00",
+        "sets/a\n",
+        "sets/~",
+        "sets/$HOME",
+    ],
+)
+def test_a_volume_sub_path_cannot_leave_its_volume_or_carry_special_characters(
+    sub_path: str,
+) -> None:
+    with pytest.raises(ValidationError):
+        Volume(name="datasets", path="/data/set", sub_path=sub_path)

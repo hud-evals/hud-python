@@ -8,6 +8,7 @@ from .core import (
     RuntimeResources,
     RuntimeTPU,
     Shared,
+    Volume,
 )
 from .docker import DockerEndpoint, DockerRuntime
 from .hosted import HostedRuntime
@@ -34,4 +35,5 @@ __all__ = [
     "RuntimeTPU",
     "Shared",
     "SubprocessRuntime",
+    "Volume",
 ]
