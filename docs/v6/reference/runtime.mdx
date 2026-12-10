@@ -85,6 +85,7 @@ RuntimeConfig(resources=RuntimeResources(tpu=RuntimeTPU(type="v5", topology="2x2
 | `compose` | `ComposeProject(document, root, service_access)`. Mutually exclusive with `image`. |
 | `resources` | Placement requests: CPU, memory, disk, acceptable GPU types and count, OS, or TPU slice. |
 | `limits` | `RuntimeLimits(startup_timeout_s, run_timeout_s)`. |
+| `volumes` | Named volumes to mount read-only into the environment: `[Volume(name, path, sub_path)]`. See [Volumes](#volumes). |
 
 Support differs per runtime. Providers reject unsupported requirements except `storage_mb`, which
 is best effort: `DockerRuntime` admits against available disk, while providers without disk
@@ -95,6 +96,7 @@ Docker and Modal apply `startup_timeout_s` to starting the environment and to wa
 answer; without it, every runtime waits up to 300 seconds for the environment to answer.
 Docker and Modal tear the environment down after `run_timeout_s`. `LocalRuntime` rejects a
 per-task `runtime_config`.
+Only `HostedRuntime` mounts `volumes`; every other runtime rejects them.
 
 `run_timeout_s` bounds the lifetime of the provisioned environment, not the complete rollout.
 Without one, `DockerRuntime` sets no lifetime bound, while `ModalRuntime` and HUD-hosted Modal
@@ -114,6 +116,30 @@ When the SDK owns the environment process, its output is part of the local eval:
 `SubprocessRuntime`, Docker image and Compose runtimes, and Modal image and Compose sandboxes
 stream stdout and stderr directly to the terminal without reformatting them. `LocalRuntime` already shares the eval process's terminal. HUD-hosted
 runtimes retain environment output on the hosted trace instead.
+
+### Volumes
+
+`volumes` lists what the task needs mounted and where. Each entry names a volume, and the runtime
+that provisions the environment resolves that name in its own storage. HUD-hosted rollouts resolve
+it to the folder of that name in the team's shared data.
+
+```python
+RuntimeConfig(
+    volumes=[
+        Volume(name="datasets", path="/data/set", sub_path="sets/a"),
+        Volume(name="tasks", path="/data/task", sub_path="abc123"),
+    ],
+)
+```
+
+| Field | Meaning |
+|-------|---------|
+| `name` | The volume. Letters, digits, `.`, `_` and `-`, starting with a letter or digit, up to 63 characters. Two entries can name the same volume. |
+| `path` | Absolute path in the environment, built from letters, digits, `.`, `_` and `-`. Paths cannot be equal or nested. HUD-hosted rollouts accept only `/data` and paths under it. |
+| `sub_path` | Optional folder inside the volume to mount instead of all of it. A relative path without `.` or `..`. |
+| `mode` | Optional. `"readonly"` (default) is the only mode: the environment cannot write to a volume. |
+
+A config holds up to 8 volumes.
 
 ## Runtime directory
 
