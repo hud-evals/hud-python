@@ -171,8 +171,6 @@ class DockerRuntime:
     @asynccontextmanager
     async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
         config = (self.runtime_config or RuntimeConfig()).with_overrides(task.runtime_config)
-        if config.volumes is not None:
-            raise ValueError("DockerRuntime does not support runtime_config.volumes")
         startup_timeout = config.limits.startup_timeout_s if config.limits is not None else None
         run_timeout = config.limits.run_timeout_s if config.limits is not None else None
         ready_timeout = startup_timeout or READY_TIMEOUT_SECONDS
@@ -217,6 +215,7 @@ class DockerRuntime:
                 seccomp=SECCOMP_PROFILE,
                 service_socket=service_socket,
                 bind_mounts=self.bind_mounts,
+                volumes=config.volumes or (),
                 env_vars=self.env_vars,
                 cpu=resources.cpu if resources is not None else None,
                 memory_mb=resources.memory_mb if resources is not None else None,
@@ -320,13 +319,26 @@ class DockerRuntime:
         mount_args: list[str] = []
         for mount in self.bind_mounts:
             mount_args.extend(("--mount", mount.docker_argument()))
+        for volume in config.volumes or ():
+            argument = (
+                f"type=volume,source={volume.name},target={volume.path},readonly,volume-nocopy"
+            )
+            if volume.sub_path is not None:
+                argument += f",volume-subpath={volume.sub_path}"
+            mount_args.extend(("--mount", argument))
         session_volume = f"hud-runtime-sessions-{uuid.uuid4().hex}"
         container = ""
         try:
+            if config.volumes is not None:
+                await _docker(
+                    "volume",
+                    "inspect",
+                    *sorted({volume.name for volume in config.volumes}),
+                    timeout_s=startup_timeout,
+                )
             await _docker("volume", "create", session_volume, timeout_s=startup_timeout)
             out, _ = await _docker(
-                "run",
-                "--detach",
+                "create",
                 *self.run_args,
                 *env_args,
                 *resource_args,
@@ -340,6 +352,7 @@ class DockerRuntime:
                 timeout_s=startup_timeout,
             )
             container = out.strip()
+            await _docker("start", container, timeout_s=startup_timeout)
             teardown = ("rm", "--force", container)
             async with _docker_output("logs", "--follow", container):
                 await _wait_serving(

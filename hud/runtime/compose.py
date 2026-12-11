@@ -31,6 +31,8 @@ from .sessions import SESSION_STATE_ROOT
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
 
+    from .core import Volume
+
 
 _COMPOSE_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Applied to every HUD environment, and default-allow on purpose: Workspace's bwrap
@@ -577,6 +579,7 @@ class ComposeProject(BaseModel):
         seccomp: str | Path,
         service_socket: str | None = None,
         bind_mounts: Sequence[DockerBindMount] = (),
+        volumes: Sequence[Volume] = (),
         env_vars: Mapping[str, str] | None = None,
         cpu: float | None = None,
         memory_mb: int | None = None,
@@ -586,12 +589,28 @@ class ComposeProject(BaseModel):
         if not isinstance(self.document, Path):
             raise ValueError("Compose project is not available on the local filesystem")
         compose = self.document.resolve()
-        volumes: list[dict[str, str | bool]] = [
+        mounts: list[dict[str, Any]] = [
             {"type": "volume", "source": "hud-runtime-sessions", "target": str(SESSION_STATE_ROOT)}
         ]
-        volumes.extend(mount.compose_volume() for mount in bind_mounts)
+        mounts.extend(mount.compose_volume() for mount in bind_mounts)
+        external: dict[str, dict[str, Any]] = {}
+        for index, volume in enumerate(volumes):
+            source = f"hud-volume-{index}"
+            external[source] = {"external": True, "name": volume.name}
+            options: dict[str, Any] = {"nocopy": True}
+            if volume.sub_path is not None:
+                options["subpath"] = volume.sub_path
+            mounts.append(
+                {
+                    "type": "volume",
+                    "source": source,
+                    "target": volume.path,
+                    "read_only": True,
+                    "volume": options,
+                }
+            )
         if service_socket is not None:
-            volumes.extend(
+            mounts.extend(
                 {
                     "type": "bind",
                     "source": service_socket,
@@ -605,7 +624,7 @@ class ComposeProject(BaseModel):
                 "systempaths=unconfined",
                 "apparmor=unconfined",
             ],
-            "volumes": volumes,
+            "volumes": mounts,
         }
         if env_vars:
             main["environment"] = dict(env_vars)
@@ -630,7 +649,7 @@ class ComposeProject(BaseModel):
                 json.dumps(
                     {
                         "services": {"main": main},
-                        "volumes": {"hud-runtime-sessions": {}},
+                        "volumes": {"hud-runtime-sessions": {}, **external},
                     }
                 ),
                 encoding="utf-8",

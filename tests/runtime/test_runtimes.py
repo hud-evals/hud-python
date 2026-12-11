@@ -11,6 +11,7 @@ ran in or started is gone.
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import socket
 import uuid
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
 
     from hud import Run
     from hud.runtime import Provider
+    from tests.conftest import HudEnv
     from tests.fixtures.services import FakeServices
 
 CONTAINER = pytest.param("DockerRuntime", marks=[pytest.mark.e2e, pytest.mark.docker])
@@ -295,8 +297,7 @@ async def test_a_verifier_in_its_own_sandbox_receives_the_actors_session_files(
     assert ("runtime session contains" in (trace.error or "")) is link
 
 
-@pytest.mark.parametrize("runtime", [DockerRuntime(), HUDRuntime()], ids=["docker", "hud"])
-async def test_runtimes_that_cannot_mount_volumes_refuse_them(runtime: Provider) -> None:
+async def test_a_runtime_that_cannot_mount_volumes_refuses_them() -> None:
     task = Task(
         env="echo",
         id="echo",
@@ -306,8 +307,37 @@ async def test_runtimes_that_cannot_mount_volumes_refuse_them(runtime: Provider)
     )
 
     with pytest.raises(ValueError, match="volumes"):
-        async with runtime(task):
+        async with HUDRuntime()(task):
             pass
+
+
+@pytest.mark.e2e
+@pytest.mark.modal
+async def test_modal_mounts_a_rows_volume_read_only(
+    modal_account: HudEnv, modal_image: Callable[[str], Any]
+) -> None:
+    import modal
+
+    name = f"hud-test-{uuid.uuid4().hex}"
+    await modal.Volume.objects.create.aio(name)
+    try:
+        async with modal.Volume.from_name(name).batch_upload() as batch:
+            batch.put_file(io.BytesIO(b"tangerine\n"), "/sets/a/word.txt")
+        row = Task(
+            env="echo",
+            id="echo",
+            runtime_config=RuntimeConfig(
+                volumes=[Volume(name=name, path="/data/set", sub_path="sets/a")]
+            ),
+        )
+        async with ModalRuntime(image=modal_image("echo"), workdir="/hud")(row) as runtime:
+            assert isinstance(runtime, ModalEndpoint)
+            read = await runtime.sandbox.exec.aio("cat", "/data/set/word.txt")
+            write = await runtime.sandbox.exec.aio("touch", "/data/set/new")
+            assert await read.stdout.read.aio() == "tangerine\n"
+            assert await write.wait.aio() != 0
+    finally:
+        await modal.Volume.objects.delete.aio(name)
 
 
 def test_runtime_config_lists_the_volumes_a_task_needs_and_where() -> None:
