@@ -274,7 +274,7 @@ class ModalRuntime:
             readiness_probe=(None if compose is not None else modal.Probe.with_tcp(self.port)),
             # Modal types both timeouts as int seconds; floats raise at proto encode.
             timeout=run_timeout,
-            experimental_options={"vm_runtime": True} if compose is not None else None,
+            runtime="vm" if compose is not None else None,
             **sandbox_kwargs,
         )
         output_tasks: tuple[asyncio.Task[None], ...] = ()

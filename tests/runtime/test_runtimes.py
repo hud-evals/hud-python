@@ -182,7 +182,7 @@ async def placed(
 
             async def terminated() -> bool:
                 for instance in sandboxes:
-                    sandbox = await modal.Sandbox.from_id.aio(instance)
+                    sandbox = modal.Sandbox.from_id(instance)
                     if await sandbox.poll.aio() is None:
                         return False
                 return True
