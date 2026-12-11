@@ -96,9 +96,8 @@ Docker and Modal apply `startup_timeout_s` to starting the environment and to wa
 answer; without it, every runtime waits up to 300 seconds for the environment to answer.
 Docker and Modal tear the environment down after `run_timeout_s`. `LocalRuntime` rejects a
 per-task `runtime_config`.
-`HostedRuntime`, `DockerRuntime`, and `ModalRuntime` mount `volumes`; `HUDRuntime` rejects them,
-and so does `ModalRuntime` for a Compose project. `Runtime(url)` provisions nothing, so its host
-must already hold that data at each `path`.
+`HostedRuntime` and `DockerRuntime` mount `volumes`; `ModalRuntime` and `HUDRuntime` reject them.
+`Runtime(url)` provisions nothing, so its host must already hold that data at each `path`.
 
 `run_timeout_s` bounds the lifetime of the provisioned environment, not the complete rollout.
 Without one, `DockerRuntime` sets no lifetime bound, while `ModalRuntime` and HUD-hosted Modal
@@ -128,10 +127,8 @@ that provisions the environment resolves that name in its own storage:
 |---------|-------------------------------|
 | `HostedRuntime` | The folder of that name in the team's shared data. |
 | `DockerRuntime` | The Docker named volume, mounted into the image's container or the Compose project's `main` service. |
-| `ModalRuntime` | The Modal Volume. Needs `modal` 1.4.3 or later. |
 
-`DockerRuntime` and `ModalRuntime` never create a volume: a task that names one the runtime does
-not hold fails to start.
+`DockerRuntime` never creates a volume: a task that names one Docker does not hold fails to start.
 
 ```python
 RuntimeConfig(

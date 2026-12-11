@@ -162,6 +162,8 @@ class ModalRuntime:
         import modal
 
         config = (self.runtime_config or RuntimeConfig()).with_overrides(task.runtime_config)
+        if config.volumes is not None:
+            raise ValueError("ModalRuntime does not support runtime_config.volumes")
         resources = config.resources
         if resources is not None:
             resources.require_support("ModalRuntime", {"cpu", "memory_mb", "gpu"})
@@ -183,11 +185,6 @@ class ModalRuntime:
             raise ValueError(
                 "ModalRuntime sandbox secrets require an image runtime; attaching them to "
                 "the outer Docker-in-Docker sandbox would not expose them to main"
-            )
-        if compose is not None and config.volumes is not None:
-            raise ValueError(
-                "ModalRuntime volumes require an image runtime; mounting them on the "
-                "outer Docker-in-Docker sandbox would not expose them to main"
             )
         compose_config = ComposeConfig.from_file(compose) if compose is not None else None
         port_service = compose_config.network_owner("main") if compose_config else "main"
@@ -244,13 +241,6 @@ class ModalRuntime:
                 sandbox_kwargs["env"] = self.env_vars
             if self.sandbox_secrets:
                 sandbox_kwargs["secrets"] = self.sandbox_secrets
-            if config.volumes is not None:
-                sandbox_kwargs["volumes"] = {
-                    volume.path: modal.Volume.from_name(volume.name).with_mount_options(
-                        read_only=True, sub_path=volume.sub_path
-                    )
-                    for volume in config.volumes
-                }
         if resources is not None and resources.gpu is not None:
             gpu_types = resources.gpu.acceptable_types
             gpu_type = gpu_types[0] if gpu_types else "any"
