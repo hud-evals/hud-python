@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from .task import Task
 
 logger = logging.getLogger("hud.eval.run")
+_PENDING_CLEANUP: set[asyncio.Task[None]] = set()
 
 
 class EnvironmentSession(Protocol):
@@ -356,7 +357,7 @@ async def rollout(
             abandoned = True
             if phase not in {"actor cleanup", "cleanup"}:
                 driver.cancel()
-            driver.add_done_callback(report_failure)
+            _retain_cleanup(driver)
             if not live:
                 run.record(Step(source="system", error=f"[{phase}] cancelled"))
             trace.status = "cancelled"
@@ -374,7 +375,7 @@ async def rollout(
             logger.warning(detail)
             if phase not in {"actor cleanup", "cleanup"}:
                 driver.cancel()
-            driver.add_done_callback(report_failure)
+            _retain_cleanup(driver)
             trace.status = "timeout"
             run.record(Step(source="system", error=detail))
         await report()
@@ -418,10 +419,16 @@ def _record_failure(run: Run, phase: str, exc: BaseException) -> None:
     run.record(Step(source="system", error=f"[{phase}] {detail}"))
 
 
+def _retain_cleanup(task: asyncio.Task[None]) -> None:
+    _PENDING_CLEANUP.add(task)
+    task.add_done_callback(_PENDING_CLEANUP.discard)
+    task.add_done_callback(report_failure)
+
+
 async def _close_shielded(stack: contextlib.AsyncExitStack) -> None:
     cleanup = asyncio.create_task(stack.aclose())
     try:
         await asyncio.shield(cleanup)
     except asyncio.CancelledError:
-        cleanup.add_done_callback(report_failure)
+        _retain_cleanup(cleanup)
         raise
