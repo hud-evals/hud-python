@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -102,7 +103,7 @@ async def trace_exit(
         "evaluation_result": (
             None if trace.grade == Grade.ungraded() else trace.grade.to_summary()
         ),
-        "metadata": trace.extra or None,
+        "metadata": deepcopy(trace.extra) if trace.extra else None,
     }
     root: JsonObject = {
         "job_id": trace.job_id,
