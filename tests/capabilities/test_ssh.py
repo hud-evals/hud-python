@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+import asyncssh
 import pytest
 from pydantic_core import to_jsonable_python
 
 from hud import Environment
-from hud.capabilities import SSHClient
+from hud.capabilities import Capability, SSHClient
 from hud.environment.client import connect
 from hud.runtime import LocalRuntime, Runtime
 from tests.capabilities.conftest import relayed
@@ -22,7 +23,8 @@ from tests.fixtures.relay import FlakyRelay, relay
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
-    from pathlib import Path
+
+    from tests.conftest import HudEnv
 
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the workspace shell is POSIX")
@@ -58,6 +60,68 @@ def written(path: Path) -> bool:
 async def drop(client: SSHClient, flaky: FlakyRelay) -> None:
     flaky.sever()
     await eventually(client.conn.is_closed)
+
+
+@pytest.fixture
+async def ambient_agent_key(hud_env: HudEnv) -> AsyncGenerator[asyncssh.SSHKey]:
+    socket = Path("agent.sock")
+    hud_env.set(SSH_AUTH_SOCK=str(socket))
+    process = await asyncio.create_subprocess_exec("ssh-agent", "-D", "-a", str(socket))
+    try:
+        await eventually(socket.is_socket)
+        key = asyncssh.generate_private_key("ssh-ed25519")
+        async with asyncssh.connect_agent() as agent:
+            await agent.add_keys([key])
+        yield key
+    finally:
+        process.terminate()
+        await process.wait()
+
+
+@pytest.mark.parametrize(
+    ("inline", "expected"), [(True, "supplied clean"), (False, "agent loaded")]
+)
+async def test_ssh_identity_and_config_on_connect_and_reconnect(
+    tmp_path: Path, ambient_agent_key: asyncssh.SSHKey, inline: bool, expected: str
+) -> None:
+    config = tmp_path / ".ssh" / "config"
+    config.parent.mkdir()
+    config.write_text("Host 127.0.0.1\n    SetEnv CONFIG_PROBE=loaded\n")
+    supplied = asyncssh.generate_private_key("ssh-ed25519")
+    host = asyncssh.generate_private_key("ssh-ed25519")
+    authorized = asyncssh.import_authorized_keys(
+        f'command="supplied" {supplied.export_public_key().decode()}'
+        f'command="agent" {ambient_agent_key.export_public_key().decode()}'
+    )
+
+    def report_identity(process: asyncssh.SSHServerProcess[str]) -> None:
+        process.stdout.write(f"{process.command} {process.env.get('CONFIG_PROBE', 'clean')}")
+        process.exit(0)
+
+    async with asyncssh.listen(
+        "127.0.0.1",
+        0,
+        server_host_keys=[host],
+        authorized_client_keys=authorized,
+        process_factory=report_identity,
+    ) as server:
+        path = tmp_path / "client_key"
+        if not inline:
+            supplied.write_private_key(path)
+        capability = Capability.ssh(
+            url=f"ssh://127.0.0.1:{server.get_port()}",
+            host_pubkey=host.export_public_key().decode(),
+            client_key=supplied.export_private_key().decode() if inline else None,
+            client_key_path=path,
+        )
+        client = await SSHClient.connect(capability)
+        try:
+            assert (await client.run("identify", check=True)).stdout == expected
+            client.conn.abort()
+            await client.conn.wait_closed()
+            assert (await client.run("identify", check=True)).stdout == expected
+        finally:
+            await client.close()
 
 
 async def test_files_round_trip_through_the_exec_channel(tmp_path: Path) -> None:
