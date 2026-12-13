@@ -20,13 +20,15 @@ from hud.telemetry.context import set_trace_context
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import checked
+from tests.fixtures.services import Reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from hud import Run
+    from hud.utils.serialization import JsonObject
     from tests.conftest import HudEnv
-    from tests.fixtures.services import FakeServices
+    from tests.fixtures.services import FakeServices, Request
 
 JOB_ENTER = "/v2/trace/job/{id}/enter"
 TRACE_ENTER = "/v2/trace/{id}/enter"
@@ -140,6 +142,30 @@ async def test_a_graded_rollout_reports_its_reward_evaluation_and_metadata(
     ]
     assert graded["info"] == {"stdout": stdout}
     assert graded["subscores"][0]["info"] == {"seen": True}
+
+
+async def test_a_trace_exit_retry_keeps_the_original_metadata(reporting: FakeServices) -> None:
+    usage: JsonObject = {"tokens": 3}
+    loop = asyncio.get_running_loop()
+
+    class Metered(Agent):
+        async def __call__(self, run: Run) -> None:
+            run.trace.extra["usage"] = usage
+            run.trace.content = "yes"
+
+    def reject_first(request: Request) -> Reply:
+        if len(reporting.requests("api", "POST", request.path)) == 1:
+            loop.call_soon_threadsafe(usage.update, {"tokens": 99})
+            return Reply(status=503, json={})
+        return Reply(json={})
+
+    reporting.route("api", "POST", TRACE_EXIT, handler=reject_first)
+    await Task(env="checked", id="check").run(Metered(), runtime=LocalRuntime(checked()))
+
+    first, retry = reporting.bodies("api", "POST", TRACE_EXIT)
+    assert first["metadata"] == {"usage": {"tokens": 3}}
+    assert usage == {"tokens": 99}
+    assert retry == first
 
 
 async def test_a_rollout_whose_agent_raised_reports_its_error_beside_its_grade(
