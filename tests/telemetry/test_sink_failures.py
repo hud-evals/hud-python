@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
 import pytest
 
 from hud import Task
+from hud.agents import Agent
+from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from hud.telemetry import flush
 from tests.fixtures.agents import ScriptedAgent
@@ -15,8 +18,46 @@ from tests.fixtures.services import Reply
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from hud import Run
     from tests.conftest import HudEnv
-    from tests.fixtures.services import FakeServices
+    from tests.fixtures.services import FakeServices, Request
+
+
+@pytest.mark.parametrize("during_run", [True, False], ids=["cancelled", "graded"])
+async def test_cancellation_during_trace_delivery_preserves_the_original_exit(
+    reporting: FakeServices, during_run: bool
+) -> None:
+    loop = asyncio.get_running_loop()
+    running = asyncio.Event()
+    path = "/v2/trace/{id}/exit"
+
+    class Answer(Agent):
+        async def __call__(self, run: Run) -> None:
+            running.set()
+            if during_run:
+                await asyncio.Event().wait()
+            run.trace.content = "yes"
+
+    def interrupt_first_attempt(request: Request) -> Reply:
+        if len(reporting.requests("api", "POST", request.path)) == 1:
+            loop.call_soon_threadsafe(pending.cancel, "during delivery")
+            return Reply(status=503, json={})
+        return Reply(json={})
+
+    reporting.route("api", "POST", path, handler=interrupt_first_attempt)
+    pending = asyncio.create_task(
+        rollout(Task(env="checked", id="check"), Answer(), runtime=LocalRuntime(checked()))
+    )
+    if during_run:
+        await asyncio.wait_for(running.wait(), 5)
+        pending.cancel("during run")
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await pending
+
+    first, retry = reporting.requests("api", "POST", path)
+    assert (retry.path, retry.json) == (first.path, first.json)
+    assert retry.json["status"] == ("cancelled" if during_run else "completed")
+    assert str(caught.value) == ("during run" if during_run else "during delivery")
 
 
 async def test_a_span_directory_that_cannot_be_created_does_not_fail_the_run(
