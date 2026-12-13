@@ -57,6 +57,7 @@ class CodexEvents:
                 self.run.trace.extra["codex_thread_id"] = event["thread_id"]
             case "turn.started":
                 self.agent_started_at = received_at
+                self.saw_completion = False
             case "item.started":
                 item = event["item"]
                 self.item_started_at[item["id"]] = received_at
@@ -65,6 +66,7 @@ class CodexEvents:
             case "turn.completed":
                 self.run.trace.extra["usage"] = event["usage"]
                 self.saw_completion = True
+                self.error = None
             case "turn.failed":
                 self.error = event["error"]["message"]
             case "error":
