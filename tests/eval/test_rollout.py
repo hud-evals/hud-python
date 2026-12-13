@@ -388,6 +388,61 @@ async def test_the_rollout_timeout_ends_the_run_naming_its_phase_and_stops_the_e
     await eventually(lambda: events == ["stopped"])
 
 
+@pytest.mark.parametrize("stage", ["placement", "agent"])
+@pytest.mark.parametrize("stop", ["timeout", "cancel"])
+async def test_a_rollout_stops_advancing_when_a_stage_returns_during_shutdown(
+    stage: str, stop: str
+) -> None:
+    env = Environment("late")
+    waiting = asyncio.Event()
+    released = asyncio.Event()
+    events: list[str] = []
+
+    async def finish_on_cancel() -> None:
+        waiting.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            return
+
+    @env.template()
+    async def solve():
+        events.append("setup")
+        yield "solve"
+        events.append("grade")
+        yield 1.0
+
+    @asynccontextmanager
+    async def place(task: Task) -> AsyncGenerator[Runtime]:
+        try:
+            async with LocalRuntime(env)(task) as runtime:
+                if stage == "placement":
+                    await finish_on_cancel()
+                yield runtime
+        finally:
+            released.set()
+
+    class Answer(Agent):
+        async def __call__(self, run: Run) -> None:
+            events.append("agent")
+            if stage == "agent":
+                await finish_on_cancel()
+
+    pending = asyncio.create_task(
+        solve().run(Answer(), runtime=place, rollout_timeout=1 if stop == "timeout" else None)
+    )
+    await asyncio.wait_for(waiting.wait(), 5)
+    if stop == "cancel":
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    else:
+        (trace,) = (await pending).traces
+        assert trace.status == "timeout"
+    await asyncio.wait_for(released.wait(), 5)
+    assert events == ([] if stage == "placement" else ["setup", "agent"])
+
+
 async def test_a_rollout_cancelled_on_an_env_served_elsewhere_closes_its_task_there() -> None:
     events = []
     env = Environment("served")
