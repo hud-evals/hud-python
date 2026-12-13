@@ -87,6 +87,10 @@ async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_li
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
     await task().run(kind())
     timeout = 1.0 + 2 * (time.monotonic() - started)
+    (completed,) = stub.captures()
+    assert await asyncio.to_thread(clis.process_exited, completed["pid"]), (
+        f"The completed {cli} process still appears to be running at PID {completed['pid']}"
+    )
     hung = clis.Stub(
         tmp_path / "ws" / ".stub",
         cli,
@@ -103,7 +107,7 @@ async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_li
             runtime=pool,
         )
         (capture,) = hung.captures()
-        exited = clis.process_exited(capture["pid"])
+        exited = await asyncio.to_thread(clis.process_exited, capture["pid"])
 
     assert (trace.status, exited) == ("timeout", True)
 
