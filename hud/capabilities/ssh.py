@@ -50,9 +50,11 @@ class SSHClient(CapabilityClient):
         parts = urlsplit(cap.url)
         if parts.hostname is None or parts.port is None:
             raise ValueError(f"ssh capability missing host or port: {cap.url!r}")
-        client_keys: list[Any] | None = None
-        if client_key := cap.params.get("client_key"):
+        client_keys: list[asyncssh.SSHKey | str] | None = None
+        identity_options: dict[str, None] = {}
+        if (client_key := cap.params.get("client_key")) is not None:
             client_keys = [asyncssh.import_private_key(client_key)]
+            identity_options = {"agent_path": None, "config": None}
         elif client_key_path := cap.params.get("client_key_path"):
             client_keys = [client_key_path]
         return await asyncssh.connect(
@@ -64,6 +66,7 @@ class SSHClient(CapabilityClient):
             errors="replace",
             keepalive_interval=15,
             keepalive_count_max=4,
+            **identity_options,
         )
 
     @property
