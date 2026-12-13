@@ -545,16 +545,38 @@ async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
             "Implemented and verified.",
             "codex CLI exited without a turn.completed event",
         ),
+        (
+            clis.jsonl(
+                clis.CODEX_STARTED,
+                {"type": "turn.started"},
+                {"type": "error", "message": "Reconnecting after stream EOF"},
+                clis.codex_item("agent_message", "message-1", text="Recovered."),
+                clis.CODEX_COMPLETED,
+            ),
+            "",
+            0,
+            "Recovered.",
+            None,
+        ),
+        (
+            clis.jsonl({"type": "turn.started"}, clis.CODEX_COMPLETED, {"type": "turn.started"}),
+            "",
+            0,
+            None,
+            "codex CLI exited without a turn.completed event",
+        ),
     ],
     ids=[
         "a-failed-turn",
         "a-nonzero-exit",
         "a-nonzero-exit-with-a-structured-error",
         "a-zero-exit-without-turn-completed",
+        "a-successful-turn-after-reconnect",
+        "an-interrupted-turn-after-a-successful-one",
     ],
 )
 async def test_how_codex_exits_decides_how_the_run_ends(
-    stdout: str, stderr: str, exit: int, content: str | None, error: str, tmp_path: Path
+    stdout: str, stderr: str, exit: int, content: str | None, error: str | None, tmp_path: Path
 ) -> None:
     stub = clis.Stub(tmp_path / "ws" / ".stub", "codex", stdout=stdout, stderr=stderr, exit=exit)
     stub.install()
@@ -563,9 +585,9 @@ async def test_how_codex_exits_decides_how_the_run_ends(
     (trace,) = (await task().run(CodexCLIAgent())).traces
 
     assert (trace.status, trace.content, trace.error) == (
-        "error",
+        "completed" if error is None else "error",
         content,
-        f"[agent loop] RuntimeError: {error}",
+        None if error is None else f"[agent loop] RuntimeError: {error}",
     )
 
 
