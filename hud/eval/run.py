@@ -352,6 +352,9 @@ async def rollout(
         try:
             # Unlike awaiting it, asyncio.wait leaves the driver running if this is cancelled.
             done, _ = await asyncio.wait({driver}, timeout=rollout_timeout)
+            if done and (exc := driver.exception()) is not None:
+                logger.warning("rollout failed (%s)", phase, exc_info=exc)
+                _record_failure(run, phase, exc)
         except asyncio.CancelledError:
             abandoned = True
             if phase not in {"actor cleanup", "cleanup"}:
@@ -364,11 +367,7 @@ async def rollout(
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(report(), timeout=5.0)
             raise
-        if done:
-            if (exc := driver.exception()) is not None:
-                logger.warning("rollout failed (%s)", phase, exc_info=exc)
-                _record_failure(run, phase, exc)
-        else:
+        if not done:
             abandoned = True
             detail = f"rollout timed out after {rollout_timeout:g}s during {phase}"
             logger.warning(detail)
