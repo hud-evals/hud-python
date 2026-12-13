@@ -360,9 +360,7 @@ async def rollout(
             if not live:
                 run.record(Step(source="system", error=f"[{phase}] cancelled"))
             trace.status = "cancelled"
-            # The platform still closes the trace; a hung report must not hold the cancel.
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(report(), timeout=5.0)
+            await _finish_exit_on_cancel(asyncio.create_task(report()))
             raise
         if done:
             if (exc := driver.exception()) is not None:
@@ -377,8 +375,24 @@ async def rollout(
             driver.add_done_callback(report_failure)
             trace.status = "timeout"
             run.record(Step(source="system", error=detail))
-        await report()
+        delivery = asyncio.create_task(report())
+        try:
+            await asyncio.shield(delivery)
+        except asyncio.CancelledError:
+            await _finish_exit_on_cancel(delivery)
+            raise
     return trace
+
+
+async def _finish_exit_on_cancel(delivery: asyncio.Task[None]) -> None:
+    deadline = asyncio.get_running_loop().call_later(5.0, delivery.cancel)
+    try:
+        while not delivery.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({delivery})
+        report_failure(delivery)
+    finally:
+        deadline.cancel()
 
 
 async def _grade(
