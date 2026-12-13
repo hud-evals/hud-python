@@ -177,6 +177,20 @@ async def test_a_rollout_that_never_launched_reports_where_it_failed(
     assert "no host" in exited["error"]
 
 
+async def test_an_agent_cancelling_its_rollout_closes_the_trace(reporting: FakeServices) -> None:
+    class Stop(Agent):
+        async def __call__(self, run: Run) -> None:
+            raise asyncio.CancelledError("agent stopped")
+
+    with pytest.raises(asyncio.CancelledError, match="agent stopped"):
+        await rollout(Task(env="checked", id="check"), Stop(), runtime=LocalRuntime(checked()))
+
+    (entered,) = reporting.requests("api", "POST", TRACE_ENTER)
+    (exited,) = reporting.requests("api", "POST", TRACE_EXIT)
+    assert exited.path == entered.path.removesuffix("enter") + "exit"
+    assert exited.json["status"] == "cancelled"
+
+
 async def test_a_cancelled_rollout_still_closes_its_trace(reporting: FakeServices) -> None:
     started = asyncio.Event()
 
