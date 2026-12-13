@@ -2,10 +2,12 @@
 # parameters at runtime.
 
 import asyncio
+import gc
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Any, ClassVar, Self
+from weakref import WeakSet
 
 import pytest
 
@@ -519,3 +521,26 @@ async def test_a_rollout_timeout_in_teardown_keeps_the_grade_and_lets_teardown_f
     assert trace.error is not None
     assert "during actor cleanup" in trace.error
     await eventually(lambda: events == ["torn down"])
+
+
+async def test_a_timed_out_rollout_keeps_the_providers_pending_release_alive() -> None:
+    released = asyncio.Event()
+    waiters: WeakSet[asyncio.Event] = WeakSet()
+
+    @asynccontextmanager
+    async def place(task: Task) -> AsyncGenerator[Runtime]:
+        async with LocalRuntime(checked())(task) as runtime:
+            yield runtime
+        ready = asyncio.Event()
+        waiters.add(ready)
+        await ready.wait()
+        released.set()
+
+    task = Task(env="checked", id="check")
+    (trace,) = (await task.run(ScriptedAgent("yes"), runtime=place, rollout_timeout=1)).traces
+    assert (trace.status, trace.reward) == ("timeout", 1.0)
+
+    gc.collect()
+    for waiter in waiters:
+        waiter.set()
+    await asyncio.wait_for(released.wait(), 2)
