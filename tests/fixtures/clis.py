@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import subprocess
-import time
+import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from hud.utils.process import inherit_environment
+
+if sys.platform != "win32":
+    import fcntl
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,7 +42,7 @@ int main(int argc, char **argv) {
 """
 
 STUB = """#!/usr/bin/env python3
-import json, os, subprocess, sys, tempfile, time
+import fcntl, json, os, subprocess, sys, tempfile, time
 
 behavior = json.load(open({behavior!r}))
 record = {{
@@ -54,7 +57,6 @@ record = {{
     "files": {{
         name: open(name).read() for name in sorted(os.listdir(".")) if name.startswith(".hud_")
     }},
-    "pid": os.getpid(),
     "temp": sorted(os.listdir(tempfile.gettempdir())),
 }}
 # Pi reads its model, endpoint and request settings from models.json in its agent directory.
@@ -207,17 +209,17 @@ def ask_model():
 if behavior.get("model"):
     record["model_reply"] = ask_model()
 
-# Named by time, not pid: sandboxed invocations share pids across pid namespaces.
 with open(os.path.join({captures!r}, f"{{time.time_ns()}}-{{os.getpid()}}.json"), "w") as capture:
+    fcntl.flock(capture, fcntl.LOCK_EX)
     json.dump(record, capture)
-
-sys.stdout.write(behavior["stdout"])
-sys.stdout.flush()
-sys.stderr.write(behavior.get("stderr", ""))
-sys.stderr.flush()
-if behavior.get("hang"):
-    time.sleep(60)
-sys.exit(behavior.get("exit", 0))
+    capture.flush()
+    sys.stdout.write(behavior["stdout"])
+    sys.stdout.flush()
+    sys.stderr.write(behavior.get("stderr", ""))
+    sys.stderr.flush()
+    if behavior.get("hang"):
+        time.sleep(60)
+    sys.exit(behavior.get("exit", 0))
 """
 
 
@@ -293,6 +295,15 @@ class Stub:
     def captures(self) -> list[dict[str, Any]]:
         return [json.loads(path.read_text()) for path in sorted(self.captures_dir.glob("*.json"))]
 
+    def exited(self) -> bool:
+        (capture,) = self.captures_dir.glob("*.json")
+        with capture.open("rb") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            return True
+
     def shell_env(self, *, path: str | None = None) -> dict[str, str]:
         """The shell env: this process's agent variables blanked, ``path`` last on ``PATH``."""
         home = self.root / "home"
@@ -301,18 +312,6 @@ class Stub:
         (home / ".bash_profile").write_text(f"export PATH={search}\n")
         blanked = {key: "" for key in inherit_environment() if key.startswith(AGENT_VARIABLES)}
         return {**blanked, "HOME": str(home)}
-
-
-def process_exited(pid: int, *, within: float = 10.0) -> bool:
-    deadline = time.monotonic() + within
-    while time.monotonic() < deadline:
-        state = subprocess.run(
-            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
-        ).stdout.strip()
-        if not state or state.startswith("Z"):
-            return True
-        time.sleep(0.05)
-    return False
 
 
 def jsonl(*events: dict[str, Any]) -> str:

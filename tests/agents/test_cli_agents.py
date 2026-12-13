@@ -19,7 +19,7 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime, Shared
 from hud.telemetry.context import get_mcp_trace_id
 from hud.types import AgentType
-from tests.conftest import SANDBOX
+from tests.conftest import SANDBOX, eventually
 from tests.fixtures import clis
 from tests.fixtures.asgi import mcp_server, serve_asgi
 from tests.fixtures.environments import workspace_task
@@ -87,10 +87,7 @@ async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_li
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
     await task().run(kind())
     timeout = 1.0 + 2 * (time.monotonic() - started)
-    (completed,) = stub.captures()
-    assert await asyncio.to_thread(clis.process_exited, completed["pid"]), (
-        f"The completed {cli} process still appears to be running at PID {completed['pid']}"
-    )
+    assert await asyncio.to_thread(stub.exited)
     hung = clis.Stub(
         tmp_path / "ws" / ".stub",
         cli,
@@ -106,10 +103,8 @@ async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_li
             kind(kind.config_cls(timeout_seconds=timeout)),
             runtime=pool,
         )
-        (capture,) = hung.captures()
-        exited = await asyncio.to_thread(clis.process_exited, capture["pid"])
-
-    assert (trace.status, exited) == ("timeout", True)
+        assert trace.status == "timeout"
+        await eventually(lambda: asyncio.to_thread(hung.exited))
 
 
 WRITE = clis.claude_assistant(
