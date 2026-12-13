@@ -739,8 +739,8 @@ async def test_the_cli_calls_the_environments_mcp_tools_with_a_token_kept_out_of
         )
         (trace,) = (await task().run(AgentType(agent_type).cls())).traces
 
+    assert trace.status == "completed", trace.error
     (capture,) = stub.captures()
-    assert trace.status == "completed"
     assert capture["mcp"] == [["value of k"]]
     assert set(seen) == {"Bearer mcp-token"}
     assert "mcp-token" not in str(capture["argv"])
