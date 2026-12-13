@@ -247,12 +247,17 @@ async def rollout(
     live = False
     abandoned = False
 
+    def require_active() -> None:
+        if abandoned:
+            raise asyncio.CancelledError
+
     async def body() -> None:
         nonlocal phase, live
         actor = contextlib.AsyncExitStack()
         snapshot = contextlib.AsyncExitStack()
         try:
             actor_runtime = await actor.enter_async_context(runtime(task))
+            require_active()
             trace.runtime = actor_runtime.url
             _check_limits(
                 "actor",
@@ -272,8 +277,10 @@ async def rollout(
                 )
             phase = "starting task"
             async with connect(actor_runtime) as session:
+                require_active()
                 started_at = now_iso()
                 async with session.setup(task.id, task.args, observe=observe) as setup:
+                    require_active()
                     recorded = setup.model_dump(mode="json")
                     for capability in recorded["capabilities"]:
                         del capability["params"]
@@ -290,6 +297,8 @@ async def rollout(
                         async with deadline:
                             await agent(run, **arguments)
                     except Exception as exc:
+                        if abandoned:
+                            raise
                         if isinstance(exc, TimeoutError) and deadline.expired():
                             logger.warning("agent timed out after %gs", agent_timeout)
                             trace.status = "timeout"
@@ -302,27 +311,30 @@ async def rollout(
                         else:
                             logger.warning("rollout failed (%s)", phase, exc_info=True)
                             _record_failure(run, phase, exc)
+                require_active()
                 phase = "grading"
                 await _grade(run, session, task.id, task.args, phase)
                 if verifier is not None:
                     trace.grade = Grade.ungraded()
                 if shares:
+                    require_active()
                     phase = "verifying"
                     await _grade(run, session, verifier.id, verifier.args, phase)
             if verifier is None or shares:
                 phase = "actor cleanup"
                 await _close_shielded(actor)
                 return
+            require_active()
             phase = "snapshotting actor"
             archive = await snapshot.enter_async_context(
                 actor_runtime.snapshot_session(session.session_id)
             )
             phase = "actor cleanup"
             await _close_shielded(actor)
-            if abandoned:
-                return
+            require_active()
             phase = "provisioning verifier"
             async with runtime(verifier) as verifier_runtime:
+                require_active()
                 _check_limits(
                     "verifier",
                     verifier_runtime.config,
@@ -331,7 +343,9 @@ async def rollout(
                 )
                 async with connect(verifier_runtime) as verifier_session:
                     if archive is not None:
+                        require_active()
                         await verifier_runtime.restore_session(verifier_session.session_id, archive)
+                    require_active()
                     phase = "verifying"
                     await _grade(run, verifier_session, verifier.id, verifier.args, phase)
                     phase = "cleanup"
