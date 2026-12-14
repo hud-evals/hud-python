@@ -172,6 +172,9 @@ class GeminiAgent(ToolAgent[genai_types.Content, GeminiConfig]):
         for old_turn in screenshot_turns[self.max_recent_turn_with_screenshots :]:
             for fr in old_turn:
                 fr.parts = None
+        clip_turns = [c for c in reversed(messages) if any(p.video_metadata for p in c.parts or [])]
+        for content in clip_turns[self.max_recent_turn_with_screenshots :]:
+            content.parts = [p for p in content.parts or [] if p.video_metadata is None]
 
         provider_tools = cast("genai_types.ToolListUnion", list(state.params))
         if citations_enabled and not any(getattr(t, "google_search", None) for t in state.params):

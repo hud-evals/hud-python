@@ -237,7 +237,9 @@ class ObservationBuffer:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         while self.poll is not None and loop.time() < deadline:
-            await self.poll()
+            # Shielded: a poll cut off mid-reply would desync its connection.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(self.poll()), deadline - loop.time())
             if predicate(self.records):
                 return True
             await asyncio.sleep(0.25)
@@ -265,25 +267,28 @@ async def observation_observer(
         except Exception as exc:
             logger.warning("observing %r failed to start; not observing it: %s", binding.name, exc)
 
+    lock = asyncio.Lock()
+
     async def publish(call: str) -> None:
-        for source in list(sources):
-            ft, observation, schema = source
-            try:
-                for record in (await ft.call(call, observation=observation))["records"]:
-                    name, payload = f"{observation}.{record['name']}", record["payload"]
-                    buffer.add(ObservedRecord(name, payload))
-                    export(
-                        trace_id,
-                        name=name,
-                        schema=schema,
-                        payload=payload,
-                        started_at=payload.get("started_at"),
-                        ended_at=payload.get("ended_at"),
-                        error=payload.get("error"),
-                    )
-            except Exception as exc:
-                sources.remove(source)
-                logger.warning("observation %r failed; dropping it: %s", observation, exc)
+        async with lock:
+            for source in list(sources):
+                ft, observation, schema = source
+                try:
+                    for record in (await ft.call(call, observation=observation))["records"]:
+                        name, payload = f"{observation}.{record['name']}", record["payload"]
+                        buffer.add(ObservedRecord(name, payload))
+                        export(
+                            trace_id,
+                            name=name,
+                            schema=schema,
+                            payload=payload,
+                            started_at=payload.get("started_at"),
+                            ended_at=payload.get("ended_at"),
+                            error=payload.get("error"),
+                        )
+                except Exception as exc:
+                    sources.remove(source)
+                    logger.warning("observation %r failed; dropping it: %s", observation, exc)
 
     stop = asyncio.Event()
 
