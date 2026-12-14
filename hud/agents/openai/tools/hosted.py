@@ -24,6 +24,14 @@ class OpenAICodeInterpreterTool(OpenAIHostedTool):
 
 
 @dataclass(frozen=True, kw_only=True)
+class OpenAIVideoReadTool(OpenAIHostedTool):
+    """OpenAI's server-side video reader, which the model calls on uploaded clips."""
+
+    def to_params(self) -> ToolParam:
+        return cast("ToolParam", {"type": "video_read", "execution": "server"})
+
+
+@dataclass(frozen=True, kw_only=True)
 class OpenAIToolSearchTool(OpenAIHostedTool):
     """OpenAI tool search for large tool sets.
 
