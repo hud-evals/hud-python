@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 from abc import abstractmethod
 from dataclasses import dataclass, field
@@ -16,13 +17,23 @@ from hud.agents.tools.ssh import SSHInfrastructureErrorResult, SSHTool
 from hud.agents.types import AgentStep, ToolStep
 from hud.capabilities.mcp import MCPClient
 from hud.capabilities.ssh import SSHConnectionError
-from hud.types import PromptMessage, Step, StopCondition, TextContent, Tool, ToolCall, ToolResult
+from hud.types import (
+    PromptMessage,
+    Step,
+    StopCondition,
+    TextContent,
+    Tool,
+    ToolCall,
+    ToolResult,
+    VideoContent,
+)
 from hud.utils.deprecation import warn_deprecated
 from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
     from hud.agents.types import ToolAgentConfig
     from hud.capabilities.base import CapabilityClient
+    from hud.eval.file_tracking import ObservedRecord
     from hud.eval.run import Run
     from hud.utils.serialization import JsonObject
 
@@ -48,6 +59,25 @@ class DegenerateTurnError(Exception):
     """
 
 
+def _join_clip(records: list[ObservedRecord], stamp: dict[str, Any]) -> VideoContent | None:
+    segments = [r.payload for r in records if r.name == "step.video_segment"]
+    camera = stamp.get("camera") or next((s["camera"] for s in segments if s["index"] == 0), None)
+    segments = [s for s in segments if s["camera"] == camera]
+    init = next((s for s in reversed(segments) if s["index"] == 0), None)
+    fragments = [
+        s for s in segments if s["index"] and s["t0"] < stamp["t1"] and s["t1"] > stamp["t0"]
+    ]
+    if init is None or not fragments:
+        return None
+    mp4 = b"".join(base64.b64decode(s["segment"]["data"]) for s in [init, *fragments])
+    return VideoContent(
+        type="video",
+        data=base64.b64encode(mp4).decode(),
+        mimeType="video/mp4",
+        meta={"hud/video": {**stamp, "camera": camera}},
+    )
+
+
 def _message_text(message: PromptMessage) -> str:
     content = message.content
     return content.text if isinstance(content, TextContent) else ""
@@ -66,6 +96,7 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
     """Catalog-driven provider tool-call loop."""
 
     tool_catalog: ClassVar[tuple[type[AgentTool[Any]], ...]] = ()
+    supports_video: ClassVar[bool] = False
     # Capability-client types this agent can drive (derived from the catalog).
     clients: ClassVar[tuple[type[CapabilityClient], ...]] = ()
     _deprecated_as: ClassVar[tuple[str, str]] = (
@@ -84,6 +115,11 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
             for t in cls.tool_catalog:
                 seen.setdefault(t.client_type, None)
             cls.clients = tuple(seen.keys())
+
+    def __init__(self, config: ConfigT | None = None) -> None:
+        super().__init__(config)
+        if self.config.video_clips and not self.supports_video:
+            raise ValueError(f"{type(self).__name__} cannot send video; unset `video_clips`")
 
     def dump(self) -> JsonObject:
         if self.config.model_client is not None:
@@ -220,6 +256,8 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
                 for call in step.tool_calls:
                     call_started_at = now_iso()
                     result = await self._dispatch_call(call, state)
+                    if self.config.video_clips:
+                        await self._append_clip(run, result)
                     run.record(ToolStep(call=call, result=result, started_at=call_started_at))
                     msg = self._format_result(call, result, state)
                     if isinstance(msg, list):
@@ -262,6 +300,22 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
             logger.exception("ToolAgent loop failed")
             trace.status = "error"
             run.record(Step(source="system", error=str(exc)))
+
+    async def _append_clip(self, run: Run, result: ToolResult) -> None:
+        stamp = (result.meta or {}).get("hud/video")
+        if stamp is None:
+            return
+        t1 = stamp["t1"]
+        reached = await run.observations.wait_for(
+            lambda records: any(
+                r.name == "step.video_segment" and r.payload["t1"] >= t1 for r in records
+            ),
+            3.0,
+        )
+        if not reached:
+            logger.warning("video up to %d us did not arrive in 3 s", t1)
+        if (clip := _join_clip(run.observations.records, stamp)) is not None:
+            result.content.append(clip)
 
     def _stop_condition(self, step: AgentStep) -> StopCondition | None:
         """The first configured stop condition this turn trips, if any."""

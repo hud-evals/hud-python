@@ -92,6 +92,7 @@ class ToolAgentConfig(AgentConfig):
     )
     screenshot_encoding: ScreenshotEncoding = Field(default_factory=PngScreenshotEncoding)
     model_client: Any = Field(default=None, exclude=True)
+    video_clips: bool = False
 
 
 @with_config(ConfigDict(extra="forbid"))
