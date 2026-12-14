@@ -97,7 +97,7 @@ class TextContent(BaseModel):
 
 
 class MetaModel(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
 
     meta: dict[str, Any] | None = Field(default=None, alias="_meta")
 
@@ -115,7 +115,7 @@ class AudioContent(BaseModel):
 
 
 class VideoContent(MetaModel):
-    type: Literal["video"] = "video"
+    type: Literal["video"]
     data: str
     mimeType: str
 

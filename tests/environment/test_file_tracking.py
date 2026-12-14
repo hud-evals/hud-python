@@ -155,7 +155,7 @@ async def test_a_registered_source_answers_its_observation_and_the_file_tracker_
         index=1,
         t0=0,
         t1=100_000,
-        segment=VideoContent(data="AAAA", mimeType="video/mp4"),
+        segment=VideoContent(type="video", data="AAAA", mimeType="video/mp4"),
     )
     calls: list[str] = []
 
