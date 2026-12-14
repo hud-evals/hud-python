@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from hud.agents.tools.base import provider_tool_name
-from hud.types import ImageContent, TextContent, Tool
+from hud.types import ImageContent, TextContent, Tool, VideoContent
 
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
@@ -21,6 +21,7 @@ def format_chat_result(
 ) -> ChatCompletionMessageParam | list[ChatCompletionMessageParam]:
     text_parts: list[str] = []
     image_parts: list[dict[str, Any]] = []
+    video_parts: list[dict[str, Any]] = []
     items: list[Any] = list(result.content)
     if not result.content and result.structuredContent:
         items = [result.structuredContent.get("result", result.content)]
@@ -48,6 +49,13 @@ def format_chat_result(
                     "image_url": {"url": f"data:{item.mimeType};base64,{item.data}"},
                 }
             )
+        elif isinstance(item, VideoContent):
+            video_parts.append(
+                {
+                    "type": "video_url",
+                    "video_url": {"url": f"data:{item.mimeType};base64,{item.data}"},
+                }
+            )
 
     tool_message = cast(
         "ChatCompletionMessageParam",
@@ -57,7 +65,7 @@ def format_chat_result(
             "content": "".join(text_parts) if text_parts else "Tool executed successfully",
         },
     )
-    if not image_parts:
+    if not image_parts and not video_parts:
         return tool_message
     return [
         tool_message,
@@ -67,7 +75,8 @@ def format_chat_result(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": "Tool returned the following:"},
-                    image_parts[-1],
+                    *image_parts[-1:],
+                    *video_parts,
                 ],
             },
         ),
