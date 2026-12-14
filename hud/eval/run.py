@@ -31,7 +31,7 @@ from hud.utils.deprecation import DeprecatedAttribute, warn_deprecated, warn_out
 from hud.utils.gateway import routes_to_gateway
 from hud.utils.time import now_iso
 
-from .file_tracking import file_tracking_observer
+from .file_tracking import ObservationBuffer, file_tracking_observer, observation_observer
 from .job import job_enter, trace_enter, trace_exit
 
 if TYPE_CHECKING:
@@ -251,6 +251,7 @@ class Run:
         # manifest's env-lifetime bindings.
         self._bindings: dict[str, dict[str, Any]] = {}
         self.trace = Trace()
+        self.observations = ObservationBuffer()
 
     @property
     def client(self) -> HudClient:
@@ -547,7 +548,10 @@ async def rollout(
                         _phase = "agent loop"
                         try:
                             try:
-                                async with file_tracking_observer(actor_client, trace_id):
+                                async with (
+                                    file_tracking_observer(actor_client, trace_id),
+                                    observation_observer(actor_client, trace_id, run.observations),
+                                ):
                                     if agent_timeout is None:
                                         await agent(run)
                                     else:
