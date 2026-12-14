@@ -242,7 +242,7 @@ class ObservationBuffer:
                 await asyncio.wait_for(asyncio.shield(self.poll()), deadline - loop.time())
             if predicate(self.records):
                 return True
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(min(0.25, max(0.0, deadline - loop.time())))
         return predicate(self.records)
 
 
