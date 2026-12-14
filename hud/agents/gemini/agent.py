@@ -10,7 +10,7 @@ from google.genai import types as genai_types
 
 from hud.agents.tool_agent import RunState, ToolAgent
 from hud.agents.types import AgentStep, Citation, GeminiConfig, Usage
-from hud.types import ImageContent, PromptMessage, TextContent, ToolCall, ToolResult
+from hud.types import ImageContent, PromptMessage, TextContent, ToolCall, ToolResult, VideoContent
 from hud.utils import gateway
 
 if TYPE_CHECKING:
@@ -46,6 +46,7 @@ class GeminiAgent(ToolAgent[genai_types.Content, GeminiConfig]):
     """Gemini agent. Drives SSH (coding/filesystem), RFB (computer), and MCP capabilities."""
 
     config_cls = GeminiConfig
+    supports_video = True
     tool_catalog = (
         GeminiShellTool,
         GeminiEditTool,
@@ -129,6 +130,18 @@ class GeminiAgent(ToolAgent[genai_types.Content, GeminiConfig]):
                         response=response,
                         parts=parts or None,
                     ),
+                ),
+                *(
+                    genai_types.Part(
+                        inline_data=genai_types.Blob(
+                            mime_type=block.mimeType, data=base64.b64decode(block.data)
+                        ),
+                        video_metadata=genai_types.VideoMetadata(
+                            fps=min((block.meta or {})["hud/video"]["fps"], 24)
+                        ),
+                    )
+                    for block in result.content
+                    if isinstance(block, VideoContent)
                 ),
             ],
         )
