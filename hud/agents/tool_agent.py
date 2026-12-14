@@ -305,10 +305,13 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
         stamp = (result.meta or {}).get("hud/video")
         if stamp is None:
             return
-        t1 = stamp["t1"]
+        t1, camera = stamp["t1"], stamp.get("camera")
         reached = await run.observations.wait_for(
             lambda records: any(
-                r.name == "step.video_segment" and r.payload["t1"] >= t1 for r in records
+                r.name == "step.video_segment"
+                and r.payload["t1"] >= t1
+                and camera in (None, r.payload["camera"])
+                for r in records
             ),
             3.0,
         )
