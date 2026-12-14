@@ -266,8 +266,7 @@ class Step(BaseModel, Generic[SourceT_co]):
 
 
 class VideoSegmentStep(Step[Literal["video_segment"]]):
-    """One CMAF (fragmented MP4) fragment of a camera's H.264 stream; ``index`` 0 is its init
-    segment. ``t0`` and ``t1`` are microseconds from the episode start."""
+    """One CMAF fragment of a camera stream, timed in microseconds from the episode start."""
 
     schema_tag: ClassVar[str] = "hud.video.v1"
     source: Literal["video_segment"] = "video_segment"

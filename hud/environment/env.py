@@ -252,10 +252,7 @@ class Environment:
         observation: str,
         source: Callable[[ObservationCall], list[ObservationRecord]],
     ) -> None:
-        """Serve ``observation`` of ``capability`` from ``source``.
-
-        The capability must list the observation in its ``observations`` to be polled.
-        """
+        """Serve ``observation`` of ``capability`` from ``source``."""
         self._observers[capability, observation] = source
 
     def observer(
