@@ -6,6 +6,9 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
 from hud import Environment
+from hud.capabilities import Capability
+from hud.environment.file_tracker import ObservationRecord
+from hud.types import VideoContent, VideoSegmentStep
 from tests.conftest import write_files
 from tests.environment.conftest import wire
 from tests.serving import serving
@@ -140,3 +143,42 @@ async def test_a_flush_diffs_the_deliverables_and_captures_the_documents_under_t
     }
     assert (capture["files_skipped"], capture["truncated"]) == (1, True)
     assert "API_KEY=after" not in str(flushed)
+
+
+async def test_a_registered_source_answers_its_observation_and_the_file_tracker_the_rest(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "root"
+    write_files(root, {"a.txt": "line1\n"})
+    step = VideoSegmentStep(
+        camera="front",
+        index=1,
+        t0=0,
+        t1=100_000,
+        segment=VideoContent(data="AAAA", mimeType="video/mp4"),
+    )
+    calls: list[str] = []
+
+    def source(call: str) -> list[ObservationRecord]:
+        calls.append(call)
+        return [ObservationRecord(step.source, step.model_dump(mode="json", exclude_none=True))]
+
+    env = tracked(root)
+    env.add_capability(
+        Capability(
+            name="video",
+            protocol="rfb",
+            url="rfb://127.0.0.1:1",
+            observations={"step": "hud.video.v1"},
+        )
+    )
+    env.add_observer("video", "step", source)
+    async with serving(env) as runtime, tracking(runtime.url) as files:
+        opened = await observe(files)
+        await observe(files)
+        closed = await observe(files, final=True)
+
+    assert calls == ["open", "poll", "close"]
+    assert VideoSegmentStep.model_validate(opened["step.video_segment"]) == step
+    assert closed["step.video_segment"] == opened["step.video_segment"]
+    assert opened["snapshot"]["files"][0]["path"] == "a.txt"

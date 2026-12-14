@@ -146,6 +146,9 @@ class Environment:
         self._on_stop: list[Callable[[], Awaitable[None]]] = []
         self._on_task_teardown: list[Callable[[], Awaitable[None]]] = []
         self._workspaces: dict[str, Workspace] = {}
+        self._observers: dict[
+            tuple[str, str], Callable[[ObservationCall], list[ObservationRecord]]
+        ] = {}
 
     def template(
         self,
@@ -243,10 +246,24 @@ class Environment:
             raise KeyError(f"unknown capability: {name!r}")
         return cap
 
+    def add_observer(
+        self,
+        capability: str,
+        observation: str,
+        source: Callable[[ObservationCall], list[ObservationRecord]],
+    ) -> None:
+        """Serve ``observation`` of ``capability`` from ``source``.
+
+        The capability must list the observation in its ``observations`` to be polled.
+        """
+        self._observers[capability, observation] = source
+
     def observer(
         self, capability: str, observation: str
     ) -> Callable[[ObservationCall], list[ObservationRecord]]:
         """What answers ``observation`` of ``capability``; ``ValueError`` when nothing serves it."""
+        if (source := self._observers.get((capability, observation))) is not None:
+            return source
         workspace = self._workspaces.get(capability)
         if workspace is None or workspace.file_tracker is None or observation != OBSERVATION:
             raise ValueError(f"capability {capability!r} serves no observation {observation!r}")
