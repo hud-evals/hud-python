@@ -38,6 +38,12 @@ class AgentType(StrEnum):
     GEMINI = "gemini"
     OPENAI_COMPATIBLE = "openai_compatible"
     PI = "pi"
+    NOOP = "noop"
+
+    @property
+    def calls_model(self) -> bool:
+        """Whether the agent needs a model; ``noop`` takes no steps and calls none."""
+        return self is not AgentType.NOOP
 
     @property
     def cls(self) -> type[Agent]:
@@ -54,13 +60,17 @@ class AgentType(StrEnum):
                 from hud.agents.pi.agent import PiAgent
 
                 return PiAgent
+            case AgentType.NOOP:
+                from hud.agents.noop import NoopAgent
+
+                return NoopAgent
             case AgentType.GEMINI:
                 raise ValueError(_NO_GEMINI_AGENT)
 
     @property
     def config_cls(self) -> type[AgentConfig]:
         """The agent's config class, without importing the agent."""
-        from hud.agents.types import ClaudeCLIConfig, CodexCLIConfig, PiConfig
+        from hud.agents.types import ClaudeCLIConfig, CodexCLIConfig, NoopConfig, PiConfig
 
         match self:
             case AgentType.CLAUDE | AgentType.CLAUDE_CLI:
@@ -69,13 +79,15 @@ class AgentType(StrEnum):
                 return CodexCLIConfig
             case AgentType.OPENAI_COMPATIBLE | AgentType.PI:
                 return PiConfig
+            case AgentType.NOOP:
+                return NoopConfig
             case AgentType.GEMINI:
                 raise ValueError(_NO_GEMINI_AGENT)
 
     @classmethod
     def of(cls, agent: object) -> AgentType | None:
         """The agent type ``agent`` is an instance of, or ``None``."""
-        for agent_type in (cls.CLAUDE_CLI, cls.CODEX_CLI, cls.PI):
+        for agent_type in (cls.CLAUDE_CLI, cls.CODEX_CLI, cls.PI, cls.NOOP):
             if isinstance(agent, agent_type.cls):
                 return agent_type
         return None

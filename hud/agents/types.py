@@ -103,6 +103,10 @@ class PiConfig(AgentConfig):
         return body
 
 
+class NoopConfig(AgentConfig):
+    model_name: str = "Noop"
+
+
 class Citation(BaseModel):
     """A span of agent output linked to its source, normalized across providers."""
 
