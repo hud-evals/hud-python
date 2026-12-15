@@ -21,10 +21,7 @@ _CARRIERS: set[asyncio.Task[None]] = set()
 
 
 def dialer(url: str, headers: Mapping[str, str]) -> Callable[[], Awaitable[Streams]]:
-    """Return a connector for ``url`` (``tcp``, ``tls``, ``ws`` or ``wss``).
-
-    A WebSocket 5xx raises ``ConnectionRefusedError``, so callers treat it as not serving yet.
-    """
+    """Return a connector for ``url`` (``tcp``, ``tls``, ``ws`` or ``wss``)."""
     parts = urlsplit(url)
     host = parts.hostname or "127.0.0.1"
     port = parts.port

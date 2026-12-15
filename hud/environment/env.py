@@ -80,11 +80,7 @@ class Setup(BaseModel):
 
 
 def _parameter_signature(func: types.FunctionType) -> inspect.Signature:
-    """``func``'s signature with its parameter annotations evaluated.
-
-    A template's return annotation is never read, so it is left unevaluated and may
-    name a type imported only under ``TYPE_CHECKING``.
-    """
+    """``func``'s signature with its parameter annotations evaluated."""
     params_only = types.FunctionType(
         func.__code__, func.__globals__, func.__name__, func.__defaults__, func.__closure__
     )

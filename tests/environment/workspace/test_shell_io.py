@@ -91,7 +91,8 @@ async def test_a_session_that_asks_for_a_terminal_gets_one(
 ) -> None:
     async with shell(tmp_path / "root", **backing) as (_, client):
         with_pty = await client.conn.run(
-            "test -t 0 && test -t 1 && echo TTY || echo NOT_TTY; stty size",
+            "test -t 0 && test -t 1 && echo TTY || echo NOT_TTY; stty size; "
+            "exec 3</dev/tty && echo CONTROLLING",
             term_type="xterm-256color",
             term_size=(120, 40),
             check=False,
@@ -100,6 +101,8 @@ async def test_a_session_that_asks_for_a_terminal_gets_one(
 
     assert "TTY" in str(with_pty.stdout) and "NOT_TTY" not in str(with_pty.stdout)
     assert "40 120" in str(with_pty.stdout)
+    if sys.platform == "linux":
+        assert "CONTROLLING" in str(with_pty.stdout)
     assert "NOT_TTY" in str(without.stdout)
 
 

@@ -76,8 +76,6 @@ class LocalRuntime:
     async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
         if task.runtime_config is not None:
             raise ValueError("LocalRuntime does not support task runtime_config")
-        # Importable for the whole acquisition so templates can lazily import siblings;
-        # one insert and one remove per acquisition keeps sys.path balanced.
         if self._source_dir is not None:
             sys.path.insert(0, str(self._source_dir))
         try:

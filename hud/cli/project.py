@@ -181,7 +181,7 @@ def create_command(
         else DirectoryState(AuthScope.resolve(platform), ctx.meta["hud_project_directory"] or ".")
     )
     if state is not None:
-        state.load()  # a config written under other credentials fails before we create anything
+        state.load()
     CLI.confirm_or_abort(f"Create Project {name}?", yes=yes, default=True)
     created = platform.post("/projects", Project, json=payload)
     if state is not None:
@@ -225,7 +225,6 @@ def project_callback(
     if ctx.invoked_subcommand is not None:
         return
     platform = PlatformClient.from_settings()
-    # Projects are feature-gated per team; surface that before reading the directory.
     platform.get("/projects", Page[Project], params={"limit": 1})
     state = DirectoryState(AuthScope.resolve(platform), directory or ".")
     placement = Placement.resolve(platform, state.load(), flag=None)

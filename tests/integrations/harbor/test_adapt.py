@@ -181,6 +181,19 @@ def test_adapting_a_dataset_writes_the_projects_and_findings_its_case_expects(
             assert actual == value, (slug, path)
 
 
+@pytest.mark.e2e
+@pytest.mark.docker
+def test_a_host_variable_does_not_override_what_a_compose_files_dotenv_sets(
+    tmp_path: Path, hud_env: HudEnv
+) -> None:
+    dataset = load_case("compose-variables", tmp_path, hud_env)
+    hud_env.set(SIDECAR_TAG="no-such-tag-from-the-host")
+
+    result = harbor.adapt(dataset, hud_requirement="hud")
+
+    assert (result.failures, len(result.taskset)) == ((), 1)
+
+
 def main_image(dataset: Path, requirement: str) -> str:
     (row,) = harbor.adapt(dataset, hud_requirement=requirement).taskset
     assert row.runtime_config is not None and row.runtime_config.compose is not None

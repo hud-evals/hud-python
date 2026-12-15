@@ -136,7 +136,6 @@ async def bridge_computer_mcp(
 
         environ = inherit_environment(
             {
-                # ``asdict``, not the published form: the child dials the routed ``url``.
                 RFB_CAPABILITY_ENV: json.dumps(dataclasses.asdict(capability)),
                 SCREENSHOT_ENCODING_ENV: screenshot_encoding.model_dump_json(),
             }

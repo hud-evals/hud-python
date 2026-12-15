@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -195,12 +197,8 @@ async def test_the_cli_drives_the_screen_through_the_computer_bridge(
     stub.install()
 
     async with fake_screen() as screen:
-        task = workspace_task(
-            tmp_path / "ws",
-            env=stub.shell_env(),
-            capabilities=(Capability.rfb(url=screen.url),),
-            **backing,
-        )
+        rfb = replace(Capability.rfb(url=screen.url), env_url="rfb://screen.invalid:5900")
+        task = workspace_task(tmp_path / "ws", env=stub.shell_env(), capabilities=(rfb,), **backing)
         (trace,) = (await task().run(agent(agent.config_cls(**config)))).traces
 
     (capture,) = stub.captures()
@@ -781,12 +779,14 @@ async def test_a_run_pi_aborts_ends_as_an_error(tmp_path: Path) -> None:
     )
 
 
-async def test_claude_code_records_why_a_model_call_ended_in_the_sdks_words(
+async def test_claude_code_records_why_a_model_call_ended_and_the_tool_call_it_cut_off(
     tmp_path: Path,
 ) -> None:
+    read = {"type": "tool_use", "id": "tool-2", "name": "Read", "input": {"file_path": "a.txt"}}
+    cut = {"type": "tool_use", "id": "tool-3", "name": "Write", "input": {"file_path": "b"}}
     stdout = clis.jsonl(
         WRITE,
-        clis.claude_assistant({"type": "text", "text": "par"}, stop="max_tokens"),
+        clis.claude_assistant({"type": "text", "text": "par"}, read, cut, stop="max_tokens"),
         clis.claude_result("par"),
     )
     stub = clis.Stub(tmp_path / "ws" / ".stub", "claude", stdout=stdout)
@@ -795,8 +795,11 @@ async def test_claude_code_records_why_a_model_call_ended_in_the_sdks_words(
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
     (trace,) = (await task().run(ClaudeCLIAgent())).traces
 
-    recorded = [step.finish_reason for step in trace.steps if isinstance(step, AgentStep)]
-    assert recorded == ["tool_calls", "length"]
+    steps = [step for step in trace.steps if isinstance(step, AgentStep)]
+    *finished, cut_off = [call.arguments for step in steps for call in step.tool_calls]
+    assert [step.finish_reason for step in steps] == ["tool_calls", "length"]
+    assert finished == [{"file_path": "a.txt"}, {"file_path": "a.txt"}]
+    assert isinstance(cut_off, str) and json.loads(cut_off) == {"file_path": "b"}
 
 
 async def test_a_pi_answer_cut_off_at_the_output_limit_stops_for_length(tmp_path: Path) -> None:

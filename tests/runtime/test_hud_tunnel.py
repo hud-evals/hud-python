@@ -3,12 +3,14 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+from starlette.responses import Response
+
 from hud import Task, Taskset
 from hud.runtime import HUDRuntime
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked
-from tests.runtime.conftest import SESSION, SESSIONS, TUNNEL, host_on_runtime
+from tests.runtime.conftest import SESSION, SESSIONS, TUNNEL, host_on_runtime, tunnel
 from tests.serving import serving
 
 if TYPE_CHECKING:
@@ -101,3 +103,25 @@ async def test_a_tunnel_that_keeps_dropping_ends_at_the_deadline_and_releases_th
     assert trace.error is not None
     assert "during starting task" in trace.error
     await eventually(lambda: len(services.requests("runtime", "DELETE", SESSION)) == 1)
+
+
+async def test_a_tunnel_that_answers_503_while_warming_up_is_dialed_again_until_it_serves(
+    services: FakeServices, hud_env: HudEnv
+) -> None:
+    hud_env.set(HUD_API_KEY="k")
+    services.route("runtime", "POST", SESSIONS, json={"id": "sess-1"})
+    services.route("runtime", "DELETE", SESSION, json={})
+
+    async with serving(checked()) as served:
+        forward = tunnel(int(served.url.rsplit(":", 1)[1]))
+
+        async def warming(websocket: WebSocket, params: dict[str, str]) -> None:
+            if len(services.requests("runtime", "WS")) == 1:
+                await websocket.send_denial_response(Response(status_code=503))
+                return
+            await forward(websocket, params)
+
+        services.websocket("runtime", TUNNEL, warming)
+        job = await Task(env="checked", id="check").run(ScriptedAgent("yes"), runtime=HUDRuntime())
+
+    assert job.reward == 1.0

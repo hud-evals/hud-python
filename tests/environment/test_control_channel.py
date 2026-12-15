@@ -19,7 +19,7 @@ from tests.environment.conftest import CONTROL_FRAME_LIMIT_BYTES, encode, sessio
 from tests.serving import serving
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator
 
 
 class Point(BaseModel):
@@ -70,6 +70,22 @@ async def test_an_argument_sent_as_a_json_string_is_refused_naming_it() -> None:
         refused = await peer.call("tasks.setup", {"id": "shout", "args": args})
 
     assert "argument 'payload'" in refused["error"]["message"], refused
+
+
+async def test_a_template_return_annotation_may_name_a_type_checking_only_import() -> None:
+    env = Environment("annotated")
+
+    @env.template()
+    async def count() -> AsyncGenerator[str | float, Any]:
+        yield "Count to one."
+        yield 1.0
+
+    async with serving(env) as runtime, session(runtime.url) as peer:
+        started = await peer.call("tasks.setup", {"id": "count"})
+
+    assert started["result"]["prompt"] == [
+        {"role": "user", "content": {"type": "text", "text": "Count to one."}}
+    ]
 
 
 @pytest.mark.parametrize("placement", ["in-process", "served"])

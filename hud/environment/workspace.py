@@ -987,10 +987,8 @@ class Workspace:
         """Argv for a bwrap that builds a view and holds it with ``_SANDBOX_HOLDER``.
 
         Nothing else runs under bwrap: processes enter the view with
-        ``entry_argv``. A ``session`` view mounts the sandbox's shared tmpfs
-        directories in place of fresh tmpfs mounts, so every agent session sees
-        one ``/tmp``; views for commands the environment runs keep fresh ones, so
-        nothing an agent leaves there reaches them. Every option here is one
+        ``entry_argv``. A ``session`` view binds the sandbox's shared tmpfs
+        directories in place of fresh tmpfs mounts. Every option here is one
         bubblewrap 0.4 understands.
         """
         if self._bwrap is None:
@@ -1032,9 +1030,6 @@ class Workspace:
             and self._hosts_path is not None
             and not any(mount.dst == "/etc/hosts" for mount in selected_mounts)
         ):
-            # Last, so it survives whatever the caller mounted over /etc: a
-            # peer the task can address by port but not by name is not at the
-            # address the task expects.
             argv.extend(Mount("ro", src=str(self._hosts_path), dst="/etc/hosts").to_bwrap_args())
         argv.extend(["--chdir", target_cwd, "--", *_SANDBOX_HOLDER])
         if staged_pid:

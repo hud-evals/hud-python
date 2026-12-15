@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -19,7 +20,7 @@ from hud.environment.egress import Peer
 from hud.environment.workspace import MountKind, usable_bwrap
 from hud.runtime import LocalRuntime
 from hud.utils.process import inherit_environment
-from tests.conftest import SANDBOX
+from tests.conftest import SANDBOX, eventually
 
 from .conftest import shell
 
@@ -200,6 +201,46 @@ async def test_a_new_session_starts_the_sandbox_before_its_first_command(tmp_pat
             assert sandboxes_over(tmp_path) != []
 
 
+HELD_SANDBOX = """
+import asyncio, sys
+from hud.environment import Workspace
+
+async def main():
+    workspace = Workspace(sys.argv[1], require_isolation=True, credentials_dir=sys.argv[2])
+    await workspace.start()
+    await workspace.sandbox_pid()
+    print("ready", flush=True)
+    await asyncio.Event().wait()
+
+asyncio.run(main())
+"""
+
+
+@pytest.mark.e2e
+@pytest.mark.sandbox
+async def test_a_sandbox_ends_when_the_process_serving_it_is_killed(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    server = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        HELD_SANDBOX,
+        str(root),
+        str(tmp_path / "credentials"),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    try:
+        assert server.stdout is not None
+        ready = await asyncio.wait_for(server.stdout.readline(), 60)
+        held = sandboxes_over(root)
+    finally:
+        server.kill()
+        await server.wait()
+    await eventually(lambda: sandboxes_over(root) == [])
+
+    assert ready == b"ready\n"
+    assert held != []
+
+
 @pytest.mark.e2e
 @pytest.mark.sandbox
 async def test_concurrent_sessions_share_one_sandbox(tmp_path: Path) -> None:
@@ -215,6 +256,32 @@ async def test_concurrent_sessions_share_one_sandbox(tmp_path: Path) -> None:
     assert len({result.stdout for result in seen}) == 1
     assert str(seen[0].stdout).splitlines()[1] == "/app"
     assert visible.exit_status == 0
+
+
+@pytest.mark.e2e
+@pytest.mark.sandbox
+async def test_discarding_the_sandbox_ends_its_detached_processes(tmp_path: Path) -> None:
+    marker = str(tmp_path / "detached")
+
+    def detached_running() -> bool:
+        for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                if marker.encode() in cmdline.read_bytes().split(b"\0"):
+                    return True
+            except OSError:
+                continue
+        return False
+
+    async with shell(tmp_path / "root", require_isolation=True) as (workspace, client):
+        await client.run(
+            f"setsid sh -c 'sleep 600; :' {shlex.quote(marker)} >/dev/null 2>&1 &", check=True
+        )
+        await eventually(detached_running)
+        await workspace.discard_sandbox()
+        await eventually(lambda: not detached_running())
+        fresh = await client.run("printf fresh", check=True)
+
+    assert fresh.stdout == "fresh"
 
 
 @pytest.mark.e2e
@@ -272,6 +339,23 @@ async def test_a_verifier_gets_a_disposable_writable_hosts_file(tmp_path: Path) 
     assert written.returncode == 0
     assert written.stdout.decode() == f"{before}127.0.0.1 verifier-added\n"
     assert after == before
+
+
+@pytest.mark.e2e
+@pytest.mark.sandbox
+async def test_sessions_share_a_tmp_that_commands_the_environment_runs_do_not_see(
+    tmp_path: Path,
+) -> None:
+    probe = "test -e /tmp/left-by-a-session; echo $?"
+    async with shell(tmp_path / "root", require_isolation=True) as (workspace, client):
+        await client.run("touch /tmp/left-by-a-session", check=True)
+        session = await client.run(probe, check=True)
+        joined = await workspace.run(["sh", "-c", probe])
+        isolated = await workspace.run(["sh", "-c", probe], isolated=True)
+
+    assert session.stdout == "0\n"
+    assert (joined.returncode, joined.stdout) == (0, b"1\n")
+    assert (isolated.returncode, isolated.stdout) == (0, b"1\n")
 
 
 @pytest.mark.e2e
@@ -375,6 +459,12 @@ async def test_a_task_image_without_util_linux_runs_its_processes_dropped() -> N
             {"main": "127.0.0.1", "db": "127.0.0.2", socket.gethostname(): "127.0.0.1"},
             [],
             id="peers-and-aliases-resolve-for-any-identity",
+        ),
+        pytest.param(
+            {"peers": [Peer("db", 5432)], "mounts": [Mount("ro", src="/etc", dst="/etc")]},
+            {"db": "127.0.0.1"},
+            [],
+            id="peers-resolve-under-an-etc-the-task-mounts",
         ),
         pytest.param(
             {"allowed_hosts": set()}, {"localhost": "127.0.0.1"}, [], id="localhost-without-peers"

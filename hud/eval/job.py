@@ -93,7 +93,6 @@ async def trace_exit(
 ) -> None:
     """Export the trace's root span and report the trace's end to the platform."""
     assert trace.trace_id is not None
-    # A step error the agent recovered from isn't a trace error.
     error = trace.error if trace.is_error else None
     outcome: JsonObject = {
         "status": trace.status or "completed",
