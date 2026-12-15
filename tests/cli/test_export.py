@@ -98,8 +98,10 @@ def rollout(trace_id: str, status: str, created_at: str) -> dict[str, Any]:
     return {
         "id": trace_id,
         "job_id": JOB_ID,
+        "job_name": "nightly run",
         "status": status,
         "created_at": created_at,
+        "task_id": HELLO_ID,
         "task_slug": "hello",
         "task_version_id": HELLO_VERSION,
     }
@@ -144,19 +146,14 @@ def platform(signed_in: FakeServices) -> FakeServices:
         signed_in.route(
             "api", "GET", f"/v2/tasks/{task_id}/versions/{version_id}", json=version("harbor")
         )
-    signed_in.route("api", "GET", "/v2/trace/{id}/info", json={"task_id": HELLO_ID})
+    rollouts = [
+        rollout(FIRST_TRACE, "completed", "2026-12-15T10:05:00Z"),
+        rollout(ORACLE_TRACE, "error", "2026-12-15T10:01:00Z"),
+    ]
+    for trace in rollouts:
+        signed_in.route("api", "GET", f"/v2/trace/{trace['id']}/info", json=trace)
     signed_in.route("api", "GET", f"/v2/jobs/{JOB_ID}", json={"id": JOB_ID, "name": "nightly run"})
-    signed_in.route(
-        "api",
-        "GET",
-        f"/v2/jobs/{JOB_ID}/traces",
-        json=page(
-            [
-                rollout(FIRST_TRACE, "completed", "2026-12-15T10:05:00Z"),
-                rollout(ORACLE_TRACE, "error", "2026-12-15T10:01:00Z"),
-            ]
-        ),
-    )
+    signed_in.route("api", "GET", f"/v2/jobs/{JOB_ID}/traces", json=page(rollouts))
     first = archive(
         FIRST_TRACE,
         "completed",
@@ -214,6 +211,31 @@ def test_tasks_and_a_jobs_rollouts_are_written_as_one_harbor_bundle(
     assert "signature" not in result.stdout + result.stderr
 
 
+def test_chosen_rollouts_are_filed_under_their_job_or_hud_export(
+    platform: FakeServices, hud: Hud
+) -> None:
+    jobless = {**rollout(ORACLE_TRACE, "error", "2026-12-15T10:01:00Z"), "job_id": None}
+    platform.route("api", "GET", f"/v2/trace/{ORACLE_TRACE}/info", json=jobless)
+
+    result = hud(
+        "export", "-r", FIRST_TRACE, "-r", ORACLE_TRACE, "-r", FIRST_TRACE, "-o", OUTPUT, "--json"
+    )
+
+    assert result.exit_code == 0, result
+    files = bundle(hud.cwd / OUTPUT)
+    assert "jobs/nightly-run/hello__1/agent/trajectory.json" in files
+    assert "jobs/hud-export/hello__2/verifier/reward.txt" in files
+    assert json.loads(files["jobs/hud-export/config.json"][0]) == {"job_name": "hud-export"}
+    assert json.loads(files["jobs/hud-export/result.json"][0])["n_total_trials"] == 1
+    assert result.json["jobs"] == [
+        {"job_id": JOB_ID, "folder": "nightly-run", "trials": 1},
+        {"job_id": None, "folder": "hud-export", "trials": 1},
+    ]
+    requested = platform.requests("api", "POST", "/v2/trace/archives")
+    assert [request.json["trace_ids"] for request in requested] == [[FIRST_TRACE, ORACLE_TRACE]]
+    assert platform.requests("api", "GET", "/v2/jobs/{id}") == []
+
+
 def test_what_hud_cannot_export_is_listed_and_the_rest_is_saved_with_exit_1(
     platform: FakeServices, hud: Hud
 ) -> None:
@@ -247,8 +269,9 @@ def test_what_hud_cannot_export_is_listed_and_the_rest_is_saved_with_exit_1(
     [
         ([TASKSET_ID], GREET_ID, GREET_VERSION, "Greet the user!"),
         (["--job", JOB_ID], HELLO_ID, HELLO_VERSION, "hello"),
+        (["--rollout", ORACLE_TRACE], HELLO_ID, HELLO_VERSION, "hello"),
     ],
-    ids=["taskset", "job"],
+    ids=["taskset", "job", "rollout"],
 )
 def test_hud_tasks_are_refused_before_anything_is_exported(
     argv: list[str],
@@ -269,17 +292,15 @@ def test_hud_tasks_are_refused_before_anything_is_exported(
     assert not (hud.cwd / OUTPUT).exists()
 
 
-def test_a_job_with_rollouts_still_running_exports_nothing(
-    platform: FakeServices, hud: Hud
+@pytest.mark.parametrize("flag", ["--job", "--rollout"])
+def test_a_rollout_still_running_exports_nothing(
+    flag: str, platform: FakeServices, hud: Hud
 ) -> None:
-    platform.route(
-        "api",
-        "GET",
-        f"/v2/jobs/{JOB_ID}/traces",
-        json=page([{"id": FIRST_TRACE, "status": "running", "created_at": "2026-12-15T10:05:00Z"}]),
-    )
+    running = rollout(FIRST_TRACE, "running", "2026-12-15T10:05:00Z")
+    platform.route("api", "GET", f"/v2/jobs/{JOB_ID}/traces", json=page([running]))
+    platform.route("api", "GET", f"/v2/trace/{FIRST_TRACE}/info", json=running)
 
-    result = hud("export", "--job", JOB_ID, "-o", OUTPUT, "--json")
+    result = hud("export", flag, JOB_ID if flag == "--job" else FIRST_TRACE, "-o", OUTPUT, "--json")
 
     assert (result.exit_code, result.json["error"]) == (1, "conflict"), result
     assert platform.requests("api", "POST", "/v2/trace/archives") == []

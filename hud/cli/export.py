@@ -35,23 +35,25 @@ from hud.utils.platform import Page, PlatformClient
 
 hud_console = HUDConsole()
 
-EXPORT_HELP = """Export a taskset's tasks and jobs' rollouts as one bundle zip.
+EXPORT_HELP = """Export a taskset's tasks and chosen rollouts as one bundle zip.
 
-    [not dim]Only Harbor tasks can be exported for now, as a Harbor bundle: each task
-    becomes a folder under tasks/, and each job a folder under jobs/ whose trials
-    are its ended rollouts, the same zip the web app's Export downloads. A
-    taskset or job with HUD tasks is refused. Rollouts are converted to Harbor
-    trials on HUD; a rollout run by Harbor's oracle agent becomes a trial without
-    a trajectory. Tasks and rollouts HUD cannot export are left out and listed,
-    and the command then exits 1.
+    [not dim]Only Harbor tasks can be exported for now, as a Harbor bundle, the same
+    zip the web app's Export downloads. Each task becomes a folder under tasks/.
+    Each rollout is converted to a Harbor trial on HUD and filed under jobs/, in
+    a folder named for its job (hud-export for rollouts without a job); a rollout
+    run by Harbor's oracle agent becomes a trial without a trajectory. --job
+    picks every rollout of a job. A taskset or rollout of a HUD task is refused.
+    Tasks and rollouts HUD cannot export are left out and listed, and the
+    command then exits 1.
 
     Examples:
         hud export tb2                         # every task of the taskset
-        hud export tb2 --job <job-id>          # tasks and one job's trials
-        hud export --job <job-id> --job <job-id> -o runs.zip
+        hud export tb2 --job <job-id>          # its tasks and a job's rollouts
+        hud export -r <trace-id> -r <trace-id> -o runs.zip
         hud export tb2 --json[/not dim]"""
 
 _HARBOR = "harbor"
+_UNGROUPED_JOB = "hud-export"
 _PAGE_LIMIT = 1000
 _ARCHIVE_BATCH = 25
 _ARCHIVE_POLL_SECONDS = 2.0
@@ -115,8 +117,10 @@ class _TraceRow(_Record):
     task_version_id: str | None = None
 
 
-class _TraceInfo(_Record):
+class _TraceInfo(_TraceRow):
     task_id: str | None = None
+    job_id: str | None = None
+    job_name: str | None = None
 
 
 class _TraceArchive(_Record):
@@ -133,12 +137,13 @@ class _TraceArchives(_Record):
 
 @dataclass(frozen=True)
 class _Rollout:
-    job: _JobRecord
+    job: _JobRecord | None
     trace: _TraceRow
+    task_id: str | None = None
 
     @property
     def job_name(self) -> str:
-        return self.job.name or self.job.id
+        return (self.job.name or self.job.id) if self.job else _UNGROUPED_JOB
 
 
 @dataclass(frozen=True)
@@ -151,6 +156,9 @@ class _LeftOut:
 
 def export_command(
     taskset: str | None = typer.Argument(None, help="Taskset name or ID whose tasks to export"),
+    rollout_ids: list[str] = typer.Option(
+        [], "--rollout", "-r", help="Rollout (trace) ID to export (repeatable)"
+    ),
     jobs: list[str] = typer.Option(
         [], "--job", "-j", help="Job ID whose rollouts to export (repeatable)"
     ),
@@ -161,11 +169,11 @@ def export_command(
         help="Zip to write. Defaults to hud-export-<date>-<time>.zip in this directory.",
     ),
 ) -> Any:
-    if taskset is None and not jobs:
+    if taskset is None and not rollout_ids and not jobs:
         raise CliError(
             "usage",
             "Nothing to export.",
-            suggestion="Pass a taskset, --job <job-id>, or both.",
+            suggestion="Pass a taskset, --rollout <trace-id>, --job <job-id>, or a mix.",
         )
     destination = output or Path(datetime.now().strftime("hud-export-%Y-%m-%d-%H%M%S.zip"))
     if destination.exists():
@@ -177,9 +185,7 @@ def export_command(
         )
     platform = PlatformClient.from_settings()
     tasks = _taskset_tasks(platform, taskset) if taskset is not None else []
-    rollouts = [
-        rollout for job_id in dict.fromkeys(jobs) for rollout in _job_rollouts(platform, job_id)
-    ]
+    rollouts = _selected_rollouts(platform, rollout_ids, jobs)
     if not tasks and not rollouts:
         raise CliError(
             "not_found",
@@ -191,7 +197,8 @@ def export_command(
     left_out = _request_trial_archives(platform, rollouts)
     left_out_ids = {item.id for item in left_out}
     exported_tasks: list[dict[str, str]] = []
-    exported_jobs: Counter[tuple[str, str]] = Counter()
+    exported_jobs: Counter[tuple[str | None, str]] = Counter()
+    ungrouped_id = str(uuid.uuid4())
     with tempfile.TemporaryDirectory(prefix="hud-export-") as workdir:
         bundle_path = Path(workdir) / destination.name
         with zipfile.ZipFile(bundle_path, "w") as archive:
@@ -216,13 +223,14 @@ def export_command(
                     reason = _archive_reason(current) or "The export restarted before its download"
                     left_out.append(_LeftOut("rollout", rollout.trace.id, rollout.job_name, reason))
                     continue
+                job_id = rollout.job.id if rollout.job else None
                 folder = bundle.add_trial(
-                    job_id=rollout.job.id,
+                    job_id=job_id or ungrouped_id,
                     job_name=rollout.job_name,
                     started_at=rollout.trace.created_at,
                     tarball=_download(grant, Path(workdir)),
                 )
-                exported_jobs[(rollout.job.id, folder)] += 1
+                exported_jobs[(job_id, folder)] += 1
             bundle.finish()
         if not exported_tasks and not exported_jobs:
             _print_left_out(left_out)
@@ -260,6 +268,35 @@ def _taskset_tasks(platform: PlatformClient, taskset: str) -> list[_TaskRow]:
     return _all_pages(platform, f"/tasksets/{record.id}/tasks", Page[_TaskRow])
 
 
+def _selected_rollouts(
+    platform: PlatformClient, rollout_ids: list[str], jobs: list[str]
+) -> list[_Rollout]:
+    selected: dict[str, _Rollout] = {}
+    for job_id in dict.fromkeys(jobs):
+        for rollout in _job_rollouts(platform, job_id):
+            selected.setdefault(rollout.trace.id, rollout)
+    for trace_id in dict.fromkeys(rollout_ids):
+        rollout = _rollout(platform, trace_id)
+        selected.setdefault(rollout.trace.id, rollout)
+    return list(selected.values())
+
+
+def _rollout(platform: PlatformClient, trace_id: str) -> _Rollout:
+    try:
+        info = platform.get(f"/trace/{uuid.UUID(trace_id)}/info", _TraceInfo)
+    except HudRequestError as exc:
+        raise CliError.from_http(exc, resource="Rollout", input={"rollout": trace_id}) from exc
+    if info.status not in _ENDED_TRACE_STATUSES:
+        raise CliError(
+            "conflict",
+            f"Rollout {info.id} has not ended.",
+            suggestion="Export the rollout once it ends, or cancel it.",
+            input={"rollout": trace_id},
+        )
+    job = _JobRecord(id=info.job_id, name=info.job_name) if info.job_id else None
+    return _Rollout(job, info, info.task_id)
+
+
 def _job_rollouts(platform: PlatformClient, job_id: str) -> list[_Rollout]:
     try:
         job = platform.get(f"/jobs/{uuid.UUID(job_id)}", _JobRecord)
@@ -295,13 +332,14 @@ def _require_harbor(
         if task.latest_version_id is None
         or not _is_harbor(platform, task.id, task.latest_version_id)
     ]
-    versions: dict[str | None, _TraceRow] = {}
+    versions: dict[str | None, _Rollout] = {}
     for rollout in rollouts:
-        versions.setdefault(rollout.trace.task_version_id, rollout.trace)
-    for version_id, trace in versions.items():
-        task_id = (
-            platform.get(f"/trace/{trace.id}/info", _TraceInfo).task_id if version_id else None
-        )
+        versions.setdefault(rollout.trace.task_version_id, rollout)
+    for version_id, rollout in versions.items():
+        trace = rollout.trace
+        task_id = rollout.task_id
+        if version_id is not None and task_id is None:
+            task_id = platform.get(f"/trace/{trace.id}/info", _TraceInfo).task_id
         if version_id is None or task_id is None or not _is_harbor(platform, task_id, version_id):
             hud_tasks.append(trace.task_slug or f"the task of rollout {trace.id}")
     if not hud_tasks:
@@ -312,7 +350,7 @@ def _require_harbor(
         "usage",
         f"Only Harbor tasks can be exported for now, and {_count(len(hud_tasks), 'HUD task')} "
         f"would be included: {shown}{f' and {more} more' if more > 0 else ''}.",
-        suggestion="Export a taskset or jobs of Harbor tasks.",
+        suggestion="Export a taskset or rollouts of Harbor tasks.",
         input={"hud_tasks": hud_tasks},
     )
 
