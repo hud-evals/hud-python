@@ -301,7 +301,7 @@ For a complete repository workspace with hidden-test grading, run `hud init my-c
 | `ports` | `Collection[int]` | TCP ports that services inside a workspace with its own network listen on, published on the host. Default `()`. |
 | `env` | `Mapping[str, str] \| None` | Environment variables for the sandbox. Variables named `HUD_*` in the serving process never reach sessions or workspace commands; one set here does. |
 | `system_mounts` | `Sequence[Mount] \| None` | Override the default system mounts. |
-| `guest_path` | `str` | Path the root mounts at inside the sandbox. Default `"/workspace"`; without bubblewrap there is no mount, and sessions use the root's own path instead. |
+| `guest_path` | `str \| None` | Path the root mounts at inside the sandbox. Default `"/workspace"`, or the root's own path when bubblewrap cannot sandbox. Without bubblewrap there is no mount, so `start` refuses any other path. |
 | `host` | `str` | SSH bind host. Default `"127.0.0.1"`. |
 | `port` | `int` | SSH bind port (`0` binds an ephemeral port). Default `0`. |
 | `user` | `str` | SSH username. Default `"agent"`. |
