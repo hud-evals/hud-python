@@ -21,12 +21,13 @@ from hud.runtime import (
     RuntimeConfig,
     RuntimeLimits,
     RuntimeResources,
+    Volume,
 )
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
     from tests.conftest import HudEnv
@@ -52,6 +53,24 @@ def containers(**labels: str) -> list[str]:
 def volume_exists(name: str) -> bool:
     probe = subprocess.run(["docker", "volume", "inspect", name], capture_output=True, check=False)
     return probe.returncode == 0
+
+
+def run(*command: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, capture_output=True, text=True, check=False)
+
+
+@pytest.fixture
+def stored_volume(fixture_image: Callable[[str], str]) -> Generator[str]:
+    name = f"hud-test-{uuid.uuid4().hex}"
+    write = "mkdir -p /v/sets/a && echo tangerine > /v/sets/a/word.txt"
+    mount = f"type=volume,source={name},target=/v"
+    subprocess.run(
+        ["docker", "run", "--rm", "--mount", mount, fixture_image("echo"), "sh", "-c", write],
+        capture_output=True,
+        check=True,
+    )
+    yield name
+    subprocess.run(["docker", "volume", "rm", "--force", name], capture_output=True, check=True)
 
 
 def labelled() -> tuple[str, list[str]]:
@@ -111,6 +130,76 @@ async def test_the_rows_settings_win_over_the_providers_and_reach_the_container(
     assert (held["HostConfig"]["NanoCpus"], held["HostConfig"]["Memory"]) == (10**9, 512 * 2**20)
     assert "MODE=eval" in held["Config"]["Env"]
     assert data["RW"] is False
+
+
+@pytest.mark.e2e
+@pytest.mark.docker
+@pytest.mark.parametrize("placement", ["image", "compose"])
+async def test_a_rows_volumes_are_mounted_read_only_and_outlive_the_container(
+    placement: str, fixture_image: Callable[[str], str], stored_volume: str, tmp_path: Path
+) -> None:
+    volumes = [
+        Volume(name=stored_volume, path="/data/set", sub_path="sets/a"),
+        Volume(name=stored_volume, path="/data/all"),
+    ]
+    if placement == "image":
+        config = RuntimeConfig(image=fixture_image("echo"), volumes=volumes)
+    else:
+        project = compose_file(tmp_path, f"services: {{main: {{image: {fixture_image('echo')}}}}}")
+        config = RuntimeConfig(compose=project, volumes=volumes)
+    row = ECHO.model_copy(update={"runtime_config": config})
+
+    async with DockerRuntime()(row) as runtime:
+        assert isinstance(runtime, DockerEndpoint)
+        read = run("docker", "exec", runtime.container, "cat", "/data/set/word.txt")
+        whole = run("docker", "exec", runtime.container, "cat", "/data/all/sets/a/word.txt")
+        write = run("docker", "exec", runtime.container, "touch", "/data/all/new")
+
+    assert (read.stdout, whole.stdout) == ("tangerine\n", "tangerine\n")
+    assert "Read-only file system" in write.stderr
+    assert volume_exists(stored_volume)
+
+
+@pytest.mark.e2e
+@pytest.mark.docker
+async def test_a_row_naming_a_volume_docker_does_not_hold_fails_and_creates_none(
+    fixture_image: Callable[[str], str],
+) -> None:
+    name = f"hud-test-{uuid.uuid4().hex}"
+    row = ECHO.model_copy(
+        update={
+            "runtime_config": RuntimeConfig(
+                image=fixture_image("echo"), volumes=[Volume(name=name, path="/data")]
+            )
+        }
+    )
+
+    with pytest.raises(RuntimeError, match="no such volume"):
+        async with DockerRuntime()(row):
+            pytest.fail("the container should not start")
+
+    assert not volume_exists(name)
+
+
+@pytest.mark.e2e
+@pytest.mark.docker
+async def test_a_row_whose_sub_path_its_volume_does_not_hold_fails_and_leaves_no_container(
+    fixture_image: Callable[[str], str], stored_volume: str
+) -> None:
+    label, flags = labelled()
+    row = ECHO.model_copy(
+        update={
+            "runtime_config": RuntimeConfig(
+                volumes=[Volume(name=stored_volume, path="/data", sub_path="sets/b")]
+            )
+        }
+    )
+
+    with pytest.raises(RuntimeError, match="sets/b"):
+        async with DockerRuntime(fixture_image("echo"), run_args=flags)(row):
+            pytest.fail("the container should not start")
+
+    assert containers(**{"hud-test": label}) == []
 
 
 @pytest.mark.e2e
