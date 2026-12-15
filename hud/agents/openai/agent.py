@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from openai import AsyncOpenAI, Omit
@@ -27,17 +26,16 @@ from hud.agents.tool_agent import DegenerateTurnError, RunState, ToolAgent
 from hud.agents.tools.base import result_text
 from hud.agents.tools.hosted import defer_past_threshold
 from hud.agents.types import AgentStep, Citation, OpenAIConfig, Usage
-from hud.types import ToolCall, ToolResult, VideoContent
+from hud.types import ToolCall, ToolResult
 from hud.utils import gateway
 
 from .tools.base import format_openai_result
 from .tools.coding import OpenAIShellTool, shell_output
 from .tools.computer import OpenAIComputerTool, last_image_content
-from .tools.hosted import OpenAIToolSearchTool, OpenAIVideoReadTool
+from .tools.hosted import OpenAIToolSearchTool
 from .tools.mcp_proxy import OpenAIMCPProxyTool
 
 if TYPE_CHECKING:
-    from hud.eval.run import Run
     from hud.types import PromptMessage
 logger = logging.getLogger(__name__)
 
@@ -54,15 +52,12 @@ class EmptyShellCallError(DegenerateTurnError):
 class OpenAIRunState(RunState[ResponseInputItemParam]):
     last_response_id: str | None = None
     message_cursor: int = 0
-    clips: list[VideoContent] = field(default_factory=list[VideoContent])
-    file_ids: list[str] = field(default_factory=list[str])
 
 
 class OpenAIAgent(ToolAgent[ResponseInputItemParam, OpenAIConfig]):
     """OpenAI agent using the Responses API. Drives SSH, RFB, and MCP capabilities."""
 
     config_cls = OpenAIConfig
-    supports_video = True
     tool_catalog = (
         OpenAIShellTool,
         OpenAIComputerTool,
@@ -103,16 +98,6 @@ class OpenAIAgent(ToolAgent[ResponseInputItemParam, OpenAIConfig]):
             ),
         )
 
-    async def _loop(self, run: Run, state: RunState[ResponseInputItemParam]) -> None:
-        try:
-            await super()._loop(run, state)
-        finally:
-            for file_id in cast("OpenAIRunState", state).file_ids:
-                try:
-                    await self.openai_client.files.delete(file_id)
-                except Exception as exc:
-                    logger.warning("could not delete uploaded clip %s: %s", file_id, exc)
-
     def _format_result(
         self,
         call: ToolCall,
@@ -120,12 +105,6 @@ class OpenAIAgent(ToolAgent[ResponseInputItemParam, OpenAIConfig]):
         state: RunState[ResponseInputItemParam],
     ) -> ResponseInputItemParam | list[ResponseInputItemParam] | None:
         tool = state.tools.get(call.name)
-        cast("OpenAIRunState", state).clips.extend(
-            block for block in result.content if isinstance(block, VideoContent)
-        )
-        result = result.model_copy(
-            update={"content": [b for b in result.content if not isinstance(b, VideoContent)]}
-        )
 
         if isinstance(tool, OpenAIComputerTool):
             screenshot = last_image_content(result)
@@ -216,20 +195,6 @@ class OpenAIAgent(ToolAgent[ResponseInputItemParam, OpenAIConfig]):
     ) -> AgentStep:
         oai_state = cast("OpenAIRunState", state)
         messages = oai_state.messages
-        while oai_state.clips:
-            clip = oai_state.clips.pop(0)
-            uploaded = await self.openai_client.files.create(
-                file=("clip.mp4", base64.b64decode(clip.data), clip.mimeType), purpose="user_data"
-            )
-            oai_state.file_ids.append(uploaded.id)
-            reference = {
-                "type": "input_video_reference",
-                "execution": "server",
-                "file_id": uploaded.id,
-            }
-            messages.append(
-                cast("ResponseInputItemParam", {"role": "user", "content": [reference]})
-            )
         new_items: ResponseInputParam = messages[oai_state.message_cursor :]
         if not new_items:
             if oai_state.last_response_id is None:
@@ -246,10 +211,7 @@ class OpenAIAgent(ToolAgent[ResponseInputItemParam, OpenAIConfig]):
         if citations_enabled:
             include_param = ["web_search_call.action.sources"]
 
-        tools = list(state.params)
-        if self.config.video_clips:
-            tools.append(OpenAIVideoReadTool().to_params())
-        effective_tools = self._defer_for_tool_search(tools)
+        effective_tools = self._defer_for_tool_search(list(state.params))
 
         response = await self.openai_client.responses.create(
             model=self._model,
