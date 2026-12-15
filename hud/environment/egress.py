@@ -459,7 +459,7 @@ class _Severable(socketserver.TCPServer):
         assert isinstance(request, socket.socket)
         with self._open_lock:
             self._open.discard(request)
-        super().shutdown_request(request)
+            super().shutdown_request(request)
 
     def server_close(self) -> None:
         super().server_close()
@@ -478,11 +478,6 @@ if sys.platform != "win32":
     class _UnixServer(_Severable, socketserver.ThreadingUnixStreamServer):
         daemon_threads = True
         request_queue_size = socket.SOMAXCONN
-
-        def get_request(self) -> tuple[socket.socket, tuple[str, int]]:
-            # A unix peer has no address; the handler wants one to log.
-            request, _ = super().get_request()
-            return request, ("workspace", 0)
 
 
 def _is_canonical_path(path: str) -> bool:
