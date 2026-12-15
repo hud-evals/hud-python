@@ -10,10 +10,7 @@ if TYPE_CHECKING:
 
 
 class NoopAgent(Agent[NoopConfig]):
-    """Takes no steps and submits no answer, like Harbor's ``nop`` agent.
-
-    Grading a task after a Noop run shows what the task scores when no work was done.
-    """
+    """Takes no steps and submits no answer."""
 
     config_cls = NoopConfig
 

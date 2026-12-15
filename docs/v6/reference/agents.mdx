@@ -86,7 +86,7 @@ A hook that changes a tool's input changes what runs, while the trace keeps the 
 sent.
 
 `NoopAgent` (`hud.agents`, config `NoopConfig`) takes no steps, calls no model and submits no
-answer, like Harbor's `nop` agent: the task is graded with `answer=None`. Run it to check a task's
+answer: the task is graded with `answer=None`. Run it to check a task's
 grading. A task that scores above zero with no work done gives a false positive. It needs no
 workspace, CLI or key, so `hud eval tasks.py noop` runs signed out.
 
