@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import hashlib
+import shutil
 import tempfile
+import time
 import uuid
+import zipfile
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal, TypeVar
 
+import httpx2
 import typer
-from pydantic import BaseModel, Discriminator, RootModel, Tag
+from pydantic import BaseModel, ConfigDict, Discriminator, RootModel, Tag
 from rich.filesize import decimal
 from rich.progress import (
     BarColumn,
@@ -25,22 +30,23 @@ from hud.cli import CLI, AuthScope, CliError, DirectoryLink, DirectoryState, Res
 from hud.cli.harbor_bundle import (
     IMPORT_FORMAT,
     REPORT_SCHEMAS,
+    ExportBundle,
     ImportReport,
     TaskStatus,
     pack_bundle,
 )
 from hud.cli.project import Placement, Project
 from hud.cli.tasksets import TasksetRecord, find_taskset
-from hud.utils.exceptions import HudRequestError
+from hud.utils.exceptions import HudNetworkError, HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
-from hud.utils.platform import PlatformClient
+from hud.utils.platform import Page, PlatformClient
 
 hud_console = HUDConsole()
 
 harbor_app = CLI(
     name="harbor",
-    help="Import Harbor tasks and job runs into HUD tasksets.",
+    help="Import Harbor tasks and job runs into HUD tasksets, and export them back.",
     add_completion=False,
     rich_markup_mode="rich",
 )
@@ -79,6 +85,79 @@ class _Target:
     name: str
     id: str | None
     placement: Placement | None = None
+
+
+_PAGE_LIMIT = 1000
+_ARCHIVE_BATCH = 25
+_ARCHIVE_POLL_SECONDS = 2.0
+_ARCHIVE_TIMEOUT_SECONDS = 15 * 60
+_DOWNLOAD_TIMEOUT = httpx2.Timeout(30.0, read=600.0)
+_ENDED_TRACE_STATUSES = frozenset({"completed", "error", "cancelled"})
+
+ArchiveStatus = Literal["queued", "running", "completed", "stopped", "failed", "cancelled"]
+
+
+class _Record(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+
+_R = TypeVar("_R", bound=_Record)
+
+
+class _Grant(_Record):
+    url: str
+    method: str = "GET"
+    headers: dict[str, str] = {}
+    filename: str
+    size_bytes: int
+    sha256: str | None = None
+
+
+class _TaskRow(_Record):
+    id: str
+    name: str
+    external_id: str | None = None
+
+
+class _JobRecord(_Record):
+    id: str
+    name: str | None = None
+
+
+class _TraceRow(_Record):
+    id: str
+    status: str
+    created_at: datetime
+
+
+class _TraceArchive(_Record):
+    trace_id: str
+    status: ArchiveStatus
+    summary: str | None = None
+    error: str | None = None
+    archive: _Grant | None = None
+
+
+class _TraceArchives(_Record):
+    archives: list[_TraceArchive]
+
+
+@dataclass(frozen=True)
+class _Rollout:
+    job: _JobRecord
+    trace: _TraceRow
+
+    @property
+    def job_name(self) -> str:
+        return self.job.name or self.job.id
+
+
+@dataclass(frozen=True)
+class _LeftOut:
+    kind: Literal["task", "rollout"]
+    id: str
+    name: str
+    reason: str
 
 
 @harbor_app.command(
@@ -301,6 +380,259 @@ def cancel_command(
     imported = imports.cancel_import(platform, imported.id)
     hud_console.success("Cancellation requested")
     return imported.model_dump(mode="json")
+
+
+@harbor_app.command(
+    "export",
+    help="""Export a taskset's tasks and jobs' rollouts as one Harbor bundle zip.
+
+    [not dim]Each task becomes a folder under tasks/, and each job a folder under jobs/
+    whose trials are its ended rollouts, the same zip the web app's Export
+    downloads. Rollouts are converted to Harbor trials on HUD; a rollout run by
+    Harbor's oracle agent becomes a trial without a trajectory. Tasks and
+    rollouts HUD cannot export are left out and listed, and the command then
+    exits 1.
+
+    Examples:
+        hud harbor export tb2                         # every task of the taskset
+        hud harbor export tb2 --job <job-id>          # tasks and one job's trials
+        hud harbor export --job <job-id> --job <job-id> -o runs.zip
+        hud harbor export tb2 --json[/not dim]""",
+)
+def export_command(
+    taskset: str | None = typer.Argument(None, help="Taskset name or ID whose tasks to export"),
+    jobs: list[str] = typer.Option(
+        [], "--job", "-j", help="Job ID whose rollouts to export as a Harbor job (repeatable)"
+    ),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        "-o",
+        help="Zip to write. Defaults to hud-export-<date>-<time>.zip in this directory.",
+    ),
+) -> Any:
+    if taskset is None and not jobs:
+        raise CliError(
+            "usage",
+            "Nothing to export.",
+            suggestion="Pass a taskset, --job <job-id>, or both.",
+        )
+    destination = output or Path(datetime.now().strftime("hud-export-%Y-%m-%d-%H%M%S.zip"))
+    if destination.exists():
+        raise CliError(
+            "usage",
+            f"{destination} already exists.",
+            suggestion="Pass --output with a new path.",
+            input={"output": str(destination)},
+        )
+    platform = PlatformClient.from_settings()
+    tasks = _taskset_tasks(platform, taskset) if taskset is not None else []
+    rollouts = [
+        rollout for job_id in dict.fromkeys(jobs) for rollout in _job_rollouts(platform, job_id)
+    ]
+    if not tasks and not rollouts:
+        raise CliError(
+            "not_found",
+            "The taskset has no tasks and the jobs have no rollouts.",
+            input={"taskset": taskset, "jobs": jobs},
+        )
+
+    left_out = _request_trial_archives(platform, rollouts)
+    left_out_ids = {item.id for item in left_out}
+    exported_tasks: list[dict[str, str]] = []
+    exported_jobs: Counter[tuple[str, str]] = Counter()
+    with tempfile.TemporaryDirectory(prefix="hud-harbor-") as workdir:
+        bundle_path = Path(workdir) / destination.name
+        with zipfile.ZipFile(bundle_path, "w") as archive:
+            bundle = ExportBundle(archive)
+            for task in tasks:
+                name = task.external_id or task.name
+                try:
+                    grant = platform.get(f"/tasks/{task.id}/archive", _Grant)
+                except HudRequestError as exc:
+                    if exc.status_code != 409:
+                        raise
+                    left_out.append(_LeftOut("task", task.id, name, exc.message))
+                    continue
+                folder = bundle.add_task(name, _download(grant, Path(workdir)))
+                exported_tasks.append({"task_id": task.id, "folder": folder})
+            for rollout in rollouts:
+                if rollout.trace.id in left_out_ids:
+                    continue
+                current = platform.get(f"/trace/{rollout.trace.id}/archive", _TraceArchive)
+                grant = current.archive if current.status == "completed" else None
+                if grant is None:
+                    reason = _archive_reason(current) or "The export restarted before its download"
+                    left_out.append(_LeftOut("rollout", rollout.trace.id, rollout.job_name, reason))
+                    continue
+                folder = bundle.add_trial(
+                    job_id=rollout.job.id,
+                    job_name=rollout.job_name,
+                    started_at=rollout.trace.created_at,
+                    tarball=_download(grant, Path(workdir)),
+                )
+                exported_jobs[(rollout.job.id, folder)] += 1
+            bundle.finish()
+        if not exported_tasks and not exported_jobs:
+            _print_left_out(left_out)
+            raise CliError("failure", "Nothing could be exported, so no zip was written.")
+        size = bundle_path.stat().st_size
+        shutil.move(bundle_path, destination)
+
+    _print_left_out(left_out)
+    trials = sum(exported_jobs.values())
+    hud_console.success(
+        f"Saved {destination} ({_count(len(exported_tasks), 'task')}, "
+        f"{_count(trials, 'trial')}, {decimal(size)})"
+    )
+    payload = {
+        "output": str(destination),
+        "size_bytes": size,
+        "tasks": exported_tasks,
+        "jobs": [
+            {"job_id": job_id, "folder": folder, "trials": count}
+            for (job_id, folder), count in exported_jobs.items()
+        ],
+        "left_out": [
+            {"kind": item.kind, "id": item.id, "name": item.name, "reason": item.reason}
+            for item in left_out
+        ],
+    }
+    return Result(payload) if left_out else payload
+
+
+def _taskset_tasks(platform: PlatformClient, taskset: str) -> list[_TaskRow]:
+    record = find_taskset(platform, taskset)
+    if record is None:
+        raise CliError("not_found", f"Taskset not found: {taskset}", input={"taskset": taskset})
+    return _all_pages(platform, f"/tasksets/{record.id}/tasks", Page[_TaskRow])
+
+
+def _job_rollouts(platform: PlatformClient, job_id: str) -> list[_Rollout]:
+    try:
+        job = platform.get(f"/jobs/{uuid.UUID(job_id)}", _JobRecord)
+    except HudRequestError as exc:
+        raise CliError.from_http(exc, resource="Job", input={"job": job_id}) from exc
+    traces = _all_pages(platform, f"/jobs/{job.id}/traces", Page[_TraceRow])
+    live = [trace for trace in traces if trace.status not in _ENDED_TRACE_STATUSES]
+    if live:
+        raise CliError(
+            "conflict",
+            f"Job {job.name or job.id} has {len(live)} rollouts that have not ended.",
+            suggestion="Export the job once its rollouts end, or cancel them.",
+            input={"job": job_id},
+        )
+    return [_Rollout(job, trace) for trace in traces]
+
+
+def _all_pages(platform: PlatformClient, path: str, reply: type[Page[_R]]) -> list[_R]:
+    items: list[_R] = []
+    while True:
+        page = platform.get(path, reply, params={"limit": _PAGE_LIMIT, "offset": len(items)})
+        items.extend(page.items)
+        if not page.items or len(items) >= page.total:
+            return items
+
+
+def _request_trial_archives(platform: PlatformClient, rollouts: list[_Rollout]) -> list[_LeftOut]:
+    trace_ids = [rollout.trace.id for rollout in rollouts]
+    job_names = {rollout.trace.id: rollout.job_name for rollout in rollouts}
+    archives: dict[str, _TraceArchive] = {}
+    for start in range(0, len(trace_ids), _ARCHIVE_BATCH):
+        batch = trace_ids[start : start + _ARCHIVE_BATCH]
+        reply = platform.post("/trace/archives", _TraceArchives, json={"trace_ids": batch})
+        archives.update((archive.trace_id, archive) for archive in reply.archives)
+    deadline = time.monotonic() + _ARCHIVE_TIMEOUT_SECONDS
+    with hud_console.console.status("Converting rollouts to Harbor trials") as status:
+        while pending := [trace_id for trace_id, a in archives.items() if not _ended(a)]:
+            status.update(
+                f"Converting rollouts to Harbor trials ({len(archives) - len(pending)} "
+                f"of {len(archives)} done)"
+            )
+            if time.monotonic() >= deadline:
+                raise CliError(
+                    "timeout",
+                    f"{len(pending)} rollouts were still converting after "
+                    f"{_ARCHIVE_TIMEOUT_SECONDS // 60} minutes.",
+                    suggestion="Run the export again; finished conversions are reused.",
+                )
+            time.sleep(_ARCHIVE_POLL_SECONDS)
+            for trace_id in pending:
+                archives[trace_id] = platform.get(f"/trace/{trace_id}/archive", _TraceArchive)
+    return [
+        _LeftOut("rollout", trace_id, job_names[trace_id], reason)
+        for trace_id, archive in archives.items()
+        if (reason := _archive_reason(archive)) is not None
+    ]
+
+
+def _ended(archive: _TraceArchive) -> bool:
+    return archive.status not in {"queued", "running"}
+
+
+def _archive_reason(archive: _TraceArchive) -> str | None:
+    if archive.status == "completed":
+        return None if archive.archive else "The export finished without a download link"
+    if archive.status == "stopped":
+        return archive.summary or "HUD cannot express this rollout as a Harbor trial"
+    if archive.status in {"failed", "cancelled"}:
+        return archive.error or f"The export was {archive.status}"
+    return None
+
+
+def _download(grant: _Grant, workdir: Path) -> Path:
+    path = workdir / f"{uuid.uuid4().hex}-{Path(grant.filename).name}"
+    digest = hashlib.sha256()
+    received = 0
+    with (
+        Progress(
+            TextColumn(f"Downloading {grant.filename}"),
+            BarColumn(),
+            DownloadColumn(),
+            TransferSpeedColumn(),
+            TimeRemainingColumn(),
+            console=hud_console.console,
+            transient=True,
+        ) as progress,
+        httpx2.Client(timeout=_DOWNLOAD_TIMEOUT) as client,
+        client.stream(grant.method, grant.url, headers=grant.headers) as response,
+        path.open("wb") as file,
+    ):
+        if response.is_error:
+            raise HudNetworkError(
+                f"Storage refused the download of {grant.filename}: HTTP {response.status_code}"
+            )
+        task = progress.add_task("download", total=grant.size_bytes)
+        for chunk in response.iter_bytes():
+            file.write(chunk)
+            digest.update(chunk)
+            received += len(chunk)
+            progress.advance(task, len(chunk))
+    if received != grant.size_bytes:
+        raise HudNetworkError(
+            f"{grant.filename} downloaded {received} of {grant.size_bytes} bytes; run the "
+            "export again"
+        )
+    if grant.sha256 is not None and digest.hexdigest() != grant.sha256:
+        raise HudNetworkError(f"{grant.filename} does not match its checksum; run the export again")
+    return path
+
+
+def _count(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def _print_left_out(left_out: list[_LeftOut]) -> None:
+    if not left_out:
+        return
+    table = Table(title="Left out", title_justify="left")
+    table.add_column("Kind")
+    table.add_column("Name", style="cyan")
+    table.add_column("ID", style="blue", no_wrap=True)
+    table.add_column("Reason")
+    for item in left_out:
+        table.add_row(item.kind, item.name, item.id, item.reason)
+    hud_console.stdout.print(table)
 
 
 def _import_format(platform: PlatformClient) -> imports.ImportFormat:
