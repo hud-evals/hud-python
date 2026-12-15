@@ -176,7 +176,7 @@ class AudioContent(BaseModel):
 
 class VideoContent(MetaModel):
     type: Literal["video"]
-    data: str
+    data: str = Field(default="", exclude_if=lambda data: not data)
     mimeType: str
 
 
