@@ -78,6 +78,16 @@ def _join_clip(records: list[ObservedRecord], stamp: dict[str, Any]) -> VideoCon
     )
 
 
+def _without_clip_bytes(result: ToolResult) -> ToolResult:
+    content = [
+        block.model_copy(update={"data": ""})
+        if isinstance(block, VideoContent) and "hud/video" in (block.meta or {})
+        else block
+        for block in result.content
+    ]
+    return result.model_copy(update={"content": content})
+
+
 def _message_text(message: PromptMessage) -> str:
     content = message.content
     return content.text if isinstance(content, TextContent) else ""
@@ -258,7 +268,13 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
                     result = await self._dispatch_call(call, state)
                     if self.config.video_clips:
                         await self._append_clip(run, result)
-                    run.record(ToolStep(call=call, result=result, started_at=call_started_at))
+                    run.record(
+                        ToolStep(
+                            call=call,
+                            result=_without_clip_bytes(result),
+                            started_at=call_started_at,
+                        )
+                    )
                     msg = self._format_result(call, result, state)
                     if isinstance(msg, list):
                         state.messages.extend(msg)
