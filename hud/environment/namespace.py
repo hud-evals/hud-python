@@ -93,18 +93,18 @@ class Privileges:
     identity: tuple[int, int] | None = None
 
 
+_Entry = Literal["user", "ipc", "uts", "net", "pid", "mnt", "cwd"]
+
+
 def entry_argv(
     argv: list[str],
     *,
-    into: list[tuple[str, str]],
+    into: Sequence[tuple[_Entry, str]],
     privileges: Privileges | None = None,
 ) -> list[str]:
     """The argv that runs ``argv`` entered into a view, under ``privileges`` when given.
 
-    ``into`` pairs a namespace (``user``, ``ipc``, ``uts``, ``net``, ``pid``,
-    ``mnt``) or ``cwd`` with the path that names it, such as
-    ``/proc/<pid>/ns/mnt`` or ``/proc/self/fd/<descriptor>``. Entry runs
-    ``enter.py`` from this interpreter, so the view supplies only ``argv``.
+    Entry runs ``enter.py`` from this interpreter, so the view supplies only ``argv``.
     """
     options = [value for kind, path in into for value in ("--enter", f"{kind}={path}")]
     if privileges is not None:
@@ -219,7 +219,7 @@ async def hold_view(
     bwrap: str,
     map_identities: bool = False,
     launcher_depth: int = 0,
-) -> tuple[list[tuple[str, str]], list[int]]:
+) -> tuple[list[tuple[_Entry, str]], list[int]]:
     """Build a view with a bwrap holder and keep it open once the holder is gone.
 
     Payloads enter a view rather than run under bwrap: Ubuntu's AppArmor
@@ -240,7 +240,7 @@ async def hold_view(
         raise
     finally:
         await _end_holder(holder, pid)
-    into: list[tuple[str, str]] = [
+    into: list[tuple[_Entry, str]] = [
         (kind, f"/proc/self/fd/{descriptor}")
         for kind, descriptor in zip(kinds, descriptors, strict=True)
     ]
@@ -614,9 +614,12 @@ class _NamespaceHost:
         if held is None:
             raise RuntimeError(f"workspace {scope} holder is not running")
         _, holder_pid = held
-        in_scope = [(kind, f"/proc/{holder_pid}/ns/{kind}") for kind in ("pid", "uts", "ipc")]
+        in_scope: list[tuple[_Entry, str]] = [
+            (kind, f"/proc/{holder_pid}/ns/{kind}") for kind in ("pid", "uts", "ipc")
+        ]
         command_prefix: list[str] = []
         view_fds: list[int] = []
+        mount: list[tuple[_Entry, str]]
         match mount_view:
             case "workspace":
                 mount = [("mnt", f"/proc/{holder_pid}/ns/mnt"), ("cwd", f"/proc/{holder_pid}/cwd")]
