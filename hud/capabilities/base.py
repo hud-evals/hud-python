@@ -185,11 +185,12 @@ class CapabilityClient(ABC):
         client = await cls.connect(capability)
         try:
             yield client
-        finally:
+        except BaseException:
             try:
                 await client.close()
             except Exception:
-                # Logged, not raised over whatever ended the block.
                 LOGGER.exception(
                     "closing %s for capability %r failed", cls.__name__, capability.name
                 )
+            raise
+        await client.close()
