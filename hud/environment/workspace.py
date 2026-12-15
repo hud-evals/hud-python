@@ -503,7 +503,7 @@ class Workspace:
         ports: Collection[int] = (),
         env: Mapping[str, str] | None = None,
         system_mounts: Sequence[Mount] | None = None,
-        guest_path: str = "/workspace",
+        guest_path: str | None = None,
         host: str = "127.0.0.1",
         port: int = 0,
         user: str = _DEFAULT_USER,
@@ -519,7 +519,6 @@ class Workspace:
         self._cred_dir: Path | None = None
         self._configured_cred_dir = Path(credentials_dir) if credentials_dir else None
         self._configured_hosts_path = Path(hosts_path) if hosts_path else None
-        self._guest_path = guest_path
 
         self.mounts: tuple[Mount, ...] = tuple(mounts)
         self.network = network
@@ -535,8 +534,9 @@ class Workspace:
             system_mounts if system_mounts is not None else DEFAULT_SYSTEM_MOUNTS,
         )
         self._bwrap = usable_bwrap()
-        if self._bwrap is None and guest_path == "/workspace":
-            self._guest_path = self.root.as_posix()
+        if self._bwrap is None and (guest_path is None or Path(guest_path).resolve() == self.root):
+            guest_path = self.root.as_posix()
+        self._guest_path = "/workspace" if guest_path is None else guest_path
         self._ssh_host = host
         self._ssh_port = port
         self._ssh_user = user
@@ -703,6 +703,12 @@ class Workspace:
                 "isolation was required but bwrap cannot sandbox here: it needs "
                 "bubblewrap installed, unprivileged user namespaces, and a container "
                 f"that is not emulated.{detail}"
+            )
+        if self._bwrap is None and self._guest_path != self.root.as_posix():
+            raise ValueError(
+                f"guest_path {self._guest_path!r} needs bubblewrap to mount the workspace there, "
+                "and bubblewrap cannot sandbox here; leave guest_path unset to serve "
+                f"{self.root.as_posix()!r} at its own path"
             )
         try:
             self._prepare_runtime()

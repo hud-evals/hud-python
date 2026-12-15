@@ -244,7 +244,7 @@ Files larger than 10 MiB are left out of snapshots and diffs. Paths matching a p
 
 ## Harness clients
 
-Spinning up a capability is the environment side. The harness side is the mirror: its `__call__` takes the capabilities it needs as parameters typed by their client (`shell: Capability[SSHClient]`, `tools: list[Capability[MCPClient]]`), and it **opens** each with that client. `async with SSHClient.open(cap) as ssh:` connects and closes it on exit. The capability clients live in `hud.capabilities`:
+Spinning up a capability is the environment side. The harness side is the mirror: its `__call__` takes the capabilities it needs as parameters typed by their client (`shell: Capability[SSHClient]`, `tools: list[Capability[MCPClient]]`), and it **opens** each with that client. `async with SSHClient.open(cap) as ssh:` connects and closes it on exit; a close that fails raises, unless the block already raised. The capability clients live in `hud.capabilities`:
 
 | Client | Protocol |
 |--------|----------|
@@ -301,7 +301,7 @@ For a complete repository workspace with hidden-test grading, run `hud init my-c
 | `ports` | `Collection[int]` | TCP ports that services inside a workspace with its own network listen on, published on the host. Default `()`. |
 | `env` | `Mapping[str, str] \| None` | Environment variables for the sandbox. Variables named `HUD_*` in the serving process never reach sessions or workspace commands; one set here does. |
 | `system_mounts` | `Sequence[Mount] \| None` | Override the default system mounts. |
-| `guest_path` | `str` | Path the root mounts at inside the sandbox. Default `"/workspace"`; without bubblewrap there is no mount, and sessions use the root's own path instead. |
+| `guest_path` | `str \| None` | Path the root mounts at inside the sandbox. Default `"/workspace"`, or the root's own path when bubblewrap cannot sandbox. Without bubblewrap there is no mount, so `start` refuses any other path. |
 | `host` | `str` | SSH bind host. Default `"127.0.0.1"`. |
 | `port` | `int` | SSH bind port (`0` binds an ephemeral port). Default `0`. |
 | `user` | `str` | SSH username. Default `"agent"`. |

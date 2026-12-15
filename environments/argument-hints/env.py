@@ -10,7 +10,7 @@ import httpx
 from hud import Environment, Grade
 from hud.graders import LLMJudgeGrader, combine
 from hud.utils.platform import PlatformClient
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field
 
 env = Environment(name="argument-hints")
 
@@ -63,10 +63,6 @@ class Criterion(StrictModel):
 Prompt = Annotated[str, Field(json_schema_extra={"x-hud-hint": "prompt"})]
 Attachments = Annotated[list[DataFileRef], Field(json_schema_extra={"x-hud-hint": "data-files"})]
 Criteria = Annotated[list[Criterion], Field(json_schema_extra={"x-hud-hint": "grading"})]
-
-# Model-typed arguments arrive as plain JSON, so the models are applied here.
-_ATTACHMENTS = TypeAdapter(list[DataFileRef])
-_CRITERIA = TypeAdapter(list[Criterion])
 
 
 class DataFileError(RuntimeError): ...
@@ -144,13 +140,10 @@ async def review_files(
     attachments: Attachments,
     criteria: Criteria,
 ):
-    refs = _ATTACHMENTS.validate_python(attachments)
-    rows = _CRITERIA.validate_python(criteria)
-
     files_dir = WORKSPACE_ROOT / FILES_DIRNAME
     shutil.rmtree(files_dir, ignore_errors=True)
     files_dir.mkdir(parents=True)
-    staged = await _stage(refs, files_dir)
+    staged = await _stage(attachments, files_dir)
 
     listing = "\n".join(f"- {path}" for path in staged) or "- (none)"
     answer = yield (
@@ -160,4 +153,4 @@ async def review_files(
         f"{prompt}"
     )
 
-    yield await _grade(str(answer or ""), prompt, rows)
+    yield await _grade(str(answer or ""), prompt, criteria)
