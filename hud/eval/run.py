@@ -146,13 +146,7 @@ def _export_observation(trace_id: str, observation: Observation) -> None:
 
 @dataclass
 class Run:
-    """What an agent sees of one task besides its ``__call__`` arguments: the trace it writes.
-
-    The parameters after ``run`` are the agent's contract: ``str`` takes the one user text turn,
-    ``list[PromptMessage]`` the turns, ``Capability[Client]`` exactly one capability its client
-    speaks, ``Capability[Client] | None`` at most one, and ``list[Capability[Client]]`` all of
-    them. A task that cannot supply them is refused before the agent runs.
-    """
+    """What an agent sees of one task besides its ``__call__`` arguments: the trace it writes."""
 
     trace: Trace
 

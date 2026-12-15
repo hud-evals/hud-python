@@ -120,7 +120,6 @@ class RegistryEnvironment(BaseModel):
 
 
 def _dockerignore_re(pattern: str) -> re.Pattern[str]:
-    """Compile one ``.dockerignore`` glob: ``*`` is one segment, ``**`` is any depth."""
     if pattern.startswith("/"):
         pattern, anchored = pattern[1:], True
     else:

@@ -173,12 +173,7 @@ async def make_request(
     client: httpx2.AsyncClient | None = None,
     reply: type[T] | None = None,
 ) -> Any:
-    """Send an authenticated request to the HUD API; return the body as ``reply``, or its JSON.
-
-    Retries 429/502/503/504 and network errors, honoring ``Retry-After``. Raises
-    ``HudTimeoutError`` on a timeout, ``HudNetworkError`` past the retries, ``HudReplyError``
-    for a body that is not a ``reply``, and ``HudRequestError`` otherwise.
-    """
+    """Send an authenticated request to the HUD API; return the body as ``reply``, or its JSON."""
     headers = {"Authorization": f"Bearer {api_key}"}
     attempt = 0
     should_close_client = False

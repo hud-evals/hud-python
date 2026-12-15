@@ -63,7 +63,7 @@ The shell case is built in via [`Workspace`](#workspace), so you rarely call thi
 | `client_key` | `str \| None` | Private key *content*; authenticates across a container boundary. |
 | `client_key_path` | `str \| None` | Path to a key file; only works when client and daemon share a filesystem. |
 | `shell` | `str \| None` | Remote shell type (`bash` / `powershell` / `cmd`); auto-detected from `sys.platform`. |
-| `cwd` | `str \| None` | Absolute path sessions start in (the served workspace). File helpers anchor absolute paths to it. |
+| `cwd` | `str \| None` | Absolute path sessions start in (the served workspace), as sessions see it. File helpers anchor absolute paths to it. |
 | `isolation` | `"bwrap" \| "none" \| None` | The sandbox the workspace actually granted its sessions. |
 | `process_connections` | `bool` | Whether the daemon accepts connections bound to a single process (`SSHClient.create_process(..., connections=...)`). Default `False`. |
 
@@ -249,8 +249,14 @@ Spinning up a capability is the environment side. The harness side is the mirror
 | Client | Protocol |
 |--------|----------|
 | `SSHClient` | `ssh` (`.conn` for commands/forwarding; `.read_bytes()`, `.read_text()`, `.write_text()`, and `.listdir()` for files) |
-| `MCPClient` | `mcp` |
+| `MCPClient` | `mcp` (`.list_tools()`; `.call_tool(name, arguments)` returns a `ToolResult` without checking it against the tool's output schema) |
 | `RFBClient` | `rfb` |
+
+A `Connection` (`hud.capabilities`) is an authenticated HTTP endpoint that a single process started
+over `ssh` reaches: `Connection(name, capability, url, headers)`, where `capability` names the `ssh`
+capability. Pass it to `SSHClient.create_process(command, connections=[...])`. The process calls
+`connection.client_url` and never sees the header values. An `ssh` capability without
+`process_connections` refuses connections with `ValueError`.
 
 The built-in CLI agents reach these through their own CLI (see [Agents](/v6/reference/agents)). To write your own harness, attach to the capability you need and define your tool spec.
 
@@ -299,7 +305,7 @@ For a complete repository workspace with hidden-test grading, run `hud init my-c
 | `host` | `str` | SSH bind host. Default `"127.0.0.1"`. |
 | `port` | `int` | SSH bind port (`0` binds an ephemeral port). Default `0`. |
 | `user` | `str` | SSH username. Default `"agent"`. |
-| `shell_uid` | `int \| None` | When serving as root, run every agent command as this uid/gid with cleared supplementary groups and `no_new_privs`. Only the workspace directory itself is handed to the uid at start (O(1)); own pre-staged content via `COPY --chown` or task setup. Default `None`. |
+| `shell_uid` | `int \| None` | When serving as root on Linux, run every agent command as this uid/gid with cleared supplementary groups and `no_new_privs`. Not serving as root, it has no effect; as root on another platform, `start` refuses. Only the workspace directory itself is handed to the uid at start (O(1)); own pre-staged content via `COPY --chown` or task setup. Default `None`. |
 | `shell_gid` | `int \| None` | Group for agent commands when `shell_uid` drops them. Defaults to `shell_uid`. |
 | `hand_over_root` | `bool` | Hand the root directory to `shell_uid` at start. Set `False` when the image already set its owner. Default `True`. |
 | `require_isolation` | `bool` | Refuse to start unless `bwrap` can sandbox sessions, instead of running them unisolated. Default `False`. |
@@ -312,9 +318,22 @@ For a complete repository workspace with hidden-test grading, run `hud init my-c
 | `await ws.start()` | Start the SSH accept loop (idempotent). |
 | `await ws.stop()` | Stop accepting sessions and release the socket. |
 | `ws.capability(name="shell")` | The resolved `ssh` `Capability` (materializes keys, binds the socket). |
+| `await ws.run(command, ...)` | Run a command against the workspace and return its `ProcessResult` (`returncode`, `stdout`, `stderr`, `timed_out`); see below. |
+| `await ws.discard_sandbox()` | Tear the sandbox down, ending everything still running in it, detached processes included. The next session or command starts a fresh one. |
 | `ws.tracks_files` | Whether this workspace tracks file changes. |
 | `ws.ssh_url` / `ws.ssh_host_pubkey` / `ws.ssh_client_key_path` / `ws.ssh_user` | Connection address, host key, client key path, and username. |
 | `ws.bwrap_available` | Whether `bwrap` isolation is active. |
+
+`ws.run(command, *, isolated=False, mounts=None, env=None, cwd=None, identity="workspace", allowed_hosts=(), max_wait=None, writable_hosts=False)`
+runs a command, such as a grader's test suite, against the workspace and needs `bwrap`. The command
+sees the workspace's files and shares the sandbox's processes and network, so it can observe the
+agent's processes and reach services the agent started. In a workspace with its own network,
+`allowed_hosts` lists the hosts it may reach, for its lifetime only: none by default, the sessions'
+allowlist with `None`. `isolated=True` gives it no network at all. `mounts` replaces the sessions'
+mounts, and `writable_hosts=True` gives it a private, disposable copy of the workspace's hosts file.
+`identity` defaults to the sessions' shell identity; `None` keeps the server's, and another uid or
+`(uid, gid)` needs a root server unless it is the server's own. After `max_wait` seconds the command
+is stopped and `timed_out` is set.
 
 A `Mount` (`hud.environment`) configures a single bwrap mount, `Mount(kind, src, dst, optional, mode)`, where `kind` is one of `ro`, `rw`, `tmpfs`, `symlink`, `proc`, `dev`. `optional` (skip a missing `src`) applies to `ro` and `rw`, and `mode` (permission bits) to `tmpfs`; either on another kind raises `ValueError`.
 

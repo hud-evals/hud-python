@@ -17,7 +17,6 @@ logger = logging.getLogger(__name__)
 
 
 def _chords(text: str) -> list[list[str]]:
-    """``text`` in xdotool key syntax: space-separated presses, ``+`` binding a chord."""
     presses = re.sub(r"\s*\+\s*", "+", text).split()
     return [
         chord for press in presses if (chord := [keysym(key) for key in press.split("+") if key])

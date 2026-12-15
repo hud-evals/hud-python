@@ -1,8 +1,3 @@
-"""A/B the Daytona warm-pool effect on sandbox spin-up.
-
-    PYTHONPATH=. uv run bench/warmpool.py --n 8
-"""
-
 from __future__ import annotations
 
 import argparse

@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
 
 class ClientMessage(IntEnum):
-    """RFB client-to-server message types (RFC 6143, section 7.5)."""
-
     SET_PIXEL_FORMAT = 0
     SET_ENCODINGS = 2
     FRAMEBUFFER_UPDATE_REQUEST = 3

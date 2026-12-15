@@ -1,12 +1,3 @@
-"""Daytona warm pools: create one, wait until it is genuinely full, drop it.
-
-Warm pools are absent from the high-level ``daytona`` SDK; they live in the
-generated client (``WarmPoolsApi``). A pool's own ``current_size`` reports full
-before the sandboxes exist, so ``wait_full`` counts real sandboxes instead.
-Counting them needs ``include_warm=True``: ``list_sandboxes`` excludes unclaimed
-pool members by default, so a naive count stays at 0.
-"""
-
 from __future__ import annotations
 
 import asyncio

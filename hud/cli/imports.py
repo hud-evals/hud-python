@@ -98,10 +98,7 @@ def upload_bundle(
     content_type: str,
     on_progress: Callable[[int], None] | None = None,
 ) -> str:
-    """Store a local bundle in the caller's data store and return its file id once ready.
-
-    ``on_progress`` receives each sent chunk's size.
-    """
+    """Store a local bundle in the caller's data store and return its file id once ready."""
     size = path.stat().st_size
     reserved = platform.post(
         "/imports/uploads",

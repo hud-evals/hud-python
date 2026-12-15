@@ -17,15 +17,7 @@ def load_environment(
     name: str | None = None,
     args: dict[str, Any] | None = None,
 ) -> Environment:
-    """Resolve an environment reference to the one ``Environment`` it names.
-
-    A source path (a ``.py`` file, a name with a ``.py`` file beside it, or a
-    directory) is scanned for ``Environment`` instances and for environments bound to
-    exported tasks; ``name`` selects among them by module attribute or
-    ``Environment.name``. A dotted module name, or a package named without a ``/`` and
-    given ``name`` or ``args``, reads attribute ``name`` (default ``env``): an
-    ``Environment``, or a factory called with ``args``. Raises when nothing resolves.
-    """
+    """Resolve an environment reference to the one ``Environment`` it names."""
     path = Path(target)
     if not path.exists() and path.suffix != ".py" and Path(f"{target}.py").exists():
         path = Path(f"{target}.py")

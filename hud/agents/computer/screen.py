@@ -135,11 +135,7 @@ class Screen:
         button: Button = "left",
         hold_keys: Iterable[str] = (),
     ) -> None:
-        """Press ``button`` at ``path[0]``, move through each later point, then release.
-
-        Paced, because pages render at low frame rates and sample pointer state per frame: they
-        must see the press before movement starts, and read a one-frame burst as a click.
-        """
+        """Press ``button`` at ``path[0]``, move through each later point, then release."""
         index = _BUTTON_INDEX[button]
         with self.client.holding_keys(*hold_keys):
             x, y = path[0]

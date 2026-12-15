@@ -312,11 +312,7 @@ class ComposeConfig(BaseModel):
             current = mode.removeprefix("service:")
 
     def healthchecked_services(self) -> list[str]:
-        """Services startup waits on: started by default and declaring a live healthcheck.
-
-        Naming a profiled or zero-scale service in ``up`` would start it, and
-        ``up --wait`` fails on a service that exits, so only these are awaited.
-        """
+        """Services startup waits on: started by default and declaring a live healthcheck."""
         return [
             name
             for name, service in self.services.items()

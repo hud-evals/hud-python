@@ -25,12 +25,7 @@ class BundleError(ValueError): ...
 
 
 def pack_bundle(paths: Sequence[Path], destination: Path) -> int:
-    """Zip each folder under its own name into ``destination``; returns how many files it holds.
-
-    Files go in unchanged so the import computes Harbor's task digests. Like
-    Harbor's packager, symlinked files are stored by content and symlinked
-    folders are skipped.
-    """
+    """Zip each folder under its own name into ``destination``; returns how many files it holds."""
     folders: dict[str, Path] = {}
     for path in paths:
         if not path.is_dir():

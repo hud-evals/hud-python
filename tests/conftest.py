@@ -107,8 +107,6 @@ class Result:
 
 
 class Hud:
-    """``hud`` bound to a working directory and a terminal width. Use the ``hud`` fixture."""
-
     def __init__(self, cwd: Path, *, python: Path | None = None, columns: int = 120) -> None:
         self.cwd = cwd
         self.python = str(python) if python is not None else sys.executable

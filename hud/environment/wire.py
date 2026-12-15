@@ -176,11 +176,7 @@ async def call(
     msg_id: int,
     max_bytes: int,
 ) -> Result:
-    """Send one request on ``streams`` and return its reply as ``result``.
-
-    Raises ``HudProtocolError`` for an error or misshapen reply, ``EOFError`` when the stream
-    closes, and ``InvalidFrameError`` for a reply to another request.
-    """
+    """Send one request on ``streams`` and return its reply as ``result``."""
     name = str(method)
     reader, writer = streams
     request = {

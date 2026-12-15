@@ -442,8 +442,6 @@ class _Forward(socketserver.BaseRequestHandler):
 
 
 class _Severable(socketserver.TCPServer):
-    """A stream server whose ``server_close`` also cuts the connections it accepted."""
-
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._open: set[socket.socket] = set()
         self._open_lock = threading.Lock()
@@ -655,11 +653,7 @@ class ConnectionRelay:
 
 
 class Egress:
-    """A workspace's routes out, and the policy applied to them.
-
-    ``socket_dir`` must be invisible to the workspace, or its sockets would be a route
-    around the policy.
-    """
+    """A workspace's routes out, and the policy applied to them."""
 
     def __init__(
         self,

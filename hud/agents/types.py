@@ -43,11 +43,7 @@ class AgentConfig(BaseModel):
 
 
 class ClaudeCLIConfig(AgentConfig):
-    """Claude Code settings; ``env`` adds variables, such as model tiers, to the CLI's environment.
-
-    ``env`` reaches the CLI as given, inside the workspace, and travels with the serialized
-    config. No key may name a variable the agent sets; names compare case-insensitively.
-    """
+    """Claude Code settings; ``env`` adds variables, such as model tiers, to the CLI."""
 
     system_prompt: str | None = None
     model_name: str = "Claude CLI"
@@ -72,11 +68,7 @@ class ClaudeCLIConfig(AgentConfig):
 
 
 class CodexCLIConfig(AgentConfig):
-    """Codex CLI settings; ``sandbox`` does not apply under an inference connection.
-
-    Under one, the workspace isolates the process, since Codex's own sandbox would block the
-    relay socket. Without injected credentials, the environment's own Codex login applies.
-    """
+    """Codex CLI settings; ``sandbox`` does not apply under an inference connection."""
 
     model_name: str = "Codex CLI"
     model: str = "gpt-6-luna"
@@ -85,15 +77,7 @@ class CodexCLIConfig(AgentConfig):
 
 
 class PiConfig(AgentConfig):
-    """Pi's config: ``model`` over Chat Completions, via the HUD gateway or ``OPENAI_BASE_URL``.
-
-    ``system_prompt`` is appended to Pi's own, and ``completion_kwargs`` is merged into every
-    request body with ``extra_body`` entries at the top level. ``model_info`` holds Pi's
-    ``models.json`` fields for ``model``; its ``input`` must include ``"image"`` when the
-    environment has an ``rfb`` screen. ``extensions`` maps a file name to a Pi extension's source.
-    ``checkpoint`` is the checkpoint of ``model`` the HUD gateway routes to, rather than its
-    active one.
-    """
+    """Pi's config: ``model`` over Chat Completions, via the HUD gateway or ``OPENAI_BASE_URL``."""
 
     model_name: str = "Pi"
     model: str = "deepseek/deepseek-v4.1-flash"
@@ -143,10 +127,7 @@ class Citation(BaseModel):
 
 
 class Sample(BaseModel):
-    """One generation's prompt and output tokens, recorded only by trainable backends.
-
-    ``output_logprobs`` are under the sampling policy.
-    """
+    """One generation's prompt and output tokens, recorded only by trainable backends."""
 
     prompt_token_ids: list[int] = Field(default_factory=list[int])
     output_token_ids: list[int] = Field(default_factory=list[int])
@@ -183,10 +164,7 @@ class AgentStep(Step[StepSource]):
 
 
 class ToolStep(Step[StepSource]):
-    """One tool call and its result.
-
-    A failed call is ``result.isError``; the step's ``error`` is for harness faults.
-    """
+    """One tool call and its result."""
 
     source: StepSource = "tool"
     call: ToolCall | None = None

@@ -266,7 +266,6 @@ def _is_closed(conn: asyncssh.SSHClientConnection) -> bool:
 
 
 def _powershell(script: str) -> str:
-    """Wrap a script as ``-EncodedCommand``, which no command-line splitting or quoting alters."""
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     return f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"
 

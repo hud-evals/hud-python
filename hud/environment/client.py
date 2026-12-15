@@ -248,11 +248,7 @@ class HudClient:
 
 @asynccontextmanager
 async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
-    """Open a session on the environment ``runtime`` places.
-
-    Retries until the environment answers ``hello``, up to ``runtime.ready_timeout``. A failed
-    heartbeat cancels the body and raises its error.
-    """
+    """Open a session on the environment ``runtime`` places."""
     dial = dialer(runtime.url, runtime.headers)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + runtime.ready_timeout

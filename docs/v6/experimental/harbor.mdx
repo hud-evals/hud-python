@@ -125,6 +125,8 @@ The adapter handles:
 - the Compose variables Harbor defines (`CONTEXT_DIR`, `MAIN_IMAGE_NAME`,
   `CPUS`, `MEMORY`, `PREBUILT_IMAGE_NAME`) and literal
   `[environment.env]` values, which take precedence over the project `.env`;
+  a variable Harbor defines takes precedence over a literal value of the
+  same name;
 - Compose sidecars, including ones that expose no TCP ports;
 - HTTP MCP servers (`sse` and `streamable-http`), healthchecks, network modes,
   allowlists, phase users, environment variables, and placement requirements;

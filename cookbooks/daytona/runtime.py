@@ -1,12 +1,3 @@
-"""A HUD runtime that runs each rollout in a fresh Daytona sandbox.
-
-Daytona does not run a snapshot's CMD, starts a session in ``~`` rather than the
-image's WORKDIR, and exposes sandbox ports only as HTTPS previews, so this runtime
-starts ``hud serve`` itself and forwards a local port to it over SSH. Credentials
-come from the environment: ``DAYTONA_API_KEY``, or ``DAYTONA_JWT_TOKEN`` with
-``DAYTONA_ORGANIZATION_ID``.
-"""
-
 from __future__ import annotations
 
 import asyncio

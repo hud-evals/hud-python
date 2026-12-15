@@ -71,8 +71,6 @@ class _Finding:
 
 @dataclass(frozen=True)
 class _Presentation:
-    """How one QA result reads."""
-
     kind: Literal["pending", "result", "unknown"]
     verdict: str
     summary: str | None = None
@@ -90,7 +88,6 @@ def _confidence(metadata: dict[str, Any]) -> str | None:
 
 
 def _from_result(result: dict[str, Any]) -> _Presentation:
-    """Read a ``qa_agent_result.v1`` result, the one shape the QA API returns."""
     summary = result.get("summary")
     return _Presentation(
         "result",

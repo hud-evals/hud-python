@@ -1,5 +1,3 @@
-"""Every ``hud init`` template, from ``hud init`` to a graded rollout, the way a user takes it."""
-
 from __future__ import annotations
 
 import asyncio

@@ -176,12 +176,7 @@ class PiEvents:
 
 
 class PiAgent(CLIAgent[PiConfig]):
-    """Runs ``pi --mode json`` in the environment's workspace over SSH.
-
-    Pi reads a throwaway agent directory, so the workspace user's Pi login and settings stay
-    out of the run, and it trusts the workspace's own ``.pi`` resources, which belong to the
-    environment.
-    """
+    """Runs ``pi --mode json`` in the environment's workspace over SSH."""
 
     config_cls = PiConfig
     provider = "openai"

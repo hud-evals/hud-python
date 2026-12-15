@@ -1,8 +1,3 @@
-"""What every runtime owes a rollout: it places the environment, carries the control
-channel's frames to it and tears it down, whether the run ends, the env cannot serve,
-or the rollout is cancelled.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -264,8 +259,6 @@ async def test_cancelling_a_rollout_propagates_and_leaves_nothing_behind(
 async def test_a_verifier_in_its_own_sandbox_receives_the_actors_session_files(
     link: bool, reward: float, runtime: str, request: pytest.FixtureRequest
 ) -> None:
-    """The verifier's own limits give it its own sandbox, so the actor's files must move;
-    a session holding anything but files and directories does not."""
     row = Task.model_validate(
         {
             "env": "sessions",

@@ -196,13 +196,7 @@ class Runtime:
 
 
 class Shared:
-    """Lease provider: at most ``width`` rollouts share each task placement.
-
-    One host per environment and runtime config boots on its first lease and
-    lives for the ``async with`` scope, or until its run timeout, when the next lease
-    boots a fresh one. Excess leases wait for a slot. ``Taskset.run`` opens the scope
-    for one call; open it yourself to keep the host warm across calls.
-    """
+    """Lease provider: at most ``width`` rollouts share each task placement."""
 
     def __init__(self, inner: Provider, *, width: int) -> None:
         if width < 1:

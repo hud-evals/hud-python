@@ -29,7 +29,6 @@ CAP_NET_ADMIN, CAP_NET_RAW, CAP_SYS_ADMIN = 12, 13, 21
 
 
 def traversable_tempdir() -> Path:
-    """A directory under /tmp that another identity can traverse."""
     parent = Path(tempfile.mkdtemp(dir="/tmp"))
     os.chmod(parent, 0o755)
     return parent
@@ -408,7 +407,6 @@ async def test_the_sandbox_keeps_every_id_the_container_has(tmp_path: Path) -> N
 @pytest.mark.e2e
 @pytest.mark.sandbox
 async def test_a_task_image_without_util_linux_runs_its_processes_dropped() -> None:
-    """A view built from a minimal image (busybox, alpine, distroless) has no setpriv."""
     busybox = shutil.which("busybox")
     assert busybox is not None, "the sandbox lane installs busybox-static"
     parent = traversable_tempdir()

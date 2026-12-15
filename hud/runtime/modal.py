@@ -114,11 +114,7 @@ class ModalEndpoint(Runtime):
 
 
 class ModalRuntime:
-    """Each acquisition creates a fresh Modal ``Sandbox``, terminated on exit.
-
-    ``image_name`` names a published image; an ``image`` is built once, on first use.
-    Requires the ``modal`` extra and a configured Modal token.
-    """
+    """Each acquisition creates a fresh Modal ``Sandbox``, terminated on exit."""
 
     def __init__(
         self,

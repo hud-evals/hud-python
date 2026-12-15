@@ -1,21 +1,3 @@
-"""``harbor.adapt`` over case directories of Harbor tasks.
-
-Each directory under ``cases/`` is a Harbor dataset; adaptation runs against the
-local Docker daemon. Every case is held to what holds for any dataset (rows that
-match the written ``tasks.json``, environments copied whole, Compose projects
-that resolve, no host secret written out) and to its ``expected.toml``, whose
-keys are all optional:
-
-- ``findings``: ``[task, code]`` for each finding adaptation reports;
-- ``mentions`` and ``mentions_off_amd64``: per task, text its finding messages
-  contain (the second exactly when the Docker daemon is not amd64);
-- ``projects``: the tasks that share one project, by environment;
-- ``task.<slug>``: dotted paths into the row's observed fields (``placement``,
-  ``agent_config``, ``task``, ``service_access``, ``services``,
-  ``verifier.runtime_config``, ``links``), each equal to its value;
-- ``base``: another case this one starts from (``assemble_case``).
-"""
-
 from __future__ import annotations
 
 import json
@@ -46,7 +28,6 @@ def load_case(case: str, tmp_path: Path, hud_env: HudEnv) -> Path:
 
 
 def placement(config: RuntimeConfig | None) -> dict[str, Any]:
-    """A runtime config's resources and limits, as the platform reads them."""
     if config is None:
         return {}
     return config.model_dump(mode="json", exclude_none=True, include={"resources", "limits"})

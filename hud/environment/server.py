@@ -108,8 +108,6 @@ async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, me
 
 @final
 class _Connection:
-    """One control connection, and the session its first ``hello`` opened, closed with it."""
-
     def __init__(
         self, env: Environment, sessions: dict[str, Session], writer: asyncio.StreamWriter
     ) -> None:
@@ -291,11 +289,7 @@ async def _stream(
 async def bind(
     env: Environment, host: str = "127.0.0.1", port: int = 0
 ) -> AsyncGenerator[asyncio.Server]:
-    """Accept control connections for the started ``env`` until the block exits.
-
-    A ``tunnel.open`` first frame opens a capability stream; any other begins a control
-    session. On exit, open sessions close, cancelling their tasks.
-    """
+    """Accept control connections for the started ``env`` until the block exits."""
     sessions: dict[str, Session] = {}
     handlers: set[asyncio.Task[None]] = set()
 

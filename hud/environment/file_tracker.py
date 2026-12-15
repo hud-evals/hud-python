@@ -525,11 +525,6 @@ class FileTracker:
         return False
 
     def _collect_gitignore_patterns(self) -> list[str]:
-        """Read the root ``.gitignore`` only.
-
-        ``_matches`` applies patterns tree-wide, so a nested ``.gitignore``'s rules would
-        wrongly apply everywhere.
-        """
         root_gitignore = self._root / ".gitignore"
         if not root_gitignore.is_file():
             return []

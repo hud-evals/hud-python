@@ -110,11 +110,7 @@ class Grade(BaseModel):
 
 
 class Grader:
-    """Async base class for reusable graders.
-
-    Subclasses implement ``compute_score`` (async). ``grade`` runs it, applies the caller's
-    ``weight`` and optional ``name``, and records the call's parameters in ``info``.
-    """
+    """Async base class for reusable graders."""
 
     name: str = "BaseGrader"
 

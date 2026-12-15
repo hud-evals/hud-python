@@ -100,11 +100,7 @@ def load_module(path: str | Path) -> ModuleType:
 
 
 def iter_modules(path: str | Path) -> Iterator[ModuleType]:
-    """Import a ``.py`` file, or every ``.py`` in a directory, yielding modules.
-
-    A file import fails loudly. Directory scans skip packaging/test scaffolding
-    and files that raise ``ImportError``, and use Python's module cache.
-    """
+    """Import a ``.py`` file, or every ``.py`` in a directory, yielding modules."""
     target = Path(path).resolve()
     if target.is_file():
         yield load_module(target)

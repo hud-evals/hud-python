@@ -1,8 +1,3 @@
-"""Enter a workspace sandbox and run a command there, dropping privileges on the way in.
-
-It starts once per sandboxed process, so it imports only what it uses.
-"""
-
 import ctypes
 import errno
 import os
@@ -24,12 +19,6 @@ def _check(libc: ctypes.CDLL, result: int) -> None:
 
 
 def _join(libc: ctypes.CDLL, descriptors: dict[str, int]) -> None:
-    """Join every namespace in ``descriptors``, the user namespace the way nsenter does.
-
-    Joined first, a user namespace leaves no capability to join the others;
-    joined last, it may be the one that grants them. So join the others
-    where they already can be, then the user namespace, then the rest.
-    """
     pending = [
         kind
         for kind in _NAMESPACES
@@ -42,10 +31,6 @@ def _join(libc: ctypes.CDLL, descriptors: dict[str, int]) -> None:
 
 
 def _continue_as_child() -> None:
-    """Fork, so the command starts in the joined pid namespace; relay its end.
-
-    Joining a pid namespace places only children in it.
-    """
     child = os.fork()
     if child == 0:
         return

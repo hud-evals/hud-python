@@ -44,11 +44,7 @@ GATEWAY_MAX_RETRIES = 6
 
 
 def build_gateway_client() -> AsyncOpenAI:
-    """An OpenAI SDK client pointed at the HUD gateway, with trace headers attached.
-
-    At capacity the gateway answers 503 with ``Retry-After``; the client waits it out up to
-    ``GATEWAY_MAX_RETRIES`` times, more than the SDK's default of two.
-    """
+    """An OpenAI SDK client pointed at the HUD gateway, with trace headers attached."""
     platform = PlatformClient.from_settings()
     return AsyncOpenAI(
         api_key=platform.require_key(),

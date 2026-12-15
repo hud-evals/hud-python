@@ -81,11 +81,6 @@ def create_computer_mcp(rfb: RFBClient, screenshot_encoding: ScreenshotEncoding)
 
 @final
 class _BridgeSettings(HudSettings):
-    """What ``bridge_computer_mcp`` hands its child, through the environment rather than argv.
-
-    Argv is visible to every user of the host, and a capability's params can hold credentials.
-    """
-
     capability: str = Field(validation_alias=RFB_CAPABILITY_ENV)
     screenshot_encoding: str = Field(validation_alias=SCREENSHOT_ENCODING_ENV)
 

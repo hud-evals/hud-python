@@ -30,10 +30,7 @@ class Job:
 
     @property
     def reward(self) -> float:
-        """Mean reward over traces whose grade is not an error.
-
-        Raises ``ValueError`` when there is none; check ``errors`` first.
-        """
+        """Mean reward over traces whose grade is not an error."""
         graded = [trace.reward for trace in self.traces if not trace.grade.is_error]
         if not graded:
             raise ValueError(

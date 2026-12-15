@@ -1,5 +1,3 @@
-"""Verifier tasks: an agent-less second task whose grade is the run's grade of record."""
-
 from __future__ import annotations
 
 import asyncio

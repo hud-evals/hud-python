@@ -18,11 +18,7 @@ _HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 @final
 @dataclass(frozen=True, slots=True)
 class Connection:
-    """An authenticated HTTP endpoint only one bound process reaches.
-
-    The process gets ``client_url``, never the header values. A runtime that cannot bind a
-    connection to one process must refuse it.
-    """
+    """An authenticated HTTP endpoint only one bound process reaches."""
 
     name: str
     capability: str

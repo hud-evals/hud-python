@@ -15,12 +15,7 @@ ConfigT_co = TypeVar("ConfigT_co", bound=AgentConfig, covariant=True, default=Ag
 
 
 class Agent(ABC, Generic[ConfigT_co]):
-    """Drives a live ``Run``, recording its trajectory and final answer.
-
-    The parameters of ``__call__`` after ``run`` are its contract (see ``Run``). The rollout reads
-    their annotations at runtime, so every type they name other than ``Run`` must be imported at
-    runtime in the agent's module. One instance drives many concurrent rollouts; ``config`` is the identity ``dump`` and ``load`` round-trip.
-    """
+    """Drives a live ``Run``, recording its trajectory and final answer."""
 
     config_cls: ClassVar[type[AgentConfig]] = AgentConfig
     config: ConfigT_co

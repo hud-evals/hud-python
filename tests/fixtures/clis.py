@@ -222,8 +222,6 @@ sys.exit(behavior.get("exit", 0))
 
 
 class McpCall(TypedDict):
-    """A tool call the stub makes on the MCP server the CLI was configured with."""
-
     name: str
     tool: str
     arguments: dict[str, Any]
@@ -299,7 +297,6 @@ class Stub:
         return [json.loads(path.read_text()) for path in sorted(self.captures_dir.glob("*.json"))]
 
     def shell_env(self, *, path: str | None = None) -> dict[str, str]:
-        """The shell env: this process's agent variables blanked, ``path`` last on ``PATH``."""
         home = self.root / "home"
         home.mkdir(parents=True, exist_ok=True)
         search = path or f"{self.bin}:/usr/local/bin:/usr/bin:/bin"

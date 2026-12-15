@@ -100,10 +100,6 @@ def _guarded_process_argv(
     *,
     identity: tuple[int, int] | None,
 ) -> list[str]:
-    """``argv`` under the process-connection guard, which drops it to ``identity`` once guarded.
-
-    The guard itself stays out of reach of the identity it drops to.
-    """
     return [
         interpreter,
         guard.sandbox_helper,
@@ -447,7 +443,6 @@ _SANDBOX_HOLDER = ["sh", "-c", "echo ready; exec sleep 2147483647"]
 
 
 def _without_harness_config(environ: Mapping[str, str]) -> dict[str, str]:
-    """The serving process's environment, minus HUD's own configuration."""
     return {key: value for key, value in environ.items() if not key.startswith("HUD_")}
 
 
@@ -468,12 +463,6 @@ def _set_winsize(fd: int, width: int, height: int, pixwidth: int, pixheight: int
 
 
 def _ctty_argv() -> list[str]:
-    """Claim the session's terminal as its controlling terminal, for ``/dev/tty`` and job control.
-
-    ``setsid`` forks when its caller already leads a process group, as an unsandboxed
-    session does; ``--wait`` relays the child's exit status there. macOS ships no
-    ``setsid``, so sessions there get a tty without a controlling terminal.
-    """
     setsid = shutil.which("setsid")
     return [setsid, "--wait", "-c"] if setsid else []
 
@@ -500,13 +489,7 @@ def _payload_argv(
 
 
 class Workspace:
-    """A directory served over bubblewrap-isolated SSH as an ``ssh`` capability.
-
-    ``env.workspace(root)`` attaches one; construction writes nothing. As root on Linux,
-    ``shell_uid`` and ``shell_gid`` drop agent sessions to that identity (off root they do
-    nothing; as root elsewhere ``start`` refuses), and unless ``hand_over_root`` is false the
-    root directory is handed to that uid.
-    """
+    """A directory served over bubblewrap-isolated SSH as an ``ssh`` capability."""
 
     def __init__(
         self,
@@ -582,12 +565,7 @@ class Workspace:
 
     @contextlib.asynccontextmanager
     async def visiting(self, allowed: Collection[str] | None) -> AsyncGenerator[dict[str, str]]:
-        """A way out for a process joining this network without being a session.
-
-        Yields the proxy variables it should run under, enforcing ``allowed`` rather
-        than the sessions' allowlist; ``None`` shares the sessions' way out. A
-        separate way out stays open only while the context is, on a port of its own.
-        """
+        """A way out for a process joining this network without being a session."""
         if await self.sandbox_pid() is None or not self.owns_netns:
             yield {}
             return
@@ -844,21 +822,7 @@ class Workspace:
         scope: Literal["session", "environment"] = "session",
         writable_hosts: bool = False,
     ) -> ProcessResult:
-        """Run a captured command against this workspace.
-
-        The command gets a fresh mount namespace over the same filesystem and
-        joins the persistent sandbox's PID and network namespaces, so it can
-        observe agent processes and reach services the agent started. The
-        trusted namespace host remains outside the agent-visible PID namespace.
-        ``allowed_hosts`` opens an authenticated egress policy only for the
-        command's lifetime. ``isolated=True`` gives it a fresh no-network
-        namespace instead. ``mounts`` can replace the session's mounts where
-        an operation is allowed to see paths hidden from sessions.
-        ``writable_hosts`` gives a trusted command a private, disposable copy
-        of the workspace's hosts file. ``identity`` defaults to the sessions'
-        shell identity; another uid or ``(uid, gid)`` needs a root server unless
-        it is the server's own, and ``None`` keeps the server's.
-        """
+        """Run a captured command against this workspace."""
         bwrap = self._bwrap
         if bwrap is None:
             raise RuntimeError("workspace commands require bwrap")
@@ -990,13 +954,6 @@ class Workspace:
         mounts: Sequence[Mount] | None = None,
         session: bool = False,
     ) -> list[str]:
-        """Argv for a bwrap that builds a view and holds it with ``_SANDBOX_HOLDER``.
-
-        Nothing else runs under bwrap: processes enter the view with
-        ``entry_argv``. A ``session`` view binds the sandbox's shared tmpfs
-        directories in place of fresh tmpfs mounts. Every option here is one
-        bubblewrap 0.4 understands.
-        """
         if self._bwrap is None:
             raise RuntimeError("bwrap not available on this host")
         target_cwd = cwd if cwd is not None else self._guest_path
@@ -1066,7 +1023,6 @@ class Workspace:
         *,
         no_new_privs: bool,
     ) -> Privileges:
-        """What a sandboxed process gives up as it enters the sandbox."""
         if identity == "workspace":
             return Privileges(no_new_privs=no_new_privs, identity=self._shell_identity())
         if identity is None:
@@ -1218,10 +1174,7 @@ class Workspace:
         return "no output"
 
     async def discard_sandbox(self) -> None:
-        """Tear the sandbox down, killing everything still running in it.
-
-        Detached processes end with it. The next session or command starts a fresh sandbox.
-        """
+        """Tear the sandbox down, killing everything still running in it."""
         bridge, self._bridge = self._bridge, None
         self._listening = set()
         if bridge is not None:
@@ -1243,12 +1196,6 @@ class Workspace:
             self._remove_shared_tmpfs()
 
     def _remove_shared_tmpfs(self) -> None:
-        """Delete the sandbox's shared tmpfs directories, whatever modes the agent left.
-
-        A rootless server owns what the sandbox wrote but cannot delete from a directory
-        it may not write, so every directory is made owner-writable first. Only called
-        once the sandbox's processes are gone, so nothing swaps a directory for a link.
-        """
         root = self._credentials_dir() / "tmpfs"
         if not root.exists():
             return
@@ -1277,7 +1224,6 @@ class Workspace:
             await self._namespace.terminate_sessions()
 
     def _credentials_dir(self) -> Path:
-        """The private directory holding the workspace's keys, outside the served root."""
         if self._cred_dir is None:
             if self._configured_cred_dir is not None:
                 self._configured_cred_dir.mkdir(parents=True, exist_ok=True)
@@ -1288,7 +1234,6 @@ class Workspace:
         return self._cred_dir
 
     def _write_hosts(self) -> Path:
-        """The workspace's own ``/etc/hosts``: the host's, plus its peers."""
         hosts_file = Path("/etc/hosts")
         local_aliases = {*self.local_aliases, socket.gethostname()}
         peer_names = {peer.name for peer in self.peers}

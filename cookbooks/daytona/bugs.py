@@ -1,10 +1,3 @@
-"""Generate graded variants of the calc debugging task.
-
-Each function is self-contained — no function calls another — so an injected bug
-fails only its own tests. That keeps difficulty a function of how many bugs are
-present rather than of which dependency chain happened to break.
-"""
-
 from __future__ import annotations
 
 import contextlib

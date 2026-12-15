@@ -1,10 +1,3 @@
-"""Delete leftover Daytona sandboxes and stale snapshots.
-
-    PYTHONPATH=. uv run bench/reap.py                       # list what would be deleted
-    PYTHONPATH=. uv run bench/reap.py --delete              # delete stranded sandboxes
-    PYTHONPATH=. uv run bench/reap.py --snapshots --delete  # also delete snapshots except the current hash
-"""
-
 from __future__ import annotations
 
 import argparse

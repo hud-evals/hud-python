@@ -27,7 +27,6 @@ IDENTITY = {
 
 @pytest.fixture
 def hud(tmp_path: Path) -> Hud:
-    """The ``hud`` CLI at a terminal width that keeps rendered rows on one line."""
     return Hud(tmp_path / "work", columns=96)
 
 
