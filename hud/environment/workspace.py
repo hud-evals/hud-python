@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ctypes
+import functools
 import json
 import logging
 import os
@@ -16,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import weakref
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
@@ -105,6 +107,14 @@ def _guarded_process_argv(
         "--",
         *argv,
     ]
+
+
+class _TrackedServer(asyncssh.SSHServer):
+    def __init__(self, connections: weakref.WeakSet[asyncssh.SSHServerConnection]) -> None:
+        self._connections = connections
+
+    def connection_made(self, conn: asyncssh.SSHServerConnection) -> None:
+        self._connections.add(conn)
 
 
 class _WindowsJob:
@@ -621,6 +631,7 @@ class Workspace:
         self._ssh_host_key_path = host_key_path
         self._ssh_authorized_client_keys = list(authorized_client_keys or [])
         self._acceptor: asyncssh.SSHAcceptor | None = None
+        self._connections: weakref.WeakSet[asyncssh.SSHServerConnection] = weakref.WeakSet()
         self._client_key_path: Path | None = None
         self._host_key: asyncssh.SSHKey | None = None
         self._host_pubkey_str: str | None = None
@@ -844,6 +855,7 @@ class Workspace:
                     sock=self._sock,
                     server_host_keys=[self._host_key],
                     authorized_client_keys=str(self._authorized_keys_path),
+                    server_factory=functools.partial(_TrackedServer, self._connections),
                     process_factory=self._handle_process,
                     line_editor=False,
                     keepalive_interval=30,
@@ -867,11 +879,20 @@ class Workspace:
         self._ft_host, self._ft_port = self._ft_server.sockets[0].getsockname()[:2]
 
     async def stop(self) -> None:
-        """Stop accepting SSH sessions and release the socket.
+        """End every SSH session, then tear down the sandbox and release the socket.
 
         Credentials stay on disk; a later ``start`` re-binds (fresh port
         unless one was pinned) and reuses them.
         """
+        if self._acceptor is not None:
+            self._acceptor.close()
+            for connection in list(self._connections):
+                connection.close()
+            await self._acceptor.wait_closed()
+            self._acceptor = None
+        elif self._sock is not None:
+            self._sock.close()
+        self._sock = None
         await self.discard_sandbox()
         if self._ft_server is not None:
             self._ft_server.close()
@@ -880,16 +901,6 @@ class Workspace:
             self._ft_server = None
             self._ft_host = self._ft_port = None
             self._file_tracker = None
-        if self._acceptor is not None:
-            self._acceptor.close()
-            # close() initiates shutdown; wait_closed() can hang on Windows when a
-            # client connection lingers, so bound it rather than block teardown.
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(self._acceptor.wait_closed(), 5.0)
-            self._acceptor = None
-        elif self._sock is not None:
-            self._sock.close()
-        self._sock = None
         self._bound_host = None
         self._bound_port = None
         if self._hosts_path is not None:
