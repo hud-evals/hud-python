@@ -82,6 +82,7 @@ dev = [
     "pytest>=8.1.1",
     "pytest-asyncio",
     "pytest-xdist",
+    "pytest-split",
     "pytest-timeout",
     "dirty-equals",
     "ty==0.0.108",
