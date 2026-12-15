@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import functools
 import json
 import logging
 from collections import deque
@@ -299,7 +298,7 @@ async def observation_observer(
             if not stop.is_set():
                 await publish("poll")
 
-    buffer.poll = functools.partial(publish, "poll")
+    buffer.poll = lambda: publish("poll")
     task = asyncio.create_task(poll_loop())
     try:
         yield
