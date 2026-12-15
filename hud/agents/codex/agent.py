@@ -309,8 +309,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
         else:
             env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
             cli = " ".join(shlex.quote(arg) for arg in args)
-            exec_ = "exec env " if connection is not None else ""
-            command = f'export PATH="$HOME/.local/bin:$PATH"; {exec_}{env_prefix} {cli}'
+            command = f'export PATH="$HOME/.local/bin:$PATH"; exec env {env_prefix} {cli}'
 
         events = CodexEvents(run, model=self.config.model, started_at=now_iso())
         yield CLILaunch(command, prompt, events.consume, events.finish)
