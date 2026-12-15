@@ -20,6 +20,8 @@ TASKSET_ID = "eeeeeeee-0000-4000-8000-000000000001"
 JOB_ID = "aaaaaaaa-0000-4000-8000-000000000001"
 HELLO_ID = "11111111-0000-4000-8000-000000000001"
 GREET_ID = "11111111-0000-4000-8000-000000000002"
+HELLO_VERSION = "33333333-0000-4000-8000-000000000001"
+GREET_VERSION = "33333333-0000-4000-8000-000000000002"
 FIRST_TRACE = "22222222-0000-4000-8000-000000000001"
 ORACLE_TRACE = "22222222-0000-4000-8000-000000000002"
 OUTPUT = "bundle.zip"
@@ -84,6 +86,25 @@ def page(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {"items": items, "total": len(items), "limit": 1000, "offset": 0}
 
 
+def version(system: str | None) -> dict[str, Any]:
+    origin = {"system": system, "external_id": "org/hello-world"} if system else None
+    return {
+        "task": {"id": HELLO_ID, "name": "hello"},
+        "version": {"environment": {"id": "env", "name": "hello", "origin": origin}},
+    }
+
+
+def rollout(trace_id: str, status: str, created_at: str) -> dict[str, Any]:
+    return {
+        "id": trace_id,
+        "job_id": JOB_ID,
+        "status": status,
+        "created_at": created_at,
+        "task_slug": "hello",
+        "task_version_id": HELLO_VERSION,
+    }
+
+
 @pytest.fixture
 def platform(signed_in: FakeServices) -> FakeServices:
     signed_in.route(
@@ -95,18 +116,35 @@ def platform(signed_in: FakeServices) -> FakeServices:
         f"/v2/tasksets/{TASKSET_ID}/tasks",
         json=page(
             [
-                {"id": HELLO_ID, "name": "hello", "external_id": "org/hello-world"},
-                {"id": GREET_ID, "name": "Greet the user!", "external_id": None},
+                {
+                    "id": HELLO_ID,
+                    "name": "hello",
+                    "external_id": "org/hello-world",
+                    "latest_version_id": HELLO_VERSION,
+                },
+                {
+                    "id": GREET_ID,
+                    "name": "Greet the user!",
+                    "external_id": None,
+                    "latest_version_id": GREET_VERSION,
+                },
             ]
         ),
     )
-    for task_id, name in [(HELLO_ID, "hello"), (GREET_ID, "greet")]:
+    for task_id, version_id, name in [
+        (HELLO_ID, HELLO_VERSION, "hello"),
+        (GREET_ID, GREET_VERSION, "greet"),
+    ]:
         signed_in.route(
             "api",
             "GET",
             f"/v2/tasks/{task_id}/archive",
             json=grant(signed_in, f"{name}.tar.gz", tarball(TASK_FILES)),
         )
+        signed_in.route(
+            "api", "GET", f"/v2/tasks/{task_id}/versions/{version_id}", json=version("harbor")
+        )
+    signed_in.route("api", "GET", "/v2/trace/{id}/info", json={"task_id": HELLO_ID})
     signed_in.route("api", "GET", f"/v2/jobs/{JOB_ID}", json={"id": JOB_ID, "name": "nightly run"})
     signed_in.route(
         "api",
@@ -114,8 +152,8 @@ def platform(signed_in: FakeServices) -> FakeServices:
         f"/v2/jobs/{JOB_ID}/traces",
         json=page(
             [
-                {"id": FIRST_TRACE, "status": "completed", "created_at": "2026-12-15T10:05:00Z"},
-                {"id": ORACLE_TRACE, "status": "error", "created_at": "2026-12-15T10:01:00Z"},
+                rollout(FIRST_TRACE, "completed", "2026-12-15T10:05:00Z"),
+                rollout(ORACLE_TRACE, "error", "2026-12-15T10:01:00Z"),
             ]
         ),
     )
@@ -151,7 +189,7 @@ def bundle(path: Path) -> dict[str, tuple[bytes, int]]:
 def test_tasks_and_a_jobs_rollouts_are_written_as_one_harbor_bundle(
     platform: FakeServices, hud: Hud
 ) -> None:
-    result = hud("harbor", "export", TASKSET_ID, "--job", JOB_ID, "-o", OUTPUT, "--json")
+    result = hud("export", TASKSET_ID, "--job", JOB_ID, "-o", OUTPUT, "--json")
 
     assert result.exit_code == 0, result
     files = bundle(hud.cwd / OUTPUT)
@@ -170,6 +208,7 @@ def test_tasks_and_a_jobs_rollouts_are_written_as_one_harbor_bundle(
         "n_total_trials": 2,
         "stats": {},
     }
+    assert result.json["format"] == "harbor"
     assert result.json["jobs"] == [{"job_id": JOB_ID, "folder": "nightly-run", "trials": 2}]
     assert result.json["left_out"] == []
     assert "signature" not in result.stdout + result.stderr
@@ -188,7 +227,7 @@ def test_what_hud_cannot_export_is_listed_and_the_rest_is_saved_with_exit_1(
     stopped = archive(ORACLE_TRACE, "stopped", summary="ATIF cannot express this trace")
     platform.route("api", "GET", f"/v2/trace/{ORACLE_TRACE}/archive", json=stopped)
 
-    result = hud("harbor", "export", TASKSET_ID, "--job", JOB_ID, "-o", OUTPUT, "--json")
+    result = hud("export", TASKSET_ID, "--job", JOB_ID, "-o", OUTPUT, "--json")
 
     assert result.exit_code == 1, result
     assert sorted(
@@ -203,6 +242,33 @@ def test_what_hud_cannot_export_is_listed_and_the_rest_is_saved_with_exit_1(
     assert json.loads(files["jobs/nightly-run/result.json"][0])["n_total_trials"] == 1
 
 
+@pytest.mark.parametrize(
+    ("argv", "task_id", "version_id", "named"),
+    [
+        ([TASKSET_ID], GREET_ID, GREET_VERSION, "Greet the user!"),
+        (["--job", JOB_ID], HELLO_ID, HELLO_VERSION, "hello"),
+    ],
+    ids=["taskset", "job"],
+)
+def test_hud_tasks_are_refused_before_anything_is_exported(
+    argv: list[str],
+    task_id: str,
+    version_id: str,
+    named: str,
+    platform: FakeServices,
+    hud: Hud,
+) -> None:
+    platform.route("api", "GET", f"/v2/tasks/{task_id}/versions/{version_id}", json=version(None))
+
+    result = hud("export", *argv, "-o", OUTPUT, "--json")
+
+    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
+    assert result.json["input"] == {"hud_tasks": [named]}
+    assert platform.requests("api", "POST", "/v2/trace/archives") == []
+    assert platform.requests("api", "GET", "/v2/tasks/{id}/archive") == []
+    assert not (hud.cwd / OUTPUT).exists()
+
+
 def test_a_job_with_rollouts_still_running_exports_nothing(
     platform: FakeServices, hud: Hud
 ) -> None:
@@ -213,7 +279,7 @@ def test_a_job_with_rollouts_still_running_exports_nothing(
         json=page([{"id": FIRST_TRACE, "status": "running", "created_at": "2026-12-15T10:05:00Z"}]),
     )
 
-    result = hud("harbor", "export", "--job", JOB_ID, "-o", OUTPUT, "--json")
+    result = hud("export", "--job", JOB_ID, "-o", OUTPUT, "--json")
 
     assert (result.exit_code, result.json["error"]) == (1, "conflict"), result
     assert platform.requests("api", "POST", "/v2/trace/archives") == []
@@ -238,7 +304,7 @@ def test_a_task_archive_with_an_unsafe_entry_writes_no_zip(
         json=grant(platform, "unsafe.tar.gz", task_archive),
     )
 
-    result = hud("harbor", "export", TASKSET_ID, "-o", OUTPUT, "--json")
+    result = hud("export", TASKSET_ID, "-o", OUTPUT, "--json")
 
     assert result.exit_code != 0, result
     assert "unsafe.tar.gz" in result.json["message"]
@@ -248,7 +314,7 @@ def test_a_task_archive_with_an_unsafe_entry_writes_no_zip(
 def test_an_existing_output_is_not_overwritten(platform: FakeServices, hud: Hud) -> None:
     (hud.cwd / OUTPUT).write_bytes(b"keep")
 
-    result = hud("harbor", "export", TASKSET_ID, "-o", OUTPUT, "--json")
+    result = hud("export", TASKSET_ID, "-o", OUTPUT, "--json")
 
     assert (result.exit_code, result.json["error"]) == (2, "usage"), result
     assert (hud.cwd / OUTPUT).read_bytes() == b"keep"

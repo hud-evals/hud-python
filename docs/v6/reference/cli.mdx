@@ -289,18 +289,22 @@ Exit code `1` means the import did not complete; tasks or trials it skipped are 
 without failing the command. See [Harbor import](/platform/harbor-import) for the zip layout, what
 an import creates, the report, and limits.
 
-Export a taskset's tasks and jobs' rollouts as one Harbor bundle zip:
+### `hud export`
+
+Export a taskset's tasks and jobs' rollouts as one bundle zip:
 
 ```bash
-hud harbor export tb2                                  # every task of the taskset
-hud harbor export tb2 --job <job-id>                   # its tasks and one job's trials
-hud harbor export --job <job-id> --job <job-id> -o runs.zip
+hud export tb2                                  # every task of the taskset
+hud export tb2 --job <job-id>                   # its tasks and one job's trials
+hud export --job <job-id> --job <job-id> -o runs.zip
 ```
 
-The taskset takes a name or ID, and `--job` repeats. The zip is written to `--output`, by default
-`hud-export-<date>-<time>.zip` in the current directory, and an existing file is never overwritten.
-A job whose rollouts have not all ended is refused. Exit code `1` means some tasks or rollouts could
-not be exported; they are listed with the reason, and the zip holds the rest. See
+Only Harbor tasks can be exported for now, as a Harbor bundle; a taskset or job that includes HUD
+tasks is refused before anything is exported, with the HUD tasks named. The taskset takes a name or
+ID, and `--job` repeats. The zip is written to `--output`, by default `hud-export-<date>-<time>.zip`
+in the current directory, and an existing file is never overwritten. A job whose rollouts have not
+all ended is refused. Exit code `1` means some tasks or rollouts could not be exported; they are
+listed with the reason, and the zip holds the rest. See
 [Export from HUD](/v6/experimental/harbor#export-from-hud) for the bundle layout.
 
 ### QA checks

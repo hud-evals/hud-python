@@ -14,7 +14,7 @@ contracts. `adapt()` packages Harbor tasks without publishing
 images.
 `hud harbor import` brings Harbor tasks and the runs Harbor recorded into a HUD
 taskset, to browse and compare them on the platform without running them again.
-`hud harbor export` writes HUD tasks and rollouts back out as Harbor task and job folders.
+`hud export` writes Harbor tasks and their rollouts back out as Harbor task and job folders.
 
 ## Adapt Harbor tasks
 
@@ -193,12 +193,12 @@ tasks on HUD, [adapt](#adapt-harbor-tasks) and deploy them.
 
 ## Export from HUD
 
-`hud harbor export` writes a taskset's tasks and jobs' rollouts as one Harbor bundle
-zip, the same zip the web app's **Export** downloads:
+`hud export` writes a taskset's Harbor tasks and jobs' rollouts of them as one Harbor
+bundle zip, the same zip the web app's **Export** downloads:
 
 ```bash
-hud harbor export tb2                                  # every task of the taskset
-hud harbor export tb2 --job <job-id> -o tb2-runs.zip   # its tasks and one job's trials
+hud export tb2                                  # every task of the taskset
+hud export tb2 --job <job-id> -o tb2-runs.zip   # its tasks and one job's trials
 ```
 
 Each task becomes a folder under `tasks/`, named after its external ID or name. Each job
@@ -208,7 +208,8 @@ trajectory; a rollout with no conversation steps, such as one run by Harbor's `o
 agent, becomes a trial without a trajectory. The zip imports back with
 `hud harbor import`.
 
-A job whose rollouts have not all ended is refused. Tasks and rollouts HUD cannot export
+Only Harbor tasks can be exported for now: a taskset or job that includes HUD tasks is
+refused. A job whose rollouts have not all ended is refused. Tasks and rollouts HUD cannot export
 are left out of the zip and listed with the reason, and the command then exits `1`;
 when nothing can be exported, no zip is written. Exports are cached, so running the
 same export again reuses finished conversions.
