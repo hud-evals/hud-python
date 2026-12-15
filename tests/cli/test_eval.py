@@ -189,7 +189,7 @@ def test_the_agent_reaches_its_model_with_the_right_key_and_settings(
 ) -> None:
     signed_in.route("api", "GET", "/v2/models", json={"items": [GLM], "total": 1})
     models.script([Turn(text="ok")])
-    replace(pi, model=True).install()
+    replace(pi, sends_model_request=True).install()
     custom = models.url.replace("127.0.0.1", "localhost")
     hud_env.set(**{name: value.replace("URL", custom) for name, value in env.items()})
 

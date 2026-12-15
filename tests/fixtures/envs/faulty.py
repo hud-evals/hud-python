@@ -1,5 +1,3 @@
-"""One template per point a task can fail: its start, its grade, or a grade that never comes."""
-
 from __future__ import annotations
 
 import asyncio

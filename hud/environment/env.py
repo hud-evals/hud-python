@@ -53,10 +53,7 @@ class Answer(BaseModel, Generic[T]):
 
 @final
 class Setup(BaseModel):
-    """What a run's setup hands it: the prompt and the run's capabilities.
-
-    A run capability named like one of the environment's replaces it for the run.
-    """
+    """What a run's setup hands it: the prompt and the run's capabilities."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -80,11 +77,6 @@ class Setup(BaseModel):
 
 
 def _parameter_signature(func: types.FunctionType) -> inspect.Signature:
-    """``func``'s signature with its parameter annotations evaluated.
-
-    A template's return annotation is never read, so it is left unevaluated and may
-    name a type imported only under ``TYPE_CHECKING``.
-    """
     params_only = types.FunctionType(
         func.__code__, func.__globals__, func.__name__, func.__defaults__, func.__closure__
     )
@@ -155,12 +147,7 @@ class Environment:
         input: Any = None,
         returns: Any = None,
     ) -> Callable[[_TaskFunction[P]], TaskTemplate[P]]:
-        """Register an async-generator task template; calling it with args returns a ``Task``.
-
-        The generator yields its ``Setup`` (or a prompt string or message list), then its grade
-        (a ``Grade`` or a number). ``input`` and ``returns`` declare the agent's types; ``returns``
-        parses the answer into ``Answer[T]``.
-        """
+        """Register an async-generator task template; calling it with args returns a ``Task``."""
 
         def decorate(func: _TaskFunction[P]) -> TaskTemplate[P]:
             if not inspect.isasyncgenfunction(func):
@@ -187,12 +174,7 @@ class Environment:
         return decorate
 
     def initialize(self, fn: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
-        """Register an initializer, run once before the control channel serves.
-
-        Seed state, or stand up a daemon and publish its address with
-        ``add_capability`` — that is how capabilities the env runs itself
-        come into existence at serve time rather than at import.
-        """
+        """Register an initializer, run once before the control channel serves."""
         self._on_start.append(fn)
         return fn
 
@@ -215,12 +197,7 @@ class Environment:
                 LOGGER.exception("task teardown hook %r failed", hook)
 
     def add_capability(self, cap: Capability) -> None:
-        """Publish concrete wire data, replacing any same-named entry.
-
-        Call at declaration for services that already exist, or from an
-        ``@env.initialize`` hook once a daemon the env runs is up. Replacement
-        keeps restarts idempotent: a re-run hook overwrites its stale address.
-        """
+        """Publish concrete wire data, replacing any same-named entry."""
         if not isinstance(cap, Capability):
             raise TypeError(f"add_capability: expected Capability, got {cap!r}")
         if not cap.url:
@@ -294,7 +271,6 @@ class Environment:
         self._hooks_done = False
 
     async def open_session(self) -> None:
-        """Start every workspace's sandbox, so a new session's first command does not pay
-        for starting it inside its own timeout."""
+        """Start every workspace's sandbox before a new session's first command."""
         for workspace in self._workspaces.values():
             await workspace.sandbox_pid()

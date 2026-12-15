@@ -143,7 +143,6 @@ class FakeServices:
             self._routes.insert(0, _Route(service, method.upper(), _compile(path), answer))
 
     def websocket(self, service: str, path: str, handler: Callable[..., Awaitable[None]]) -> None:
-        """Serve a WebSocket at ``path``; ``handler(websocket, params)`` owns the session."""
         with self._lock:
             self._sockets.insert(0, _Route(service, "WS", _compile(path), handler))
 

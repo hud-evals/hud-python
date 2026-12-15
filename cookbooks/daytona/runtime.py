@@ -1,17 +1,3 @@
-"""A HUD runtime that runs each rollout in a fresh Daytona sandbox.
-
-A runtime is any callable that takes a ``Task`` and returns an async context
-manager yielding a ``hud.runtime.Runtime``: the address of the environment's
-control channel. HUD connects there, runs the rollout, and exits the context,
-which is where the runtime tears its host down.
-
-Daytona does not run a snapshot's CMD, starts a session in ``~`` rather than the
-image's WORKDIR, and exposes sandbox ports only as HTTPS previews, so this runtime
-starts ``hud serve`` itself and forwards a local port to it over SSH. Credentials
-come from the environment: ``DAYTONA_API_KEY``, or ``DAYTONA_JWT_TOKEN`` with
-``DAYTONA_ORGANIZATION_ID``.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -45,9 +31,8 @@ logger = logging.getLogger(__name__)
 SSH_GATEWAY = "ssh.app.daytona.io"
 SERVE_SESSION = "hud-serve"
 SERVE_PORT = 8765
-# Dockerfile.hud's CMD, started by hand: a snapshot's CMD is not the sandbox's main process, and
-# a Daytona session starts in ~, not the image's WORKDIR. ``uv run`` puts the project venv on
-# PATH, which the agent's shells inherit, so the task's ``pytest`` resolves.
+# ``uv run`` puts the project venv on PATH, which the agent's shells inherit, so the task's
+# ``pytest`` resolves.
 SERVE_COMMAND = f"cd /app && uv run hud serve env:env --host 0.0.0.0 --port {SERVE_PORT}"
 AUTO_STOP_MINUTES = 10
 REFRESH_EVERY_S = 60
@@ -105,8 +90,7 @@ class DaytonaRuntime:
                         )
                     self.snapshot_ready = True
 
-            # 2. A sandbox for this rollout, kept alive while it runs. Ephemeral: deleted
-            # when it stops, and some regions allow no other kind.
+            # Ephemeral: some Daytona regions allow no other kind.
             sandbox = await daytona.create(
                 CreateSandboxFromSnapshotParams(
                     snapshot=self.snapshot, ephemeral=True, auto_stop_interval=AUTO_STOP_MINUTES

@@ -47,11 +47,7 @@ class MCPClient(CapabilityClient):
         return [Tool.model_validate(tool.model_dump(mode="json", by_alias=True)) for tool in tools]
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolResult:
-        """Invoke a tool and return its result as a HUD ``ToolResult``.
-
-        The result is not validated against the tool's output schema, so content that
-        drifts from it still reaches the agent.
-        """
+        """Invoke a tool and return its result as a HUD ``ToolResult``."""
         trace_id = get_current_trace_id()
         meta = {TRACE_ID_META_KEY: trace_id} if trace_id is not None else None
         raw = await self._client.session.send_request(

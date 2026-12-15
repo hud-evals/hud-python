@@ -8,11 +8,7 @@ from .base import Grade, SubScore
 
 
 async def combine(*items: SubScore | Awaitable[SubScore]) -> Grade:
-    """Combine subscores into a ``Grade``, awaiting any grader coroutines among them concurrently.
-
-    Positive weights must sum to ``1.0`` (within 0.01) and are normalized to it exactly;
-    negative weights are penalties. Duplicate names get numeric suffixes.
-    """
+    """Combine subscores into a ``Grade``, awaiting grader coroutines among them concurrently."""
     for item in items:
         if not isinstance(item, SubScore | Awaitable):
             raise TypeError(f"Expected SubScore or Awaitable[SubScore], got {type(item).__name__}")

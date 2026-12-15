@@ -22,8 +22,6 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class Turn:
-    """One assistant turn. ``fail`` answers with an HTTP error instead, such as a 529 or 400."""
-
     text: str | None = None
     tool_calls: tuple[ToolCall, ...] = ()
     truncated: bool = False
@@ -38,7 +36,6 @@ def call(name: str, /, **arguments: Any) -> Turn:
 
 
 def stream_error(kind: str, *, headers: dict[str, str] | None = None) -> Turn:
-    """An Anthropic stream that opens and then reports an ``error`` event of type ``kind``."""
     events = [
         _sse("message_start", {"message": _message_start("m")}),
         _sse("error", {"error": {"type": kind, "message": f"scripted {kind}"}}),
@@ -103,7 +100,6 @@ class ModelRequest:
 
     @property
     def prompt(self) -> str:
-        """Text of the first user turn."""
         if self.protocol in {"chat", "anthropic"}:
             for message in self.body.get("messages", []):
                 if message.get("role") == "user":
@@ -152,7 +148,6 @@ class Models:
         self._turns, self._policy = [], policy
 
     def queue(self, turns: Sequence[Turn]) -> None:
-        """Answer requests with ``turns`` in arrival order, so a retried request gets the next."""
         remaining = iter(turns)
         self.respond(lambda _request: next(remaining))
 
@@ -359,7 +354,6 @@ class Models:
         )
 
     def _gemini_stream(self, raw: Request) -> Reply:
-        """The same reply as one server-sent event; an error status answers as is."""
         reply = self._gemini(raw)
         if reply.status != 200 or reply.json is None:
             return reply
@@ -405,7 +399,6 @@ def _anthropic_events(message: dict[str, Any]) -> Iterator[bytes]:
                     {"index": index, "delta": {"type": "citations_delta", "citation": citation}},
                 )
         elif "input" in block:
-            # A string input streams verbatim, so a script can send malformed tool JSON.
             partial = block["input"]
             yield event(
                 "content_block_start",

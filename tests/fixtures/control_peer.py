@@ -16,13 +16,6 @@ _DEFAULT_ID = object()
 
 @dataclass(frozen=True)
 class Action:
-    """What the peer does with the next frame on a connection.
-
-    ``"answer"`` replies with ``result`` or ``error`` under ``reply_id`` (the request's
-    id unless given), ``"hang_up"`` closes the connection (before reading when
-    ``immediately``), and ``"hold"`` reads on without replying.
-    """
-
     kind: Literal["answer", "hang_up", "hold"]
     result: Any = None
     error: dict[str, Any] | None = None

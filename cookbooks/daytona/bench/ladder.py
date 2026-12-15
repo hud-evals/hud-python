@@ -1,13 +1,3 @@
-"""Concurrency ladder for Daytona sandboxes: N in {1, 8, 32, 128}.
-
-    PYTHONPATH=. uv run bench/ladder.py                 # infra mode, no LLM spend
-    PYTHONPATH=. uv run bench/ladder.py --mode rollout  # real Claude rollouts (costs tokens)
-    PYTHONPATH=. uv run bench/ladder.py --levels 1,8    # override the ladder
-
-In infra mode each worker acquires a sandbox and opens one control connection; no agent
-runs. Writes ``ladder.csv`` and ``ladder.svg``.
-"""
-
 from __future__ import annotations
 
 import argparse

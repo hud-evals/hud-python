@@ -1,17 +1,3 @@
-"""Warm pool A/B: sequential vs concurrent sandbox creation.
-
-    export DAYTONA_API_KEY=...
-    uv run bench/warmpool_repro.py
-    uv run bench/warmpool_repro.py --snapshot my-snapshot --n 8
-
-Measures how long ``daytona.create`` takes from an existing snapshot, four ways:
-one-at-a-time and N-at-once, each with and without a warm pool of size N.
-
-Creates a warm pool on the chosen snapshot and deletes it at the end, along with
-every sandbox it starts. Defaults to a stock Daytona base image so it runs with
-no setup.
-"""
-
 from __future__ import annotations
 
 import argparse

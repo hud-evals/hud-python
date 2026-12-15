@@ -100,10 +100,6 @@ def _guarded_process_argv(
     *,
     identity: tuple[int, int] | None,
 ) -> list[str]:
-    """``argv`` under the process-connection guard, which drops it to ``identity`` once guarded.
-
-    The guard itself stays out of reach of the identity it drops to.
-    """
     return [
         interpreter,
         guard.sandbox_helper,
@@ -264,7 +260,7 @@ class _WindowsJob:
 @dataclass(slots=True, frozen=True)
 class Bubblewrap:
     path: str
-    pid_unshare: str | None = None
+    pid_launcher: tuple[str, ...] | None = None
     tmpfs_modes: bool = False
 
 
@@ -278,7 +274,6 @@ def _probe_bwrap() -> Bubblewrap | str:
     path = shutil.which("bwrap")
     if path is None:
         if sys.platform != "win32":
-            # On macOS no bubblewrap exists, so it is an expected state there.
             log = LOGGER.warning if sys.platform == "linux" else LOGGER.info
             log(
                 "bwrap not on PATH; SSH sessions will run WITHOUT isolation. "
@@ -307,16 +302,22 @@ def _probe_bwrap() -> Bubblewrap | str:
             ],
         )
     ]
-    if unshare := shutil.which("unshare"):
-        staged = Bubblewrap(path, pid_unshare=unshare)
+    if (unshare := shutil.which("unshare")) and (setpriv := shutil.which("setpriv")):
+        launcher = (
+            setpriv,
+            "--pdeathsig",
+            "KILL",
+            unshare,
+            "--kill-child=KILL",
+            "--pid",
+            "--mount-proc",
+        )
+        staged = Bubblewrap(path, pid_launcher=launcher)
         launches.append(
             (
                 staged,
                 [
-                    unshare,
-                    "--kill-child=KILL",
-                    "--pid",
-                    "--mount-proc",
+                    *launcher,
                     path,
                     "--unshare-user",
                     "--ro-bind",
@@ -330,7 +331,7 @@ def _probe_bwrap() -> Bubblewrap | str:
 
     failures: list[str] = []
     for launch, argv in launches:
-        mode = "staged" if launch.pid_unshare else "direct"
+        mode = "staged" if launch.pid_launcher else "direct"
         try:
             probe = subprocess.run(
                 argv,
@@ -410,7 +411,8 @@ class Mount:
                 return ["--dev", self.dst]
 
 
-# Slim distros merge ``/lib`` into ``/usr/lib`` with symlinks; the sandbox mirrors them.
+# Merged-/usr distros make ``/bin``, ``/sbin``, ``/lib`` and ``/lib64`` links into ``/usr``;
+# the sandbox mirrors those links.
 DEFAULT_SYSTEM_MOUNTS: tuple[Mount, ...] = (
     Mount("ro", src="/usr", dst="/usr"),
     Mount("ro", src="/etc", dst="/etc"),
@@ -441,15 +443,6 @@ _SANDBOX_HOLDER = ["sh", "-c", "echo ready; exec sleep 2147483647"]
 
 
 def _without_harness_config(environ: Mapping[str, str]) -> dict[str, str]:
-    """The serving process's environment, minus HUD's own configuration.
-
-    A session runs in the *task's* environment, not the harness's. HUD's
-    variables reaching it are a credential leak where they hold an API key,
-    and a tell everywhere else: an agent that finds ``HUD_`` anything in its
-    environment knows exactly what is running it. Variables the task or the
-    caller declare are layered on afterwards and are unaffected — this drops
-    only what the serving process happened to be configured with.
-    """
     return {key: value for key, value in environ.items() if not key.startswith("HUD_")}
 
 
@@ -470,17 +463,6 @@ def _set_winsize(fd: int, width: int, height: int, pixwidth: int, pixheight: int
 
 
 def _ctty_argv() -> list[str]:
-    """Claim the session's terminal as its *controlling* terminal.
-
-    tty file descriptors alone are not a terminal session: ``/dev/tty`` cannot
-    be opened, and job control has no foreground process group to signal. Run
-    inside the sandbox, ``setsid`` is not a process-group leader there and so
-    execs in place. Spawned directly (no sandbox), it *is* already a leader
-    and must fork — ``--wait`` keeps the parent alive relaying the payload's
-    exit status, or the session would end the instant the fork returns.
-    Where the binary is absent (macOS ships none) the session still gets a
-    working tty, only without a ctty.
-    """
     setsid = shutil.which("setsid")
     return [setsid, "--wait", "-c"] if setsid else []
 
@@ -507,13 +489,7 @@ def _payload_argv(
 
 
 class Workspace:
-    """A directory served over bubblewrap-isolated SSH as an ``ssh`` capability.
-
-    ``env.workspace(root)`` attaches one; construction writes nothing. As root on Linux,
-    ``shell_uid`` and ``shell_gid`` drop agent sessions to that identity (off root they do
-    nothing; as root elsewhere ``start`` refuses), and unless ``hand_over_root`` is false the
-    root directory is handed to that uid.
-    """
+    """A directory served over bubblewrap-isolated SSH as an ``ssh`` capability."""
 
     def __init__(
         self,
@@ -543,28 +519,11 @@ class Workspace:
         self._cred_dir: Path | None = None
         self._configured_cred_dir = Path(credentials_dir) if credentials_dir else None
         self._configured_hosts_path = Path(hosts_path) if hosts_path else None
-
-        # Path the root is mounted at inside the sandbox (and the default cwd).
-        # Defaults to /workspace; set to the root's real path for callers that
-        # need in-/out-of-sandbox paths to match (e.g. Harbor challenge dirs).
         self._guest_path = guest_path
 
         self.mounts: tuple[Mount, ...] = tuple(mounts)
         self.network = network
-        # Which hosts a session may reach. ``None`` leaves the network as the
-        # host's — sessions share it, and so can reach whatever else is
-        # listening there, the control channel included. A set (``{ANY_HOST}``
-        # for everything) gives the workspace its own network namespace whose
-        # only route out is the policy: nothing else on the host is
-        # addressable from inside, and no session can reach a host the task
-        # did not declare.
         self.allowed_hosts = None if allowed_hosts is None else frozenset(allowed_hosts)
-        # Host services the workspace may reach, each at the address the
-        # task expects. A workspace with a network of its own cannot address
-        # the host at all, so anything the environment itself runs — a
-        # database the task depends on, an API it is meant to call — has to be
-        # named here to exist for it. Nothing to do where sessions share the
-        # host's network: the services are already at those addresses.
         self.peers: tuple[Peer, ...] = tuple(peers)
         self._process_connections: dict[str, Peer] = {}
         self.local_aliases = frozenset(local_aliases)
@@ -576,10 +535,6 @@ class Workspace:
             system_mounts if system_mounts is not None else DEFAULT_SYSTEM_MOUNTS,
         )
         self._bwrap = usable_bwrap()
-        # Without bwrap there is no `/workspace` mount — the sandbox *is* the real
-        # directory, so address it by its real path. Otherwise `cd /workspace`
-        # lands in a phantom dir and the editor/bash disagree on where files are.
-        # Only override the default; respect an explicit guest_path.
         if self._bwrap is None and guest_path == "/workspace":
             self._guest_path = self.root.as_posix()
         self._ssh_host = host
@@ -606,26 +561,11 @@ class Workspace:
         self._bridge: NamespaceProcess | None = None
         self._listening: set[tuple[str, int]] = set()
         self._sandbox_lock = asyncio.Lock()
-        # The bridge has one fixed visitor route, so its socket and policy have
-        # one owner for the full lifetime of each visiting command.
         self._visitor_lock = asyncio.Lock()
 
     @contextlib.asynccontextmanager
     async def visiting(self, allowed: Collection[str] | None) -> AsyncGenerator[dict[str, str]]:
-        """A way out for a process joining this network without being a session.
-
-        Yields the proxy variables it should run under. A visitor is behind the
-        same boundary as a session — it is in the same namespace — but it is
-        not the party the sessions' policy was written about: a grader reaching
-        a service the agent started answers to what *it* was allowed, not to
-        what the agent was. Sharing the sessions' way out instead holds it to
-        the agent's allowlist, which for a grader that installs its own tooling
-        first means it fails before it asserts anything.
-
-        Open only for as long as the visitor runs, and on a port of its own.
-        The agent's sessions share this network, so a second and more permissive
-        way out that stood open would be one the agent could simply take.
-        """
+        """A way out for a process joining this network without being a session."""
         if await self.sandbox_pid() is None or not self.owns_netns:
             yield {}
             return
@@ -737,10 +677,6 @@ class Workspace:
             )
         self.root.mkdir(parents=True, exist_ok=True)
         if (identity := self._shell_identity()) is not None and self._hand_over_root:
-            # The root only, never recursively: this runs before the control port
-            # binds, and walking a baked tree (node_modules, a venv, a dataset) can
-            # push the bind past the readiness probe. Pre-staged content is chowned
-            # at build time (``COPY --chown``) or in task setup.
             os.lchown(self.root, *identity)
         self._host_key, self._host_pubkey_str = self._load_or_generate_host_key()
         self._authorized_keys_path = self._ensure_authorized_keys_file()
@@ -886,19 +822,7 @@ class Workspace:
         scope: Literal["session", "environment"] = "session",
         writable_hosts: bool = False,
     ) -> ProcessResult:
-        """Run a captured command against this workspace.
-
-        The command gets a fresh mount namespace over the same filesystem and
-        joins the persistent sandbox's PID and network namespaces, so it can
-        observe agent processes and reach services the agent started. The
-        trusted namespace host remains outside the agent-visible PID namespace.
-        ``allowed_hosts`` opens an authenticated egress policy only for the
-        command's lifetime. ``isolated=True`` gives it a fresh no-network
-        namespace instead. ``mounts`` can replace the session's mounts where
-        an operation is allowed to see paths hidden from sessions.
-        ``writable_hosts`` gives a trusted command a private, disposable copy
-        of the workspace's hosts file.
-        """
+        """Run a captured command against this workspace."""
         bwrap = self._bwrap
         if bwrap is None:
             raise RuntimeError("workspace commands require bwrap")
@@ -1030,20 +954,11 @@ class Workspace:
         mounts: Sequence[Mount] | None = None,
         session: bool = False,
     ) -> list[str]:
-        """Argv for a bwrap that builds a view and holds it with ``_SANDBOX_HOLDER``.
-
-        Nothing else runs under bwrap: processes enter the view with
-        ``entry_argv``. A ``session`` view mounts the sandbox's shared tmpfs
-        directories in place of fresh tmpfs mounts, so every agent session sees
-        one ``/tmp``; views for commands the environment runs keep fresh ones, so
-        nothing an agent leaves there reaches them. Every option here is one
-        bubblewrap 0.4 understands.
-        """
         if self._bwrap is None:
             raise RuntimeError("bwrap not available on this host")
         target_cwd = cwd if cwd is not None else self._guest_path
         owns_netns = self.owns_netns if network is None else not network
-        staged_pid = isolate_processes and self._bwrap.pid_unshare is not None
+        staged_pid = isolate_processes and self._bwrap.pid_launcher is not None
         argv: list[str] = [self._bwrap.path, "--die-with-parent"]
         if isolate_users:
             argv.append("--unshare-user-try")
@@ -1078,20 +993,11 @@ class Workspace:
             and self._hosts_path is not None
             and not any(mount.dst == "/etc/hosts" for mount in selected_mounts)
         ):
-            # Last, so it survives whatever the caller mounted over /etc: a
-            # peer the task can address by port but not by name is not at the
-            # address the task expects.
             argv.extend(Mount("ro", src=str(self._hosts_path), dst="/etc/hosts").to_bwrap_args())
         argv.extend(["--chdir", target_cwd, "--", *_SANDBOX_HOLDER])
         if staged_pid:
-            assert self._bwrap.pid_unshare is not None
-            argv = [
-                self._bwrap.pid_unshare,
-                "--kill-child=KILL",
-                "--pid",
-                "--mount-proc",
-                *argv,
-            ]
+            assert self._bwrap.pid_launcher is not None
+            argv = [*self._bwrap.pid_launcher, *argv]
         return argv
 
     def _command_env(
@@ -1117,11 +1023,6 @@ class Workspace:
         *,
         no_new_privs: bool,
     ) -> Privileges:
-        """What a sandboxed process gives up as it enters the sandbox.
-
-        ``"workspace"`` is the shell identity, if sessions drop to one; another
-        identity takes a root server unless it is the server's own.
-        """
         if identity == "workspace":
             return Privileges(no_new_privs=no_new_privs, identity=self._shell_identity())
         if identity is None:
@@ -1164,7 +1065,7 @@ class Workspace:
                     reserved_ports=self.ports,
                 )
                 self._egress.start()
-            staged = bwrap.pid_unshare is not None
+            staged = bwrap.pid_launcher is not None
             self._create_shared_tmpfs()
             holder_argv = self._view_argv(
                 network=True, isolate_users=staged, bind_devices=True, session=True
@@ -1273,14 +1174,7 @@ class Workspace:
         return "no output"
 
     async def discard_sandbox(self) -> None:
-        """Tear the sandbox down, killing everything still running in it.
-
-        The rollout boundary: one adapted image serves many rollouts, and a
-        sandbox that outlives its own would hand the next agent the previous
-        one's daemons. Killing the holder collapses the pid namespace, so
-        every process the agent left behind goes with it — including ones it
-        detached. A later session starts a fresh sandbox.
-        """
+        """Tear the sandbox down, killing everything still running in it."""
         bridge, self._bridge = self._bridge, None
         self._listening = set()
         if bridge is not None:
@@ -1302,12 +1196,6 @@ class Workspace:
             self._remove_shared_tmpfs()
 
     def _remove_shared_tmpfs(self) -> None:
-        """Delete the sandbox's shared tmpfs directories, whatever modes the agent left.
-
-        A rootless server owns what the sandbox wrote but cannot delete from a directory
-        it may not write, so every directory is made owner-writable first. Only called
-        once the sandbox's processes are gone, so nothing swaps a directory for a link.
-        """
         root = self._credentials_dir() / "tmpfs"
         if not root.exists():
             return
@@ -1336,16 +1224,6 @@ class Workspace:
             await self._namespace.terminate_sessions()
 
     def _credentials_dir(self) -> Path:
-        """The private directory holding the workspace's keys, outside the served root.
-
-        The root is the agent's shell cwd and diff-tracking surface, so secrets
-        don't belong in it. ``mkdtemp`` creates a fresh 0700 directory with an unpredictable name
-        atomically, so a local user can't pre-place a symlink at the path to
-        redirect the private keys the server writes here. A caller that masks
-        part of the filesystem from sessions should pass ``credentials_dir``
-        pointing inside it: outside the served root is not the same as out of
-        the session's reach, and these are the keys to the session itself.
-        """
         if self._cred_dir is None:
             if self._configured_cred_dir is not None:
                 self._configured_cred_dir.mkdir(parents=True, exist_ok=True)
@@ -1356,13 +1234,6 @@ class Workspace:
         return self._cred_dir
 
     def _write_hosts(self) -> Path:
-        """The workspace's own ``/etc/hosts``: the host's, plus its peers.
-
-        It is bound read-only over ``/etc/hosts`` inside the sandbox, where
-        every session resolves names from it. Callers which protect credentials
-        at a recognizable path can place this non-secret file separately so
-        process arguments do not disclose that path.
-        """
         hosts_file = Path("/etc/hosts")
         local_aliases = {*self.local_aliases, socket.gethostname()}
         peer_names = {peer.name for peer in self.peers}
@@ -1432,18 +1303,14 @@ class Workspace:
     async def _run_windows_session(
         self, process: asyncssh.SSHServerProcess[bytes], env: dict[str, str]
     ) -> None:
-        # On Windows, asyncio.create_subprocess_exec uses the ProactorEventLoop's
-        # IOCP machinery for process-exit notification.  When the IOCP event fires
-        # after the subprocess coroutine has already returned (a race that can
-        # happen even when communicate() calls wait() internally), it corrupts
-        # asyncssh's IOCP state and permanently breaks the SSH session.
-        # Running a blocking subprocess in a worker thread sidesteps IOCP
-        # entirely: the blocking WaitForSingleObject in the worker thread drains
-        # the process exit before the Future resolves, leaving no pending events.
+        # A blocking Popen in a worker thread, not asyncio.create_subprocess_exec:
+        # the ProactorEventLoop's IOCP exit notification can fire after the
+        # subprocess coroutine returned, corrupting asyncssh's IOCP state and
+        # breaking the SSH session. The worker's blocking wait drains the exit
+        # before the Future resolves, so no IOCP event is left pending.
         #
-        # The command is split into an argv with shlex.split. cmd.exe launched
-        # via CreateProcess does NOT search the CWD for batch files (only PATH),
-        # so relative .bat paths are resolved to absolute below.
+        # cmd.exe started via CreateProcess looks up batch files on PATH, not in
+        # the cwd, so relative .bat arguments are made absolute.
         if process.command:
             try:
                 win_argv: list[str] = shlex.split(process.command, posix=False)
@@ -1721,10 +1588,8 @@ class Workspace:
                     try:
                         chunk = await process.stdin.read(65536)
                     except asyncssh.TerminalSizeChanged as resized:
-                        # A resize arrives as an exception on the read rather
-                        # than as data. It is not an asyncssh.Error, so left
-                        # alone it would escape this coroutine and take the
-                        # session's keyboard with it.
+                        # asyncssh raises a terminal resize from the read
+                        # instead of returning data.
                         if pty_pair is not None:
                             _set_winsize(
                                 pty_pair[0],
@@ -1774,14 +1639,6 @@ class Workspace:
                 return
             returncode = await wait_task
         finally:
-            # A command that ran to completion inside the sandbox keeps its
-            # process group: `some-server &` is how an agent starts something
-            # it means to use in the *next* command, and killing the group
-            # here would take it down with the shell that launched it. The
-            # sandbox is the lifetime boundary instead — discarding it at the
-            # end of the rollout collapses the pid namespace and everything
-            # left in it. An abandoned command or one running without a
-            # sandbox is still torn down as a group.
             completed = wait_task.done() and not wait_task.cancelled()
             if pid is None or not completed:
                 await sub.terminate()

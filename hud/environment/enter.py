@@ -1,25 +1,13 @@
-"""Enter a workspace sandbox and run a command there, dropping privileges on the way in.
-
-Started by ``entry_argv`` from the server's
-interpreter: everything this process does before its final exec comes from the
-server's filesystem, so a view built from a task image needs to supply nothing
-but the command itself. A ``setpriv`` run inside the view would need util-linux
-in the image, which busybox, alpine and distroless images lack.
-
-It starts once per sandboxed process, so it imports only what it uses.
-"""
-
 import ctypes
 import errno
 import os
 import signal
 import sys
 
-# The namespaces a process can join, in the order util-linux nsenter joins them.
+# Joined in util-linux nsenter's order.
 _NAMESPACES = ("ipc", "uts", "net", "pid", "mnt")
-# sys_admin, net_admin and net_raw: namespace root must not be able to inspect
-# or redirect the authenticated verifier route while both briefly share its network.
-_DROPPED_CAPABILITIES = (21, 12, 13)
+_CAP_NET_ADMIN, _CAP_NET_RAW, _CAP_SYS_ADMIN = 12, 13, 21
+_DROPPED_CAPABILITIES = (_CAP_SYS_ADMIN, _CAP_NET_ADMIN, _CAP_NET_RAW)
 _PR_CAPBSET_DROP = 24
 _PR_SET_NO_NEW_PRIVS = 38
 
@@ -31,12 +19,6 @@ def _check(libc: ctypes.CDLL, result: int) -> None:
 
 
 def _join(libc: ctypes.CDLL, descriptors: dict[str, int]) -> None:
-    """Join every namespace in ``descriptors``, the user namespace the way nsenter does.
-
-    Joined first, a user namespace leaves no capability to join the others;
-    joined last, it may be the one that grants them. So join the others
-    where they already can be, then the user namespace, then the rest.
-    """
     pending = [
         kind
         for kind in _NAMESPACES
@@ -49,10 +31,6 @@ def _join(libc: ctypes.CDLL, descriptors: dict[str, int]) -> None:
 
 
 def _continue_as_child() -> None:
-    """Fork, so the command starts in the joined pid namespace; relay its end.
-
-    Joining a pid namespace places only children in it.
-    """
     child = os.fork()
     if child == 0:
         return

@@ -161,12 +161,7 @@ class HUDConsole:
         default: int | None = None,
         spaced: bool = False,
     ) -> str:
-        """Print ``choices`` numbered and return the value of the one whose number is read.
-
-        A choice is a string or a ``{"name": ..., "value": ...}`` dict. ``default`` is the
-        index Enter picks; ``spaced`` puts a blank line between choices. Ctrl+C or end of
-        input cancels the command.
-        """
+        """Print ``choices`` numbered and return the value of the one whose number is read."""
         options: list[tuple[str, Any]] = []
         for choice in choices:
             if isinstance(choice, dict):

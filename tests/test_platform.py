@@ -23,3 +23,16 @@ async def test_a_request_without_a_reply_type_returns_the_decoded_json(
     assert await platform.aget(f"/tasksets/{TASKSET['id']}") == TASKSET
     assert platform.get(f"/tasksets/{TASKSET['id']}") == TASKSET
     assert await platform.apost("/data/f/complete") == {}
+
+
+async def test_a_request_answered_503_is_retried_until_the_platform_answers(
+    services: FakeServices, hud_env: HudEnv
+) -> None:
+    hud_env.set(HUD_API_KEY="k")
+    unavailable = Reply(status=503, json={"detail": "busy"}, headers={"Retry-After": "0"})
+    ok = Reply(json=TASKSET)
+    services.route("api", "GET", "/v2/tasksets/{id}", unavailable, ok, unavailable, ok)
+    platform = PlatformClient.from_settings()
+
+    assert await platform.aget(f"/tasksets/{TASKSET['id']}") == TASKSET
+    assert platform.get(f"/tasksets/{TASKSET['id']}") == TASKSET

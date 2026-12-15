@@ -92,12 +92,7 @@ class Capability(Generic[ClientT_co]):
         isolation: Literal["bwrap", "none"] | None = None,
         process_connections: bool = False,
     ) -> Capability[SSHClient]:
-        """``ssh``: an SSH daemon with publickey auth.
-
-        ``client_key`` (the key's content) works across network namespaces, ``client_key_path``
-        only on a shared filesystem. ``shell`` defaults to this platform's; ``cwd`` is a path in the
-        session's own namespace; ``isolation`` is the sandbox the workspace was granted.
-        """
+        """``ssh``: an SSH daemon with publickey auth."""
         normalized = _normalize_url(url, default_scheme="ssh", default_port=22)
         if shell is None:
             shell = "cmd" if sys.platform == "win32" else "bash"
@@ -123,10 +118,7 @@ class Capability(Generic[ClientT_co]):
         password: str | None = None,
         display: int = 0,
     ) -> Capability[RFBClient]:
-        """``rfb``: a VNC/RFB server; a URL without a port gets ``5900 + display``.
-
-        An environment with several screens publishes one capability per display.
-        """
+        """``rfb``: a VNC/RFB server; a URL without a port gets ``5900 + display``."""
         normalized = _normalize_url(url, default_scheme="rfb", default_port=5900 + display)
         params: dict[str, Any] = {"display": display}
         if password is not None:

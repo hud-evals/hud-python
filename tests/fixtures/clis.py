@@ -4,14 +4,13 @@ import json
 import subprocess
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from hud.utils.process import inherit_environment
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-# Variables the CLI agents set for the process they launch.
 AGENT_VARIABLES = (
     "ANTHROPIC_",
     "CLAUDE_",
@@ -23,8 +22,7 @@ AGENT_VARIABLES = (
     "PI_",
 )
 
-# Replaces itself with the session's python3 running SCRIPT, so the agent's process is
-# the stub's: a sandbox shows /usr, not the interpreter running the tests.
+# Execs the session's python3: a sandbox shows /usr, not the interpreter running the tests.
 LAUNCHER = r"""
 #include <unistd.h>
 int main(int argc, char **argv) {
@@ -206,7 +204,7 @@ def ask_model():
         return json.load(response)["choices"][0]["message"]["content"]
 
 
-if behavior.get("model"):
+if behavior.get("sends_model_request"):
     record["model_reply"] = ask_model()
 
 # Named by time, not pid: sandboxed invocations share pids across pid namespaces.
@@ -223,6 +221,12 @@ sys.exit(behavior.get("exit", 0))
 """
 
 
+class McpCall(TypedDict):
+    name: str
+    tool: str
+    arguments: dict[str, Any]
+
+
 @dataclass
 class Stub:
     root: Path
@@ -232,11 +236,8 @@ class Stub:
     exit: int = 0
     hang: bool = False
     computer: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
-    # Each ``{"name": server, "tool": ..., "arguments": {...}}`` is called on the MCP
-    # server the CLI was configured with.
-    mcp: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
-    # Pi only: send one model request, as Pi does, before printing ``stdout``.
-    model: bool = False
+    mcp: list[McpCall] = field(default_factory=list[McpCall])
+    sends_model_request: bool = False
     shebang: bool = False
 
     @property
@@ -262,7 +263,7 @@ class Stub:
                     "hang": self.hang,
                     "computer": self.computer,
                     "mcp": self.mcp,
-                    "model": self.model,
+                    "sends_model_request": self.sends_model_request,
                 }
             )
         )
@@ -296,7 +297,6 @@ class Stub:
         return [json.loads(path.read_text()) for path in sorted(self.captures_dir.glob("*.json"))]
 
     def shell_env(self, *, path: str | None = None) -> dict[str, str]:
-        """The shell env: this process's agent variables blanked, ``path`` last on ``PATH``."""
         home = self.root / "home"
         home.mkdir(parents=True, exist_ok=True)
         search = path or f"{self.bin}:/usr/local/bin:/usr/bin:/bin"

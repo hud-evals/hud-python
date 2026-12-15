@@ -26,7 +26,6 @@ EXPORT_TASKS = "from hud import Taskset; Taskset.from_file('tasks.py').to_file('
 
 
 def system_python() -> str:
-    """A CPython under /usr: inside the workspace sandbox, only /usr is visible to the grader."""
     for version in ("3.12", "3.11"):
         if found := shutil.which(f"python{version}", path="/usr/local/bin:/usr/bin"):
             return found
@@ -43,7 +42,6 @@ class Project:
         return Hud(self.root, python=self.python)
 
     def run(self, *args: str, timeout: float = 600) -> subprocess.CompletedProcess[str]:
-        """Run the project's Python with ``args``, the way ``uv run python`` would."""
         return subprocess.run(
             [str(self.python), *args],
             cwd=self.root,

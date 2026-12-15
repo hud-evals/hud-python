@@ -167,7 +167,6 @@ class HudClient:
                 await report(final=True)
 
     async def _set_up(self, task_id: str, args: dict[str, Any]) -> Setup:
-        # The environment drops its held task before this setup can fail.
         self._task = None
         setup = await self._call(Method.TASKS_SETUP, TaskSetup(id=task_id, args=args), Setup)
         self._task = (task_id, args)
@@ -249,11 +248,7 @@ class HudClient:
 
 @asynccontextmanager
 async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
-    """Open a session on the environment ``runtime`` places.
-
-    Retries until the environment answers ``hello``, up to ``runtime.ready_timeout``. A failed
-    heartbeat cancels the body and raises its error.
-    """
+    """Open a session on the environment ``runtime`` places."""
     dial = dialer(runtime.url, runtime.headers)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + runtime.ready_timeout

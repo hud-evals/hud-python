@@ -62,14 +62,7 @@ def _check_siblings(file: Path, import_root: Path) -> None:
 
 
 def load_module(path: str | Path) -> ModuleType:
-    """Import a Python file as a throwaway module and return it.
-
-    The import root is on ``sys.path`` during import. Packages keep their
-    qualified names; standalone files use a private name when theirs is taken.
-    The source module entry is restored afterward; imported dependencies use
-    normal Python caching. A source whose package or sibling modules are
-    already imported from another source root raises rather than binding them.
-    """
+    """Import a Python file as a throwaway module and return it."""
     file = Path(path).resolve()
     if not file.is_file():
         raise FileNotFoundError(f"module not found: {path}")
@@ -107,11 +100,7 @@ def load_module(path: str | Path) -> ModuleType:
 
 
 def iter_modules(path: str | Path) -> Iterator[ModuleType]:
-    """Import a ``.py`` file, or every ``.py`` in a directory, yielding modules.
-
-    A file import fails loudly. Directory scans skip packaging/test scaffolding
-    and files that raise ``ImportError``, and use Python's module cache.
-    """
+    """Import a ``.py`` file, or every ``.py`` in a directory, yielding modules."""
     target = Path(path).resolve()
     if target.is_file():
         yield load_module(target)

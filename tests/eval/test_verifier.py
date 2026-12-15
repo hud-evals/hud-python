@@ -1,10 +1,3 @@
-"""Verifier tasks: an agent-less second task whose grade is the run's grade of record.
-
-The actor's ``solve`` grades 0.25; the judge's ``verify`` receives the actor's answer and
-pays 1.0 only when it was ``secret``. A reward of 1.0 proves the answer reached the
-verifier.
-"""
-
 from __future__ import annotations
 
 import asyncio

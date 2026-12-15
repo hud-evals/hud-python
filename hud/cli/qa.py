@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import typer
@@ -71,11 +71,8 @@ class _Finding:
 
 @dataclass(frozen=True)
 class _Presentation:
-    """How one QA result reads: ``kind`` is ``pending``, ``result`` or ``unknown``; ``tag``
-    the verdict."""
-
-    kind: str
-    tag: str
+    kind: Literal["pending", "result", "unknown"]
+    verdict: str
     summary: str | None = None
     confidence: str | None = None
     findings: tuple[_Finding, ...] = ()
@@ -91,7 +88,6 @@ def _confidence(metadata: dict[str, Any]) -> str | None:
 
 
 def _from_result(result: dict[str, Any]) -> _Presentation:
-    """Read a ``qa_agent_result.v1`` result, the one shape the QA API returns."""
     summary = result.get("summary")
     return _Presentation(
         "result",
@@ -123,13 +119,13 @@ def _presentation(row: dict[str, Any]) -> _Presentation:
     result = row.get("result")
     view = _from_result(result) if result is not None else _Presentation("unknown", "unknown")
     verdict = row.get("verdict")
-    return replace(view, tag=str(verdict)) if verdict else view
+    return replace(view, verdict=str(verdict)) if verdict else view
 
 
 def _verdict(result: dict[str, Any], view: _Presentation) -> Text:
     if view.kind == "pending":
         return Text(str(result["status"]), style="dim")
-    return Text(view.tag, style=_VERDICT_STYLES.get(view.tag, "yellow"))
+    return Text(view.verdict, style=_VERDICT_STYLES.get(view.verdict, "yellow"))
 
 
 def _headline(text: str | None) -> Markdown | str:
@@ -443,7 +439,7 @@ def run_checks(
         ]
 
     _print_results(results, level)
-    failed = any(_presentation(result).tag != "passed" for result in results)
+    failed = any(_presentation(result).verdict != "passed" for result in results)
     return Result(results) if failed else results
 
 

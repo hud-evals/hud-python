@@ -74,11 +74,7 @@ class AgentType(StrEnum):
 
     @classmethod
     def of(cls, agent: object) -> AgentType | None:
-        """The agent type ``agent`` is an instance of, or ``None``.
-
-        It names the CLI agents ``claude_cli``, ``codex_cli`` and ``pi``, the names every
-        hud release resolves to the same agent.
-        """
+        """The agent type ``agent`` is an instance of, or ``None``."""
         for agent_type in (cls.CLAUDE_CLI, cls.CODEX_CLI, cls.PI):
             if isinstance(agent, agent_type.cls):
                 return agent_type
@@ -153,7 +149,6 @@ class Tool(BaseModel):
 
 class ToolCall(BaseModel):
     name: str
-    # A str is the provider's raw arguments that didn't parse as JSON; it is never executed.
     arguments: dict[str, Any] | str | None = None
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     annotation: str | None = None
@@ -227,18 +222,11 @@ class TaskCall(BaseModel):
 
 
 class Step(BaseModel, Generic[SourceT_co]):
-    """One ordered interaction unit in a task run — the shared skeleton.
-
-    Agent families subclass it with their own payload fields (such as
-    ``hud.agents.types.AgentStep``) and, for a new wire schema, their own ``schema_tag``.
-    A family parametrizes ``Step`` with its own ``source`` values; a bare ``Step`` takes
-    ``StepSource``.
-    """
+    """One ordered interaction unit in a task run — the shared skeleton."""
 
     # The platform's serializer registry dispatches on this tag.
     schema_tag: ClassVar[str] = STEP_SCHEMA
 
-    # Sequential position in the trace, assigned by ``Trace`` (1-based).
     step_id: int | None = None
     source: SourceT_co
 

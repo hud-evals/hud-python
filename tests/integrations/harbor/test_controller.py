@@ -1,24 +1,3 @@
-"""The in-image Harbor controller, adapted from fixture tasks and run in Docker.
-
-Each directory under ``tasks/`` is a Harbor task with a reference
-``solution/solve.sh`` and an optional ``expected.toml``. The scenario adapts
-the task against this checkout's wheel and runs it under ``DockerRuntime`` with
-an oracle that only runs the solution, so the verifier's reward proves the
-controller kept each phase's contract. ``expected.toml`` keys, all optional,
-at the top level or per ``[[case]]`` (a case adds to the top level):
-
-- ``reward``: the reward every run must get (default ``1.0``);
-- ``error``: text the run's error or evaluation must contain;
-- ``repeat``: run the solution in this many SSH sessions;
-- ``group`` and ``shared_width``: rollouts per task, sharing placements;
-- ``capability_probe``: ``{name, tools}`` an MCP capability opened host-side lists;
-- ``runtime.env_vars`` and ``runtime.bind_mounts`` (``source`` relative to the
-  fixture): what ``DockerRuntime`` gives the container;
-- ``startup_error``: the controller must refuse to serve, with this message;
-- ``base``: another fixture this one starts from (``assemble_case``), so a
-  variant holds only what it changes.
-"""
-
 from __future__ import annotations
 
 import sys

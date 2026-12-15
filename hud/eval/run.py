@@ -111,11 +111,7 @@ def _check_limits(
 
 
 def parent_trace(trace_id: str) -> uuid.UUID | None:
-    """The ambient trace a rollout of ``trace_id`` runs inside.
-
-    ``None`` when there is no ambient trace, it is ``trace_id`` itself, or it is not
-    a UUID (the platform keys traces by UUID).
-    """
+    """The ambient trace a rollout of ``trace_id`` runs inside."""
     ambient = get_current_trace_id() or get_mcp_trace_id()
     if ambient is None or normalize_trace_id(ambient) == normalize_trace_id(trace_id):
         return None
@@ -150,13 +146,7 @@ def _export_observation(trace_id: str, observation: Observation) -> None:
 
 @dataclass
 class Run:
-    """What an agent sees of one task besides its ``__call__`` arguments: the trace it writes.
-
-    The parameters after ``run`` are the agent's contract: ``str`` takes the one user text turn,
-    ``list[PromptMessage]`` the turns, ``Capability[Client]`` exactly one capability its client
-    speaks, ``Capability[Client] | None`` at most one, and ``list[Capability[Client]]`` all of
-    them. A task that cannot supply them is refused before the agent runs.
-    """
+    """What an agent sees of one task besides its ``__call__`` arguments: the trace it writes."""
 
     trace: Trace
 
@@ -242,13 +232,12 @@ async def rollout(
         started_at=now_iso(),
     )
     verifier = task.verifier
-    # What the deadline reads of the body: where it is, and whether the agent's task began.
     phase = "provisioning"
-    live = False
+    task_started = False
     abandoned = False
 
     async def body() -> None:
-        nonlocal phase, live
+        nonlocal phase, task_started
         actor = contextlib.AsyncExitStack()
         snapshot = contextlib.AsyncExitStack()
         try:
@@ -283,7 +272,7 @@ async def rollout(
                     run.record(Step(source="task", task_call=call, started_at=started_at))
                     run.record(Step(source="user", messages=setup.prompt))
                     arguments = _arguments(agent, setup.prompt, setup.capabilities)
-                    live = True
+                    task_started = True
                     phase = "agent loop"
                     deadline = asyncio.timeout(agent_timeout)
                     try:
@@ -357,7 +346,7 @@ async def rollout(
             if phase not in {"actor cleanup", "cleanup"}:
                 driver.cancel()
             driver.add_done_callback(report_failure)
-            if not live:
+            if not task_started:
                 run.record(Step(source="system", error=f"[{phase}] cancelled"))
             trace.status = "cancelled"
             # The platform still closes the trace; a hung report must not hold the cancel.

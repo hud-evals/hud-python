@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import sys
 import textwrap
 from typing import TYPE_CHECKING
 
@@ -124,11 +125,13 @@ async def test_a_template_can_import_a_sibling_module_while_it_runs(tmp_path: Pa
         """,
     )
 
+    path = list(sys.path)
+
     job = await Task(env="lab", id="solve").run(
         ScriptedAgent("from the sibling"), runtime=LocalRuntime(source)
     )
 
-    assert job.reward == 1.0
+    assert (job.reward, sys.path) == (1.0, path)
 
 
 def test_a_live_environment_serves_rollouts_from_one_event_loop_after_another() -> None:

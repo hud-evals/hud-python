@@ -28,13 +28,10 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
-# The fixture environments that need nothing but the SDK, so a container can serve them.
 IMAGE_FIXTURES = ("echo", "faulty", "sessions", "broken", "stalls")
 
 SANDBOX = (pytest.mark.e2e, pytest.mark.sandbox)
 
-# The developer's or CI's own environment, captured before any test isolates it.
-# Only tests that opt into a real account (``live``, ``modal``) read credentials from it.
 REAL_ENVIRONMENT = inherit_environment()
 
 SERVICE_URL_VARIABLES = (
@@ -80,7 +77,6 @@ class HudEnv:
         )
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.setenv("USERPROFILE", str(home))
-        # The working directory's .env configures the SDK too; tests run with none.
         monkeypatch.chdir(home)
         for name in REAL_ENVIRONMENT:
             if name.startswith("HUD_") or name in PROVIDER_ENV:
@@ -111,8 +107,6 @@ class Result:
 
 
 class Hud:
-    """``hud`` bound to a working directory and a terminal width. Use the ``hud`` fixture."""
-
     def __init__(self, cwd: Path, *, python: Path | None = None, columns: int = 120) -> None:
         self.cwd = cwd
         self.python = str(python) if python is not None else sys.executable

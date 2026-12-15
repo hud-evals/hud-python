@@ -83,7 +83,6 @@ SECRET_DENY_PATTERNS: tuple[str, ...] = (
     ".aws/",
 )
 
-# Files larger than this are left out of snapshots.
 DEFAULT_MAX_FILE_SIZE: int = 10 * 1024 * 1024
 
 DEFAULT_CAPTURE_EXTENSIONS: tuple[str, ...] = (
@@ -159,9 +158,7 @@ class DiffResult:
     files_scanned: int
     files_changed: int
     truncated: bool = False
-    # Paths dropped by the byte cap; not reported. The tracker keeps them pending so a
-    # later poll re-diffs them.
-    skipped_paths: list[str] = field(default_factory=list)
+    deferred_paths: list[str] = field(default_factory=list)
 
 
 class FileTracker:
@@ -224,9 +221,7 @@ class FileTracker:
             raise RuntimeError("cannot diff without a baseline")
 
         diff = self._diff(self._previous_snapshot, current)
-        # Budget-skipped files keep their previous state (added ones are dropped), so the
-        # next scan re-diffs them.
-        for path in diff.skipped_paths:
+        for path in diff.deferred_paths:
             old_entry = self._previous_snapshot.files.get(path)
             if old_entry is None:
                 current.files.pop(path, None)
@@ -260,15 +255,13 @@ class FileTracker:
             elif call == "open":
                 current = self._scan()
                 diff = self._diff(previous, current)
-                # Agent tracking starts from the full post-setup state, even when this
-                # diff is capped.
                 self._baseline_snapshot = current
                 self._previous_snapshot = current
             else:
                 current = self._scan()
                 diff = self._diff_current(current)
             payload = asdict(diff)
-            del payload["skipped_paths"]
+            del payload["deferred_paths"]
             if call == "open":
                 files = [
                     {"path": e.rel_path, "size": e.size, "content_hash": e.content_hash}
@@ -532,11 +525,6 @@ class FileTracker:
         return False
 
     def _collect_gitignore_patterns(self) -> list[str]:
-        """Read the root ``.gitignore`` only.
-
-        ``_matches`` applies patterns tree-wide, so a nested ``.gitignore``'s rules would
-        wrongly apply everywhere.
-        """
         root_gitignore = self._root / ".gitignore"
         if not root_gitignore.is_file():
             return []
@@ -591,13 +579,11 @@ class FileTracker:
             ):
                 changed.append((path, old_entry, new_entry, "modified"))
 
-        # Smallest first so many small agent edits pack in before the budget is
-        # eaten by a few large files.
         changed.sort(key=lambda c: max(c[1].size if c[1] else 0, c[2].size if c[2] else 0))
 
         patches: list[PatchEntry] = []
         total_bytes = 0
-        skipped_paths: list[str] = []
+        deferred_paths: list[str] = []
         for path, old_entry, new_entry, status in changed:
             size_before = old_entry.size if old_entry else 0
             size_after = new_entry.size if new_entry else 0
@@ -605,7 +591,7 @@ class FileTracker:
 
             patch_bytes = len(patch_text.encode("utf-8", errors="replace"))
             if total_bytes + patch_bytes > self._MAX_DIFF_BYTES:
-                skipped_paths.append(path)
+                deferred_paths.append(path)
                 continue
             total_bytes += patch_bytes
             patches.append(
@@ -620,14 +606,14 @@ class FileTracker:
                 )
             )
 
-        total_changed = len(patches) + len(skipped_paths)
-        if skipped_paths:
+        total_changed = len(patches) + len(deferred_paths)
+        if deferred_paths:
             LOGGER.warning(
                 "Diff size cap (%d MB): %d/%d changed files included, %d skipped",
                 self._MAX_DIFF_BYTES // (1024 * 1024),
                 len(patches),
                 total_changed,
-                len(skipped_paths),
+                len(deferred_paths),
             )
         return DiffResult(
             patches=patches,
@@ -635,8 +621,8 @@ class FileTracker:
             scan_duration_ms=new.scan_duration_ms,
             files_scanned=len(new.files),
             files_changed=total_changed,
-            truncated=len(skipped_paths) > 0,
-            skipped_paths=skipped_paths,
+            truncated=len(deferred_paths) > 0,
+            deferred_paths=deferred_paths,
         )
 
     def _patch_text(

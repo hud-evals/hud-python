@@ -108,7 +108,7 @@ it is never serialized.
 | `env` | `str` | Name of the environment the row belongs to. |
 | `id` | `str` | Task id registered on the environment. |
 | `args` | `dict` | Bound arguments (what the template was called with). |
-| `slug` | `str` | Stable id for sync, filtering, and lookup. Defaults to `id`, plus a hash of `args` when there are any. |
+| `slug` | `str` | Stable id for sync, filtering, and lookup, unique within a taskset. Defaults to `id`, plus a hash of `args` when there are any; the default leaves out `env`, so the same task and `args` in two environments each need their own `slug`. |
 | `columns` | `dict \| None` | Metadata surfaced as filter/leaderboard facets. |
 | `validation` | `list[dict] \| None` | Platform/sync metadata. |
 | `agent_config` | `dict \| None` | Per-task agent overrides (e.g. `{"timeout_seconds": 900}`). |

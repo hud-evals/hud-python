@@ -156,8 +156,6 @@ def init_command(
                 encoding="utf-8",
             )
     except (httpx2.HTTPError, tarfile.TarError, ValueError, OSError) as exc:
-        # A half-written tree would trip the non-empty-directory guard on the next run;
-        # remove only a directory this run created.
         if created and target.exists():
             shutil.rmtree(target, ignore_errors=True)
         raise CliError(

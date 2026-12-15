@@ -2,12 +2,7 @@ from __future__ import annotations
 
 
 class HostedRuntime:
-    """HUD-hosted placement: the platform runs the whole rollout, agent included.
-
-    The agent travels as its registered type plus ``Agent.dump``; ``poll_interval`` paces the
-    wait for its trace. A local cancel (Ctrl-C) or a deadline waits up to five seconds for the
-    platform to accept the remote cancellation.
-    """
+    """HUD-hosted placement: the platform runs the whole rollout, agent included."""
 
     def __init__(
         self,

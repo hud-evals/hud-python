@@ -8,7 +8,7 @@ import threading
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, final
+from typing import TYPE_CHECKING, Any, NamedTuple, final
 
 import httpx2
 from pydantic import AliasChoices, Field, field_validator
@@ -35,8 +35,16 @@ logger = logging.getLogger(__name__)
 _UPLOAD_WORKERS = 8
 
 _local_lock = threading.Lock()
-# Local directories already reported unwritable, so each is warned about once.
-_unwritable: set[Path] = set()
+_warned_unwritable: set[Path] = set()
+_BATCH_MAX_SPANS = 100
+_BATCH_MAX_BYTES = 4 * 1024 * 1024
+
+
+class _Upload(NamedTuple):
+    task_run_id: str
+    spans: list[dict[str, Any]]
+    telemetry_url: str
+    api_key: str
 
 
 def export(
@@ -113,8 +121,8 @@ def export_span(span: Span) -> None:
                 f.write(line + "\n")
         except OSError as exc:
             with _local_lock:
-                first = directory not in _unwritable
-                _unwritable.add(directory)
+                first = directory not in _warned_unwritable
+                _warned_unwritable.add(directory)
             if first:
                 logger.warning("local trace files can't be written to %s: %s", directory, exc)
     if telemetry.is_reporting:
@@ -129,8 +137,7 @@ def flush(timeout: float = 10.0) -> bool:
 class _Uploader:
     def __init__(self) -> None:
         self.spans: queue.Queue[dict[str, Any] | threading.Event] = queue.Queue()
-        # Each a trace's spans with where they go: (task run id, spans, telemetry URL, key).
-        self.uploads: queue.Queue[tuple[str, list[dict[str, Any]], str, str]] = queue.Queue()
+        self.uploads: queue.Queue[_Upload] = queue.Queue()
         self.pending = 0
         self.intake: threading.Thread | None = None
         self.client: httpx2.Client | None = None
@@ -191,10 +198,8 @@ class _Uploader:
                 item.set()
                 continue
             batch.append(item)
-            # Spans are already JSON-ready; batches stop at 100 spans or 4 MiB so no POST grows
-            # oversized.
             nbytes += len(json.dumps(item))
-            if len(batch) >= 100 or nbytes >= 4 * 1024 * 1024:
+            if len(batch) >= _BATCH_MAX_SPANS or nbytes >= _BATCH_MAX_BYTES:
                 batch, nbytes = self._dispatch(batch)
 
     def _dispatch(self, batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
@@ -208,7 +213,7 @@ class _Uploader:
         for task_run_id, spans in grouped.items():
             with self.lock:
                 self.pending += 1
-            self.uploads.put((task_run_id, spans, platform.telemetry_url, api_key))
+            self.uploads.put(_Upload(task_run_id, spans, platform.telemetry_url, api_key))
         return [], 0
 
     def _upload(self) -> None:

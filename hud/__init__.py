@@ -1,5 +1,3 @@
-"""HUD: tools for building and evaluating AI agents."""
-
 from __future__ import annotations
 
 from .environment.env import Environment, Setup

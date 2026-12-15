@@ -57,7 +57,6 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
     ) -> AsyncGenerator[CLILaunch]:
         shell = ssh.capability.params.get("shell", "bash")
         windows = shell in WINDOWS_SHELLS
-        connection = endpoint.connection if endpoint is not None else None
         separator = "\\" if windows else "/"
         mcp_config_path, input_path = (
             f"{run_dir}{separator}{name}" for name in ("mcp.json", "input.jsonl")
@@ -144,9 +143,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
                 cli = " ".join(shlex.quote(arg) for arg in [executable, *args])
                 statements = ['export PATH="$HOME/.local/bin:$PATH"']
-                # A guarded connection is bound to the launched process, so exec the CLI itself.
-                exec_ = "exec env " if connection is not None else ""
-                statements.append(f"{exec_}{env_prefix} {cli}")
+                statements.append(f"exec env {env_prefix} {cli}")
                 command = "; ".join(statements)
 
             input_text = (

@@ -30,10 +30,7 @@ class Job:
 
     @property
     def reward(self) -> float:
-        """Mean reward over traces whose grade is not an error.
-
-        Raises ``ValueError`` when there is none; check ``errors`` first.
-        """
+        """Mean reward over traces whose grade is not an error."""
         graded = [trace.reward for trace in self.traces if not trace.grade.is_error]
         if not graded:
             raise ValueError(
@@ -93,7 +90,6 @@ async def trace_exit(
 ) -> None:
     """Export the trace's root span and report the trace's end to the platform."""
     assert trace.trace_id is not None
-    # A step error the agent recovered from isn't a trace error.
     error = trace.error if trace.is_error else None
     outcome: JsonObject = {
         "status": trace.status or "completed",

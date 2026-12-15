@@ -1,6 +1,3 @@
-# No ``from __future__ import annotations``: the rollout reads the test agents' ``__call__``
-# parameters at runtime.
-
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -14,10 +11,11 @@ from hud.agents import Agent
 from hud.agents.types import AgentConfig
 from hud.capabilities import Capability, CapabilityClient
 from hud.runtime import LocalRuntime, Runtime, RuntimeConfig, RuntimeLimits
-from hud.types import ImageContent, PromptMessage, TextContent
+from hud.types import ImageContent, PromptMessage, Step, TextContent
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked
+from tests.fixtures.services import FakeServices
 from tests.serving import serving
 
 
@@ -266,6 +264,20 @@ async def test_an_agent_that_raises_after_answering_keeps_its_grade(error: Excep
     assert trace.error is not None
     assert trace.error.startswith("[agent loop] ")
     assert "agent exploded" in trace.error
+
+
+async def test_a_step_error_the_agent_recovered_from_is_not_the_runs_error(
+    reporting: FakeServices,
+) -> None:
+    class Recovers(Agent):
+        async def __call__(self, run: Run) -> None:
+            run.record(Step(source="tool", error="tool call failed"))
+            run.trace.content = "yes"
+
+    await Task(env="checked", id="check").run(Recovers(), runtime=LocalRuntime(checked()))
+
+    (exited,) = reporting.bodies("api", "POST", "/v2/trace/{id}/exit")
+    assert (exited["status"], exited["reward"], "error" in exited) == ("completed", 1.0, False)
 
 
 @pytest.mark.parametrize(

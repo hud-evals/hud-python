@@ -655,8 +655,8 @@ class ProcessConnectionGuard:
             else:
                 self._ready.set()
         except BaseException as exc:
-            # Before readiness ``wait_ready`` raises it; after, the log is all that sees it.
-            _LOGGER.exception("process connection guard failed")
+            if self._ready.is_set():
+                _LOGGER.exception("process connection guard failed")
             self._error = exc
             self._ready.set()
 

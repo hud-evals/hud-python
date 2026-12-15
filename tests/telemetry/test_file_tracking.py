@@ -28,8 +28,6 @@ def local_traces(hud_env: HudEnv, tmp_path: Path) -> None:
 
 
 class Writer(Agent):
-    """Writes ``files`` into the workspace, then waits long enough to be sampled."""
-
     def __init__(self, root: Path, files: dict[str, bytes]) -> None:
         super().__init__()
         self.root = root

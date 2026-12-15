@@ -92,7 +92,7 @@ without a `MET` or `UNMET` verdict is a grading error.
 
 ## `combine` - compose multiple graders
 
-`await combine(*items)` takes `SubScore`s and grader coroutines, runs the coroutines in parallel, and combines the results into a `Grade` whose reward is the weighted sum of the subscores. Positive weights must sum to `1.0` (within 0.01), or grading fails. Negative weights are penalties, and nothing clamps, so a penalty can take the reward below 0. Repeated names get numeric suffixes (`BashGrader-1`, `BashGrader-2`).
+`await combine(*items)` takes `SubScore`s and grader coroutines, runs the coroutines in parallel, and combines the results into a `Grade` whose reward is the weighted sum of the subscores. Positive weights must sum to `1.0` (within 0.01), or grading fails, and are rescaled to sum to exactly `1.0`. Negative weights are penalties, and nothing clamps, so a penalty can take the reward below 0. Repeated names get numeric suffixes (`BashGrader-1`, `BashGrader-2`).
 
 ```python
 @env.template()

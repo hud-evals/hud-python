@@ -36,25 +36,37 @@ Each config lives in `hud.agents.types`, and every setting (`model`, `timeout_se
 `reasoning_effort`, ...) lives on it; `__call__(run)` takes only the run. `timeout_seconds` bounds the
 whole run.
 
+`ClaudeCLIConfig.env` adds variables, such as model tier settings, to Claude Code's environment in the
+workspace. It is part of the config, so it travels with `agent.dump()`. A variable the agent sets
+itself (`ANTHROPIC_MODEL`, `ANTHROPIC_BASE_URL`, ...), compared case-insensitively, fails the run.
+`CodexCLIConfig.sandbox` sets Codex's own sandbox, except when the agent relays the gateway key into a
+sandboxed workspace: Codex then runs without one, and the workspace isolates it.
+
 `PiAgent` is the harness for open and other OpenAI-compatible models: Pi calls its model over Chat
 Completions, through the HUD gateway with `HUD_API_KEY`, or at `OPENAI_BASE_URL` (default
 `https://api.openai.com/v1`) with `OPENAI_API_KEY`. It always needs one of those, since it ignores
-any Pi login in the workspace. The environment's MCP servers reach it as Pi tools; Pi speaks only
-streamable HTTP to them, so an `sse` or `websocket` MCP capability fails the run. It needs a POSIX
-workspace. Computer use over an `rfb` capability needs a model that reads images:
+the workspace user's Pi login and settings. The environment's MCP servers reach it as Pi tools; Pi
+speaks only streamable HTTP to them, so an `sse` or `websocket` MCP capability fails the run. It
+needs a POSIX workspace. Computer use over an `rfb` capability needs a model that reads images:
 `model_info={"input": ["text", "image"]}`.
 
 ```python
 agent = create_agent("pi")
 ```
 
+`PiConfig.system_prompt` is appended to Pi's own system prompt. `completion_kwargs` is merged into
+every request body, with the entries of its `extra_body` at the top level; `return_token_ids` is
+refused, since Pi records no token ids or logprobs. `model_info` holds Pi's `models.json` fields for
+`model`. `checkpoint` names the checkpoint of `model` the HUD gateway routes to, in place of its
+active one.
+
 `PiConfig.extensions` loads your own [Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) into the run. It
 maps a file name (`*.ts` or `*.js`) to the extension's source, and Pi loads each one as it does
 extensions in its own config directory. An extension can register tools and hook Pi's events, such as
 `tool_call`, `tool_result` and `before_provider_request`. It can import the packages Pi provides
-(`@earendil-works/pi-coding-agent`, `typebox`, ...), but not npm dependencies of its own. Extensions
-an environment ships in its workspace's `.pi/extensions` load too. This one gives every `bash` call a
-two-minute timeout unless the model sets its own:
+(`@earendil-works/pi-coding-agent`, `typebox`, ...), but not npm dependencies of its own. Pi trusts
+what an environment ships in its workspace's `.pi` directory, so extensions in `.pi/extensions` load
+too. This one gives every `bash` call a two-minute timeout unless the model sets its own:
 
 ```python
 BASH_TIMEOUT = """
@@ -96,9 +108,9 @@ create_agent(model: str, **kwargs) -> GatewayAgent
 
 `create_agent` resolves `model` to an agent type and returns that agent routed through the **HUD
 gateway**, an OpenAI-compatible endpoint (`settings.hud_gateway_url`, default
-`https://inference.hud.ai`) that fronts every provider behind your `HUD_API_KEY`. `model` is either an
-agent type (`create_agent("claude_cli")` runs that agent on its config's default model) or any model id
-the gateway knows (`claude-...`, `gpt-...`; `hud models list` shows them all), which
+`https://inference.hud.ai`) that fronts every provider behind your `HUD_API_KEY`; without the key it
+raises. `model` is either an agent type (`create_agent("claude_cli")` runs that agent on its config's
+default model) or any model id the gateway knows (`claude-...`, `gpt-...`; `hud models list` shows them all), which
 selects that model's default agent type. To run an agent type on another model, construct the agent
 directly with `gateway=True` on its config.
 
@@ -116,7 +128,8 @@ from hud.agents.types import ClaudeCLIConfig
 agent = ClaudeCLIAgent(ClaudeCLIConfig(model="claude-sonnet-5-5", timeout_seconds=1800))
 ```
 
-Constructed directly, an agent uses the provider key when one is set and the gateway otherwise;
+Constructed directly, an agent uses the provider key when one is set and the gateway when
+`HUD_API_KEY` is; with neither, Claude Code and Codex use the CLI's own login in the workspace.
 `gateway=True` on the config forces the gateway.
 
 ### Agent types

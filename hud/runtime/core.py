@@ -64,10 +64,7 @@ class RuntimeResources(BaseModel):
     tpu: RuntimeTPU | None = None
 
     def require_support(self, provider: str, supported: set[str]) -> None:
-        """Raise naming every resource set here that ``provider`` cannot honor.
-
-        ``supported`` names the fields it can; ``storage_mb`` is never refused.
-        """
+        """Raise naming every resource set here that ``provider`` cannot honor."""
         unsupported = self.model_dump(exclude_none=True).keys() - supported
         unsupported.discard("storage_mb")
         if unsupported:
@@ -199,13 +196,7 @@ class Runtime:
 
 
 class Shared:
-    """Lease provider: at most ``width`` rollouts share each task placement.
-
-    One host per environment and runtime config boots on its first lease and
-    lives for the ``async with`` scope, or until its run timeout, when the next lease
-    boots a fresh one. Excess leases wait for a slot. ``Taskset.run`` opens the scope
-    for one call; open it yourself to keep the host warm across calls.
-    """
+    """Lease provider: at most ``width`` rollouts share each task placement."""
 
     def __init__(self, inner: Provider, *, width: int) -> None:
         if width < 1:

@@ -131,11 +131,7 @@ class EnvironmentConfig(BaseModel):
         return RuntimeLimits(startup_timeout_s=math.ceil(self.build_timeout_sec))
 
     def compose_variables(self, *, main_image: str) -> dict[str, str]:
-        """Return the variables Harbor defines for a task's Compose file.
-
-        Harbor's infrastructure variables take precedence over literal task
-        ``[environment.env]`` values; variables only a host could supply stay unbound.
-        """
+        """Return the variables Harbor defines for a task's Compose file."""
         literal_env = {name: value for name, value in self.env.items() if "$" not in value}
         infra = {
             "CONTEXT_DIR": ".",
@@ -418,13 +414,7 @@ def adapt(
     hud_requirement: str = f"hud=={__version__}",
     name: str | None = None,
 ) -> AdaptResult:
-    """Resolve Harbor images and package tasks as conventional Compose projects.
-
-    ``hud_requirement`` installs the controller each image serves; it defaults to
-    this ``hud`` release so the controller matches the adapter that configured it.
-    ``name`` names the generated environment instead of ``<dataset>-<digest>``;
-    ``path`` must then be one task folder.
-    """
+    """Resolve Harbor images and package tasks as conventional Compose projects."""
     if name is not None and normalize_environment_name(name) != name:
         raise ValueError(f"environment name {name!r} is not a normalized environment name")
     root = Path(path).resolve()
@@ -589,8 +579,6 @@ def adapt(
         (payload / "packages").mkdir(parents=True)
         shutil.copy2(ASSETS / "install.sh", payload / "install.sh")
         shutil.copy2(ASSETS / "Dockerfile", payload / "Dockerfile")
-        # ``hud deploy`` resolves an environment's identity from a literal
-        # Environment(...) in source; the image serves CONTROLLER_MODULE.
         (context / "env.py").write_text(
             f'"""Deploy identity for this project; the image serves {CONTROLLER_MODULE}."""\n\n'
             "from hud import Environment\n\n"

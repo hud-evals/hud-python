@@ -239,8 +239,6 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             "--color",
             "never",
             "--sandbox",
-            # The workspace already isolates a guarded process; Codex's inner sandbox would
-            # block the relay socket it needs.
             "danger-full-access" if connection is not None else self.config.sandbox,
             "--model",
             self.config.model,
@@ -311,8 +309,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
         else:
             env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
             cli = " ".join(shlex.quote(arg) for arg in args)
-            exec_ = "exec env " if connection is not None else ""
-            command = f'export PATH="$HOME/.local/bin:$PATH"; {exec_}{env_prefix} {cli}'
+            command = f'export PATH="$HOME/.local/bin:$PATH"; exec env {env_prefix} {cli}'
 
         events = CodexEvents(run, model=self.config.model, started_at=now_iso())
         yield CLILaunch(command, prompt, events.consume, events.finish)

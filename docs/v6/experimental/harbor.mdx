@@ -125,6 +125,8 @@ The adapter handles:
 - the Compose variables Harbor defines (`CONTEXT_DIR`, `MAIN_IMAGE_NAME`,
   `CPUS`, `MEMORY`, `PREBUILT_IMAGE_NAME`) and literal
   `[environment.env]` values, which take precedence over the project `.env`;
+  a variable Harbor defines takes precedence over a literal value of the
+  same name;
 - Compose sidecars, including ones that expose no TCP ports;
 - HTTP MCP servers (`sse` and `streamable-http`), healthchecks, network modes,
   allowlists, phase users, environment variables, and placement requirements;
@@ -176,7 +178,9 @@ a report later, and `hud harbor cancel <import-id>` stops a running import. The
 every option.
 
 `hud harbor import` exits `1` when the import did not complete (stopped, failed, or
-cancelled). Skipped and failed items are listed in the report and do not fail the
+cancelled). A stopped import was refused or stopped partway, and its report says why; a
+failed import did not run to an outcome and has no report, so the command prints its error.
+Skipped and failed items are listed in the report and do not fail the
 command; `--json` returns the import and the full report for scripts.
 
 [Harbor import](/platform/harbor-import) describes the zip layout, what an import

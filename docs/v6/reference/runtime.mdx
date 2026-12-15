@@ -90,12 +90,13 @@ RuntimeConfig(resources=RuntimeResources(tpu=RuntimeTPU(type="v5", topology="2x2
 Support differs per runtime. Providers reject unsupported requirements except `storage_mb`, which
 is best effort: `DockerRuntime` admits against available disk, while providers without disk
 sizing proceed with their default capacity.
-`HUDRuntime` proceeds on the deployed environment's defaults and warns when it ignores CPU, memory,
-or storage requirements; it rejects GPU, OS, TPU, and `limits`. Modal accepts one GPU type.
+`HUDRuntime` runs the environment as deployed: it ignores `image` and `compose`, proceeds on the
+deployed environment's defaults and warns when it ignores CPU, memory, or storage requirements, and
+rejects GPU, OS, TPU, and `limits`. Modal accepts one GPU type.
 Docker and Modal apply `startup_timeout_s` to starting the environment and to waiting for it to
 answer; without it, every runtime waits up to 300 seconds for the environment to answer.
-Docker and Modal tear the environment down after `run_timeout_s`. `LocalRuntime` rejects a
-per-task `runtime_config`.
+Docker and Modal tear the environment down after `run_timeout_s`. `LocalRuntime` and
+`SubprocessRuntime` reject a per-task `runtime_config`.
 `HostedRuntime` and `DockerRuntime` mount `volumes`; `ModalRuntime` and `HUDRuntime` reject them.
 `Runtime(url)` provisions nothing, so its host must already hold that data at each `path`.
 
@@ -169,6 +170,9 @@ published. `source` can be:
 `env` selects an environment by name when loading a source; it defaults to the task's
 environment. `ready_timeout` limits how long initialization can take.
 
+The environment's hooks and tasks run on this process's event loop, so blocking code in them stalls
+every concurrent rollout; `SubprocessRuntime` runs them in a process of their own.
+
 Rollouts using the same environment instance run one at a time, including when a
 source or function returns a cached instance. Distinct instances can run concurrently.
 
@@ -193,6 +197,10 @@ Starts a new process for each rollout and stops it afterward.
 You can also pass an `Environment` whose templates all live in one file; the runtime
 serves that file. Each process runs from its source directory and shares host files
 and ports.
+
+Both `LocalRuntime` and `SubprocessRuntime` import a source path as a module, and each
+`SubprocessRuntime` child imports it again, so a script that serves as its own source must guard
+its top-level run call with `if __name__ == "__main__":`.
 
 ### `DockerRuntime`
 
@@ -274,6 +282,10 @@ For example, a task with `RuntimeLimits(run_timeout_s=18_000)` can omit `rollout
 adding an SDK-wide cap. To add one, pass a larger value such as
 `task.run(agent, runtime=HostedRuntime(), rollout_timeout=18_600)`, leaving time for queueing and
 provisioning.
+
+When the rollout is cancelled locally or `rollout_timeout` expires, `HostedRuntime` asks HUD to
+cancel the remote rollout and waits up to 5 seconds for the request. If the request fails, it logs
+a warning and the remote rollout runs until HUD's own run time limit ends it.
 
 Where `HUDRuntime` runs the agent loop locally against a tunneled env, `HostedRuntime` runs the
 **whole rollout** remotely, with the agent running alongside the task environment. This process

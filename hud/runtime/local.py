@@ -33,13 +33,7 @@ _ENVIRONMENT_LOCKS: WeakValueDictionary[Environment, asyncio.Lock] = WeakValueDi
 
 
 class LocalRuntime:
-    """Run an environment in this process, serving its control channel on a loopback port.
-
-    ``source`` is a ``.py`` file or directory (``env`` picks among several), a live
-    ``Environment``, or a ``(task) -> Environment`` constructor. ``ready_timeout`` bounds
-    ``@env.initialize``. Hooks share this event loop, so blocking env code stalls concurrent
-    rollouts; ``SubprocessRuntime`` isolates them.
-    """
+    """Run an environment in this process, serving its control channel on a loopback port."""
 
     def __init__(
         self,
@@ -76,15 +70,12 @@ class LocalRuntime:
     async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
         if task.runtime_config is not None:
             raise ValueError("LocalRuntime does not support task runtime_config")
-        # Importable for the whole acquisition so templates can lazily import siblings;
-        # one insert and one remove per acquisition keeps sys.path balanced.
         if self._source_dir is not None:
             sys.path.insert(0, str(self._source_dir))
         try:
             try:
                 env = self._build(task)
             except RuntimeError as e:
-                # The source ran an event loop at import, usually an unguarded run call.
                 if "running event loop" not in str(e):
                     raise
                 raise RuntimeError(
@@ -109,14 +100,7 @@ class LocalRuntime:
 
 
 class SubprocessRuntime:
-    """The child-process provider: serve the placed row's env from ``source``.
-
-    ``source`` is a ``.py`` file, a directory, or a live ``Environment`` (served from
-    the file declaring its templates). Each acquisition serves the task's env, unless
-    ``env`` pins one, from a child in the source's directory, terminated on exit. The
-    child re-imports the source, so a script spawning itself must guard top-level run
-    calls with ``if __name__ == "__main__":``.
-    """
+    """The child-process provider: serve the placed row's env from ``source``."""
 
     def __init__(
         self,

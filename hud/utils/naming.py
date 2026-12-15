@@ -4,10 +4,7 @@ import re
 
 
 def normalize_environment_name(name: str, *, default: str = "environment") -> str:
-    """Slugify ``name`` into a valid environment name (lowercase, ``[a-z0-9-]``).
-
-    Integrations and deploys must both use it, or their names stop matching.
-    """
+    """Slugify ``name`` into a valid environment name (lowercase, ``[a-z0-9-]``)."""
     normalized = name.strip().lower()
     normalized = normalized.replace(" ", "-").replace("_", "-")
     normalized = re.sub(r"[^a-z0-9-]", "", normalized)

@@ -82,12 +82,7 @@ def _scope_proc_argv() -> list[str]:
 
 @dataclass(frozen=True)
 class Privileges:
-    """What a sandboxed process gives up as it enters the sandbox.
-
-    It always loses sys_admin, net_admin and net_raw from its capability
-    bounding set; ``identity`` is the (uid, gid) it switches to, with no
-    supplementary groups.
-    """
+    """What a sandboxed process gives up as it enters the sandbox."""
 
     no_new_privs: bool = True
     identity: tuple[int, int] | None = None
@@ -102,10 +97,7 @@ def entry_argv(
     into: Sequence[tuple[_Entry, str]],
     privileges: Privileges | None = None,
 ) -> list[str]:
-    """The argv that runs ``argv`` entered into a view, under ``privileges`` when given.
-
-    Entry runs ``enter.py`` from this interpreter, so the view supplies only ``argv``.
-    """
+    """The argv that runs ``argv`` entered into a view, under ``privileges`` when given."""
     options = [value for kind, path in into for value in ("--enter", f"{kind}={path}")]
     if privileges is not None:
         options.append("--drop-capabilities")
@@ -193,13 +185,6 @@ async def start_holder(
 
 
 async def _end_holder(holder: ProcessGroup, pid: int) -> None:
-    """End a holder by killing its placeholder ``pid``, letting bwrap and its launcher exit.
-
-    Each process is then reaped by its parent. Killing the group instead would
-    orphan the placeholder, and a pid 1 that never reaps it, such as a server
-    serving as a container's init, keeps the group alive as a zombie until the
-    group kill's grace period runs out.
-    """
     with contextlib.suppress(ProcessLookupError):
         os.kill(pid, signal.SIGKILL)
     await holder.wait()
@@ -220,14 +205,7 @@ async def hold_view(
     map_identities: bool = False,
     launcher_depth: int = 0,
 ) -> tuple[list[tuple[_Entry, str]], list[int]]:
-    """Build a view with a bwrap holder and keep it open once the holder is gone.
-
-    Payloads enter a view rather than run under bwrap: Ubuntu's AppArmor
-    profile for bwrap strips capabilities from everything bwrap starts.
-    Returns the ``entry_argv`` ``into`` for the view's ``kinds``, and the
-    descriptors it names, which hold the view open until the caller passes
-    them to that command and closes them.
-    """
+    """Build a view with a bwrap holder and keep it open once the holder is gone."""
     holder, pid = await start_holder(
         argv, bwrap=bwrap, map_identities=map_identities, launcher_depth=launcher_depth
     )
@@ -248,12 +226,6 @@ async def hold_view(
 
 
 def _map_identities(pid: int) -> None:
-    """Map the caller's identities into ``pid``'s user namespace, as they are.
-
-    Where only its own ids can be mapped, they are mapped to root: everything
-    mapped is a namespace trusted code joins, and only root inside keeps its
-    capabilities across exec.
-    """
     proc = Path(f"/proc/{pid}")
     with contextlib.suppress(OSError):
         (proc / "setgroups").write_text("allow")
@@ -553,8 +525,6 @@ class _NamespaceHost:
             )
             sys.stdout.write(json.dumps({"holder_pid": self.holders["session"][1]}) + "\n")
             sys.stdout.flush()
-            # The server holds stdin open for as long as it is alive, so a
-            # server that dies without discarding the sandbox still ends it.
             await asyncio.to_thread(sys.stdin.buffer.read)
         finally:
             if server is not None:

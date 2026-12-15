@@ -30,7 +30,6 @@ from train import (
 
 @pytest.fixture(autouse=True)
 def isolate_hud(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Empty values win over any ~/.hud/.env: signed out, telemetry off, no local traces.
     monkeypatch.setenv("HUD_TELEMETRY_ENABLED", "0")
     monkeypatch.setenv("HUD_API_KEY", "")
     monkeypatch.setenv("HUD_TRACE_DIR", "")
@@ -83,7 +82,6 @@ def test_within_group_reward_std_averages_per_group_spread() -> None:
         rollout(group="flat", reward=1.0),
         rollout(group="flat", reward=1.0),
     ]
-    # sample std of [0, 1] is ~0.707; the flat group contributes 0.
     assert within_group_reward_std(traces) == pytest.approx(0.3536, abs=1e-3)
     assert within_group_reward_std([]) == 0.0
 

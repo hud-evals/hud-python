@@ -33,9 +33,6 @@ class HUDRuntime:
     @asynccontextmanager
     async def _runtime_session(self, task: Task) -> AsyncGenerator[Runtime]:
         if task.runtime_config is not None:
-            # The lease resolves the env by name, so an image or Compose recipe is only
-            # provenance and cpu/memory only warn; a GPU, OS, TPU, limits or volumes change
-            # what is graded, so those fail.
             resources = task.runtime_config.resources
             if (
                 resources is not None

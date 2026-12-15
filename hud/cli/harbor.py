@@ -307,7 +307,6 @@ def _import_format(platform: PlatformClient) -> imports.ImportFormat:
     try:
         formats = imports.list_formats(platform)
     except HudRequestError as exc:
-        # A platform that predates imports has no formats route.
         if exc.status_code != 404:
             raise
         formats = []

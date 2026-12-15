@@ -78,8 +78,13 @@ def test_a_name_two_projects_share_must_be_given_as_an_id(
     ],
     ids=["by-another-user", "in-another-team", "on-another-platform"],
 )
+@pytest.mark.parametrize(
+    "command",
+    [("use", "browser-evals"), ("create", "new-project", "--yes")],
+    ids=["use", "create"],
+)
 def test_a_link_made_under_other_credentials_is_left_alone(
-    scope: dict[str, str], projects: FakeServices, hud: Hud
+    scope: dict[str, str], command: tuple[str, ...], projects: FakeServices, hud: Hud
 ) -> None:
     origin = projects.url("api").removesuffix("/api")
     link = {"version": 1, "scope": {**scope, "origin": scope["origin"].replace("SAME", origin)}}
@@ -87,10 +92,11 @@ def test_a_link_made_under_other_credentials_is_left_alone(
     (hud.cwd / ".hud" / "config.json").write_text(json.dumps({**link, "project_id": DEFAULT}))
     before = (hud.cwd / ".hud" / "config.json").read_text()
 
-    result = hud("project", "use", "browser-evals", "--json")
+    result = hud("project", *command, "--json")
 
     assert (result.exit_code, result.json["error"]) == (1, "failure"), result
     assert (hud.cwd / ".hud" / "config.json").read_text() == before
+    assert projects.requests("api", "POST") == []
 
 
 def test_a_corrupt_link_is_refused_and_left_alone(projects: FakeServices, hud: Hud) -> None:

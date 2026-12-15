@@ -18,10 +18,6 @@ Button = Literal["left", "middle", "right"]
 Point = tuple[int, int]
 _BUTTON_INDEX: dict[Button, int] = {"left": 0, "middle": 1, "right": 2}
 
-# Models name keys the way xdotool or a browser does (``ctrl``, ``Enter``, ``ArrowUp``,
-# ``cmd``); the display takes X11 keysyms. Names not listed, such as letters, ``F5`` or
-# ``Page_Down``, are keysyms already. Environments run Linux, so ``meta`` and ``cmd``
-# are the Super key.
 _KEYSYMS: dict[str, str] = {
     "alt": "Alt_L",
     "option": "Alt_L",
@@ -139,11 +135,7 @@ class Screen:
         button: Button = "left",
         hold_keys: Iterable[str] = (),
     ) -> None:
-        """Press ``button`` at ``path[0]``, move through each later point, then release.
-
-        Paced, because pages render at low frame rates and sample pointer state per frame: they
-        must see the press before movement starts, and read a one-frame burst as a click.
-        """
+        """Press ``button`` at ``path[0]``, move through each later point, then release."""
         index = _BUTTON_INDEX[button]
         with self.client.holding_keys(*hold_keys):
             x, y = path[0]

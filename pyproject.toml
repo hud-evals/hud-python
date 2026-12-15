@@ -136,7 +136,8 @@ lint.ignore = [
 [tool.ruff.lint.extend-per-file-ignores]
 "**/tests/**/*.py" = ["PYI", "B", "S", "ANN"]
 "hud/cli/*.py" = ["TC003"]
-# Imports inside functions: optional extras and provider SDKs load where they are used.
+# Imports inside functions: optional extras and provider SDKs load where they are used, and
+# imports that would close a cycle (hud.types with hud.agents, hud.environment with hud.eval).
 "hud/runtime/modal.py" = ["PLC0415"]
 "tests/conftest.py" = ["PLC0415"]
 "tests/runtime/test_runtimes.py" = ["PLC0415"]

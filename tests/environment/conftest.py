@@ -11,8 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
 
-# The control channel's frame limit, in bytes, excluding the newline.
-FRAME_LIMIT = 16 * 1024 * 1024
+CONTROL_FRAME_LIMIT_BYTES = 16 * 1024 * 1024
 
 
 def encode(frame: dict[str, Any]) -> bytes:
@@ -62,7 +61,7 @@ class Wire:
 async def wire(url: str) -> AsyncGenerator[Wire]:
     address = urlsplit(url)
     reader, writer = await asyncio.open_connection(
-        address.hostname, address.port, limit=2 * FRAME_LIMIT
+        address.hostname, address.port, limit=2 * CONTROL_FRAME_LIMIT_BYTES
     )
     connection = Wire(reader, writer)
     try:

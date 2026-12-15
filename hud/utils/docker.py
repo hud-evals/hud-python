@@ -6,11 +6,7 @@ from hud.utils.process import create_process_group_exec
 
 
 async def docker(*args: str, check: bool = True, timeout_s: float | None = None) -> tuple[str, str]:
-    """Run a docker command and return decoded ``(stdout, stderr)``.
-
-    After ``timeout_s`` seconds the whole process group is torn down, since killing only
-    the CLI leaves its children behind.
-    """
+    """Run a docker command and return decoded ``(stdout, stderr)``."""
     group = await create_process_group_exec(
         "docker",
         *args,

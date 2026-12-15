@@ -23,7 +23,6 @@ the prompt and the capabilities it needs. Do your work and write the answer to `
 (graded on exit):
 
 ```python harness.py
-# No `from __future__ import annotations`: the rollout reads these parameters at runtime.
 from hud import Run
 from hud.agents import Agent
 from hud.capabilities import Capability, MCPClient, SSHClient
@@ -41,6 +40,9 @@ class MyHarness(Agent):
         run.record(...)                            # stream steps to the platform live (optional)
         run.trace.content = "the final answer"
 ```
+
+The rollout reads these annotations when the run starts, so every type they name other than `Run`
+must be imported at runtime in the agent's module, not only under `if TYPE_CHECKING:`.
 
 The rollout supplies those arguments before `__call__`. A task that cannot - no `ssh`
 capability, two of them, or a prompt the agent cannot take - ends as an error naming the agent and

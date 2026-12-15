@@ -176,12 +176,7 @@ class PiEvents:
 
 
 class PiAgent(CLIAgent[PiConfig]):
-    """Runs ``pi --mode json`` in the environment's workspace over SSH.
-
-    Pi reads a throwaway agent directory, so the workspace user's Pi login and settings stay
-    out of the run, and it trusts the workspace's own ``.pi`` resources, which belong to the
-    environment.
-    """
+    """Runs ``pi --mode json`` in the environment's workspace over SSH."""
 
     config_cls = PiConfig
     provider = "openai"
@@ -234,7 +229,6 @@ class PiAgent(CLIAgent[PiConfig]):
             "--mode",
             "json",
             "--no-session",
-            # Trusts the workspace's own .pi resources, which belong to the environment.
             "--approve",
             "--offline",
             "--provider",
@@ -242,7 +236,6 @@ class PiAgent(CLIAgent[PiConfig]):
             "--model",
             self.config.model,
         ]
-        connection = endpoint.connection
         cli = " ".join(shlex.quote(arg) for arg in args)
         if self.config.system_prompt is not None:
             # Passed as a file: Pi reads a value that names an existing file as that file.
@@ -299,9 +292,8 @@ class PiAgent(CLIAgent[PiConfig]):
                 f'printf %s {shlex.quote(body)} > "$pi_home/{name}"' for name, body in files.items()
             )
             statements.append('export PATH="$HOME/.local/bin:$PATH"')
-            exec_ = "exec env " if connection is not None else ""
             env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
-            statements.append(f"{exec_}{env_prefix} {cli}")
+            statements.append(f"exec env {env_prefix} {cli}")
             command = "; ".join(statements)
 
             events = PiEvents(run, started_at=now_iso())

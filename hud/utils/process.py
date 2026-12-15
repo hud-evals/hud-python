@@ -187,12 +187,7 @@ class ProcessResult:
 
 @dataclass(slots=True)
 class ProcessGroup:
-    """Subprocess whose descendants share a teardown boundary.
-
-    POSIX processes are spawned in a new session, making ``process.pid`` the
-    process-group id. Teardown always targets that group, even if the leader has
-    already exited and only background children remain.
-    """
+    """Subprocess whose descendants share a teardown boundary."""
 
     process: asyncio.subprocess.Process
     term_timeout: float = 1.0
@@ -384,10 +379,7 @@ async def _wait_for_process_group_exit(process_group: int, max_wait: float) -> b
 
 
 def run_until_terminated(main: Coroutine[Any, Any, T]) -> T:
-    """``asyncio.run(main)``, where SIGTERM cancels ``main`` like Ctrl-C and exits 143.
-
-    Only entry points that own the process call this: the handler is process-wide.
-    """
+    """``asyncio.run(main)``, where SIGTERM cancels ``main`` like Ctrl-C and exits 143."""
     terminated = False
 
     async def run() -> T:

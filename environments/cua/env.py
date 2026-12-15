@@ -9,7 +9,7 @@ from hud.graders import BashGrader, LLMJudgeGrader, SubScore, combine
 from hud.utils.platform import PlatformClient
 from pydantic import Field
 
-env = Environment(name="cua")  # literal name - `hud deploy` static-parses it
+env = Environment(name="cua")
 _task_started = False
 
 _HOST = "127.0.0.1"

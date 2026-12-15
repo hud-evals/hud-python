@@ -120,7 +120,6 @@ class RegistryEnvironment(BaseModel):
 
 
 def _dockerignore_re(pattern: str) -> re.Pattern[str]:
-    """Compile one ``.dockerignore`` glob: ``*`` is one segment, ``**`` is any depth."""
     if pattern.startswith("/"):
         pattern, anchored = pattern[1:], True
     else:
@@ -322,7 +321,7 @@ def deploy_command(
         raise CliError(
             "usage",
             f"No environment found in {source}.",
-            suggestion="Declare the environment with Environment(name=...) in a .py file.",
+            suggestion='Declare it in a .py file as Environment(name="...") with a literal name.',
         )
     if name is not None:
         if name not in names:

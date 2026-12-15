@@ -40,7 +40,6 @@ class FlakyRelay:
         self._released.set()
 
     async def wait_until(self, *, accepted: int | None = None, stalled: int | None = None) -> None:
-        """Wait until at least ``accepted`` connections were accepted or ``stalled`` wait."""
         async with self._changed:
             await asyncio.wait_for(
                 self._changed.wait_for(

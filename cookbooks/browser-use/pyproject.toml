@@ -11,7 +11,5 @@ dependencies = [
 [tool.uv]
 package = false
 
-# Track the SDK from this repo. If you copied this folder out, delete this
-# block to use the released hud from PyPI.
 [tool.uv.sources]
 hud = { path = "../..", editable = true }

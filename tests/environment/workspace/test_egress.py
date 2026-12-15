@@ -276,10 +276,6 @@ def test_the_proxy_normalizes_http_framing_in_both_directions(
 def test_the_proxy_relays_an_upstream_header_only_as_the_upstream_sent_it(
     monkeypatch: pytest.MonkeyPatch, header: bytes, relayed: bool
 ) -> None:
-    """An upstream header is remote text, and a folded value keeps its CRLF
-    through http.client. Relayed verbatim it would carry headers of its own
-    into the response the workspace reads, so a field outside the grammar
-    fails the whole response rather than being quietly repaired."""
     with raw_upstream(b"HTTP/1.1 200 OK\r\n" + header + b"\r\nContent-Length: 2\r\n\r\nok") as port:
         internet(monkeypatch, servers={"upstream.example": port})
         with proxy({"upstream.example"}) as egress:
@@ -577,7 +573,6 @@ async def test_overlapping_verifier_runs_keep_their_own_policies_and_credentials
 
     assert second_waited
     assert first_proxy != second_proxy
-    # An allowed host is carried (and fails upstream: nothing resolves in here).
     assert first_result.stdout.decode().split() == ["502", "403"]
     assert second_result.stdout.decode().split() == ["502", "403", "407"]
     assert not route_left_open

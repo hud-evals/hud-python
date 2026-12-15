@@ -92,8 +92,6 @@ def resolve_images(
         if service.build is not None and target is not None:
             override_services[service_name] = {"image": target}
 
-    # Compose resolves the document adaptation interpolated, never the
-    # authored file against the host environment.
     with tempfile.TemporaryDirectory(prefix="hud-harbor-resolve-") as directory:
         document_path = Path(directory) / "compose.json"
         document_path.write_text(
@@ -133,7 +131,6 @@ def resolve_images(
 
     if source.config.verifier.separate:
         verifier_root = source.path / "tests"
-        # The verifier grades what the task produced, so it builds for the task image's platform.
         platform = docker(
             "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", source.base_image
         )

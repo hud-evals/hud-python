@@ -15,7 +15,6 @@ IMPORT_FORMAT = "harbor"
 ReportSchema = Literal["harbor_import_report.v4", "harbor_import_report.v5"]
 REPORT_SCHEMAS: tuple[ReportSchema, ...] = get_args(ReportSchema)
 
-# Files only a Harbor task folder (task.toml) or job and trial folder (result.json) holds.
 _HARBOR_FILES = frozenset({"task.toml", "result.json"})
 
 ItemStatus = Literal["imported", "unchanged", "skipped", "failed"]
@@ -26,12 +25,7 @@ class BundleError(ValueError): ...
 
 
 def pack_bundle(paths: Sequence[Path], destination: Path) -> int:
-    """Zip each folder under its own name into ``destination``; returns how many files it holds.
-
-    Files go in unchanged so the import computes Harbor's task digests. Like
-    Harbor's packager, symlinked files are stored by content and symlinked
-    folders are skipped. A folder that cannot be read raises its ``OSError``.
-    """
+    """Zip each folder under its own name into ``destination``; returns how many files it holds."""
     folders: dict[str, Path] = {}
     for path in paths:
         if not path.is_dir():

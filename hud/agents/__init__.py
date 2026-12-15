@@ -19,11 +19,7 @@ if TYPE_CHECKING:
 
 
 def create_agent(model: str, **kwargs: Any) -> GatewayAgent:
-    """Create an agent routed through the HUD gateway; requires ``HUD_API_KEY``.
-
-    The agent stays serializable, so ``HostedRuntime`` can rebuild it remotely. For your own
-    provider keys, instantiate the agent class directly.
-    """
+    """Create an agent routed through the HUD gateway; requires ``HUD_API_KEY``."""
     PlatformClient.from_settings().require_key()
 
     if model in {member.value for member in AgentType}:
