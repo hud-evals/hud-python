@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import json
-import logging
 import shlex
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import TYPE_CHECKING, Any, ClassVar
 
-import asyncssh
 from typing_extensions import override
 
 from hud.agents.cli import (
@@ -30,11 +28,6 @@ if TYPE_CHECKING:
     from hud.capabilities import Capability, MCPClient, RFBClient, SSHClient
     from hud.eval.run import Run
 
-logger = logging.getLogger(__name__)
-
-INPUT_PATH = ".hud_input.jsonl"
-MCP_CONFIG_PATH = ".hud_mcp_config.json"
-RUN_SCRIPT_PATH = ".hud_run.bat"
 
 _MCP_SERVER_TYPES = {"streamable-http": "http", "sse": "sse", "websocket": "ws"}
 
@@ -57,7 +50,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,
-        home: str | None,
+        run_dir: str,
         prompt: str,
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
@@ -65,6 +58,10 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
         shell = ssh.capability.params.get("shell", "bash")
         windows = shell in WINDOWS_SHELLS
         connection = endpoint.connection if endpoint is not None else None
+        separator = "\\" if windows else "/"
+        mcp_config_path, input_path = (
+            f"{run_dir}{separator}{name}" for name in ("mcp.json", "input.jsonl")
+        )
         async with AsyncExitStack() as resources:
             mcp_servers: dict[str, dict[str, Any]] = {}
             for capability in (*tools, *screens):
@@ -107,8 +104,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                     )
                 if endpoint.gateway:
                     env["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] = "1"
-            if home is not None:
-                env["CLAUDE_CONFIG_DIR"] = home
+                env["CLAUDE_CONFIG_DIR"] = run_dir
             taken = {key.casefold() for key in env}
             if clash := sorted(key for key in self.config.env if key.casefold() in taken):
                 raise ValueError(f"the agent sets {', '.join(clash)} itself")
@@ -131,19 +127,19 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
             for tool in self.config.disallowed_tools:
                 args.extend(["--disallowedTools", tool])
             if mcp_servers:
-                args.extend(["--mcp-config", MCP_CONFIG_PATH])
+                args.extend(["--mcp-config", mcp_config_path])
 
             if windows:
                 invocation = (
-                    f"Get-Content -Raw -Encoding UTF8 {powershell_quote(INPUT_PATH)}"
+                    f"Get-Content -Raw -Encoding UTF8 {powershell_quote(input_path)}"
                     f" | & {powershell_quote(executable)} "
                     f"{' '.join(powershell_quote(arg) for arg in args)}"
                 )
                 statements = [
                     *(f"$env:{key}={powershell_quote(value)}" for key, value in env.items()),
-                    f"{invocation}; $hudExitCode=$LASTEXITCODE",
+                    f"{invocation}; $exitCode=$LASTEXITCODE",
                 ]
-                command = powershell(";".join([*statements, "exit $hudExitCode"]))
+                command = powershell(";".join([*statements, "exit $exitCode"]))
             else:
                 env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
                 cli = " ".join(shlex.quote(arg) for arg in [executable, *args])
@@ -165,30 +161,12 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 )
                 + "\n"
             )
-            files: list[str] = []
-            try:
-                if mcp_servers:
-                    await ssh.write_text(
-                        MCP_CONFIG_PATH, json.dumps({"mcpServers": mcp_servers}, indent=2)
-                    )
-                    files.append(MCP_CONFIG_PATH)
-                if windows:
-                    await ssh.write_text(INPUT_PATH, input_text)
-                    await ssh.write_text(RUN_SCRIPT_PATH, f"@echo off\r\n{command}\r\n")
-                    files += [INPUT_PATH, RUN_SCRIPT_PATH]
-                    command = f"cmd /c {RUN_SCRIPT_PATH}"
-
-                events = ClaudeEvents(run, started_at=now_iso())
-                yield CLILaunch(
-                    command, None if windows else input_text, events.consume, events.finish
+            if mcp_servers:
+                await ssh.write_text(
+                    mcp_config_path, json.dumps({"mcpServers": mcp_servers}, indent=2)
                 )
-            finally:
-                if files:
-                    if windows:
-                        cleanup = f"cmd /c del /f /q {' '.join(files)} 2>nul"
-                    else:
-                        cleanup = "rm -f -- " + " ".join(shlex.quote(path) for path in files)
-                    try:
-                        await ssh.run(cleanup, check=False)
-                    except (OSError, asyncssh.Error):
-                        logger.warning("Failed to remove Claude CLI runtime files")
+            if windows:
+                await ssh.write_text(input_path, input_text)
+
+            events = ClaudeEvents(run, started_at=now_iso())
+            yield CLILaunch(command, None if windows else input_text, events.consume, events.finish)

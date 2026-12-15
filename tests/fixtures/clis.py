@@ -51,9 +51,6 @@ record = {{
     }},
     "stdin": sys.stdin.read(),
     "cwd": os.getcwd(),
-    "files": {{
-        name: open(name).read() for name in sorted(os.listdir(".")) if name.startswith(".hud_")
-    }},
     "pid": os.getpid(),
     "temp": sorted(os.listdir(tempfile.gettempdir())),
 }}
@@ -104,7 +101,12 @@ def drive_computer(server, actions):
 # mcp.json from its agent directory, Claude Code its --mcp-config file.
 def configured_server(name):
     home = os.environ.get("PI_CODING_AGENT_DIR")
-    path = os.path.join(home, "mcp.json") if home else ".hud_mcp_config.json"
+    if home:
+        path = os.path.join(home, "mcp.json")
+    elif "--mcp-config" in sys.argv:
+        path = sys.argv[sys.argv.index("--mcp-config") + 1]
+    else:
+        return None
     return json.load(open(path))["mcpServers"][name] if os.path.exists(path) else None
 
 

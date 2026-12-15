@@ -57,7 +57,7 @@ class Connection:
     def host(self) -> str:
         """Private hostname installed only inside the selected workspace."""
         digest = hashlib.sha256(f"{self.name}\0{self.url}".encode()).hexdigest()[:12]
-        return f"{self.name}-{digest}.hud.invalid"
+        return f"{self.name}-{digest}.internal"
 
     @property
     def port(self) -> int:

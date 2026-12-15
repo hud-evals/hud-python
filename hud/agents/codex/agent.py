@@ -223,7 +223,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,
-        home: str | None,
+        run_dir: str,
         prompt: str,
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
@@ -272,17 +272,16 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                     ]
                 )
             if token := capability.params.get("auth_token"):
-                env[f"HUD_MCP_TOKEN_{index}"] = token
+                env[f"MCP_TOKEN_{index}"] = token
                 args.extend(
                     [
                         "-c",
-                        f'mcp_servers.{capability.name}.bearer_token_env_var="HUD_MCP_TOKEN_{index}"',
+                        f'mcp_servers.{capability.name}.bearer_token_env_var="MCP_TOKEN_{index}"',
                     ]
                 )
 
-        if home is not None:
-            env["CODEX_HOME"] = home
         if endpoint is not None:
+            env["CODEX_HOME"] = run_dir
             env["INFERENCE_API_KEY"] = endpoint.key
             overrides = {
                 "model_provider": "inference",
@@ -302,13 +301,13 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             invocation = (
                 f"& {powershell_quote(executable)} "
                 f"{' '.join(powershell_quote(arg) for arg in args[1:])}; "
-                "$hudExitCode=$LASTEXITCODE"
+                "$exitCode=$LASTEXITCODE"
             )
             statements = [
                 *(f"$env:{key}={powershell_quote(value)}" for key, value in env.items()),
                 invocation,
             ]
-            command = powershell(";".join([*statements, "exit $hudExitCode"]))
+            command = powershell(";".join([*statements, "exit $exitCode"]))
         else:
             env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
             cli = " ".join(shlex.quote(arg) for arg in args)

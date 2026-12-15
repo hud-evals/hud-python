@@ -197,7 +197,7 @@ class PiAgent(CLIAgent[PiConfig]):
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,
-        home: str | None,
+        run_dir: str,
         prompt: str,
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
@@ -209,7 +209,6 @@ class PiAgent(CLIAgent[PiConfig]):
             )
         if (shell := ssh.capability.params.get("shell", "bash")) in WINDOWS_SHELLS:
             raise RuntimeError(f"pi runs only in POSIX workspaces, not a {shell} shell")
-        assert home is not None
         env = {"INFERENCE_API_KEY": endpoint.key}
         model: dict[str, Any] = {**self.config.model_info, "id": self.config.model}
         if body := self.config.request_body:
@@ -266,7 +265,7 @@ class PiAgent(CLIAgent[PiConfig]):
                         )
                     headers = get_trace_headers()
                     if token := capability.params.get("auth_token"):
-                        variable = f"HUD_MCP_TOKEN_{len(mcp_servers)}"
+                        variable = f"MCP_TOKEN_{len(mcp_servers)}"
                         env[variable] = token
                         headers["Authorization"] = f"Bearer ${{{variable}}}"
                     server: dict[str, Any] = {"url": capability.env_url, "headers": headers}
@@ -291,7 +290,10 @@ class PiAgent(CLIAgent[PiConfig]):
             if mcp_servers:
                 files["mcp.json"] = json.dumps({"mcpServers": mcp_servers})
 
-            statements = [f"pi_home={shlex.quote(home)}", 'export PI_CODING_AGENT_DIR="$pi_home"']
+            statements = [
+                f"pi_home={shlex.quote(run_dir)}",
+                'export PI_CODING_AGENT_DIR="$pi_home"',
+            ]
             statements.append('mkdir "$pi_home/extensions"')
             statements.extend(
                 f'printf %s {shlex.quote(body)} > "$pi_home/{name}"' for name, body in files.items()

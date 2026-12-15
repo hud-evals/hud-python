@@ -5,6 +5,7 @@ import asyncio
 import base64
 import contextlib
 import logging
+import secrets
 import shlex
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
@@ -114,32 +115,30 @@ class CLIAgent(Agent[ConfigT_co]):
                         f"connection only reaches the launched process; put the native "
                         f"{self.executable} binary on PATH or provide the managed runtime bundle"
                     )
-            home = None
-            if endpoint is not None:
-                windows = kind in WINDOWS_SHELLS
-                make = (
-                    powershell(
-                        "(New-Item -ItemType Directory -Path (Join-Path "
-                        "([System.IO.Path]::GetTempPath()) "
-                        "([System.IO.Path]::GetRandomFileName()))).FullName"
-                    )
-                    if windows
-                    else "mktemp -d"
+            windows = kind in WINDOWS_SHELLS
+            make = (
+                powershell(
+                    "(New-Item -ItemType Directory -Path (Join-Path "
+                    "([System.IO.Path]::GetTempPath()) "
+                    "([System.IO.Path]::GetRandomFileName()))).FullName"
                 )
-                made = await ssh.run(make, check=True, encoding=None)
-                home = cast("bytes", made.stdout).decode().strip()
-                remove = (
-                    powershell(f"Remove-Item -Recurse -Force -LiteralPath {powershell_quote(home)}")
-                    if windows
-                    else f"rm -rf -- {shlex.quote(home)}"
-                )
-                cleanup.push_async_callback(ssh.run, remove, check=True)
+                if windows
+                else "mktemp -d"
+            )
+            made = await ssh.run(make, check=True, encoding=None)
+            run_dir = cast("bytes", made.stdout).decode().strip()
+            remove = (
+                powershell(f"Remove-Item -Recurse -Force -LiteralPath {powershell_quote(run_dir)}")
+                if windows
+                else f"rm -rf -- {shlex.quote(run_dir)}"
+            )
+            cleanup.push_async_callback(ssh.run, remove, check=True)
             async with self.launch(
                 run,
                 ssh=ssh,
                 executable=executable,
                 endpoint=endpoint,
-                home=home,
+                run_dir=run_dir,
                 prompt=prompt,
                 tools=tools,
                 screens=screens,
@@ -163,7 +162,7 @@ class CLIAgent(Agent[ConfigT_co]):
         ssh: SSHClient,
         executable: str,
         endpoint: ModelEndpoint | None,
-        home: str | None,
+        run_dir: str,
         prompt: str,
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
@@ -198,7 +197,7 @@ def resolve_model_endpoint(
             )
             return ModelEndpoint(
                 url=connection.client_url,
-                key="hud-process-bound",
+                key=secrets.token_urlsafe(32),
                 headers={},
                 gateway=True,
                 connection=connection,
