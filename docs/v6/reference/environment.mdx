@@ -80,7 +80,7 @@ await serve(load_environment("env.py"), host="0.0.0.0", port=8765)
 |----------|-------------|
 | `await serve(env, host="127.0.0.1", port=0)` | Start daemons and serve the control channel until cancelled (blocks). |
 | `async with bind(env, host="127.0.0.1", port=0) as server` | Bind the control-channel socket and yield its `asyncio.Server`; leaving the block closes it and cancels its sessions' suspended tasks. Does not start daemons. |
-| `load_environment(path, *, name=None)` | Return the one `Environment` defined at `path` (a `.py` file or directory); `name` selects among several. |
+| `load_environment(target, *, name=None, args=None)` | Return the one `Environment` that `target` names. A `.py` file, a name with a `.py` file beside it, or a directory is scanned for environments, and `name` selects among several. A dotted module name, or a package given `name` or `args`, is imported and its attribute `name` (default `env`) read: an `Environment`, or a factory called with `args` as keyword arguments. |
 
 A process that talks to the environment over its control channel, such as a simulator the
 environment drives, frames each message with the same helpers the server uses. They are exported from

@@ -238,6 +238,10 @@ env.workspace("workspace")                     # ssh plus file tracking
 env.workspace("workspace", track_files=False)  # ssh only
 ```
 
+Files larger than 10 MiB are left out of snapshots and diffs. Paths matching a pattern in the root
+`.gitignore` are left out too; a pattern is matched against file and directory names anywhere under
+`root`, nested `.gitignore` files are not read, and `!` negation lines are ignored.
+
 ## Harness clients
 
 Spinning up a capability is the environment side. The harness side is the mirror: its `__call__` takes the capabilities it needs as parameters typed by their client (`shell: Capability[SSHClient]`, `tools: list[Capability[MCPClient]]`), and it **opens** each with that client. `async with SSHClient.open(cap) as ssh:` connects and closes it on exit. The capability clients live in `hud.capabilities`:
@@ -285,13 +289,13 @@ For a complete repository workspace with hidden-test grading, run `hud init my-c
 | `root` | `Path \| str` | Directory served (created at start). |
 | `mounts` | `Sequence[Mount]` | Extra bwrap mounts. Default `()`. |
 | `network` | `bool` | Allow network inside the sandbox. Default `False`. CLI agents reach their model without it. |
-| `allowed_hosts` | `Collection[str] \| None` | Hosts sessions may reach, through a network of the workspace's own; `{ANY_HOST}` (`hud.environment.egress`) allows any. Unset with `network=True`, sessions share the host's network, and CLI agents in a sandboxed workspace get no model key. Default `None`. |
+| `allowed_hosts` | `Collection[str] \| None` | Hosts sessions may reach, through a network of the workspace's own; `{ANY_HOST}` (`hud.environment.egress`) allows any. With a set, nothing on the host is reachable from inside except declared `peers`. Unset with `network=True`, sessions share the host's network and can reach anything listening on the host, the control channel included, and CLI agents in a sandboxed workspace get no model key. Default `None`. |
 | `peers` | `Sequence[Peer]` | Host services a workspace with its own network may reach, each under the name and port the task expects (`Peer(name, port, target=None)`, `hud.environment.egress`). Default `()`. |
 | `local_aliases` | `Collection[str]` | Extra host names that resolve to the workspace's own loopback. Default `()`. |
 | `ports` | `Collection[int]` | TCP ports that services inside a workspace with its own network listen on, published on the host. Default `()`. |
-| `env` | `Mapping[str, str] \| None` | Environment variables for the sandbox. |
+| `env` | `Mapping[str, str] \| None` | Environment variables for the sandbox. Variables named `HUD_*` in the serving process never reach sessions or workspace commands; one set here does. |
 | `system_mounts` | `Sequence[Mount] \| None` | Override the default system mounts. |
-| `guest_path` | `str` | Path the root mounts at inside the sandbox. Default `"/workspace"`. |
+| `guest_path` | `str` | Path the root mounts at inside the sandbox. Default `"/workspace"`; without bubblewrap there is no mount, and sessions use the root's own path instead. |
 | `host` | `str` | SSH bind host. Default `"127.0.0.1"`. |
 | `port` | `int` | SSH bind port (`0` binds an ephemeral port). Default `0`. |
 | `user` | `str` | SSH username. Default `"agent"`. |
@@ -300,7 +304,7 @@ For a complete repository workspace with hidden-test grading, run `hud init my-c
 | `hand_over_root` | `bool` | Hand the root directory to `shell_uid` at start. Set `False` when the image already set its owner. Default `True`. |
 | `require_isolation` | `bool` | Refuse to start unless `bwrap` can sandbox sessions, instead of running them unisolated. Default `False`. |
 | `credentials_dir` | `Path \| str \| None` | Where the session's SSH keys are written. Defaults to a fresh temporary directory; point it inside anything you mask from sessions. |
-| `hosts_path` | `Path \| str \| None` | Where the workspace's own `/etc/hosts` is written. Defaults to `credentials_dir`. |
+| `hosts_path` | `Path \| str \| None` | Where the workspace's own `/etc/hosts` is written. Defaults to `credentials_dir`. The file holds no secret, but its path appears in sandbox process arguments; set it outside `credentials_dir` to keep that path from showing there. |
 | `track_files` | `bool` | Track file changes under `root` for the rollout to stream. Constructor default `False`; `env.workspace(...)` defaults it to `True`. |
 
 | Member | Description |

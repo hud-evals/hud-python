@@ -15,6 +15,8 @@ hud set HUD_API_KEY=your-key-here
 ```
 
 This stores the key in `~/.hud/.env`. For CI, set `HUD_API_KEY` in the process environment.
+Settings are read from the process environment first, then `./.env`, then `~/.hud/.env`; a variable
+set in the process environment wins even when its value is empty.
 
 The key's team owns what you deploy and sync. `hud whoami` shows the API URL, user, team, and
 role the configured key acts as (`--json` for the full identity).
@@ -251,6 +253,10 @@ hud sync env my-env ./my-env                       # link a directory other than
 `hud sync tasks [taskset] [source]` collects tasks from `source` (default: the current directory)
 and uploads only what differs from the remote taskset; without `taskset` it uses the one stored in
 `.hud/config.json`.
+
+`--export` writes the remote tasks instead of uploading. A `.csv` export has one row per task, with
+`slug`, `id`, and `env` columns and an `arg:<name>` column for each argument any task takes; object
+and list values are written as JSON.
 
 `hud sync tasks --project` is a one-command override, like `hud deploy --project`. Existing resources
 remain in their original Project. The first upload from a directory records the taskset in

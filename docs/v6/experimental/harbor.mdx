@@ -176,7 +176,9 @@ a report later, and `hud harbor cancel <import-id>` stops a running import. The
 every option.
 
 `hud harbor import` exits `1` when the import did not complete (stopped, failed, or
-cancelled). Skipped and failed items are listed in the report and do not fail the
+cancelled). A stopped import was refused or stopped partway, and its report says why; a
+failed import did not run to an outcome and has no report, so the command prints its error.
+Skipped and failed items are listed in the report and do not fail the
 command; `--json` returns the import and the full report for scripts.
 
 [Harbor import](/platform/harbor-import) describes the zip layout, what an import

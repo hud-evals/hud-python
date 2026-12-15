@@ -8,7 +8,9 @@ The walkthroughs connect complete projects from the SDK repo to the concepts the
 Environment projects live in [`environments/`](https://github.com/hud-evals/hud-python/tree/main/environments)
 and can be copied with `hud init`; specialized agents, protocols, and training loops live in
 [`cookbooks/`](https://github.com/hud-evals/hud-python/tree/main/cookbooks). Entries without a
-walkthrough are best read from their source.
+walkthrough are best read from their source. A cookbook whose `pyproject.toml` has a
+`[tool.uv.sources]` table runs against the SDK in this repository; in a copy outside it, delete that
+table to install the released `hud` from PyPI.
 
 ## Walkthroughs
 
