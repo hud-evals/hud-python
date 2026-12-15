@@ -42,7 +42,7 @@ class AgentType(StrEnum):
 
     @property
     def calls_model(self) -> bool:
-        """Whether the agent needs a model; ``noop`` takes no steps and calls none."""
+        """Whether the agent needs a model."""
         return self is not AgentType.NOOP
 
     @property
