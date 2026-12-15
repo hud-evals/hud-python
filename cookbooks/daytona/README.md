@@ -55,9 +55,9 @@ auto-stop after 10 minutes without activity and are deleted when they stop; the
 runtime refreshes each one while its rollout runs, so a killed run cannot leave
 one billing.
 
-The snapshot name is a hash of `env.py`, `bugs.py`, `Dockerfile.hud` and
-`pyproject.toml` (`snapshot.py`), so editing the environment mints a new one
-instead of silently running the old image.
+The snapshot name is a hash of every file `Dockerfile.hud` copies in
+(`snapshot.py`), so editing the environment mints a new one instead of
+silently running the old image.
 
 ## `bench/`
 
