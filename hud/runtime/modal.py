@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import math
 import shlex
@@ -375,7 +374,7 @@ class ModalRuntime:
             )
         finally:
             if compose_path is not None:
-                with contextlib.suppress(Exception):
+                try:
                     process = await sb.exec.aio(
                         "docker",
                         "compose",
@@ -393,6 +392,10 @@ class ModalRuntime:
                         timeout=30,
                     )
                     await process.wait.aio()
-            with contextlib.suppress(Exception):
+                except Exception:
+                    logger.warning("Modal Compose teardown failed", exc_info=True)
+            try:
                 await sb.terminate.aio()
+            except Exception:
+                logger.warning("Modal sandbox termination failed", exc_info=True)
             await finish_output(*output_tasks)
