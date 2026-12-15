@@ -48,10 +48,8 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
     calls: list[ToolCall] = []
     for block in blocks:
         if block["type"] == "tool_use":
-            arguments: dict[str, Any] | str = block["input"]
-            # The input of a call cut off at the output limit did not finish.
-            if stop_reason == "max_tokens" and block is blocks[-1]:
-                arguments = json.dumps(arguments)
+            cut_off = stop_reason == "max_tokens" and block is blocks[-1]
+            arguments = json.dumps(block["input"]) if cut_off else block["input"]
             calls.append(ToolCall(id=block["id"], name=block["name"], arguments=arguments))
     refusal = None
     if stop_reason == "refusal" and (details := message.get("stop_details")):

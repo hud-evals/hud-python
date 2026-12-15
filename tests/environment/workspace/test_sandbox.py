@@ -24,6 +24,14 @@ from tests.conftest import SANDBOX
 from .conftest import shell
 
 IDENTITY = "echo $(id -u) $(id -g) $(id -G)"
+CAP_NET_ADMIN, CAP_NET_RAW, CAP_SYS_ADMIN = 12, 13, 21
+
+
+def traversable_tempdir() -> Path:
+    """A directory under /tmp that another identity can traverse."""
+    parent = Path(tempfile.mkdtemp(dir="/tmp"))
+    os.chmod(parent, 0o755)
+    return parent
 
 
 @pytest.mark.parametrize(
@@ -269,9 +277,7 @@ async def test_a_verifier_gets_a_disposable_writable_hosts_file(tmp_path: Path) 
 @pytest.mark.e2e
 @pytest.mark.sandbox
 async def test_ending_the_sessions_keeps_environment_processes_and_the_sandbox() -> None:
-    # Somewhere another identity can traverse: the launch runs bwrap as uid 1000.
-    parent = Path(tempfile.mkdtemp(dir="/tmp"))
-    os.chmod(parent, 0o755)
+    parent = traversable_tempdir()
     try:
         async with shell(parent / "root", network=True, require_isolation=True) as (
             workspace,
@@ -321,9 +327,7 @@ async def test_a_task_image_without_util_linux_runs_its_processes_dropped() -> N
     """A view built from a minimal image (busybox, alpine, distroless) has no setpriv."""
     busybox = shutil.which("busybox")
     assert busybox is not None, "the sandbox lane installs busybox-static"
-    # Somewhere another identity can traverse: the processes run as uid 1000.
-    parent = Path(tempfile.mkdtemp(dir="/tmp"))
-    os.chmod(parent, 0o755)
+    parent = traversable_tempdir()
     image = parent / "image"
     (image / "usr" / "bin").mkdir(parents=True)
     shutil.copy(busybox, image / "usr" / "bin" / "busybox")
@@ -347,7 +351,7 @@ async def test_a_task_image_without_util_linux_runs_its_processes_dropped() -> N
     finally:
         shutil.rmtree(parent, ignore_errors=True)
 
-    dropped = (1 << 21) | (1 << 12) | (1 << 13)  # sys_admin, net_admin, net_raw
+    dropped = (1 << CAP_SYS_ADMIN) | (1 << CAP_NET_ADMIN) | (1 << CAP_NET_RAW)
     for result in (launched, isolated):
         assert (result.returncode, result.stderr) == (0, b"")
         uid, gid, bounding = result.stdout.decode().splitlines()

@@ -4,7 +4,7 @@ import json
 import subprocess
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from hud.utils.process import inherit_environment
 
@@ -204,7 +204,7 @@ def ask_model():
         return json.load(response)["choices"][0]["message"]["content"]
 
 
-if behavior.get("model"):
+if behavior.get("sends_model_request"):
     record["model_reply"] = ask_model()
 
 # Named by time, not pid: sandboxed invocations share pids across pid namespaces.
@@ -221,6 +221,14 @@ sys.exit(behavior.get("exit", 0))
 """
 
 
+class McpCall(TypedDict):
+    """A tool call the stub makes on the MCP server the CLI was configured with."""
+
+    name: str
+    tool: str
+    arguments: dict[str, Any]
+
+
 @dataclass
 class Stub:
     root: Path
@@ -230,11 +238,8 @@ class Stub:
     exit: int = 0
     hang: bool = False
     computer: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
-    # Each ``{"name": server, "tool": ..., "arguments": {...}}`` is called on the MCP
-    # server the CLI was configured with.
-    mcp: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
-    # Pi only: send one model request, as Pi does, before printing ``stdout``.
-    model: bool = False
+    mcp: list[McpCall] = field(default_factory=list[McpCall])
+    sends_model_request: bool = False
     shebang: bool = False
 
     @property
@@ -260,7 +265,7 @@ class Stub:
                     "hang": self.hang,
                     "computer": self.computer,
                     "mcp": self.mcp,
-                    "model": self.model,
+                    "sends_model_request": self.sends_model_request,
                 }
             )
         )

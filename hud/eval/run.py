@@ -239,11 +239,11 @@ async def rollout(
     )
     verifier = task.verifier
     phase = "provisioning"
-    live = False
+    task_started = False
     abandoned = False
 
     async def body() -> None:
-        nonlocal phase, live
+        nonlocal phase, task_started
         actor = contextlib.AsyncExitStack()
         snapshot = contextlib.AsyncExitStack()
         try:
@@ -278,7 +278,7 @@ async def rollout(
                     run.record(Step(source="task", task_call=call, started_at=started_at))
                     run.record(Step(source="user", messages=setup.prompt))
                     arguments = _arguments(agent, setup.prompt, setup.capabilities)
-                    live = True
+                    task_started = True
                     phase = "agent loop"
                     deadline = asyncio.timeout(agent_timeout)
                     try:
@@ -352,7 +352,7 @@ async def rollout(
             if phase not in {"actor cleanup", "cleanup"}:
                 driver.cancel()
             driver.add_done_callback(report_failure)
-            if not live:
+            if not task_started:
                 run.record(Step(source="system", error=f"[{phase}] cancelled"))
             trace.status = "cancelled"
             # The platform still closes the trace; a hung report must not hold the cancel.

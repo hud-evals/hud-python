@@ -263,7 +263,7 @@ async def test_the_cli_calls_the_tools_of_the_environments_mcp_server_under_its_
         received.append((text, get_mcp_trace_id()))
         return f"echo: {text}"
 
-    call = {"name": "notes", "tool": "echo", "arguments": {"text": "hi"}}
+    call: clis.McpCall = {"name": "notes", "tool": "echo", "arguments": {"text": "hi"}}
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"), mcp=[call])
     stub.install()
 

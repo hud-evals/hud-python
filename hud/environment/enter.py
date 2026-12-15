@@ -11,9 +11,8 @@ import sys
 
 # Joined in util-linux nsenter's order.
 _NAMESPACES = ("ipc", "uts", "net", "pid", "mnt")
-# sys_admin, net_admin and net_raw: namespace root must not be able to inspect
-# or redirect the authenticated verifier route while both briefly share its network.
-_DROPPED_CAPABILITIES = (21, 12, 13)
+_CAP_NET_ADMIN, _CAP_NET_RAW, _CAP_SYS_ADMIN = 12, 13, 21
+_DROPPED_CAPABILITIES = (_CAP_SYS_ADMIN, _CAP_NET_ADMIN, _CAP_NET_RAW)
 _PR_CAPBSET_DROP = 24
 _PR_SET_NO_NEW_PRIVS = 38
 

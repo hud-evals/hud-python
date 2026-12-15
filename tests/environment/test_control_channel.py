@@ -15,7 +15,7 @@ from hud.environment import HudProtocolError
 from hud.environment.client import connect
 from hud.runtime import LocalRuntime
 from hud.types import Trace
-from tests.environment.conftest import FRAME_LIMIT, encode, session, wire
+from tests.environment.conftest import CONTROL_FRAME_LIMIT_BYTES, encode, session, wire
 from tests.serving import serving
 
 if TYPE_CHECKING:
@@ -228,7 +228,7 @@ async def test_a_request_at_the_frame_limit_reaches_its_task() -> None:
         yield f"{len(data)} {data[-8:]}"
         yield 1.0
 
-    frame = start_of_size(FRAME_LIMIT)
+    frame = start_of_size(CONTROL_FRAME_LIMIT_BYTES)
     async with serving(env) as runtime, session(runtime.url) as peer:
         await peer.write(encode(frame))
         started = await peer.read()
@@ -250,7 +250,7 @@ async def test_a_setup_whose_prompt_is_past_the_frame_limit_closes_its_template(
     @env.template()
     async def flood():
         try:
-            yield "x" * FRAME_LIMIT
+            yield "x" * CONTROL_FRAME_LIMIT_BYTES
             yield 1.0
         finally:
             events.append("closed")
@@ -382,7 +382,7 @@ async def test_concurrent_tunnel_streams_do_not_interleave(echo_port: int) -> No
     assert echoed == payloads
 
 
-@pytest.mark.parametrize("preface_size", [128, FRAME_LIMIT])
+@pytest.mark.parametrize("preface_size", [128, CONTROL_FRAME_LIMIT_BYTES])
 async def test_raw_bytes_sent_with_the_preface_reach_the_daemon(
     echo_port: int, preface_size: int
 ) -> None:
