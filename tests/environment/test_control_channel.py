@@ -492,7 +492,6 @@ async def test_a_template_that_yields_a_frame_dict_is_told_to_yield_a_setup() ->
                 pass
 
 
-# A task's annotations resolve in its module, so the hinted type lives at module level.
 Prompt = Annotated[str, Field(json_schema_extra={"x-hud-hint": "prompt"})]
 
 

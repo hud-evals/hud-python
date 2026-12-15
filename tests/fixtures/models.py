@@ -405,7 +405,6 @@ def _anthropic_events(message: dict[str, Any]) -> Iterator[bytes]:
                     {"index": index, "delta": {"type": "citations_delta", "citation": citation}},
                 )
         elif "input" in block:
-            # A string input streams verbatim, so a script can send malformed tool JSON.
             partial = block["input"]
             yield event(
                 "content_block_start",

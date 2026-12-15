@@ -1,8 +1,4 @@
-"""Wrap any HUD Provider to record how long acquiring its sandbox took.
-
-A ``hud.runtime.Provider`` is any ``__call__(task) -> AsyncContextManager[Runtime]``,
-so a wrapper can time one.
-"""
+"""Wrap any HUD Provider to record how long acquiring its sandbox took."""
 
 from __future__ import annotations
 

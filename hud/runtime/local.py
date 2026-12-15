@@ -84,7 +84,6 @@ class LocalRuntime:
             try:
                 env = self._build(task)
             except RuntimeError as e:
-                # The source ran an event loop at import, usually an unguarded run call.
                 if "running event loop" not in str(e):
                     raise
                 raise RuntimeError(

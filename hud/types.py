@@ -153,7 +153,6 @@ class Tool(BaseModel):
 
 class ToolCall(BaseModel):
     name: str
-    # A str is the provider's raw arguments that didn't parse as JSON; it is never executed.
     arguments: dict[str, Any] | str | None = None
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     annotation: str | None = None
@@ -238,7 +237,6 @@ class Step(BaseModel, Generic[SourceT_co]):
     # The platform's serializer registry dispatches on this tag.
     schema_tag: ClassVar[str] = STEP_SCHEMA
 
-    # Sequential position in the trace, assigned by ``Trace`` (1-based).
     step_id: int | None = None
     source: SourceT_co
 

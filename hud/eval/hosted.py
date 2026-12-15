@@ -176,8 +176,6 @@ async def _await_terminal(
 
 
 async def _cancel(trace_id: str) -> None:
-    # Best effort: the platform's max runtime bounds instances anyway, and a failed
-    # cancel must not shadow the caller's outcome.
     try:
         async with asyncio.timeout(_CANCEL_TIMEOUT_SECONDS):
             await PlatformClient.from_settings().apost(

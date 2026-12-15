@@ -234,7 +234,6 @@ class PiAgent(CLIAgent[PiConfig]):
             "--mode",
             "json",
             "--no-session",
-            # Trusts the workspace's own .pi resources, which belong to the environment.
             "--approve",
             "--offline",
             "--provider",

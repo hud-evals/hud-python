@@ -316,10 +316,7 @@ def _json_option() -> Any:
 
 
 class CLIContext(typer.Context):
-    """Records the deepest command reached, for usage errors the root reports.
-
-    Click shares ``meta`` across a command's nested contexts, so the deepest one writes last.
-    """
+    """Records the deepest command reached, for usage errors the root reports."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

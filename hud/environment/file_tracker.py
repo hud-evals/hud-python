@@ -83,7 +83,6 @@ SECRET_DENY_PATTERNS: tuple[str, ...] = (
     ".aws/",
 )
 
-# Files larger than this are left out of snapshots.
 DEFAULT_MAX_FILE_SIZE: int = 10 * 1024 * 1024
 
 DEFAULT_CAPTURE_EXTENSIONS: tuple[str, ...] = (
@@ -260,8 +259,6 @@ class FileTracker:
             elif call == "open":
                 current = self._scan()
                 diff = self._diff(previous, current)
-                # Agent tracking starts from the full post-setup state, even when this
-                # diff is capped.
                 self._baseline_snapshot = current
                 self._previous_snapshot = current
             else:
@@ -591,8 +588,6 @@ class FileTracker:
             ):
                 changed.append((path, old_entry, new_entry, "modified"))
 
-        # Smallest first so many small agent edits pack in before the budget is
-        # eaten by a few large files.
         changed.sort(key=lambda c: max(c[1].size if c[1] else 0, c[2].size if c[2] else 0))
 
         patches: list[PatchEntry] = []

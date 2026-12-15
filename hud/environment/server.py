@@ -108,11 +108,7 @@ async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, me
 
 @final
 class _Connection:
-    """One control connection, and the session its first ``hello`` opened, closed with it.
-
-    Task calls and ``observe`` run beside the read loop, so a hang-up still reaches them; any
-    other request meanwhile is refused.
-    """
+    """One control connection, and the session its first ``hello`` opened, closed with it."""
 
     def __init__(
         self, env: Environment, sessions: dict[str, Session], writer: asyncio.StreamWriter

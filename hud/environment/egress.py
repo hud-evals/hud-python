@@ -136,12 +136,7 @@ def bind_addresses(
     reserved_ports: Collection[int] = (),
     placed: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """The loopback address each peer answers on inside the workspace.
-
-    ``127.0.0.1`` while its ports are free there; a peer that would collide moves
-    down 127.0.0.0/8 and is reached by name. A name in ``placed`` keeps the address
-    it already answers on.
-    """
+    """The loopback address each peer answers on inside the workspace."""
     taken = {
         ("127.0.0.1", BRIDGE_PORT),
         ("127.0.0.1", VISITOR_PORT),
@@ -447,10 +442,7 @@ class _Forward(socketserver.BaseRequestHandler):
 
 
 class _Severable(socketserver.TCPServer):
-    """A stream server whose ``server_close`` also cuts the connections it accepted.
-
-    Taking a route away ends the connections already open on it, not only new ones.
-    """
+    """A stream server whose ``server_close`` also cuts the connections it accepted."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._open: set[socket.socket] = set()
@@ -465,8 +457,6 @@ class _Severable(socketserver.TCPServer):
 
     def shutdown_request(self, request: socket.socket | tuple[bytes, socket.socket]) -> None:
         assert isinstance(request, socket.socket)
-        # Untracked before it closes, so server_close never shuts down a
-        # descriptor that has since been reused.
         with self._open_lock:
             self._open.discard(request)
         super().shutdown_request(request)
@@ -672,9 +662,8 @@ class ConnectionRelay:
 class Egress:
     """A workspace's routes out, and the policy applied to them.
 
-    ``allowed`` holds the internet hosts a session may reach (``{ANY_HOST}`` for all,
-    empty for none); ``peers`` are reachable whatever it says. ``socket_dir`` must be
-    invisible to the workspace, or its sockets would be a route around the policy.
+    ``socket_dir`` must be invisible to the workspace, or its sockets would be a route
+    around the policy.
     """
 
     def __init__(
@@ -784,10 +773,7 @@ class Egress:
         return [sys.executable, "-I", "-c", _BRIDGE], config
 
     def environment(self, port: int = BRIDGE_PORT) -> dict[str, str]:
-        """Proxy variables for what this serves, or none when no host is permitted.
-
-        A proxy that isn't there would make "no network" look like a broken one.
-        """
+        """Proxy variables for what this serves, or none when no host is permitted."""
         return (
             proxy_environment(
                 port,

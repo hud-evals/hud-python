@@ -239,8 +239,6 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             "--color",
             "never",
             "--sandbox",
-            # The workspace already isolates a guarded process; Codex's inner sandbox would
-            # block the relay socket it needs.
             "danger-full-access" if connection is not None else self.config.sandbox,
             "--model",
             self.config.model,

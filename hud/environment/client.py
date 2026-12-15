@@ -167,7 +167,6 @@ class HudClient:
                 await report(final=True)
 
     async def _set_up(self, task_id: str, args: dict[str, Any]) -> Setup:
-        # The environment drops its held task before this setup can fail.
         self._task = None
         setup = await self._call(Method.TASKS_SETUP, TaskSetup(id=task_id, args=args), Setup)
         self._task = (task_id, args)

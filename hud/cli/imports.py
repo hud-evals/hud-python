@@ -21,8 +21,6 @@ T = TypeVar("T")
 _TRANSFER_TIMEOUT = httpx2.Timeout(30.0, read=600.0, write=600.0)
 _CHUNK_BYTES = 1024 * 1024
 
-# ``stopped``: the importer refused the bundle or stopped partway, and its report
-# says why. ``failed``: the import did not run to an outcome.
 ImportStatus = Literal[
     "queued",
     "starting",
@@ -102,8 +100,7 @@ def upload_bundle(
 ) -> str:
     """Store a local bundle in the caller's data store and return its file id once ready.
 
-    The bundle is held to the format's ``max_input_bytes``. A reservation whose
-    upload fails is deleted. ``on_progress`` receives each sent chunk's size.
+    ``on_progress`` receives each sent chunk's size.
     """
     size = path.stat().st_size
     reserved = platform.post(

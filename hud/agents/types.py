@@ -43,14 +43,17 @@ class AgentConfig(BaseModel):
 
 
 class ClaudeCLIConfig(AgentConfig):
+    """Claude Code settings; ``env`` adds variables, such as model tiers, to the CLI's environment.
+
+    ``env`` reaches the CLI as given, inside the workspace, and travels with the serialized
+    config. No key may name a variable the agent sets; names compare case-insensitively.
+    """
+
     system_prompt: str | None = None
     model_name: str = "Claude CLI"
     model: str = "claude-haiku-5-5"
     permission_mode: str = "bypassPermissions"
     reasoning_effort: ClaudeEffort | None = None
-    # Extra variables for the CLI's environment, such as its model tiers. They reach
-    # the CLI as given, inside the workspace, and travel with the serialized config.
-    # No key may name a variable the agent sets; names compare case-insensitively.
     env: dict[ShellVariableName, str] = Field(default_factory=dict)
     screenshot_encoding: ScreenshotEncoding = Field(default_factory=WebPScreenshotEncoding)
     allowed_tools: list[str] = Field(
@@ -88,13 +91,14 @@ class PiConfig(AgentConfig):
     request body with ``extra_body`` entries at the top level. ``model_info`` holds Pi's
     ``models.json`` fields for ``model``; its ``input`` must include ``"image"`` when the
     environment has an ``rfb`` screen. ``extensions`` maps a file name to a Pi extension's source.
+    ``checkpoint`` is the checkpoint of ``model`` the HUD gateway routes to, rather than its
+    active one.
     """
 
     model_name: str = "Pi"
     model: str = "deepseek/deepseek-v4.1-flash"
     system_prompt: str | None = None
     completion_kwargs: dict[str, Any] = Field(default_factory=dict)
-    # The checkpoint of ``model`` the HUD gateway routes to, rather than its active one.
     checkpoint: str | None = None
     model_info: dict[str, Any] = Field(default_factory=dict)
     extensions: dict[PiExtensionFile, str] = Field(default_factory=dict)

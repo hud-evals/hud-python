@@ -111,11 +111,7 @@ def _check_limits(
 
 
 def parent_trace(trace_id: str) -> uuid.UUID | None:
-    """The ambient trace a rollout of ``trace_id`` runs inside.
-
-    ``None`` when there is no ambient trace, it is ``trace_id`` itself, or it is not
-    a UUID (the platform keys traces by UUID).
-    """
+    """The ambient trace a rollout of ``trace_id`` runs inside."""
     ambient = get_current_trace_id() or get_mcp_trace_id()
     if ambient is None or normalize_trace_id(ambient) == normalize_trace_id(trace_id):
         return None
@@ -242,7 +238,6 @@ async def rollout(
         started_at=now_iso(),
     )
     verifier = task.verifier
-    # What the deadline reads of the body: where it is, and whether the agent's task began.
     phase = "provisioning"
     live = False
     abandoned = False

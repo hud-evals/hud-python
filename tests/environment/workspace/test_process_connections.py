@@ -216,8 +216,6 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
             url=f"http://127.0.0.1:{protected}",
             headers={"Authorization": "Bearer scoped-runtime-token"},
         )
-        # Another process's connection: its relay shares the port on another loopback
-        # address, and a process holding a different connection must not reach it.
         neighbour = Connection(
             name="neighbour",
             capability="shell",

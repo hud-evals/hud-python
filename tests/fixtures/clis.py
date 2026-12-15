@@ -11,7 +11,6 @@ from hud.utils.process import inherit_environment
 if TYPE_CHECKING:
     from pathlib import Path
 
-# Variables the CLI agents set for the process they launch.
 AGENT_VARIABLES = (
     "ANTHROPIC_",
     "CLAUDE_",
@@ -23,8 +22,7 @@ AGENT_VARIABLES = (
     "PI_",
 )
 
-# Replaces itself with the session's python3 running SCRIPT, so the agent's process is
-# the stub's: a sandbox shows /usr, not the interpreter running the tests.
+# Execs the session's python3: a sandbox shows /usr, not the interpreter running the tests.
 LAUNCHER = r"""
 #include <unistd.h>
 int main(int argc, char **argv) {

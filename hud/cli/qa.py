@@ -71,8 +71,7 @@ class _Finding:
 
 @dataclass(frozen=True)
 class _Presentation:
-    """How one QA result reads: ``kind`` is ``pending``, ``result`` or ``unknown``; ``tag``
-    the verdict."""
+    """How one QA result reads."""
 
     kind: str
     tag: str

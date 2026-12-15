@@ -1,6 +1,3 @@
-# No ``from __future__ import annotations``: the rollout reads the test agents' ``__call__``
-# parameters at runtime.
-
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager

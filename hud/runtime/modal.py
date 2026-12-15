@@ -374,7 +374,6 @@ class ModalRuntime:
                 compose=compose_path,
             )
         finally:
-            # Best-effort teardown: never shadow the run's own error.
             if compose_path is not None:
                 with contextlib.suppress(Exception):
                     process = await sb.exec.aio(

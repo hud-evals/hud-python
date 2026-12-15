@@ -1,11 +1,5 @@
 """Enter a workspace sandbox and run a command there, dropping privileges on the way in.
 
-Started by ``entry_argv`` from the server's
-interpreter: everything this process does before its final exec comes from the
-server's filesystem, so a view built from a task image needs to supply nothing
-but the command itself. A ``setpriv`` run inside the view would need util-linux
-in the image, which busybox, alpine and distroless images lack.
-
 It starts once per sandboxed process, so it imports only what it uses.
 """
 
@@ -15,7 +9,7 @@ import os
 import signal
 import sys
 
-# The namespaces a process can join, in the order util-linux nsenter joins them.
+# Joined in util-linux nsenter's order.
 _NAMESPACES = ("ipc", "uts", "net", "pid", "mnt")
 # sys_admin, net_admin and net_raw: namespace root must not be able to inspect
 # or redirect the authenticated verifier route while both briefly share its network.

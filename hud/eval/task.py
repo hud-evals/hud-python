@@ -47,7 +47,6 @@ class Task(BaseModel):
     )
     validation: list[dict[str, Any]] | None = None
     agent_config: dict[str, Any] | None = None
-    # Filter columns and leaderboard facets on the platform.
     columns: dict[str, Any] | None = None
     runtime_config: RuntimeConfig | None = None
     verifier: Task | None = None

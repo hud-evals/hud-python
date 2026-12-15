@@ -198,8 +198,7 @@ class ClaudeEvents:
         """Fail the rollout unless the CLI delivered a complete terminal result.
 
         After a result event, a nonzero exit is an error only when stderr is non-empty; the
-        CLI exits nonzero after successful runs. Every nonzero exit lands in
-        ``trace.extra["returncode"]``.
+        CLI exits nonzero after successful runs.
         """
         trace = self.run.trace
         if returncode != 0:

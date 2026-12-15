@@ -19,21 +19,13 @@ def load_environment(
 ) -> Environment:
     """Resolve an environment reference to the one ``Environment`` it names.
 
-    A source path (a ``.py`` file or directory) is scanned for ``Environment``
-    instances and for environments bound to exported tasks; ``name`` selects among
-    them by module attribute or ``Environment.name``. A dotted module name reads
-    attribute ``name`` (default ``env``): an ``Environment``, or a factory called
-    with ``args``. Raises when nothing resolves.
+    A source path (a ``.py`` file, a name with a ``.py`` file beside it, or a
+    directory) is scanned for ``Environment`` instances and for environments bound to
+    exported tasks; ``name`` selects among them by module attribute or
+    ``Environment.name``. A dotted module name, or a package named without a ``/`` and
+    given ``name`` or ``args``, reads attribute ``name`` (default ``env``): an
+    ``Environment``, or a factory called with ``args``. Raises when nothing resolves.
     """
-    # Three forms of reference, decided by what the target *is* rather than by
-    # importability — every directory in the working tree is an importable
-    # namespace package, and ``env.py`` imports as ``env``, so that signal
-    # cannot separate them:
-    #
-    #   a source file    ``env.py``, ``env`` (rewritten), ``./pkg/env.py``
-    #   a source tree    any other existing path — scanned for Environments
-    #   a module         a package exposing the named attribute, or a dotted
-    #                    name with nothing on disk (factories, adapted images)
     path = Path(target)
     if not path.exists() and path.suffix != ".py" and Path(f"{target}.py").exists():
         path = Path(f"{target}.py")

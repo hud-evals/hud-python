@@ -9,7 +9,6 @@ if TYPE_CHECKING:
     from tests.conftest import Result
     from tests.fixtures.models import ModelRequest
 
-# Tool steps may fail without failing the run: a real model can call a tool badly.
 LIFECYCLE_SOURCES = {"task", "agent", "system"}
 
 

@@ -191,8 +191,6 @@ class _Uploader:
                 item.set()
                 continue
             batch.append(item)
-            # Spans are already JSON-ready; batches stop at 100 spans or 4 MiB so no POST grows
-            # oversized.
             nbytes += len(json.dumps(item))
             if len(batch) >= 100 or nbytes >= 4 * 1024 * 1024:
                 batch, nbytes = self._dispatch(batch)

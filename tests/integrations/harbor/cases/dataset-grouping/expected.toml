@@ -1,4 +1,3 @@
-# Tasks with the same environment share one project; a task keeps its artifacts and timeouts.
 projects = [
   ["build-pmars", "chess-best-move"],
   ["caffe-cifar-10", "sam-cell-seg"],

@@ -218,8 +218,7 @@ class Environment:
         """Publish concrete wire data, replacing any same-named entry.
 
         Call at declaration for services that already exist, or from an
-        ``@env.initialize`` hook once a daemon the env runs is up. Replacement
-        keeps restarts idempotent: a re-run hook overwrites its stale address.
+        ``@env.initialize`` hook once a daemon the env runs is up.
         """
         if not isinstance(cap, Capability):
             raise TypeError(f"add_capability: expected Capability, got {cap!r}")
@@ -294,7 +293,6 @@ class Environment:
         self._hooks_done = False
 
     async def open_session(self) -> None:
-        """Start every workspace's sandbox, so a new session's first command does not pay
-        for starting it inside its own timeout."""
+        """Start every workspace's sandbox before a new session's first command."""
         for workspace in self._workspaces.values():
             await workspace.sandbox_pid()

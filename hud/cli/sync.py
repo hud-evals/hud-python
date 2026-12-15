@@ -121,7 +121,6 @@ def sync_tasks_command(
             hud_console.warning("No tasks found in taskset")
         out = Path(export)
         if out.suffix.lower() == ".csv":
-            # Spreadsheet view: one ``arg:`` column per key; nested values as JSON.
             rows = [task.model_dump(mode="json", exclude_none=True) for task in remote]
             arg_keys = sorted({key for row in rows for key in (row.get("args") or {})})
             out.parent.mkdir(parents=True, exist_ok=True)

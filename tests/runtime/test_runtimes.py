@@ -1,11 +1,6 @@
 """What every runtime owes a rollout: it places the environment, carries the control
 channel's frames to it and tears it down, whether the run ends, the env cannot serve,
 or the rollout is cancelled.
-
-Each runtime serves a fixture environment from ``tests.fixtures.envs``. Those envs log
-their lifecycle and start a daemon when ``HUD_FIXTURE_LIFECYCLE`` names a file, so a
-runtime is clean once every env it started here has stopped and every process an env
-ran in or started is gone.
 """
 
 from __future__ import annotations
@@ -149,8 +144,6 @@ async def placed(
                     volumes.update(mounts.split())
                     yield placed_runtime
 
-            # A cancelled rollout's teardown finishes in the background, removing the
-            # container before its session volume; the test must outlast both.
             async def removed() -> bool:
                 _, listed = await docker(
                     "ps", "--all", "--quiet", "--filter", f"label=hud-test={label}"

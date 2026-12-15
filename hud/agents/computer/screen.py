@@ -18,10 +18,6 @@ Button = Literal["left", "middle", "right"]
 Point = tuple[int, int]
 _BUTTON_INDEX: dict[Button, int] = {"left": 0, "middle": 1, "right": 2}
 
-# Models name keys the way xdotool or a browser does (``ctrl``, ``Enter``, ``ArrowUp``,
-# ``cmd``); the display takes X11 keysyms. Names not listed, such as letters, ``F5`` or
-# ``Page_Down``, are keysyms already. Environments run Linux, so ``meta`` and ``cmd``
-# are the Super key.
 _KEYSYMS: dict[str, str] = {
     "alt": "Alt_L",
     "option": "Alt_L",

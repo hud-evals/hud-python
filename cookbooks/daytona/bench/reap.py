@@ -3,13 +3,6 @@
     PYTHONPATH=. uv run bench/reap.py                       # list what would be deleted
     PYTHONPATH=. uv run bench/reap.py --delete              # delete stranded sandboxes
     PYTHONPATH=. uv run bench/reap.py --snapshots --delete  # also delete snapshots except the current hash
-
-Sandboxes: DaytonaRuntime sets ``auto_stop_interval=0`` (never auto-stop) and
-deletes each sandbox on exit. A killed client or a failed delete leaves it running
-and billing.
-
-Snapshots: content-addressed names (see ``snapshot.py``) mean every edit to
-``env.py`` or ``Dockerfile.hud`` mints a new one, and nothing reaps the old.
 """
 
 from __future__ import annotations

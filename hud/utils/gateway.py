@@ -40,8 +40,6 @@ async def _inject_trace_id(request: httpx2.Request) -> None:
     request.headers.update(get_trace_headers())
 
 
-# The gateway answers 503 + Retry-After when a pod is at capacity; the OpenAI and
-# Anthropic SDKs wait the header out, but their default of two retries is too few.
 GATEWAY_MAX_RETRIES = 6
 
 
@@ -63,8 +61,7 @@ def build_gateway_client() -> AsyncOpenAI:
 
 
 def list_gateway_models(platform: PlatformClient | None = None) -> list[GatewayModelInfo]:
-    """Models available through the HUD gateway (the whole platform model catalog),
-    as seen by ``platform`` (the settings' client when omitted)."""
+    """The platform's whole gateway model catalog, as ``platform`` sees it."""
     return _model_catalog(platform or PlatformClient.from_settings())
 
 

@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 
 
 CONTROL_FRAME_LIMIT_BYTES = 16 * 1024 * 1024
-# A final ``observe`` reply can carry a 50 MiB diff plus base64 artifacts and JSON escaping.
 OBSERVATION_FRAME_LIMIT_BYTES = 160 * 1024 * 1024
 
 

@@ -179,8 +179,6 @@ def test_count() -> int:
 
 
 if __name__ == "__main__":
-    # `python bugs.py calc.py` prints what calc.py returns for every case, as JSON. Anything
-    # calc.py prints goes to stderr, so stdout carries only the results.
     spec = importlib.util.spec_from_file_location("calc", sys.argv[1])
     calc = importlib.util.module_from_spec(spec)
     with contextlib.redirect_stdout(sys.stderr):

@@ -1,21 +1,4 @@
-"""Every ``hud init`` template, from ``hud init`` to a graded rollout, the way a user takes it.
-
-Each case generates a project from a template, installs the SDK from this
-checkout into it, lists its tasks, passes the template's own lint and tests,
-and runs one rollout of its first task with ``hud eval`` and Claude Code. Three
-lanes run that lifecycle:
-
-- every PR, up to the rollout;
-- a cheap real model through the HUD gateway, in the ``live`` lane;
-- ``hosted``: deployed to HUD and run on its runtime, with the trace read back
-  from the platform. The release workflow runs it one template per job.
-
-Temporarily, the rollout runs only for templates with a workspace, in the live
-and hosted lanes; ``NO_AGENT`` and ``NO_SCRIPTED_CLI`` say why the others skip it.
-
-A template that serves an isolated workspace (coding) needs the sandbox lane
-locally; its environment is installed under /usr, where its image puts it.
-"""
+"""Every ``hud init`` template, from ``hud init`` to a graded rollout, the way a user takes it."""
 
 from __future__ import annotations
 
@@ -42,7 +25,6 @@ if TYPE_CHECKING:
 
 SANDBOXED = {"coding"}
 TAKES_DATA_FILES = {"argument-hints"}
-# Templates with an ``ssh`` workspace, the only ones a built-in agent runs.
 AGENT_READY = {"argument-hints", "coding"}
 NO_AGENT = (
     "temporary: no built-in agent runs an environment without a workspace until hud gives "
@@ -154,7 +136,6 @@ def test_a_deployed_template_runs_on_hud_and_its_trace_reads_back(
 ) -> None:
     data_file = ci_data_file(template)
     traces = Path(REAL_ENVIRONMENT.get("HUD_E2E_TRACE_DIR") or tmp_path / "traces") / template
-    # A stable directory name keeps every run deploying to the same environment.
     project = generate(hud, template, tmp_path / f"ci-{template}", wheel=sdk_wheel, uv=uv)
     project.bundle_sdk_into_image()
     deployed = project.hud("deploy", "--no-env", "--yes", timeout=1800)

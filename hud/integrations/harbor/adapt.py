@@ -589,8 +589,6 @@ def adapt(
         (payload / "packages").mkdir(parents=True)
         shutil.copy2(ASSETS / "install.sh", payload / "install.sh")
         shutil.copy2(ASSETS / "Dockerfile", payload / "Dockerfile")
-        # ``hud deploy`` resolves an environment's identity from a literal
-        # Environment(...) in source; the image serves CONTROLLER_MODULE.
         (context / "env.py").write_text(
             f'"""Deploy identity for this project; the image serves {CONTROLLER_MODULE}."""\n\n'
             "from hud import Environment\n\n"

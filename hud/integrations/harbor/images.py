@@ -133,7 +133,6 @@ def resolve_images(
 
     if source.config.verifier.separate:
         verifier_root = source.path / "tests"
-        # The verifier grades what the task produced, so it builds for the task image's platform.
         platform = docker(
             "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", source.base_image
         )

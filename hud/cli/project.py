@@ -38,11 +38,7 @@ class Project(BaseModel):
 
     @classmethod
     def resolve(cls, platform: PlatformClient, ref: str) -> Project:
-        """The Project with this ID or name, within the authenticated scope.
-
-        Names are normalized the way the platform normalizes them on create, so
-        ``My Project`` and ``my-project`` resolve to the same row.
-        """
+        """The Project with this ID or name, within the authenticated scope."""
         try:
             project_id = uuid.UUID(ref)
         except ValueError:

@@ -4,7 +4,6 @@ findings = [
   ["verifier-on-arm", "harbor.invalid.image"],
 ]
 
-# Linux daemons name only the registry they could not reach, so the finding names the service.
 [mentions]
 broken = ["registry.invalid/missing"]
 missing-sidecar-image = ["cache", "registry.invalid"]

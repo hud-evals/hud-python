@@ -82,12 +82,7 @@ def _scope_proc_argv() -> list[str]:
 
 @dataclass(frozen=True)
 class Privileges:
-    """What a sandboxed process gives up as it enters the sandbox.
-
-    It always loses sys_admin, net_admin and net_raw from its capability
-    bounding set; ``identity`` is the (uid, gid) it switches to, with no
-    supplementary groups.
-    """
+    """What a sandboxed process gives up as it enters the sandbox."""
 
     no_new_privs: bool = True
     identity: tuple[int, int] | None = None
@@ -102,10 +97,7 @@ def entry_argv(
     into: Sequence[tuple[_Entry, str]],
     privileges: Privileges | None = None,
 ) -> list[str]:
-    """The argv that runs ``argv`` entered into a view, under ``privileges`` when given.
-
-    Entry runs ``enter.py`` from this interpreter, so the view supplies only ``argv``.
-    """
+    """The argv that runs ``argv`` entered into a view, under ``privileges`` when given."""
     options = [value for kind, path in into for value in ("--enter", f"{kind}={path}")]
     if privileges is not None:
         options.append("--drop-capabilities")

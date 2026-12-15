@@ -14,8 +14,6 @@ keys are all optional:
   ``agent_config``, ``task``, ``service_access``, ``services``,
   ``verifier.runtime_config``, ``links``), each equal to its value;
 - ``base``: another case this one starts from (``assemble_case``).
-
-Adapted tasks run end to end in ``test_controller``.
 """
 
 from __future__ import annotations

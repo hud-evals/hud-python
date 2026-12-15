@@ -1,6 +1,3 @@
-# No ``from __future__ import annotations``: the rollout reads ``CLIAgent.__call__``'s
-# parameters at runtime to learn what a CLI agent takes.
-
 import asyncio
 import base64
 import contextlib
@@ -104,8 +101,6 @@ class CLIAgent(Agent[ConfigT_co]):
         async with SSHClient.open(shell) as ssh, contextlib.AsyncExitStack() as cleanup:
             executable = await resolve_executable(ssh, self.executable, self.managed_paths)
             if connection is not None and kind not in WINDOWS_SHELLS:
-                # A launcher script (a Node shim) runs the real client as a child, which a
-                # process-bound connection refuses; the CLI would then retry silently.
                 head = await ssh.run(
                     f"head -c 2 -- {shlex.quote(executable)}", check=True, encoding=None
                 )
@@ -176,13 +171,7 @@ def resolve_model_endpoint(
     *,
     gateway: bool,
 ) -> ModelEndpoint | None:
-    """Where the CLI calls its model, or ``None`` to use the workspace's own login.
-
-    The HUD gateway when ``gateway`` forces it or the provider has no key of its own, else the
-    provider's API. A gateway key reaches the CLI through a connection bound to its process
-    where the workspace supports one; any other key goes only to an unsandboxed workspace, and
-    a sandboxed one is refused.
-    """
+    """Where the CLI calls its model, or ``None`` to use the workspace's own login."""
     providers = _ProviderSettings()
     own = {"anthropic": providers.anthropic_api_key, "openai": providers.openai_api_key}[provider]
     platform = PlatformClient.from_settings()

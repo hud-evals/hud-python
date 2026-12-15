@@ -66,10 +66,7 @@ class Session:
         self._dropped: set[tuple[str, str]] = set()
 
     async def setup(self, task_id: str, args: dict[str, Any]) -> Setup:
-        """Set ``task_id`` up in place of any held task; its ``Setup`` holds every run capability.
-
-        A setup that fails tears its task down.
-        """
+        """Set up ``task_id`` in place of the held task; its ``Setup`` holds each run capability."""
         task = self.env.tasks.get(task_id)
         if task is None:
             raise HudProtocolError(f"unknown task: {task_id!r}")
