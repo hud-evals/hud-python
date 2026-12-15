@@ -51,10 +51,10 @@ _SECCOMP_IOCTL_NOTIF_RECV = 0xC0502100
 _SECCOMP_IOCTL_NOTIF_SEND = 0xC0182101
 _PIDFD_OPEN_SYSCALL = 434
 _PIDFD_GETFD_SYSCALL = 438
-_REGISTER_ADDRESS = b"\0hud-process-connection-register"
+_REGISTER_ADDRESS = b"\0process-connection-register"
 # Outside /tmp, which every session of the sandbox shares; the guard's directory is bound
 # read-only into the guarded session's own view.
-_SANDBOX_DIR = "/.hud-process-connection"
+_SANDBOX_DIR = "/.process-connection"
 _SANDBOX_SOCKET = f"{_SANDBOX_DIR}/control.sock"
 _SANDBOX_HELPER = f"{_SANDBOX_DIR}/process_guard.py"
 _READY_TIMEOUT_SECONDS = 10.0

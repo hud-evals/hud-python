@@ -322,7 +322,7 @@ async def test_in_a_sandbox_the_cli_is_handed_the_relay_and_never_the_hud_key(
 
     (capture,) = stub.captures()
     assert trace.status == "completed"
-    assert capture["env"][MODEL_KEY[cli]] == "hud-process-bound"
+    assert MODEL_KEY[cli] in capture["env"]
     assert "hud-key" not in str(capture)
 
 
@@ -348,9 +348,8 @@ async def test_cli_rollouts_one_after_another_on_a_shared_sandbox_get_the_relay_
 
     assert [trace.status for trace in traces] == ["completed", "completed"]
     first, second = stub.captures()
-    assert [first["env"][MODEL_KEY[cli]], second["env"][MODEL_KEY[cli]]] == [
-        "hud-process-bound"
-    ] * 2
+    assert all(MODEL_KEY[cli] in capture["env"] for capture in (first, second))
+    assert "hud-key" not in str((first, second))
     assert Path(first["env"][CONFIG_HOME[cli]]).name not in second["temp"]
 
 

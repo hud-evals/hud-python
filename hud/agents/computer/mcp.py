@@ -5,11 +5,9 @@ import contextlib
 import dataclasses
 import json
 import logging
-import secrets
 import shlex
 import sys
 from contextlib import asynccontextmanager
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Annotated, Any, final
 
 import asyncssh
@@ -34,7 +32,6 @@ RFB_CAPABILITY_ENV = "HUD_RFB_CAPABILITY"
 SCREENSHOT_ENCODING_ENV = "HUD_SCREENSHOT_ENCODING"
 _PROCESS_CLOSE_TIMEOUT_S = 5.0
 _BRIDGE_READY_TIMEOUT_S = 5.0
-_REMOTE_TMP = PurePosixPath("/") / "tmp"
 
 logger = logging.getLogger(__name__)
 
@@ -120,24 +117,22 @@ async def bridge_computer_mcp(
     if shell in WINDOWS_SHELLS:
         raise RuntimeError(f"computer use needs a POSIX workspace, not a {shell} shell")
 
-    token = secrets.token_hex(16)
-    request = shlex.quote(str(_REMOTE_TMP / f"hud-computer-{token}.request"))
-    response = shlex.quote(str(_REMOTE_TMP / f"hud-computer-{token}.response"))
-    cleanup = shlex.quote(f"rm -f -- {request} {response}")
     bridge = await ssh.create_process(
-        "set -eu; umask 077; "
-        f"rm -f -- {request} {response}; mkfifo -- {request} {response}; "
-        f"trap {cleanup} EXIT HUP INT TERM; "
-        "printf 'ready\\n' >&2; "
-        f"cat {request} & reader=$!; cat > {response}; wait $reader"
+        "set -eu; umask 077; dir=$(mktemp -d); "
+        """trap 'rm -rf -- "$dir"' EXIT HUP INT TERM; """
+        'mkfifo -- "$dir/request" "$dir/response"; '
+        """printf '%s\\n' "$dir" >&2; """
+        'cat "$dir/request" & reader=$!; cat > "$dir/response"; wait $reader'
     )
     local: asyncio.subprocess.Process | None = None
     tasks: list[asyncio.Task[None]] = []
     try:
         ready = await asyncio.wait_for(bridge.stderr.readline(), _BRIDGE_READY_TIMEOUT_S)
-        if ready != b"ready\n":
-            detail = ready.decode("utf-8", "replace").strip()
-            raise RuntimeError(detail or "computer MCP SSH bridge did not become ready")
+        directory = ready.decode("utf-8", "replace").strip()
+        if not directory.startswith("/"):
+            raise RuntimeError(directory or "computer MCP SSH bridge did not become ready")
+        request = shlex.quote(f"{directory}/request")
+        response = shlex.quote(f"{directory}/response")
 
         environ = inherit_environment(
             {
