@@ -322,7 +322,7 @@ def deploy_command(
         raise CliError(
             "usage",
             f"No environment found in {source}.",
-            suggestion="Declare the environment with Environment(name=...) in a .py file.",
+            suggestion='Declare it in a .py file as Environment(name="...") with a literal name.',
         )
     if name is not None:
         if name not in names:
