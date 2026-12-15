@@ -305,20 +305,24 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
         stamp = (result.meta or {}).get("hud/video")
         if stamp is None:
             return
-        t1, camera = stamp["t1"], stamp.get("camera")
-        reached = await run.observations.wait_for(
-            lambda records: any(
-                r.name == "step.video_segment"
-                and r.payload["t1"] >= t1
-                and camera in (None, r.payload["camera"])
+        t1 = stamp["t1"]
+        named = stamp.get("cameras") or ([stamp["camera"]] if stamp.get("camera") else [])
+        clip_stamp = {key: value for key, value in stamp.items() if key != "cameras"}
+
+        def arrived(records: list[ObservedRecord]) -> bool:
+            reached = {
+                r.payload["camera"]
                 for r in records
-            ),
-            3.0,
-        )
-        if not reached:
+                if r.name == "step.video_segment" and r.payload["t1"] >= t1
+            }
+            return all(camera in reached for camera in named) if named else bool(reached)
+
+        if not await run.observations.wait_for(arrived, 3.0):
             logger.warning("video up to %d us did not arrive in 3 s", t1)
-        if (clip := _join_clip(run.observations.records, stamp)) is not None:
-            result.content.append(clip)
+        for camera in named or [None]:
+            clip = _join_clip(run.observations.records, {**clip_stamp, "camera": camera})
+            if clip is not None:
+                result.content.append(clip)
 
     def _stop_condition(self, step: AgentStep) -> StopCondition | None:
         """The first configured stop condition this turn trips, if any."""

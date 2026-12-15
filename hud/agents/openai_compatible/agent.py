@@ -118,7 +118,7 @@ class OpenAIChatAgent(ToolAgent[ChatCompletionMessageParam, OpenAIChatConfig]):
                         "tool_call_id": call.id,
                         "index": index,
                         "kind": block.type,
-                        **{key: stamp[key] for key in ("t", "t0", "t1") if key in stamp},
+                        **{key: stamp[key] for key in ("camera", "t", "t0", "t1") if key in stamp},
                     }
                 )
         return format_chat_result(call, result)
