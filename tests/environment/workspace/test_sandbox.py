@@ -545,6 +545,7 @@ def test_a_workspace_publishes_bwrap_isolation_only_when_bubblewrap_works(
     for name, script in {
         "bwrap": FAKE_BWRAP.format(refused=refused, succeed="exit 0"),
         "true": "#!/bin/sh\nexit 0\n",
+        "setpriv": '#!/bin/sh\nshift 2\nexec "$@"\n',
         "unshare": (
             "#!/bin/sh\nexit 0\n"
             if staged

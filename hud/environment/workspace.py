@@ -264,7 +264,7 @@ class _WindowsJob:
 @dataclass(slots=True, frozen=True)
 class Bubblewrap:
     path: str
-    pid_unshare: str | None = None
+    pid_launcher: tuple[str, ...] | None = None
     tmpfs_modes: bool = False
 
 
@@ -306,16 +306,22 @@ def _probe_bwrap() -> Bubblewrap | str:
             ],
         )
     ]
-    if unshare := shutil.which("unshare"):
-        staged = Bubblewrap(path, pid_unshare=unshare)
+    if (unshare := shutil.which("unshare")) and (setpriv := shutil.which("setpriv")):
+        launcher = (
+            setpriv,
+            "--pdeathsig",
+            "KILL",
+            unshare,
+            "--kill-child=KILL",
+            "--pid",
+            "--mount-proc",
+        )
+        staged = Bubblewrap(path, pid_launcher=launcher)
         launches.append(
             (
                 staged,
                 [
-                    unshare,
-                    "--kill-child=KILL",
-                    "--pid",
-                    "--mount-proc",
+                    *launcher,
                     path,
                     "--unshare-user",
                     "--ro-bind",
@@ -329,7 +335,7 @@ def _probe_bwrap() -> Bubblewrap | str:
 
     failures: list[str] = []
     for launch, argv in launches:
-        mode = "staged" if launch.pid_unshare else "direct"
+        mode = "staged" if launch.pid_launcher else "direct"
         try:
             probe = subprocess.run(
                 argv,
@@ -995,7 +1001,7 @@ class Workspace:
             raise RuntimeError("bwrap not available on this host")
         target_cwd = cwd if cwd is not None else self._guest_path
         owns_netns = self.owns_netns if network is None else not network
-        staged_pid = isolate_processes and self._bwrap.pid_unshare is not None
+        staged_pid = isolate_processes and self._bwrap.pid_launcher is not None
         argv: list[str] = [self._bwrap.path, "--die-with-parent"]
         if isolate_users:
             argv.append("--unshare-user-try")
@@ -1033,14 +1039,8 @@ class Workspace:
             argv.extend(Mount("ro", src=str(self._hosts_path), dst="/etc/hosts").to_bwrap_args())
         argv.extend(["--chdir", target_cwd, "--", *_SANDBOX_HOLDER])
         if staged_pid:
-            assert self._bwrap.pid_unshare is not None
-            argv = [
-                self._bwrap.pid_unshare,
-                "--kill-child=KILL",
-                "--pid",
-                "--mount-proc",
-                *argv,
-            ]
+            assert self._bwrap.pid_launcher is not None
+            argv = [*self._bwrap.pid_launcher, *argv]
         return argv
 
     def _command_env(
@@ -1109,7 +1109,7 @@ class Workspace:
                     reserved_ports=self.ports,
                 )
                 self._egress.start()
-            staged = bwrap.pid_unshare is not None
+            staged = bwrap.pid_launcher is not None
             self._create_shared_tmpfs()
             holder_argv = self._view_argv(
                 network=True, isolate_users=staged, bind_devices=True, session=True
