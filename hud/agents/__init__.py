@@ -51,6 +51,11 @@ def create_agent(model: str, **kwargs: Any) -> GatewayAgent:
 
     if model in {member.value for member in AgentType}:
         agent_type = AgentType(model)
+        if not agent_type.calls_model:
+            raise ValueError(
+                f"agent type {model!r} calls no model, so it has no gateway route; "
+                f"construct {agent_type.cls.__name__}() instead"
+            )
     else:
         entry = resolve_gateway_model(model)
         agent_type = AgentType(entry.sdk_agent_type)
@@ -64,6 +69,7 @@ _LAZY_EXPORTS = {
     "ClaudeCLIAgent": "hud.agents.claude.cli.agent",
     "CodexCLIAgent": "hud.agents.codex.agent",
     "GeminiAgent": "hud.agents.gemini.agent",
+    "NoopAgent": "hud.agents.noop",
     "OpenAIAgent": "hud.agents.openai.agent",
     "OpenAIChatAgent": "hud.agents.openai_compatible.agent",
     "PiAgent": "hud.agents.pi.agent",
@@ -75,6 +81,7 @@ __all__ = [
     "ClaudeCLIAgent",
     "CodexCLIAgent",
     "GeminiAgent",
+    "NoopAgent",
     "OpenAIAgent",
     "OpenAIChatAgent",
     "PiAgent",

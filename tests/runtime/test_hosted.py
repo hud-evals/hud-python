@@ -238,6 +238,7 @@ async def test_cancelling_a_hosted_rollout_cancels_it_on_the_platform(
         ("openai_compatible", {"model": "m", "completion_kwargs": {"temperature": 0.2}}),
         ("claude_cli", {"reasoning_effort": "max", "max_steps": 3}),
         ("codex_cli", {"sandbox": "read-only", "reasoning_effort": "high"}),
+        ("noop", {"timeout_seconds": 60.0}),
     ],
 )
 async def test_the_submission_carries_the_agents_type_and_the_users_config(
