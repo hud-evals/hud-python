@@ -186,9 +186,10 @@ An agent type names an agent in `hud eval`, in `create_agent`, and in what `Host
 | `gemini` | `GeminiAgent` | removed; hud v0.7.0 has no Gemini agent |
 | `openai_compatible` | `OpenAIChatAgent` | removed; use `pi` |
 | `noop` | `NoopAgent` | `NoopAgent` |
+| `oracle` | `OracleAgent` | `OracleAgent` |
 
-`AgentType.calls_model` is false only for `noop`, and `create_agent("noop")` raises, since a Noop
-agent has no gateway route.
+`AgentType.calls_model` is false only for `noop` and `oracle`, and `create_agent` raises for either,
+since neither has a gateway route.
 
 ## Provider agents
 
@@ -230,6 +231,53 @@ install `google-genai` 2.30.1 or later; the turn then runs past the per-request 
 recorded as one turn. Otherwise a turn that reaches the cap ends the run with `stop_reason="length"`.
 Keep `include_thoughts` on for long-thinking runs: without it the model sends nothing while it thinks,
 and a long think can hit the stream's first-chunk deadline.
+
+## Oracle
+
+`OracleAgent` (`hud eval tasks.py oracle`) calls no model, so it needs no API key: it runs the
+task's reference solution through the task's capabilities, the way an agent acts, and submits the
+solution's answer. A sound task scores it 1.
+
+A reference solution is the one row of the task's `validation` marked `"kind": "solution"`; the
+oracle ignores every other row. A task with no marked row, with two, or with a marked row that is
+not a valid solution fails before its environment starts. The row is task data, not part of the
+environment: a hosted run reads it from the task as synced to its taskset, so changing a solution
+takes a task sync, not a new deploy.
+
+A solution is `{"kind": "solution", "steps": [...], "answer": "..."}` and needs steps, an answer, or
+both. Steps run in order and each is recorded in the trace as a tool step. A failed step fails the
+run with the end of its output, and no later step runs; the task is still graded. After the steps,
+`answer`, a fixed string, is submitted as the final answer; without one the answer is empty, as for a
+task graded on the state it leaves.
+
+| Step | Fields |
+| --- | --- |
+| `ssh` | `files` staged under `/solution`, each `{path, content, encoding: "utf-8" or "base64", executable}` with `path` relative to it, up to 1 MiB per solution; then `command`, run as the agent's commands run, with `env`. A step needs a command or files, and `env` needs a command. A non-zero exit fails the step. POSIX shells only; the agent user must be able to create `/solution`. |
+| `mcp` | `tool` and `arguments`; a result with `isError` fails the step. |
+
+Each step kind runs on the environment's one capability of its protocol. If the solution has a step
+of a kind and the environment publishes none or several capabilities of that protocol, the run fails
+before any step runs, naming them.
+
+An `env` value that is wholly `${NAME}` or `${NAME:-default}` resolves where the oracle runs: on your
+machine for a local run, and on the HUD host for a hosted one, which has none of your variables.
+
+```python
+task = count_to(target=5)
+task.validation = [
+    {
+        "kind": "solution",
+        "steps": [
+            {"kind": "mcp", "tool": "add", "arguments": {"amount": 2}},
+            {"kind": "mcp", "tool": "add", "arguments": {"amount": 3}},
+        ],
+        "answer": "5",
+    }
+]
+```
+
+`hud.eval.solution` holds these shapes as Pydantic models (`Solution`, `SSHStep`, `MCPStep`,
+`SolutionFile`); `Solution(...).model_dump(mode="json", exclude_none=True)` writes a row.
 
 ## Agent
 

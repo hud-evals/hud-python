@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from hud.agents.gemini.agent import GeminiAgent
     from hud.agents.openai.agent import OpenAIAgent
     from hud.agents.openai_compatible.agent import OpenAIChatAgent
+    from hud.agents.oracle import OracleAgent
     from hud.agents.pi.agent import PiAgent
 
     GatewayAgent: TypeAlias = (
@@ -72,6 +73,7 @@ _LAZY_EXPORTS = {
     "NoopAgent": "hud.agents.noop",
     "OpenAIAgent": "hud.agents.openai.agent",
     "OpenAIChatAgent": "hud.agents.openai_compatible.agent",
+    "OracleAgent": "hud.agents.oracle",
     "PiAgent": "hud.agents.pi.agent",
 }
 
@@ -84,6 +86,7 @@ __all__ = [
     "NoopAgent",
     "OpenAIAgent",
     "OpenAIChatAgent",
+    "OracleAgent",
     "PiAgent",
     "create_agent",
 ]

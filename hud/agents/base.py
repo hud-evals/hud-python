@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, ClassVar, Generic, Self, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Self, cast
 
 from typing_extensions import TypeVar
 
@@ -31,7 +31,7 @@ class Agent(ABC, Generic[ConfigT_co]):
         self.config = config or cast("ConfigT_co", self.config_cls())
 
     @abstractmethod
-    async def __call__(self, run: Run) -> None:
+    async def __call__(self, run: Run, *args: Any, **kwargs: Any) -> None:
         """Fill ``run.trace`` with the trajectory and final answer."""
 
     def dump(self) -> JsonObject:

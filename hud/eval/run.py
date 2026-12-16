@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, cast
 from pydantic import ValidationError
 
 from hud.agents.cli import CLIAgent
+from hud.agents.oracle import OracleAgent
 from hud.agents.types import AgentConfig
 from hud.capabilities.connection import Connection
 from hud.clients.client import HudProtocolError, connect
@@ -33,6 +34,7 @@ from hud.utils.time import now_iso
 
 from .file_tracking import file_tracking_observer
 from .job import job_enter, trace_enter, trace_exit
+from .solution import require_solution
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -513,6 +515,9 @@ async def rollout(
                     await asyncio.shield(cleanup)
 
                 scope.push_async_callback(close_actor)
+                arguments = (
+                    {"solution": require_solution(task)} if isinstance(agent, OracleAgent) else {}
+                )
                 addr = await actor.enter_async_context(runtime(task))
                 if (
                     verifier is not None
@@ -549,12 +554,12 @@ async def rollout(
                             try:
                                 async with file_tracking_observer(actor_client, trace_id):
                                     if agent_timeout is None:
-                                        await agent(run)
+                                        await agent(run, **arguments)
                                     else:
                                         deadline = asyncio.timeout(agent_timeout)
                                         try:
                                             async with deadline:
-                                                await agent(run)
+                                                await agent(run, **arguments)
                                         except TimeoutError:
                                             if not deadline.expired():
                                                 raise
