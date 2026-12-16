@@ -444,13 +444,16 @@ def _solution(task_dir: Path, config: TaskConfig) -> Solution | None:
     for directory, names, filenames in os.walk(root):
         ignored = IGNORED(directory, [*names, *filenames])
         names[:] = sorted(name for name in names if name not in ignored)
-        for filename in sorted(name for name in filenames if name not in ignored):
-            path = Path(directory) / filename
-            relative = path.relative_to(root).as_posix()
-            if path.is_symlink():
+        filenames = sorted(name for name in filenames if name not in ignored)
+        for name in [*names, *filenames]:
+            if (Path(directory) / name).is_symlink():
+                relative = (Path(directory) / name).relative_to(root).as_posix()
                 raise ValueError(
                     f"{SOLUTION_DIR}/{relative} is a symlink; a solution carries files"
                 )
+        for filename in filenames:
+            path = Path(directory) / filename
+            relative = path.relative_to(root).as_posix()
             data = path.read_bytes()
             try:
                 content, encoding = data.decode("utf-8"), "utf-8"

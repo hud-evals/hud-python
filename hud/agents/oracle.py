@@ -112,12 +112,12 @@ async def _stage(ssh: SSHClient, files: list[SolutionFile]) -> None:
     for file in files:
         path = posixpath.join(SOLUTION_ROOT, file.path)
         target = shlex.quote(path)
-        command = f"mkdir -p {shlex.quote(posixpath.dirname(path))} && base64 -d > {target}"
+        write = f"base64 -d > {target}" if file.data else f": > {target}"
+        command = f"mkdir -p {shlex.quote(posixpath.dirname(path))} && {write}"
         if file.executable:
             command += f" && chmod +x {target}"
-        staged = await ssh.run(
-            command, input=base64.b64encode(file.data).decode("ascii"), check=False
-        )
+        stdin = {"input": base64.b64encode(file.data).decode("ascii")} if file.data else {}
+        staged = await ssh.run(command, check=False, **stdin)
         if staged.returncode != 0:
             raise RuntimeError(
                 f"staging solution file {file.path!r} under {SOLUTION_ROOT!r} failed: "
