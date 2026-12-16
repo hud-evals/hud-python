@@ -57,8 +57,10 @@ class OracleAgent(Agent[OracleConfig]):
                 capability = mcp.capability.name
             run.record(ToolStep(call=call, result=result, started_at=started_at))
             if result.isError:
+                exit_code = (result.structuredContent or {}).get("exit_code")
+                outcome = "failed" if exit_code is None else f"exited with {exit_code}"
                 raise RuntimeError(
-                    f"solution step {index} ({step.kind} on {capability!r}) failed: "
+                    f"solution step {index} ({step.kind} on {capability!r}) {outcome}: "
                     f"{_text(result)[-OUTPUT_TAIL_CHARS:]}"
                 )
         run.trace.content = solution.answer

@@ -255,19 +255,20 @@ def test_env_values_reach_the_command(hud: Hud, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("slug", "output"),
+    ("slug", "outcome", "output"),
     [
-        pytest.param("failing-command", "solver-gave-up", id="non-zero-exit"),
-        pytest.param("failing-tool", "the counter jammed", id="mcp-is-error"),
+        pytest.param("failing-command", "exited with 3", "solver-gave-up", id="non-zero-exit"),
+        pytest.param("failing-tool", "failed", "the counter jammed", id="mcp-is-error"),
     ],
 )
 def test_a_failing_step_fails_the_run_with_its_output_and_runs_no_later_step(
-    hud: Hud, tmp_path: Path, slug: str, output: str
+    hud: Hud, tmp_path: Path, slug: str, outcome: str, output: str
 ) -> None:
     run = oracle(hud, tmp_path, slug)[slug]
 
     assert run["reward"] == 0.0
     assert run["trace_error"].startswith("[agent loop] RuntimeError: solution step 1 ")
+    assert f") {outcome}: " in run["trace_error"]
     assert output in run["trace_error"]
     assert len(tool_calls(run, tmp_path)) == 1
 
