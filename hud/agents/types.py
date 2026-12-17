@@ -37,8 +37,8 @@ class AgentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     timeout_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    model_name: str = "Agent"
-    model: str = "unknown"
+    model_name: str | None = None
+    model: str | None = None
     gateway: bool = False
 
 
@@ -104,7 +104,7 @@ class PiConfig(AgentConfig):
 
 
 class NoopConfig(AgentConfig):
-    model_name: str = "Noop"
+    """Calls no model, so ``model`` and ``model_name`` stay unset."""
 
 
 class Citation(BaseModel):

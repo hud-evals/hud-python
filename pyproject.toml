@@ -175,6 +175,12 @@ missing-type-argument = "error"
 possibly-unresolved-reference = "warn"
 unsupported-dynamic-base = "warn"
 
+[[tool.ty.overrides]]
+include = ["hud/agents/types.py"]
+
+[tool.ty.overrides.rules]
+incompatible-mutable-override = "ignore"
+
 [tool.ty.analysis]
 respect-type-ignore-comments = false
 strict-equality-semantics = true
