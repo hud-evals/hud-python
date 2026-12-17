@@ -314,7 +314,7 @@ class NoopConfig(AgentConfig):
 
 
 class OracleConfig(AgentConfig):
-    model_name: str = "Oracle"
+    """Calls no model, so ``model`` and ``model_name`` stay unset."""
 
 
 class Citation(BaseModel):
