@@ -47,8 +47,8 @@ PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(t
 
 class AgentConfig(BaseModel):
     timeout_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    model_name: str = "Agent"
-    model: str = "unknown"
+    model_name: str | None = None
+    model: str | None = None
     gateway: bool = False
 
     @model_validator(mode="before")
@@ -77,6 +77,8 @@ class AgentConfig(BaseModel):
 
 class ToolAgentConfig(AgentConfig):
     model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    model: str
 
     auto_respond: bool = False
     max_steps: int = 10
@@ -308,7 +310,7 @@ class PiConfig(AgentConfig):
 
 
 class NoopConfig(AgentConfig):
-    model_name: str = "Noop"
+    """Calls no model, so ``model`` and ``model_name`` stay unset."""
 
 
 class Citation(BaseModel):
