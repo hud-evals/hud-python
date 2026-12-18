@@ -517,6 +517,40 @@ async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
         (
             clis.jsonl(
                 {"type": "turn.started"},
+                {"type": "error", "message": "Reconnecting... 1/5"},
+                clis.codex_item("agent_message", "message-1", text="Done."),
+                clis.CODEX_COMPLETED,
+            ),
+            "",
+            0,
+            "Done.",
+            None,
+        ),
+        (
+            clis.jsonl(
+                {"type": "turn.started"},
+                {"type": "error", "message": "Reconnecting... 1/5"},
+                clis.CODEX_COMPLETED,
+            ),
+            "shutdown failed",
+            1,
+            None,
+            "shutdown failed",
+        ),
+        (
+            clis.jsonl(
+                {"type": "turn.started"},
+                {"type": "error", "message": "Reconnecting... 1/5"},
+                {"type": "turn.failed", "error": {"message": "stream disconnected"}},
+            ),
+            "",
+            1,
+            None,
+            "stream disconnected",
+        ),
+        (
+            clis.jsonl(
+                {"type": "turn.started"},
                 {"type": "turn.failed", "error": {"message": "model unavailable"}},
             ),
             "",
@@ -544,6 +578,9 @@ async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
         ),
     ],
     ids=[
+        "a-reconnect-then-a-completed-turn",
+        "a-recovered-turn-then-a-nonzero-exit",
+        "a-reconnect-then-a-failed-turn",
         "a-failed-turn",
         "a-nonzero-exit",
         "a-nonzero-exit-with-a-structured-error",
@@ -551,7 +588,7 @@ async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
     ],
 )
 async def test_how_codex_exits_decides_how_the_run_ends(
-    stdout: str, stderr: str, exit: int, content: str | None, error: str, tmp_path: Path
+    stdout: str, stderr: str, exit: int, content: str | None, error: str | None, tmp_path: Path
 ) -> None:
     stub = clis.Stub(tmp_path / "ws" / ".stub", "codex", stdout=stdout, stderr=stderr, exit=exit)
     stub.install()
@@ -560,10 +597,12 @@ async def test_how_codex_exits_decides_how_the_run_ends(
     (trace,) = (await task().run(CodexCLIAgent())).traces
 
     assert (trace.status, trace.content, trace.error) == (
-        "error",
+        "completed" if error is None else "error",
         content,
-        f"[agent loop] RuntimeError: {error}",
+        None if error is None else f"[agent loop] RuntimeError: {error}",
     )
+    if stderr and error == stderr:
+        assert trace.extra["stderr"] == stderr
 
 
 @pytest.mark.e2e
