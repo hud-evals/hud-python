@@ -9,10 +9,12 @@ from typing import TYPE_CHECKING, Any, NotRequired, cast
 
 from typing_extensions import TypedDict
 
+from hud.agents.oracle import OracleAgent
 from hud.types import AgentType, Grade, Step, Trace
 from hud.utils.platform import PlatformClient
 
 from .run import parent_trace, parse_grade, validate_rollout_timeouts
+from .solution import require_solution
 
 if TYPE_CHECKING:
     from hud.agents.base import Agent
@@ -121,6 +123,8 @@ async def _submit_and_await(
             f"hosted execution supports the registered agent types "
             f"({', '.join(member.value for member in AgentType)}); got {type(agent).__name__}"
         )
+    if isinstance(agent, OracleAgent):
+        require_solution(task)
     spec = {"type": agent_type.value, "config": {**agent.dump(), **(task.agent_config or {})}}
     platform = PlatformClient.from_settings()
     payload: dict[str, Any] = {

@@ -43,11 +43,12 @@ class AgentType(StrEnum):
     OPENAI_COMPATIBLE = "openai_compatible"
     PI = "pi"
     NOOP = "noop"
+    ORACLE = "oracle"
 
     @property
     def calls_model(self) -> bool:
         """Whether the agent needs a model."""
-        return self is not AgentType.NOOP
+        return self not in (AgentType.NOOP, AgentType.ORACLE)
 
     @property
     def is_cli(self) -> bool:
@@ -93,6 +94,10 @@ class AgentType(StrEnum):
                 from hud.agents.noop import NoopAgent
 
                 return NoopAgent
+            case AgentType.ORACLE:
+                from hud.agents.oracle import OracleAgent
+
+                return OracleAgent
 
     @property
     def config_cls(self) -> type[AgentConfig]:
@@ -105,6 +110,7 @@ class AgentType(StrEnum):
             NoopConfig,
             OpenAIChatConfig,
             OpenAIConfig,
+            OracleConfig,
             PiConfig,
         )
 
@@ -125,6 +131,8 @@ class AgentType(StrEnum):
                 return PiConfig
             case AgentType.NOOP:
                 return NoopConfig
+            case AgentType.ORACLE:
+                return OracleConfig
 
     @classmethod
     def of(cls, agent: object) -> AgentType | None:

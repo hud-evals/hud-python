@@ -313,6 +313,10 @@ class NoopConfig(AgentConfig):
     """Calls no model, so ``model`` and ``model_name`` stay unset."""
 
 
+class OracleConfig(AgentConfig):
+    """Calls no model, so ``model`` and ``model_name`` stay unset."""
+
+
 class Citation(BaseModel):
     """A span of agent output linked to its source, normalized across providers."""
 

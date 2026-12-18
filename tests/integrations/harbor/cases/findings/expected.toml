@@ -37,4 +37,10 @@ findings = [
   ["reserved-ports", "harbor.invalid.reserved_main_port"],
   ["reserved-services", "harbor.invalid.reserved_compose_service"],
   ["sidecar-without-recipe", "harbor.invalid.sidecar_recipe"],
+  ["solution-symlink-directory", "harbor.invalid.solution"],
+  ["solution-symlink-file", "harbor.invalid.solution"],
 ]
+
+[mentions]
+solution-symlink-directory = ["solution/lib is a symlink"]
+solution-symlink-file = ["solution/data is a symlink"]

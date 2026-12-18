@@ -85,6 +85,21 @@ The generated task data is independent from the environment build. Editing an
 instruction, verifier timeout, or inline `tests/` content updates `tasks.json`
 or the mounted test tree without changing the environment image identity.
 
+### Oracle
+
+A task's `solution/` folder becomes a [reference solution](/v6/reference/agents#oracle) in its row's
+`validation`: one `ssh` step that stages the folder at `/solution` and runs `solve.sh` there with
+`[solution].env` and `DEBIAN_FRONTEND=noninteractive`. The image holds no copy. Check adapted tasks
+the way Harbor's `oracle` agent does:
+
+```bash
+hud eval .hud-adapt/<environment>/tasks.json oracle --all
+```
+
+`solve.sh` runs as the agent user, which must be able to create `/solution`, as root can. The folder
+travels in the task, so it is capped at 1 MiB. A task without `solution/solve.sh` fails the oracle's
+run before its environment starts.
+
 ### Deploy and sync
 
 Save the Compose configuration as `runtime.json` in the generated project root:
