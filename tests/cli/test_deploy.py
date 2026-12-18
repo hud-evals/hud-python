@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import tarfile
 from typing import TYPE_CHECKING, Any
@@ -284,6 +285,44 @@ def test_deploy_resolves_exceptions_with_buildkit_precedence(
     sent = uploaded(builds)
     assert kept <= sent
     assert not withheld & sent
+
+
+def test_deploy_respects_native_ignore_separators(builds: FakeServices, hud: Hud) -> None:
+    write_files(
+        hud.cwd,
+        {
+            ".dockerignore": "secrets\\token.txt\n",
+            "secrets/token.txt": "",
+            "secrets/keep": "",
+        },
+    )
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert result.exit_code == 0, result
+    sent = uploaded(builds)
+    assert "secrets/keep" in sent
+    assert ("secrets/token.txt" in sent) == (os.sep == "/")
+
+
+@pytest.mark.skipif(os.sep != "/", reason="Windows treats backslashes as separators")
+@pytest.mark.parametrize("pattern", [r"\61", r"[\61]", r"\d", r"[\d]"])
+def test_deploy_matches_docker_numeric_escapes(
+    builds: FakeServices, hud: Hud, pattern: str
+) -> None:
+    write_files(hud.cwd, {".dockerignore": pattern, "1": "", "d": "", "\u0661": ""})
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert result.exit_code == 0, result
+    sent = uploaded(builds)
+    assert "1" not in sent
+    assert {"d", "\u0661"} <= sent
+
+
+@pytest.mark.skipif(os.sep != "/", reason="Windows treats backslashes as separators")
+@pytest.mark.parametrize("pattern", [r"[\1]", r"**/\1"])
+def test_deploy_rejects_backreferences(builds: FakeServices, hud: Hud, pattern: str) -> None:
+    write_files(hud.cwd, {".dockerignore": pattern})
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
+    assert not builds.requests("api", "PUT", "/uploads/{id}")
 
 
 def test_deploy_uses_the_selected_dockerfiles_ignore_file(builds: FakeServices, hud: Hud) -> None:
