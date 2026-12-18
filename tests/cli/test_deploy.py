@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
 import tarfile
 from typing import TYPE_CHECKING, Any
 
@@ -189,3 +191,233 @@ def test_a_deploy_that_cannot_tell_what_to_build_is_a_usage_error(
 
     assert (result.exit_code, result.json["error"]) == (2, "usage"), result
     assert signed_in.requests("api", "POST") == []
+
+
+def test_deploy_matches_from_the_context_root(builds: FakeServices, hud: Hud) -> None:
+    write_files(
+        hud.cwd,
+        {
+            ".dockerignore": "docs\n./build/\n*.pem\n**/cache\ndata/[a-c]?.csv\n",
+            "docs/internal": "",
+            "app/docs/guide": "",
+            "build/out": "",
+            "app/build/out": "",
+            "root.pem": "",
+            "app/local.pem": "",
+            "app/cache/file": "",
+            "cache/file": "",
+            "data/b1.csv": "",
+            "data/z1.csv": "",
+        },
+    )
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert result.exit_code == 0, result
+    sent = uploaded(builds)
+    assert {"app/docs/guide", "app/build/out", "app/local.pem", "data/z1.csv"} <= sent
+    assert (
+        not {
+            "docs/internal",
+            "build/out",
+            "root.pem",
+            "app/cache/file",
+            "cache/file",
+            "data/b1.csv",
+        }
+        & sent
+    )
+
+
+def test_deploy_restores_nested_exceptions_without_restoring_secrets(
+    builds: FakeServices, hud: Hud
+) -> None:
+    write_files(
+        hud.cwd,
+        {
+            ".dockerignore": (
+                "**/docs\n!app/docs/guide\n!app/docs/private\napp/docs/private\n"
+                "!app/.env.prod\n!app/.git/config\n!app/.venv/keep\n"
+            ),
+            "app/docs/guide": "",
+            "app/docs/private": "",
+            "app/docs/other": "",
+            "app/.git/config": "",
+            "app/.env.prod": "",
+            "app/.venv/keep": "",
+            "app/.venv/other": "",
+            "app/node_modules/lib": "",
+        },
+    )
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert result.exit_code == 0, result
+    sent = uploaded(builds)
+    assert {"app/docs", "app/docs/guide", "app/.venv/keep"} <= sent
+    assert (
+        not {
+            "app/docs/private",
+            "app/docs/other",
+            "app/.git/config",
+            "app/.env.prod",
+            "app/.venv/other",
+            "app/node_modules/lib",
+        }
+        & sent
+    )
+
+
+@pytest.mark.parametrize(
+    ("ignore", "kept", "withheld"),
+    [
+        ("build\n!build/keep\n*\n", {"build/keep"}, {"build/drop", "other/file"}),
+        ("*/x\n!lib\n", {"lib/y"}, {"lib/x", "app/x"}),
+        (
+            "*/credentials.json\n!node_modules\n",
+            {"node_modules/lib.js"},
+            {"node_modules/credentials.json"},
+        ),
+    ],
+)
+def test_deploy_resolves_exceptions_with_buildkit_precedence(
+    builds: FakeServices, hud: Hud, ignore: str, kept: set[str], withheld: set[str]
+) -> None:
+    write_files(hud.cwd, {".dockerignore": ignore, **dict.fromkeys(kept | withheld, "")})
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert result.exit_code == 0, result
+    sent = uploaded(builds)
+    assert kept <= sent
+    assert not withheld & sent
+
+
+def test_deploy_respects_native_ignore_separators(builds: FakeServices, hud: Hud) -> None:
+    write_files(
+        hud.cwd,
+        {
+            ".dockerignore": (
+                "secrets\\token.txt\n"
+                "//server/share/notes\n"
+                "server/share/token\n"
+                "!\\\\server\\share\\token\n"
+            ),
+            "server/share/notes": "",
+            "server/share/token": "",
+            "secrets/token.txt": "",
+            "secrets/keep": "",
+        },
+    )
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert result.exit_code == 0, result
+    sent = uploaded(builds)
+    assert "server/share/token" not in sent
+    assert ("server/share/notes" in sent) == (os.sep == "\\")
+    assert "secrets/keep" in sent
+    assert ("secrets/token.txt" in sent) == (os.sep == "/")
+
+
+@pytest.mark.skipif(os.sep != "/", reason="Windows treats backslashes as separators")
+@pytest.mark.parametrize("pattern", [r"\61", r"[\61]", r"\d", r"[\d]"])
+def test_deploy_matches_docker_numeric_escapes(
+    builds: FakeServices, hud: Hud, pattern: str
+) -> None:
+    write_files(hud.cwd, {".dockerignore": pattern, "1": "", "d": "", "\u0661": ""})
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert result.exit_code == 0, result
+    sent = uploaded(builds)
+    assert "1" not in sent
+    assert {"d", "\u0661"} <= sent
+
+
+@pytest.mark.skipif(os.sep != "/", reason="Windows treats backslashes as separators")
+@pytest.mark.parametrize("pattern", [r"[\1]", r"**/\1"])
+def test_deploy_rejects_backreferences(builds: FakeServices, hud: Hud, pattern: str) -> None:
+    write_files(hud.cwd, {".dockerignore": pattern})
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
+    assert not builds.requests("api", "PUT", "/uploads/{id}")
+
+
+def test_deploy_uses_the_selected_dockerfiles_ignore_file(builds: FakeServices, hud: Hud) -> None:
+    write_files(
+        hud.cwd,
+        {
+            ".dockerignore": "keep\n",
+            "Dockerfile.dockerignore": "keep\n",
+            "Dockerfile.hud.dockerignore": "*\n!keep\n",
+            "keep": "",
+            "drop": "",
+        },
+    )
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert result.exit_code == 0, result
+    sent = uploaded(builds)
+    assert sent == {"Dockerfile.hud", "Dockerfile.hud.dockerignore", "keep"}
+
+
+def test_deploy_rejects_an_unreadable_ignore_file(builds: FakeServices, hud: Hud) -> None:
+    (hud.cwd / ".dockerignore").write_bytes(b"docs\n\xff")
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
+    assert ".dockerignore" in result.json["message"]
+    assert not builds.requests("api", "PUT", "/uploads/{id}")
+
+
+@pytest.mark.parametrize("pattern", ["!", "private/[abc", "private/[z-a]"])
+def test_bad_ignore_patterns_stop_before_upload(
+    builds: FakeServices, hud: Hud, pattern: str
+) -> None:
+    write_files(hud.cwd, {".dockerignore": f"docs\n{pattern}\n"})
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
+    assert ".dockerignore:2" in result.stdout + result.stderr
+    assert not builds.requests("api", "PUT", "/uploads/{id}")
+
+
+@pytest.mark.docker
+@pytest.mark.e2e
+def test_deploy_selects_the_same_sources_as_buildkit(
+    builds: FakeServices, hud: Hud, tmp_path: Path
+) -> None:
+    sources = {
+        "docs/notes",
+        "app/docs/notes",
+        "app/data/a1.csv",
+        "app/data/d2.csv",
+        "root.pem",
+        "app/secret.pem",
+        "app/cache/keep",
+        "app/cache/drop",
+        "temp/log",
+        "app/temp/log",
+        "app/data/keep",
+        "build/keep",
+        "build/drop",
+        "lib/x",
+        "lib/y",
+    }
+    write_files(
+        hud.cwd,
+        {
+            "Dockerfile.hud": "FROM scratch\nCOPY . /\n",
+            ".dockerignore": (
+                "docs\n./temp/\n**.pem\n**/cache\n!app/cache/keep\napp/data/[a-c]?.csv\n"
+                "build\n!build/keep\n*/x\n!lib\n"
+            ),
+            **dict.fromkeys(sources, "fixture"),
+        },
+    )
+    output = tmp_path / "export"
+    subprocess.run(
+        [
+            "docker",
+            "buildx",
+            "build",
+            "-f",
+            "Dockerfile.hud",
+            "--output",
+            f"type=local,dest={output}",
+            ".",
+        ],
+        cwd=hud.cwd,
+        check=True,
+    )
+    result = hud("deploy", "--no-env", "--yes", "--json")
+    assert result.exit_code == 0, result
+    assert uploaded(builds) & sources == {path for path in sources if (output / path).is_file()}
