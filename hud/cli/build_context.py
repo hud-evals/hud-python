@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 import tarfile
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from functools import cached_property
 from typing import TYPE_CHECKING, Literal
 
 from hud.cli import CliError
@@ -41,6 +43,22 @@ class _Pattern:
     regexp: str
     origin: str
 
+    @cached_property
+    def compiled(self) -> re.Pattern[str]:
+        def octal(match: re.Match[str]) -> str:
+            digits = match[1]
+            if digits is None:
+                return match[0]
+            if len(digits) == 1 and digits != "0":
+                raise ValueError(f"invalid numeric escape \\{digits}")
+            return re.escape(chr(int(digits, 8)))
+
+        try:
+            expression = re.sub(r"\\\\|\\([0-7]{1,3}|[89])", octal, self.regexp)
+            return re.compile(expression, re.ASCII)
+        except (ValueError, re.error) as exc:
+            raise _invalid_pattern(self.origin, exc) from exc
+
     def matches(self, path: str) -> bool:
         if self.kind == "exact":
             return path == self.text
@@ -49,10 +67,7 @@ class _Pattern:
         if self.kind == "suffix":
             suffix = self.text[2:]
             return path.endswith(suffix) or (suffix.startswith("/") and path == suffix[1:])
-        try:
-            return re.match(self.regexp, path) is not None
-        except re.error as exc:
-            raise _invalid_pattern(self.origin, exc) from exc
+        return self.compiled.match(path) is not None
 
 
 @dataclass(frozen=True)
@@ -87,7 +102,7 @@ def _without_trailing_glob(text: str) -> str:
 
 
 def _clean(text: str) -> str:
-    cleaned = posixpath.normpath(text)
+    cleaned = posixpath.normpath(text.replace(os.sep, "/"))
     return cleaned[1:] if cleaned.startswith("//") else cleaned
 
 
