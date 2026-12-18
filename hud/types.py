@@ -42,6 +42,12 @@ class AgentType(StrEnum):
     GEMINI = "gemini"
     OPENAI_COMPATIBLE = "openai_compatible"
     PI = "pi"
+    NOOP = "noop"
+
+    @property
+    def calls_model(self) -> bool:
+        """Whether the agent needs a model."""
+        return self is not AgentType.NOOP
 
     @property
     def is_cli(self) -> bool:
@@ -83,6 +89,10 @@ class AgentType(StrEnum):
                 from hud.agents.pi.agent import PiAgent
 
                 return PiAgent
+            case AgentType.NOOP:
+                from hud.agents.noop import NoopAgent
+
+                return NoopAgent
 
     @property
     def config_cls(self) -> type[AgentConfig]:
@@ -92,6 +102,7 @@ class AgentType(StrEnum):
             ClaudeConfig,
             CodexCLIConfig,
             GeminiConfig,
+            NoopConfig,
             OpenAIChatConfig,
             OpenAIConfig,
             PiConfig,
@@ -112,6 +123,8 @@ class AgentType(StrEnum):
                 return OpenAIChatConfig
             case AgentType.PI:
                 return PiConfig
+            case AgentType.NOOP:
+                return NoopConfig
 
     @classmethod
     def of(cls, agent: object) -> AgentType | None:

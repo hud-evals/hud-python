@@ -476,3 +476,18 @@ def test_eval_prints_its_job_link_once_before_hosted_execution_finishes(
         assert "".join(stderr).count(f"https://hud.test/jobs/{job_id}") == 1
     else:
         assert "https://hud.test/jobs/" not in "".join(stderr)
+
+
+def test_the_noop_agent_runs_signed_out_and_its_task_is_graded_on_no_answer(
+    hud: Hud, hud_env: HudEnv
+) -> None:
+    (hud.cwd / "tasks.py").write_text(
+        TASKS_PY.replace('1.0 if answer == "ok" else 0.0', "1.0 if answer is None else 0.0")
+    )
+
+    result = hud("eval", "tasks.py", "noop", "--yes", "--json")
+
+    assert result.exit_code == 0, result
+    document = result.json
+    assert (document["run_count"], document["mean_reward"], document["error_count"]) == (1, 1.0, 0)
+    assert "max_steps" not in result.stderr, result
