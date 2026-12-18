@@ -37,8 +37,8 @@ class AgentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     timeout_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    model_name: str = "Agent"
-    model: str = "unknown"
+    model_name: str | None = None
+    model: str | None = None
     gateway: bool = False
 
 
@@ -101,6 +101,10 @@ class PiConfig(AgentConfig):
         if self.checkpoint is not None:
             body["checkpoint"] = self.checkpoint
         return body
+
+
+class NoopConfig(AgentConfig):
+    """Calls no model, so ``model`` and ``model_name`` stay unset."""
 
 
 class Citation(BaseModel):

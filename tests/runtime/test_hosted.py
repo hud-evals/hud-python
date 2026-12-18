@@ -244,6 +244,7 @@ async def test_cancelling_a_hosted_rollout_cancels_it_on_the_platform(
         ("claude", "claude_cli", {"model": "claude-sonnet-4-6"}),
         ("openai", "codex_cli", {"model": "gpt-5.6"}),
         ("openai_compatible", "pi", {"model": "m"}),
+        ("noop", "noop", {"timeout_seconds": 60.0}),
     ],
 )
 async def test_the_submission_carries_the_agents_type_and_the_users_config(

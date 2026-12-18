@@ -465,6 +465,22 @@ def test_eval_prints_its_job_link_once_before_hosted_execution_finishes(
         assert "https://hud.test/jobs/" not in "".join(stderr)
 
 
+def test_the_noop_agent_runs_signed_out_and_its_task_is_graded_on_no_answer(
+    hud: Hud, hud_env: HudEnv
+) -> None:
+    (hud.cwd / "tasks.py").write_text(
+        'from hud import Environment\nenv = Environment("demo")\n'
+        '@env.template(id="solve")\nasync def solve():\n'
+        '    answer = yield "solve"\n'
+        "    yield 1.0 if answer is None else 0.0\n"
+        "tasks = [solve()]\n"
+    )
+
+    document = run(hud, "tasks.py", "noop")
+
+    assert (document["run_count"], document["mean_reward"], document["error_count"]) == (1, 1.0, 0)
+
+
 def test_the_gemini_agent_type_is_refused_until_it_has_an_agent(
     hud: Hud, pi: clis.Stub, tasks: Path
 ) -> None:

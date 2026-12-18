@@ -302,7 +302,7 @@ def eval_command(
             )
         )
         picked: dict[str, Any] = {"agent_type": picked_type}
-        if PlatformClient.from_settings().api_key:
+        if picked_type.calls_model and PlatformClient.from_settings().api_key:
             models = sorted(
                 (
                     catalog_model
@@ -330,7 +330,7 @@ def eval_command(
             picked["model"] = picked_model.model_name
             if picked_model.name:
                 picked["agent_config"] = {picked_type.value: {"model_name": picked_model.name}}
-        else:
+        elif picked_type.calls_model:
             hud_console.info(
                 f"Using the {picked_type.value} agent's default model "
                 f"({picked_type.config_cls().model}); set HUD_API_KEY to pick from the catalog."

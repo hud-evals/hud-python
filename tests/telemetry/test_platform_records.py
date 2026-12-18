@@ -11,6 +11,7 @@ from fastmcp import FastMCP
 
 from hud import Environment, Job, Task, Taskset
 from hud.agents.base import Agent
+from hud.agents.noop import NoopAgent
 from hud.agents.types import AgentConfig
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
@@ -72,6 +73,15 @@ async def test_a_rollout_given_a_job_reports_none_of_its_own(reporting: FakeServ
 
     (entered,) = reporting.bodies("api", "POST", TRACE_ENTER)
     assert (reporting.requests("api", "POST", JOB_ENTER), entered["job_id"]) == ([], job_id)
+
+
+async def test_an_agent_that_calls_no_model_enters_its_trace_without_one(
+    reporting: FakeServices,
+) -> None:
+    await rollout(Task(env="checked", id="check"), NoopAgent(), runtime=LocalRuntime(checked()))
+
+    (entered,) = reporting.bodies("api", "POST", TRACE_ENTER)
+    assert "model" not in entered
 
 
 async def test_runs_given_one_job_report_under_it_in_one_process_or_many(
