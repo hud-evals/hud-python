@@ -96,8 +96,9 @@ the way Harbor's `oracle` agent does:
 hud eval .hud-adapt/<environment>/tasks.json oracle --all
 ```
 
-`solve.sh` runs as the agent user, which must be able to create `/solution`, as root can. The folder
-travels in the task, so it is capped at 1 MiB. A task without `solution/solve.sh` fails the oracle's
+`solve.sh` runs as the agent user. When that user is not root, the controller creates an empty
+`/solution` owned by it, so the oracle can stage the folder; a `/solution` the image already has is
+left as authored. The folder travels in the task, so it is capped at 1 MiB. A task without `solution/solve.sh` fails the oracle's
 run before its environment starts.
 
 ### Deploy and sync

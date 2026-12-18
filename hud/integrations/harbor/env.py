@@ -18,6 +18,7 @@ from hud.capabilities.base import Capability
 from hud.environment.egress import ANY_HOST
 from hud.environment.env import Environment, current_session_id
 from hud.environment.workspace import Mount, Workspace
+from hud.eval.solution import SOLUTION_ROOT
 from hud.graders.base import Grade
 from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
 from hud.utils.env_templates import resolve_env_templates
@@ -129,6 +130,12 @@ environment_hosts = frozenset(CONFIG.environment.network.allowed_hosts)
 rooted_at_filesystem = len(WORKDIR.parts) == 1
 ARTIFACTS.mkdir(parents=True, exist_ok=True)
 ARTIFACTS.chmod(0o777)
+# The oracle stages a reference solution as the agent user, who may not be able to create
+# a top-level directory; an authored solution directory is left as the image has it.
+TASK_SOLUTION = TASK_ROOT / PurePosixPath(SOLUTION_ROOT).relative_to("/")
+if agent_account.identity is not None and not os.path.lexists(TASK_SOLUTION):
+    TASK_SOLUTION.mkdir()
+    os.chown(TASK_SOLUTION, *agent_account.identity)
 task_mounts = (*CONFIG.mounts, Mount("rw", src=str(ARTIFACTS), dst=str(ARTIFACTS)))
 agent_mounts = (
     *task_mounts,

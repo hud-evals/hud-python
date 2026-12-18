@@ -21,19 +21,32 @@ pytestmark = [
 
 
 @pytest.mark.parametrize(
-    ("solution", "reward", "error"),
+    ("solution", "user", "reward", "error"),
     [
-        pytest.param(True, 1.0, None, id="solve-sh-runs-with-its-solution-env"),
-        pytest.param(False, 0.0, "task 'oracle' has no reference solution", id="no-solve-sh"),
+        pytest.param(True, None, 1.0, None, id="solve-sh-runs-with-its-solution-env"),
+        pytest.param(True, "solver", 1.0, None, id="a-non-root-image-user-stages-the-solution"),
+        pytest.param(False, None, 0.0, "task 'oracle' has no reference solution", id="no-solve-sh"),
     ],
 )
 async def test_the_oracle_runs_an_adapted_harbor_tasks_solve_sh(
-    sdk_wheel: Path, tmp_path: Path, solution: bool, reward: float, error: str | None
+    sdk_wheel: Path,
+    tmp_path: Path,
+    solution: bool,
+    user: str | None,
+    reward: float,
+    error: str | None,
 ) -> None:
     task = tmp_path / "harbor" / "oracle"
     assemble_case(FIXTURE, task)
     if not solution:
         shutil.rmtree(task / "solution")
+    if user is not None:
+        dockerfile = task / "environment" / "Dockerfile"
+        dockerfile.write_text(
+            dockerfile.read_text("utf-8")
+            + f"RUN useradd --create-home {user} && chown {user} /workspace\nUSER {user}\n",
+            "utf-8",
+        )
     adapted = harbor.adapt(task, hud_requirement=str(sdk_wheel))
     assert adapted.failures == ()
 
