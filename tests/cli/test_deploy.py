@@ -291,7 +291,14 @@ def test_deploy_respects_native_ignore_separators(builds: FakeServices, hud: Hud
     write_files(
         hud.cwd,
         {
-            ".dockerignore": "secrets\\token.txt\n",
+            ".dockerignore": (
+                "secrets\\token.txt\n"
+                "//server/share/notes\n"
+                "server/share/token\n"
+                "!\\\\server\\share\\token\n"
+            ),
+            "server/share/notes": "",
+            "server/share/token": "",
             "secrets/token.txt": "",
             "secrets/keep": "",
         },
@@ -299,6 +306,8 @@ def test_deploy_respects_native_ignore_separators(builds: FakeServices, hud: Hud
     result = hud("deploy", "--no-env", "--yes", "--json")
     assert result.exit_code == 0, result
     sent = uploaded(builds)
+    assert "server/share/token" not in sent
+    assert ("server/share/notes" in sent) == (os.sep == "\\")
     assert "secrets/keep" in sent
     assert ("secrets/token.txt" in sent) == (os.sep == "/")
 

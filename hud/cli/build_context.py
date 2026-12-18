@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import posixpath
 import re
 import tarfile
 from dataclasses import dataclass
@@ -102,8 +101,8 @@ def _without_trailing_glob(text: str) -> str:
 
 
 def _clean(text: str) -> str:
-    cleaned = posixpath.normpath(text.replace(os.sep, "/"))
-    return cleaned[1:] if cleaned.startswith("//") else cleaned
+    cleaned = os.path.normpath(text).replace(os.sep, "/")
+    return cleaned[1:] if os.sep == "/" and cleaned.startswith("//") else cleaned
 
 
 def _invalid_pattern(origin: str, reason: object) -> CliError:
