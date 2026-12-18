@@ -1,6 +1,6 @@
 ---
 title: "Harbor interoperability"
-description: "Adapt Harbor tasks into runnable HUD tasksets and Compose artifacts, or import Harbor tasks and job runs into HUD."
+description: "Adapt Harbor tasks into runnable HUD tasksets and Compose artifacts, import Harbor tasks and job runs into HUD, or export them back."
 icon: "ship"
 tag: "Experimental"
 ---
@@ -14,6 +14,7 @@ contracts. `adapt()` packages Harbor tasks without publishing
 images.
 `hud harbor import` brings Harbor tasks and the runs Harbor recorded into a HUD
 taskset, to browse and compare them on the platform without running them again.
+`hud export` writes Harbor tasks and their rollouts back out as Harbor task folders and trials.
 
 ## Adapt Harbor tasks
 
@@ -189,6 +190,31 @@ same zip, and the taskset's **Imports** tab lists the same imports.
 
 Imported tasks are for browsing and comparing runs; HUD cannot run them. To run Harbor
 tasks on HUD, [adapt](#adapt-harbor-tasks) and deploy them.
+
+## Export from HUD
+
+`hud export` writes a taskset's Harbor tasks and chosen rollouts of them as one Harbor
+bundle zip, the same zip the web app's **Export** downloads:
+
+```bash
+hud export tb2                                  # every task of the taskset
+hud export tb2 --job <job-id> -o tb2-runs.zip   # its tasks and every rollout of a job
+hud export -r <trace-id> -r <trace-id>          # only those rollouts
+```
+
+Each task becomes a folder under `tasks/`, named after its external ID or name. Each rollout
+becomes a trial under `jobs/`, in a folder named after the rollout's job (`hud-export` for
+rollouts without a job), with a `config.json` and `result.json` for that folder, as Harbor's
+layout needs. HUD converts each rollout to a Harbor trial with an ATIF
+trajectory; a rollout with no conversation steps, such as one run by Harbor's `oracle`
+agent, becomes a trial without a trajectory. The zip imports back with
+`hud harbor import`.
+
+Only Harbor tasks can be exported for now: a taskset or rollout of a HUD task is refused.
+A rollout that has not ended, or a job with one, is refused. Tasks and rollouts HUD cannot export
+are left out of the zip and listed with the reason, and the command then exits `1`;
+when nothing can be exported, no zip is written. Exports are cached, so running the
+same export again reuses finished conversions.
 
 ## Validate the mapping
 
