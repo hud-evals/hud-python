@@ -438,6 +438,8 @@ def _inspect_task(task_dir: Path) -> tuple[HarborTask | None, tuple[AdaptFinding
 
 def _solution(task_dir: Path, config: TaskConfig) -> Solution | None:
     root = task_dir / SOLUTION_DIR
+    if root.is_symlink():
+        raise ValueError(f"{SOLUTION_DIR} is a symlink; a solution carries files")
     if not (root / SOLVE_SCRIPT).is_file():
         return None
     files: list[SolutionFile] = []

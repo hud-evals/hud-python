@@ -36,6 +36,17 @@ class OracleAgent(Agent[OracleConfig]):
                 f"the solution's ssh steps run in a POSIX shell; capability "
                 f"{ssh.capability.name!r} is a Windows shell"
             )
+        if (
+            ssh is not None
+            and ssh.capability.params.get("isolation") == "none"
+            and any(isinstance(step, SSHStep) and step.files for step in solution.steps)
+        ):
+            raise ValueError(
+                f"the solution stages files under {SOLUTION_ROOT!r}, outside the workspace, but "
+                f"capability {ssh.capability.name!r} is an unsandboxed workspace (isolation "
+                "none), so staging would write to the host and share that directory across "
+                "runs; run the environment where bubblewrap can sandbox its workspace"
+            )
         for index, step in enumerate(solution.steps, start=1):
             started_at = now_iso()
             if isinstance(step, SSHStep):
