@@ -156,7 +156,13 @@ class TextContent(BaseModel):
     text: str
 
 
-class ImageContent(BaseModel):
+class MetaModel(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    meta: dict[str, Any] | None = Field(default=None, alias="_meta")
+
+
+class ImageContent(MetaModel):
     type: Literal["image"]
     data: str
     mimeType: str
@@ -165,6 +171,12 @@ class ImageContent(BaseModel):
 class AudioContent(BaseModel):
     type: Literal["audio"]
     data: str
+    mimeType: str
+
+
+class VideoContent(MetaModel):
+    type: Literal["video"]
+    data: str = Field(default="", exclude_if=lambda data: not data)
     mimeType: str
 
 
@@ -196,7 +208,7 @@ class EmbeddedResource(BaseModel):
 
 
 ContentBlock: TypeAlias = (
-    TextContent | ImageContent | AudioContent | ResourceLink | EmbeddedResource
+    TextContent | ImageContent | AudioContent | VideoContent | ResourceLink | EmbeddedResource
 )
 
 
@@ -240,7 +252,7 @@ class ToolCall(BaseModel):
         return s
 
 
-class ToolResult(BaseModel):
+class ToolResult(MetaModel):
     content: list[ContentBlock]
     structuredContent: dict[str, Any] | None = None
     isError: bool = False
@@ -331,6 +343,19 @@ class Step(BaseModel, Generic[SourceT_co]):
         trace_id = trace_id or get_current_trace_id()
         if trace_id:
             export_step(trace_id, self)
+
+
+class VideoSegmentStep(Step[Literal["video_segment"]]):
+    """One CMAF fragment of a camera stream, timed in microseconds from the episode start."""
+
+    schema_tag: ClassVar[str] = "hud.video.v1"
+    source: Literal["video_segment"] = "video_segment"
+
+    camera: str = ""
+    index: int = 0
+    t0: int = 0
+    t1: int = 0
+    segment: VideoContent
 
 
 TraceStatus: TypeAlias = Literal["completed", "error", "cancelled"]

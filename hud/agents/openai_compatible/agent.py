@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 from openai import AsyncOpenAI
@@ -13,7 +13,7 @@ from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
 from hud.agents.tool_agent import RunState, ToolAgent
 from hud.agents.types import AgentStep, OpenAIChatConfig, Sample, Usage
 from hud.settings import settings
-from hud.types import ToolCall, ToolResult
+from hud.types import ImageContent, ToolCall, ToolResult, VideoContent
 from hud.utils import gateway
 
 from .tools.base import format_chat_result
@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class OpenAIChatRunState(RunState[ChatCompletionMessageParam]):
     continuation_token_ids: list[int] | None = None
+    observed: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     continuation_message_count: int | None = None
 
 
@@ -35,6 +36,7 @@ class OpenAIChatAgent(ToolAgent[ChatCompletionMessageParam, OpenAIChatConfig]):
     """OpenAI-compatible agent using the chat.completions protocol."""
 
     config_cls = OpenAIChatConfig
+    supports_video = True
     tool_catalog = (
         BashTool,
         ReadTool,
@@ -102,6 +104,23 @@ class OpenAIChatAgent(ToolAgent[ChatCompletionMessageParam, OpenAIChatConfig]):
         result: ToolResult,
         state: RunState[ChatCompletionMessageParam],
     ) -> ChatCompletionMessageParam | list[ChatCompletionMessageParam] | None:
+        last_image = max(
+            (i for i, block in enumerate(result.content) if isinstance(block, ImageContent)),
+            default=-1,
+        )
+        for index, block in enumerate(result.content):
+            if isinstance(block, ImageContent | VideoContent) and block.meta:
+                if block.type == "image" and index != last_image:
+                    continue
+                stamp = block.meta.get("hud/video", {})
+                cast("OpenAIChatRunState", state).observed.append(
+                    {
+                        "tool_call_id": call.id,
+                        "index": index,
+                        "kind": block.type,
+                        **{key: stamp[key] for key in ("camera", "t", "t0", "t1") if key in stamp},
+                    }
+                )
         return format_chat_result(call, result)
 
     async def get_response(
@@ -228,4 +247,5 @@ class OpenAIChatAgent(ToolAgent[ChatCompletionMessageParam, OpenAIChatConfig]):
             sample=sample,
             model=response.model,
             usage=usage,
+            extra={"hud/observed": list(chat_state.observed)} if chat_state.observed else {},
         )
