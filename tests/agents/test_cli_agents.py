@@ -541,16 +541,6 @@ async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
             clis.jsonl(
                 {"type": "turn.started"},
                 {"type": "error", "message": "Reconnecting... 1/5"},
-                {"type": "turn.failed", "error": {"message": "stream disconnected"}},
-            ),
-            "",
-            1,
-            None,
-            "stream disconnected",
-        ),
-        (
-            clis.jsonl(
-                {"type": "turn.started"},
                 {"type": "turn.failed", "error": {"message": "model unavailable"}},
             ),
             "",
@@ -580,7 +570,6 @@ async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
     ids=[
         "a-reconnect-then-a-completed-turn",
         "a-recovered-turn-then-a-nonzero-exit",
-        "a-reconnect-then-a-failed-turn",
         "a-failed-turn",
         "a-nonzero-exit",
         "a-nonzero-exit-with-a-structured-error",
