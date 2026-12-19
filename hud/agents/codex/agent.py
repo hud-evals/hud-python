@@ -77,12 +77,12 @@ class CodexEvents:
         error = None if self.saw_completion else self.error
         if returncode != 0:
             self.run.trace.extra["returncode"] = returncode
-            fallback = f"codex CLI exited with return code {returncode}"
+            fallback = stderr.strip() or f"codex CLI exited with return code {returncode}"
         else:
             fallback = "codex CLI exited without a turn.completed event"
         if stderr and error is None:
             self.run.trace.extra["stderr"] = stderr
-        raise RuntimeError(error or stderr.strip() or fallback)
+        raise RuntimeError(error or fallback)
 
     def record(self, item: dict[str, Any], received_at: str) -> None:
         item_id = item["id"]

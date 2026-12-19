@@ -571,7 +571,7 @@ async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
                 clis.CODEX_STARTED,
                 clis.codex_item("agent_message", "message-1", text="Implemented and verified."),
             ),
-            "",
+            "startup warning",
             0,
             "Implemented and verified.",
             "codex CLI exited without a turn.completed event",
@@ -601,7 +601,7 @@ async def test_how_codex_exits_decides_how_the_run_ends(
         content,
         None if error is None else f"[agent loop] RuntimeError: {error}",
     )
-    if stderr and error == stderr:
+    if stderr and (exit == 0 or error == stderr):
         assert trace.extra["stderr"] == stderr
 
 
