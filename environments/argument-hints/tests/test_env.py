@@ -52,6 +52,24 @@ async def test_attachments_are_staged_with_the_runtime_key_and_declared(platform
     assert {item.authorization for item in platform.requests("GET", "/storage")} == {None}
 
 
+async def test_a_mounted_attachment_is_staged_without_the_platform(monkeypatch, platform, workspace, tmp_path):
+    mounted = tmp_path / "mounted"
+    (mounted / "notes").mkdir(parents=True)
+    (mounted / "notes" / "notes.txt").write_bytes(b"three primes")
+    monkeypatch.setenv("DATA_FILES_DIR", str(mounted))
+    monkeypatch.setenv("HUD_API_KEY", "")
+    task = row(attachments=[{"file_id": "notes", "path": "reading/notes.md"}, {"file_id": "notes"}])
+
+    async with served(task) as client:
+        async with client.setup(task.id, task.args) as setup:
+            (prompt,) = setup.prompt
+
+    assert "- files/reading/notes.md\n- files/notes.txt" in prompt.content.text
+    assert (workspace / "files/reading/notes.md").read_bytes() == b"three primes"
+    assert (workspace / "files/notes.txt").read_bytes() == b"three primes"
+    assert platform.received == []
+
+
 @pytest.mark.parametrize(
     ("upload", "attachment", "message"),
     [

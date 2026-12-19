@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import tempfile
@@ -21,6 +22,7 @@ else:
     WORKSPACE_ROOT = Path(tempfile.gettempdir()) / "hud-argument-hints" / str(os.getpid())
     _LOCAL = True
 FILES_DIRNAME = "files"
+MOUNTED_FILES_ROOT = Path(os.environ.get("DATA_FILES_DIR", "/data/files"))
 
 _TIMEOUT = httpx.Timeout(30.0, read=300.0)
 _CHUNK = 1 << 20
@@ -75,12 +77,30 @@ def _destination(root: Path, relative: str) -> Path:
     return root / candidate
 
 
+def _mounted(file_id: str) -> Path | None:
+    directory = _destination(MOUNTED_FILES_ROOT, file_id)
+    return next(directory.iterdir(), None) if directory.is_dir() else None
+
+
 async def _stage(
     refs: list[DataFileRef],
     root: Path,
 ) -> list[str]:
-    if not refs:
-        return []
+    staged: list[str] = []
+    async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
+        for ref in refs:
+            mounted = _mounted(ref.file_id)
+            if mounted is None:
+                destination = await _download(client, ref, root)
+            else:
+                destination = _destination(root, ref.path or mounted.name)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(shutil.copyfile, mounted, destination)
+            staged.append(str(destination.relative_to(WORKSPACE_ROOT)))
+    return staged
+
+
+async def _download(client: httpx.AsyncClient, ref: DataFileRef, root: Path) -> Path:
     platform = PlatformClient.from_settings()
     api_key = (platform.api_key or "").strip()
     if not api_key:
@@ -88,36 +108,30 @@ async def _stage(
 
     base = platform.api_url.rstrip("/")
     headers = {"Authorization": f"Bearer {api_key}"}
-    staged: list[str] = []
 
-    async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
+    async def read_json(path: str) -> dict[str, Any]:
+        response = await client.get(f"{base}{path}", headers=headers)
+        if response.is_error:
+            raise DataFileError(f"GET {path} failed: {response.status_code}")
+        return response.json()
 
-        async def read_json(path: str) -> dict[str, Any]:
-            response = await client.get(f"{base}{path}", headers=headers)
-            if response.is_error:
-                raise DataFileError(f"GET {path} failed: {response.status_code}")
-            return response.json()
+    metadata = await read_json(f"/v2/data/{ref.file_id}")
+    filename = metadata.get("filename")
+    if not isinstance(filename, str) or not filename:
+        raise DataFileError(f"data file {ref.file_id} has no filename")
+    destination = _destination(root, ref.path or filename)
+    destination.parent.mkdir(parents=True, exist_ok=True)
 
-        for ref in refs:
-            metadata = await read_json(f"/v2/data/{ref.file_id}")
-            filename = metadata.get("filename")
-            if not isinstance(filename, str) or not filename:
-                raise DataFileError(f"data file {ref.file_id} has no filename")
-            destination = _destination(root, ref.path or filename)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-
-            url = (await read_json(f"/v2/data/{ref.file_id}/download")).get("url")
-            if not isinstance(url, str) or not url:
-                raise DataFileError(f"data file {ref.file_id} has no download url")
-            async with client.stream("GET", url) as response:
-                if response.is_error:
-                    raise DataFileError(f"downloading data file {ref.file_id} failed: {response.status_code}")
-                with destination.open("wb") as out:
-                    async for chunk in response.aiter_bytes(_CHUNK):
-                        out.write(chunk)
-
-            staged.append(str(destination.relative_to(WORKSPACE_ROOT)))
-    return staged
+    url = (await read_json(f"/v2/data/{ref.file_id}/download")).get("url")
+    if not isinstance(url, str) or not url:
+        raise DataFileError(f"data file {ref.file_id} has no download url")
+    async with client.stream("GET", url) as response:
+        if response.is_error:
+            raise DataFileError(f"downloading data file {ref.file_id} failed: {response.status_code}")
+        with destination.open("wb") as out:
+            async for chunk in response.aiter_bytes(_CHUNK):
+                out.write(chunk)
+    return destination
 
 
 async def _grade(answer: str, question: str, criteria: list[Criterion]) -> Grade:
