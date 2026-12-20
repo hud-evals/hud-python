@@ -326,28 +326,7 @@ NOTING_ENV = """
 """
 
 
-async def test_an_env_without_a_key_records_to_the_rollout_trace_with_the_harness_key(
-    reporting: FakeServices, tmp_path: Path
-) -> None:
-    source = tmp_path / "env.py"
-    source.write_text(textwrap.dedent(NOTING_ENV))
-
-    (trace,) = (
-        await Task(env="noted", id="note").run(
-            ScriptedAgent("ok"), runtime=SubprocessRuntime(source)
-        )
-    ).traces
-
-    noted = [
-        (request.params["id"], request.bearer)
-        for request in reporting.requests("telemetry", "POST", "/trace/{id}/telemetry-upload")
-        for span in request.json["telemetry"]
-        if span["name"] == "env.note"
-    ]
-    assert (trace.reward, noted) == (1.0, [(trace.trace_id, "k")])
-
-
-async def test_a_verifier_on_its_own_env_records_to_the_rollout_trace_too(
+async def test_an_env_and_its_verifier_without_a_key_record_to_the_rollout_trace(
     reporting: FakeServices, tmp_path: Path
 ) -> None:
     source = tmp_path / "env.py"

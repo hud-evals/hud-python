@@ -159,7 +159,9 @@ class TextContent(BaseModel):
 class MetaModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
 
-    meta: dict[str, Any] | None = Field(default=None, alias="_meta")
+    meta: dict[str, Any] | None = Field(
+        default=None, alias="_meta", exclude_if=lambda meta: meta is None
+    )
 
 
 class ImageContent(MetaModel):

@@ -1,6 +1,6 @@
 """What the provider agents' shared tool loop decides: that a call cut off mid-arguments
 is refused, how long a tool may take, when a lost workspace ends the run, that
-colliding MCP tool names fail it, and that a clip reaches the model but not the trace.
+colliding MCP tool names fail it, and that a clip reaches only a video model and not the trace.
 
 The loop is one implementation every provider agent runs, so each rule is checked on
 one agent; what each provider does differently is ``test_provider_agents``."""
@@ -250,42 +250,31 @@ def robot(stamp: dict[str, int | str]) -> FastMCP:
     return server
 
 
-async def test_a_clip_reaches_the_model_and_the_tool_step_keeps_only_its_stamp(
-    models: Models, tmp_path: Path
+@pytest.mark.parametrize("video_clips", [True, False])
+async def test_a_clip_reaches_only_a_video_model_and_the_tool_step_keeps_only_its_stamp(
+    models: Models, tmp_path: Path, video_clips: bool
 ) -> None:
     stamp = {"camera": "front", "t0": 0, "t1": 100_000, "fps": 10}
     models.script([call("move"), Turn(text="done")])
 
     async with mcp_server(robot(stamp), name="robot") as server:
         task = workspace_task(tmp_path / "ws", capabilities=(server,))
-        (trace,) = (
-            await task().run(
-                OpenAIChatAgent(OpenAIChatConfig(model="qwen3.6-plus", video_clips=True))
-            )
-        ).traces
+        config = OpenAIChatConfig(model="qwen3.6-plus", video_clips=video_clips)
+        (trace,) = (await task().run(OpenAIChatAgent(config))).traces
 
-    sent = models.requests()[1].body["messages"][-1]["content"][-1]
-    assert sent["video_url"]["url"] == f"data:video/mp4;base64,{base64.b64encode(b'clip').decode()}"
+    sent = models.requests()[1].body["messages"][-1]
+    clip = f"data:video/mp4;base64,{base64.b64encode(b'clip').decode()}"
+    assert (clip in str(sent), "[video omitted: video_clips is off]" in str(sent)) == (
+        video_clips,
+        not video_clips,
+    )
     (step,) = [s for s in trace.steps if isinstance(s, ToolStep)]
     assert step.result is not None
-    (clip,) = [b for b in step.result.content if isinstance(b, VideoContent)]
-    assert clip.model_dump(mode="json") == {
-        "_meta": {"hud/video": stamp},
-        "type": "video",
-        "mimeType": "video/mp4",
-    }
-
-
-async def test_a_clip_does_not_reach_a_model_without_video_clips(
-    models: Models, tmp_path: Path
-) -> None:
-    models.script([call("move"), Turn(text="done")])
-
-    async with mcp_server(
-        robot({"camera": "front", "t0": 0, "t1": 100_000}), name="robot"
-    ) as server:
-        task = workspace_task(tmp_path / "ws", capabilities=(server,))
-        await task().run(OpenAIChatAgent(OpenAIChatConfig(model="qwen3.6-plus")))
-
-    sent = str(models.requests()[1].body["messages"][-1])
-    assert ("video_url" in sent, "[video omitted: video_clips is off]" in sent) == (False, True)
+    recorded = [
+        b.model_dump(mode="json") for b in step.result.content if isinstance(b, VideoContent)
+    ]
+    assert recorded == (
+        [{"_meta": {"hud/video": stamp}, "type": "video", "mimeType": "video/mp4"}]
+        if video_clips
+        else []
+    )
