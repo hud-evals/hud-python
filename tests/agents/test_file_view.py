@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+import base64
+
+from hud.agents.tools.file_view import view_file
+from hud.types import ImageContent, TextContent, VideoContent
+
+MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + b"\x00" * 16
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+
+def test_an_agent_that_sends_video_views_an_mp4_as_video() -> None:
+    result = view_file(MP4, video=True)
+
+    [block] = result.content
+    assert isinstance(block, VideoContent)
+    assert block.mimeType == "video/mp4"
+    assert base64.b64decode(block.data) == MP4
+
+
+def test_an_agent_without_video_is_told_the_file_is_a_video() -> None:
+    result = view_file(MP4)
+
+    [block] = result.content
+    assert result.isError
+    assert isinstance(block, TextContent)
+    assert "video" in block.text
+
+
+def test_an_image_is_still_an_image() -> None:
+    [block] = view_file(PNG, video=True).content
+
+    assert isinstance(block, ImageContent)

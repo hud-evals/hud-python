@@ -5,11 +5,18 @@ from __future__ import annotations
 import base64
 
 from hud.agents.tools.base import tool_err, tool_ok
-from hud.types import ImageContent, ToolResult
+from hud.types import ImageContent, ToolResult, VideoContent
 
 
-def view_file(data: bytes) -> ToolResult:
-    """Identify supported images by signature and preserve their encoded bytes."""
+def view_file(data: bytes, *, video: bool = False) -> ToolResult:
+    """Identify images, and MP4 videos when ``video``, by signature and keep their bytes."""
+    if data[4:8] == b"ftyp":
+        if not video:
+            return tool_err(
+                "Cannot view this file: it is a video, and this agent does not send video."
+            )
+        encoded = base64.b64encode(data).decode("ascii")
+        return ToolResult(content=[VideoContent(type="video", mimeType="video/mp4", data=encoded)])
     mime_type = None
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         mime_type = "image/png"

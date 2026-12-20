@@ -137,7 +137,9 @@ class GeminiAgent(ToolAgent[genai_types.Content, GeminiConfig]):
                             mime_type=block.mimeType, data=base64.b64decode(block.data)
                         ),
                         video_metadata=genai_types.VideoMetadata(
-                            fps=min((block.meta or {})["hud/video"]["fps"], 24)
+                            fps=min(stamp["fps"], 24)
+                            if (stamp := (block.meta or {}).get("hud/video"))
+                            else None
                         ),
                     )
                     for block in result.content

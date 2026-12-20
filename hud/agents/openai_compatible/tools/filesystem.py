@@ -9,7 +9,7 @@ from typing import Any, ClassVar
 
 from hud.agents.tools.base import AgentToolSpec, result_text, tool_err
 from hud.agents.tools.ssh import SSHTool
-from hud.types import ImageContent, TextContent, ToolResult
+from hud.types import ImageContent, TextContent, ToolResult, VideoContent
 
 DEFAULT_READ_LIMIT = 2000
 
@@ -70,7 +70,9 @@ class ReadTool(_FilesystemTool):
         if not (await self.bash(f"test -d {shlex.quote(path)}")).isError:
             return await self._read_directory(path, offset=offset, limit=limit)
         result = await self.file_view(path)
-        if result.isError or any(isinstance(c, ImageContent) for c in result.content):
+        if result.isError or any(
+            isinstance(c, ImageContent | VideoContent) for c in result.content
+        ):
             return result
         text = result_text(result)
         lines = text.splitlines()
