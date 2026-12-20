@@ -20,11 +20,12 @@ import pytest
 from fastmcp import FastMCP
 from fastmcp.tools import ToolResult as McpToolResult
 from mcp.types import BlobResourceContents, EmbeddedResource
+from mcp.types import ImageContent as McpImageContent
 from mcp.types import TextContent as McpTextContent
 
 from hud.agents import ClaudeAgent, OpenAIChatAgent
 from hud.agents.types import ClaudeConfig, OpenAIChatConfig, ToolStep
-from hud.types import TextContent, VideoContent
+from hud.types import TextContent
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import workspace_task
 from tests.fixtures.models import Turn, call
@@ -245,7 +246,13 @@ def robot(stamp: dict[str, int | str]) -> FastMCP:
     )
     server = FastMCP("robot")
     server.tool(name="move", description="Move.")(
-        lambda: McpToolResult(content=[McpTextContent(type="text", text="moved"), clip])
+        lambda: McpToolResult(
+            content=[
+                McpTextContent(type="text", text="moved"),
+                McpImageContent(type="image", data="aW1n", mime_type="image/png"),
+                clip,
+            ]
+        )
     )
     return server
 
@@ -262,7 +269,7 @@ async def test_a_clip_reaches_only_a_video_model_and_the_tool_step_keeps_only_it
         config = OpenAIChatConfig(model="qwen3.6-plus", video_clips=video_clips)
         (trace,) = (await task().run(OpenAIChatAgent(config))).traces
 
-    sent = models.requests()[1].body["messages"][-1]
+    sent = models.requests()[1].body["messages"]
     clip = f"data:video/mp4;base64,{base64.b64encode(b'clip').decode()}"
     assert (clip in str(sent), "[video omitted: video_clips is off]" in str(sent)) == (
         video_clips,
@@ -271,10 +278,8 @@ async def test_a_clip_reaches_only_a_video_model_and_the_tool_step_keeps_only_it
     (step,) = [s for s in trace.steps if isinstance(s, ToolStep)]
     assert step.result is not None
     recorded = [
-        b.model_dump(mode="json") for b in step.result.content if isinstance(b, VideoContent)
+        b.model_dump(mode="json") for b in step.result.content if not isinstance(b, TextContent)
     ]
-    assert recorded == (
-        [{"_meta": {"hud/video": stamp}, "type": "video", "mimeType": "video/mp4"}]
-        if video_clips
-        else []
-    )
+    image = {"type": "image", "data": "aW1n", "mimeType": "image/png"}
+    clip = {"_meta": {"hud/video": stamp}, "type": "video", "mimeType": "video/mp4"}
+    assert recorded == ([image, clip] if video_clips else [image])

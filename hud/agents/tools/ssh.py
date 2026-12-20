@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import shlex
-from typing import TYPE_CHECKING, Self
 
 import asyncssh
 
@@ -13,10 +12,6 @@ from hud.agents.tools.file_view import view_file
 from hud.capabilities.ssh import SSHClient
 from hud.types import TextContent, ToolResult
 from hud.utils.process import bound_shell_output
-
-if TYPE_CHECKING:
-    from hud.agents.tools.base import AgentToolSpec
-    from hud.agents.types import ToolAgentConfig
 
 MAX_SHELL_OUTPUT_LENGTH = 10 * 1024 * 1024
 
@@ -69,16 +64,6 @@ class SSHTool(AgentTool[SSHClient]):
 
     client_type = SSHClient
 
-    def __init__(self, *, spec: AgentToolSpec, client: SSHClient, video: bool = False) -> None:
-        super().__init__(spec=spec, client=client)
-        self.video = video
-
-    @classmethod
-    def from_config(
-        cls, *, spec: AgentToolSpec, client: SSHClient, config: ToolAgentConfig
-    ) -> Self:
-        return cls(spec=spec, client=client, video=config.video_clips)
-
     async def bash(self, command: str) -> ToolResult:
         """Run a shell command. Returns combined stdout/stderr + exit code."""
         completed = await self.client.run(command, check=False)
@@ -113,12 +98,12 @@ class SSHTool(AgentTool[SSHClient]):
             return tool_err(_remote_error(e))
 
     async def file_view(self, path: str) -> ToolResult:
-        """Read a file as text, image or video content through SSH exec."""
+        """Read a file as text or image content through SSH exec."""
         try:
             data = await self.client.read_bytes(path)
         except asyncssh.ProcessError as e:
             return tool_err(_remote_error(e))
-        return view_file(data, video=self.video)
+        return view_file(data)
 
     async def file_write(self, path: str, content: str) -> ToolResult:
         try:
