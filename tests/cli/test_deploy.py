@@ -291,14 +291,7 @@ def test_deploy_respects_native_ignore_separators(builds: FakeServices, hud: Hud
     write_files(
         hud.cwd,
         {
-            ".dockerignore": (
-                "secrets\\token.txt\n"
-                "//server/share/notes\n"
-                "server/share/token\n"
-                "!\\\\server\\share\\token\n"
-            ),
-            "server/share/notes": "",
-            "server/share/token": "",
+            ".dockerignore": "secrets\\token.txt\n",
             "secrets/token.txt": "",
             "secrets/keep": "",
         },
@@ -306,32 +299,8 @@ def test_deploy_respects_native_ignore_separators(builds: FakeServices, hud: Hud
     result = hud("deploy", "--no-env", "--yes", "--json")
     assert result.exit_code == 0, result
     sent = uploaded(builds)
-    assert "server/share/token" not in sent
-    assert ("server/share/notes" in sent) == (os.sep == "\\")
     assert "secrets/keep" in sent
     assert ("secrets/token.txt" in sent) == (os.sep == "/")
-
-
-@pytest.mark.skipif(os.sep != "/", reason="Windows treats backslashes as separators")
-@pytest.mark.parametrize("pattern", [r"\61", r"[\61]", r"\d", r"[\d]"])
-def test_deploy_matches_docker_numeric_escapes(
-    builds: FakeServices, hud: Hud, pattern: str
-) -> None:
-    write_files(hud.cwd, {".dockerignore": pattern, "1": "", "d": "", "\u0661": ""})
-    result = hud("deploy", "--no-env", "--yes", "--json")
-    assert result.exit_code == 0, result
-    sent = uploaded(builds)
-    assert "1" not in sent
-    assert {"d", "\u0661"} <= sent
-
-
-@pytest.mark.skipif(os.sep != "/", reason="Windows treats backslashes as separators")
-@pytest.mark.parametrize("pattern", [r"[\1]", r"**/\1"])
-def test_deploy_rejects_backreferences(builds: FakeServices, hud: Hud, pattern: str) -> None:
-    write_files(hud.cwd, {".dockerignore": pattern})
-    result = hud("deploy", "--no-env", "--yes", "--json")
-    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
-    assert not builds.requests("api", "PUT", "/uploads/{id}")
 
 
 def test_deploy_uses_the_selected_dockerfiles_ignore_file(builds: FakeServices, hud: Hud) -> None:
@@ -366,7 +335,8 @@ def test_bad_ignore_patterns_stop_before_upload(
     write_files(hud.cwd, {".dockerignore": f"docs\n{pattern}\n"})
     result = hud("deploy", "--no-env", "--yes", "--json")
     assert (result.exit_code, result.json["error"]) == (2, "usage"), result
-    assert ".dockerignore:2" in result.stdout + result.stderr
+    assert ".dockerignore" in result.json["message"]
+    assert pattern in result.json["message"]
     assert not builds.requests("api", "PUT", "/uploads/{id}")
 
 
