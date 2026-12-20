@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 
+import pytest
+
 from hud.agents.tools.file_view import view_file
 from hud.types import ImageContent, TextContent, VideoContent
 
@@ -31,3 +33,13 @@ def test_an_image_is_still_an_image() -> None:
     [block] = view_file(PNG, video=True).content
 
     assert isinstance(block, ImageContent)
+
+
+@pytest.mark.parametrize("brand", [b"heic", b"avif", b"M4A ", b"qt  "])
+def test_other_iso_media_files_are_not_mp4_video(brand: bytes) -> None:
+    data = b"\x00\x00\x00\x18ftyp" + brand + b"\x00\x00\x00\x00mp42isom" + b"\x00" * 16
+
+    result = view_file(data, video=True)
+
+    assert result.isError
+    assert not any(isinstance(block, VideoContent) for block in result.content)
