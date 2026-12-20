@@ -236,7 +236,6 @@ async def test_two_mcp_tools_qualified_to_one_name_fail_the_run(
 
 
 def robot(stamp: dict[str, int | str]) -> FastMCP:
-    """A robot whose move returns the clip of the motion as an MCP video resource."""
     clip = EmbeddedResource(
         type="resource",
         resource=BlobResourceContents(

@@ -235,7 +235,6 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
                             omitted if isinstance(b, VideoContent) else b for b in result.content
                         ]
                         result = result.model_copy(update={"content": kept})
-                    # The trace keeps a clip as its stamp; its video is already there as segments.
                     content = [
                         b.model_copy(update={"data": ""})
                         if isinstance(b, VideoContent) and "hud/video" in (b.meta or {})

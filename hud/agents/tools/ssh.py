@@ -77,7 +77,6 @@ class SSHTool(AgentTool[SSHClient]):
     def from_config(
         cls, *, spec: AgentToolSpec, client: SSHClient, config: ToolAgentConfig
     ) -> Self:
-        """Build the tool; an agent with ``video_clips`` views an MP4 as video."""
         return cls(spec=spec, client=client, video=config.video_clips)
 
     async def bash(self, command: str) -> ToolResult:

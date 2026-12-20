@@ -351,10 +351,10 @@ class VideoSegmentStep(Step[Literal["video_segment"]]):
     schema_tag: ClassVar[str] = "hud.video.v1"
     source: Literal["video_segment"] = "video_segment"
 
-    camera: str = ""
-    index: int = 0
-    t0: int = 0
-    t1: int = 0
+    camera: str
+    index: int
+    t0: int
+    t1: int
     segment: VideoContent
 
 

@@ -56,8 +56,7 @@ _client: httpx2.Client | None = None
 _lock = threading.Lock()
 _idle = threading.Condition(_lock)
 
-# Upload tokens of traces a rollout granted this process, by trace id.
-_tokens: dict[str, str] = {}
+_trace_tokens: dict[str, str] = {}
 
 _local_lock = threading.Lock()
 # Local directories already reported unwritable, so each is warned about once.
@@ -96,7 +95,7 @@ def export(
 
 def authorize(trace_id: str, token: str) -> None:
     """Upload the spans of ``trace_id`` with ``token`` instead of ``HUD_API_KEY``."""
-    _tokens[trace_id] = token
+    _trace_tokens[trace_id] = token
 
 
 def export_span(span: Span) -> None:
@@ -106,7 +105,7 @@ def export_span(span: Span) -> None:
     """
     _write_local(span)
     trace_id = span.attributes.get(TASK_RUN_ID_ATTRIBUTE)
-    if not settings.telemetry_enabled or not (settings.api_key or trace_id in _tokens):
+    if not settings.telemetry_enabled or not (settings.api_key or trace_id in _trace_tokens):
         return
     _ensure_worker()
     _queue.put(span.model_dump(mode="json"))
@@ -203,7 +202,7 @@ def _dispatch(batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
     for span in batch:
         grouped[span["attributes"][TASK_RUN_ID_ATTRIBUTE]].append(span)
     for task_run_id, spans in grouped.items():
-        api_key = _tokens.get(task_run_id) or settings.api_key
+        api_key = _trace_tokens.get(task_run_id) or settings.api_key
         if not api_key:
             continue
         with _lock:
