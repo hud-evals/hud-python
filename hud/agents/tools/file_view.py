@@ -8,7 +8,19 @@ from hud.agents.tools.base import tool_err, tool_ok
 from hud.types import ImageContent, ToolResult, VideoContent
 
 MP4_BRANDS = frozenset(
-    {b"isom", *(b"iso%d" % n for n in range(2, 10)), b"mp41", b"mp42", b"avc1", b"dash", b"cmfc"}
+    {
+        b"isom",
+        *(b"iso%d" % n for n in range(2, 10)),
+        b"mp41",
+        b"mp42",
+        b"avc1",
+        b"dash",
+        b"cmfc",
+        b"cmf2",
+        b"M4V ",
+        b"M4VH",
+        b"M4VP",
+    }
 )
 
 
