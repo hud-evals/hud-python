@@ -291,16 +291,6 @@ hud set HUD_API_KEY=your-key   # get one at hud.ai
 hud deploy
 ```
 
-Before uploading the build context, `hud deploy` reads `Dockerfile.hud.dockerignore` if present,
-otherwise `.dockerignore`. Patterns are relative to the build context root. For example, `docs`
-excludes only the top-level directory, while `**/docs` excludes directories named `docs` at any
-depth. Use `**/*.pem` to exclude matching files throughout the project. Earlier SDK versions
-also applied bare names recursively, so check these rules before deploying with an updated SDK.
-
-HUD skips local dependencies and caches such as `.venv`, `node_modules`, and `__pycache__` at
-every depth by default. You can restore individual files with `!` rules. HUD always excludes
-`.git`, `.env`, `.env.*`, and `*.env` from the archive, even when a rule would restore them.
-
 The environment is created in the directory's resolved [HUD Project](/v6/reference/projects), or in
 the team default Project when none is configured. Select another Project persistently or on this
 deploy:

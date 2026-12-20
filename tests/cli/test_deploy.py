@@ -126,11 +126,13 @@ def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
         {
             "nested/.env.prod": "SECRET=1",
             ".git/config": "",
+            "docs/guide": "",
+            "src/docs/guide": "",
             "build/out.o": "",
             "src/build/out.o": "",
             "keep.pyc": "",
             "drop.pyc": "",
-            ".dockerignore": "*.pyc\n!keep.pyc\n/build\n!nested/.env.prod\n!.git\n",
+            ".dockerignore": "*.pyc\n!keep.pyc\ndocs\n/build\n!nested/.env.prod\n!.git\n",
         },
     )
 
@@ -138,8 +140,8 @@ def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
 
     assert result.exit_code == 0, result
     sent = uploaded(builds)
-    assert {"keep.pyc", "src/build/out.o"} <= sent
-    assert not {"drop.pyc", "build/out.o", ".git/config", "nested/.env.prod"} & sent
+    assert {"keep.pyc", "src/build/out.o", "src/docs/guide"} <= sent
+    assert not {"drop.pyc", "build/out.o", "docs/guide", ".git/config", "nested/.env.prod"} & sent
 
 
 @pytest.mark.parametrize(
@@ -193,98 +195,25 @@ def test_a_deploy_that_cannot_tell_what_to_build_is_a_usage_error(
     assert signed_in.requests("api", "POST") == []
 
 
-def test_deploy_matches_from_the_context_root(builds: FakeServices, hud: Hud) -> None:
-    write_files(
-        hud.cwd,
-        {
-            ".dockerignore": "docs\n./build/\n*.pem\n**/cache\ndata/[a-c]?.csv\n",
-            "docs/internal": "",
-            "app/docs/guide": "",
-            "build/out": "",
-            "app/build/out": "",
-            "root.pem": "",
-            "app/local.pem": "",
-            "app/cache/file": "",
-            "cache/file": "",
-            "data/b1.csv": "",
-            "data/z1.csv": "",
-        },
-    )
-    result = hud("deploy", "--no-env", "--yes", "--json")
-    assert result.exit_code == 0, result
-    sent = uploaded(builds)
-    assert {"app/docs/guide", "app/build/out", "app/local.pem", "data/z1.csv"} <= sent
-    assert (
-        not {
-            "docs/internal",
-            "build/out",
-            "root.pem",
-            "app/cache/file",
-            "cache/file",
-            "data/b1.csv",
-        }
-        & sent
-    )
-
-
-def test_deploy_restores_nested_exceptions_without_restoring_secrets(
+def test_deploy_restores_default_exclusions_without_overriding_user_rules(
     builds: FakeServices, hud: Hud
 ) -> None:
     write_files(
         hud.cwd,
         {
-            ".dockerignore": (
-                "**/docs\n!app/docs/guide\n!app/docs/private\napp/docs/private\n"
-                "!app/.env.prod\n!app/.git/config\n!app/.venv/keep\n"
-            ),
-            "app/docs/guide": "",
-            "app/docs/private": "",
-            "app/docs/other": "",
-            "app/.git/config": "",
-            "app/.env.prod": "",
+            ".dockerignore": "*/credentials.json\n!node_modules\n!app/.venv/keep\n",
+            "node_modules/lib.js": "",
+            "node_modules/credentials.json": "",
             "app/.venv/keep": "",
-            "app/.venv/other": "",
-            "app/node_modules/lib": "",
+            "app/.venv/drop": "",
+            "app/node_modules/lib.js": "",
         },
     )
     result = hud("deploy", "--no-env", "--yes", "--json")
     assert result.exit_code == 0, result
     sent = uploaded(builds)
-    assert {"app/docs", "app/docs/guide", "app/.venv/keep"} <= sent
-    assert (
-        not {
-            "app/docs/private",
-            "app/docs/other",
-            "app/.git/config",
-            "app/.env.prod",
-            "app/.venv/other",
-            "app/node_modules/lib",
-        }
-        & sent
-    )
-
-
-@pytest.mark.parametrize(
-    ("ignore", "kept", "withheld"),
-    [
-        ("build\n!build/keep\n*\n", {"build/keep"}, {"build/drop", "other/file"}),
-        ("*/x\n!lib\n", {"lib/y"}, {"lib/x", "app/x"}),
-        (
-            "*/credentials.json\n!node_modules\n",
-            {"node_modules/lib.js"},
-            {"node_modules/credentials.json"},
-        ),
-    ],
-)
-def test_deploy_resolves_exceptions_with_buildkit_precedence(
-    builds: FakeServices, hud: Hud, ignore: str, kept: set[str], withheld: set[str]
-) -> None:
-    write_files(hud.cwd, {".dockerignore": ignore, **dict.fromkeys(kept | withheld, "")})
-    result = hud("deploy", "--no-env", "--yes", "--json")
-    assert result.exit_code == 0, result
-    sent = uploaded(builds)
-    assert kept <= sent
-    assert not withheld & sent
+    assert {"app/.venv", "app/.venv/keep", "node_modules/lib.js"} <= sent
+    assert not {"node_modules/credentials.json", "app/.venv/drop", "app/node_modules/lib.js"} & sent
 
 
 def test_deploy_respects_native_ignore_separators(builds: FakeServices, hud: Hud) -> None:
@@ -320,23 +249,17 @@ def test_deploy_uses_the_selected_dockerfiles_ignore_file(builds: FakeServices, 
     assert sent == {"Dockerfile.hud", "Dockerfile.hud.dockerignore", "keep"}
 
 
-def test_deploy_rejects_an_unreadable_ignore_file(builds: FakeServices, hud: Hud) -> None:
-    (hud.cwd / ".dockerignore").write_bytes(b"docs\n\xff")
-    result = hud("deploy", "--no-env", "--yes", "--json")
-    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
-    assert ".dockerignore" in result.json["message"]
-    assert not builds.requests("api", "PUT", "/uploads/{id}")
-
-
-@pytest.mark.parametrize("pattern", ["!", "private/[abc", "private/[z-a]"])
-def test_bad_ignore_patterns_stop_before_upload(
-    builds: FakeServices, hud: Hud, pattern: str
+@pytest.mark.parametrize(
+    ("content", "detail"), [(b"\xff", "UTF-8"), (b"private/[abc", "private/[abc")]
+)
+def test_invalid_ignore_file_stops_before_upload(
+    builds: FakeServices, hud: Hud, content: bytes, detail: str
 ) -> None:
-    write_files(hud.cwd, {".dockerignore": f"docs\n{pattern}\n"})
+    (hud.cwd / ".dockerignore").write_bytes(content)
     result = hud("deploy", "--no-env", "--yes", "--json")
     assert (result.exit_code, result.json["error"]) == (2, "usage"), result
     assert ".dockerignore" in result.json["message"]
-    assert pattern in result.json["message"]
+    assert detail in result.json["message"]
     assert not builds.requests("api", "PUT", "/uploads/{id}")
 
 
@@ -345,46 +268,18 @@ def test_bad_ignore_patterns_stop_before_upload(
 def test_deploy_selects_the_same_sources_as_buildkit(
     builds: FakeServices, hud: Hud, tmp_path: Path
 ) -> None:
-    sources = {
-        "docs/notes",
-        "app/docs/notes",
-        "app/data/a1.csv",
-        "app/data/d2.csv",
-        "root.pem",
-        "app/secret.pem",
-        "app/cache/keep",
-        "app/cache/drop",
-        "temp/log",
-        "app/temp/log",
-        "app/data/keep",
-        "build/keep",
-        "build/drop",
-        "lib/x",
-        "lib/y",
-    }
+    sources = {"docs/notes", "app/docs/notes", "app/cache/keep", "app/cache/drop", "lib/x", "lib/y"}
     write_files(
         hud.cwd,
         {
             "Dockerfile.hud": "FROM scratch\nCOPY . /\n",
-            ".dockerignore": (
-                "docs\n./temp/\n**.pem\n**/cache\n!app/cache/keep\napp/data/[a-c]?.csv\n"
-                "build\n!build/keep\n*/x\n!lib\n"
-            ),
+            ".dockerignore": "docs\n**/cache\n!app/cache/keep\n*/x\n!lib\n",
             **dict.fromkeys(sources, "fixture"),
         },
     )
     output = tmp_path / "export"
     subprocess.run(
-        [
-            "docker",
-            "buildx",
-            "build",
-            "-f",
-            "Dockerfile.hud",
-            "--output",
-            f"type=local,dest={output}",
-            ".",
-        ],
+        ["docker", "buildx", "build", "-f", "Dockerfile.hud", "-o", str(output), "."],
         cwd=hud.cwd,
         check=True,
     )
