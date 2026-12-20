@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import logging
 from abc import abstractmethod
 from dataclasses import dataclass, field
@@ -24,7 +23,6 @@ from hud.utils.time import now_iso
 if TYPE_CHECKING:
     from hud.agents.types import ToolAgentConfig
     from hud.capabilities.base import CapabilityClient
-    from hud.eval.file_tracking import ObservedRecord
     from hud.eval.run import Run
     from hud.types import PromptMessage, StopCondition
     from hud.utils.serialization import JsonObject
@@ -229,8 +227,14 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
                 for call in step.tool_calls:
                     call_started_at = now_iso()
                     result = await self._dispatch_call(call, state)
-                    if self.config.video_clips:
-                        await self._append_clips(run, result)
+                    if not self.config.video_clips:
+                        omitted = TextContent(
+                            type="text", text="[video omitted: video_clips is off]"
+                        )
+                        kept = [
+                            omitted if isinstance(b, VideoContent) else b for b in result.content
+                        ]
+                        result = result.model_copy(update={"content": kept})
                     # The trace keeps a clip as its stamp; its video is already there as segments.
                     content = [
                         b.model_copy(update={"data": ""})
@@ -281,45 +285,6 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
             logger.exception("ToolAgent loop failed")
             trace.status = "error"
             run.record(Step(source="system", error=str(exc)))
-
-    async def _append_clips(self, run: Run, result: ToolResult) -> None:
-        """Append to ``result`` each stamped camera's clip of the video its call played."""
-        stamp = (result.meta or {}).get("hud/video")
-        if stamp is None:
-            return
-        t1 = stamp["t1"]
-        named = stamp.get("cameras") or ([stamp["camera"]] if stamp.get("camera") else [])
-
-        def arrived(records: list[ObservedRecord]) -> bool:
-            reached = {
-                r.payload["camera"]
-                for r in records
-                if r.name == "step.video_segment" and r.payload["t1"] >= t1
-            }
-            return set(named) <= reached if named else bool(reached)
-
-        if not await run.observations.wait_for(arrived, 3.0):
-            logger.warning("video up to %d us did not arrive in 3 s", t1)
-        segments = [r.payload for r in run.observations.records if r.name == "step.video_segment"]
-        # A stamp that names no camera gets the first camera's clip.
-        cameras = named or [s["camera"] for s in segments if s["index"] == 0][:1]
-        for camera in cameras:
-            own = [s for s in segments if s["camera"] == camera]
-            inits = [s for s in own if s["index"] == 0]
-            inside = [s for s in own if s["index"] and stamp["t0"] < s["t1"] and s["t0"] < t1]
-            if not inits or not inside:
-                continue
-            # The camera's latest init plus its fragments inside the stamp make one playable MP4.
-            mp4 = b"".join(base64.b64decode(s["segment"]["data"]) for s in [inits[-1], *inside])
-            clip_stamp = {**{k: v for k, v in stamp.items() if k != "cameras"}, "camera": camera}
-            result.content.append(
-                VideoContent(
-                    type="video",
-                    data=base64.b64encode(mp4).decode(),
-                    mimeType="video/mp4",
-                    meta={"hud/video": clip_stamp},
-                )
-            )
 
     def _stop_condition(self, step: AgentStep) -> StopCondition | None:
         """The first configured stop condition this turn trips, if any."""

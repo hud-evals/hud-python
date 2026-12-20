@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import textwrap
 import uuid
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
@@ -20,7 +21,7 @@ from hud.agents.oracle import OracleAgent
 from hud.agents.types import AgentConfig
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
-from hud.runtime import LocalRuntime, Runtime
+from hud.runtime import LocalRuntime, Runtime, SubprocessRuntime
 from hud.telemetry import flush
 from hud.telemetry.context import set_trace_context
 from tests.fixtures.agents import ScriptedAgent
@@ -29,6 +30,7 @@ from tests.fixtures.environments import checked
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
+    from pathlib import Path
 
     from hud import Run
     from tests.conftest import HudEnv
@@ -284,3 +286,50 @@ async def test_the_trace_record_names_the_parent_trace(
 
     (entered,) = reporting.bodies("api", "POST", "/v2/trace/{id}/enter")
     assert entered.get("parent_trace_id") == parent
+
+
+NOTING_ENV = """
+    import os
+    from dataclasses import replace
+
+    os.environ.pop("HUD_API_KEY")
+
+    from hud import Environment
+    from hud.capabilities import Capability
+    from hud.telemetry import flush
+    from hud.telemetry.context import get_current_trace_id
+    from hud.telemetry.exporter import export
+
+    env = Environment("noted")
+    notes = Capability.mcp(name="notes", url="http://127.0.0.1:9/mcp")
+    env.add_capability(replace(notes, params={**notes.params, "telemetry": True}))
+
+
+    @env.template(id="note")
+    async def note():
+        export(get_current_trace_id(), name="env.note", schema="test.note.v1", payload={})
+        flush(timeout=5)
+        yield "Say ok."
+        yield 1.0
+"""
+
+
+async def test_an_env_without_a_key_records_to_the_rollout_trace_with_the_harness_key(
+    reporting: FakeServices, tmp_path: Path
+) -> None:
+    source = tmp_path / "env.py"
+    source.write_text(textwrap.dedent(NOTING_ENV))
+
+    (trace,) = (
+        await Task(env="noted", id="note").run(
+            ScriptedAgent("ok"), runtime=SubprocessRuntime(source)
+        )
+    ).traces
+
+    noted = [
+        (request.params["id"], request.bearer)
+        for request in reporting.requests("telemetry", "POST", "/trace/{id}/telemetry-upload")
+        for span in request.json["telemetry"]
+        if span["name"] == "env.note"
+    ]
+    assert (trace.reward, noted) == (1.0, [(trace.trace_id, "k")])

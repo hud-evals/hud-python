@@ -20,6 +20,7 @@ from hud.graders.base import Grade, grade_problems
 from hud.runtime.core import resolve_runtime_config
 from hud.settings import settings
 from hud.telemetry.context import (
+    TraceGrant,
     get_current_trace_id,
     get_mcp_trace_id,
     get_trace_headers,
@@ -32,7 +33,7 @@ from hud.utils.deprecation import DeprecatedAttribute, warn_deprecated, warn_out
 from hud.utils.gateway import routes_to_gateway
 from hud.utils.time import now_iso
 
-from .file_tracking import ObservationBuffer, file_tracking_observer, observation_observer
+from .file_tracking import file_tracking_observer
 from .job import job_enter, trace_enter, trace_exit
 from .solution import require_solution
 
@@ -253,7 +254,6 @@ class Run:
         # manifest's env-lifetime bindings.
         self._bindings: dict[str, dict[str, Any]] = {}
         self.trace = Trace()
-        self.observations = ObservationBuffer()
 
     @property
     def client(self) -> HudClient:
@@ -403,6 +403,20 @@ def _gateway_relay(
     ]
 
 
+def _trace_grant(client: HudClient, trace_id: str) -> TraceGrant | None:
+    """The grant that lets the env upload its own spans to ``trace_id``.
+
+    ``None`` unless reporting is on and a binding of the session declares ``telemetry``.
+    """
+    assert client.manifest is not None
+    api_key = settings.api_key
+    if not settings.telemetry_enabled or not api_key:
+        return None
+    if not any(binding.params.get("telemetry") for binding in client.manifest.bindings):
+        return None
+    return TraceGrant(id=trace_id, token=api_key)
+
+
 async def _verify(
     run: Run,
     client: HudClient,
@@ -536,8 +550,9 @@ async def rollout(
                 async with connect(addr) as actor_client:
                     client = actor_client
                     bound = [*connections, *_gateway_relay(agent, actor_client, connections)]
-                    if bound:
-                        await actor_client.bind(bound)
+                    grant = _trace_grant(actor_client, trace_id)
+                    if bound or grant:
+                        await actor_client.bind(bound, trace=grant)
                     live = Run(
                         actor_client,
                         task.id,
@@ -553,10 +568,7 @@ async def rollout(
                         _phase = "agent loop"
                         try:
                             try:
-                                async with (
-                                    file_tracking_observer(actor_client, trace_id),
-                                    observation_observer(actor_client, trace_id, run.observations),
-                                ):
+                                async with file_tracking_observer(actor_client, trace_id):
                                     if agent_timeout is None:
                                         await agent(run, **arguments)
                                     else:

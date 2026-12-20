@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextvars
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from fastmcp.server.dependencies import get_context, get_http_headers
@@ -17,6 +18,26 @@ TRACE_ID_META_KEY = "hud/trace-id"
 _current_trace_headers: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
     "current_trace_headers", default=None
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TraceGrant:
+    """The trace a rollout lets an environment record to, and the token that uploads it."""
+
+    id: str
+    token: str = field(repr=False)
+
+    def to_wire(self) -> dict[str, str]:
+        return {"id": self.id, "token": self.token}
+
+    @classmethod
+    def from_wire(cls, value: object) -> TraceGrant:
+        if not isinstance(value, dict):
+            raise ValueError("trace must be an object")
+        trace_id, token = value.get("id"), value.get("token")
+        if not isinstance(trace_id, str) or not trace_id or not isinstance(token, str) or not token:
+            raise ValueError("trace 'id' and 'token' must be non-empty strings")
+        return cls(id=trace_id, token=token)
 
 
 def get_current_trace_id() -> str | None:
@@ -48,6 +69,11 @@ def get_mcp_trace_id() -> str | None:
     if trace_id is not None and not isinstance(trace_id, str):
         raise TypeError(f"{TRACE_ID_META_KEY} must be a string")
     return trace_id
+
+
+def set_current_trace(trace_id: str) -> None:
+    """Make ``trace_id`` the current trace for the rest of this context."""
+    _current_trace_headers.set({"Trace-Id": trace_id})
 
 
 @contextmanager

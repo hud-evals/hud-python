@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from hud.capabilities.connection import Connection
     from hud.clients.dial import Streams
     from hud.runtime.core import Runtime
+    from hud.telemetry.context import TraceGrant
 
 LOGGER = logging.getLogger("hud.clients")
 _CONTROL_HEARTBEAT_INTERVAL_SECONDS = 120.0
@@ -242,9 +243,13 @@ class HudClient:
         return self._manifest
 
     async def bind(
-        self, connections: Sequence[Connection], *, reply_timeout: float | None = None
+        self,
+        connections: Sequence[Connection],
+        *,
+        trace: TraceGrant | None = None,
+        reply_timeout: float | None = None,
     ) -> None:
-        """Bind ``connections`` to this session in place of the ones it holds."""
+        """Bind ``connections``, in place of the ones it holds, and ``trace`` to this session."""
         warn_outside_hud(
             "`HudClient.bind`",
             "a CLI agent passes its own `Connection` to `SSHClient.create_process(connections=)` "
@@ -254,6 +259,8 @@ class HudClient:
         params: dict[str, Any] = {"session_id": self._manifest.session_id}
         if connections:
             params["connections"] = [connection.to_wire() for connection in connections]
+        if trace is not None:
+            params["trace"] = trace.to_wire()
         await self._call("hello", params, reply_timeout=reply_timeout)
         self._connections = tuple(connections)
 

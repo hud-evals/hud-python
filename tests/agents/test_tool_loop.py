@@ -19,11 +19,11 @@ from urllib.parse import urlsplit
 import pytest
 from fastmcp import FastMCP
 from fastmcp.tools import ToolResult as McpToolResult
+from mcp.types import BlobResourceContents, EmbeddedResource
 from mcp.types import TextContent as McpTextContent
 
 from hud.agents import ClaudeAgent, OpenAIChatAgent
 from hud.agents.types import ClaudeConfig, OpenAIChatConfig, ToolStep
-from hud.eval.file_tracking import ObservationBuffer, ObservedRecord
 from hud.types import TextContent, VideoContent
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import workspace_task
@@ -235,34 +235,30 @@ async def test_two_mcp_tools_qualified_to_one_name_fail_the_run(
     assert models.requests() == []
 
 
-class OneFragment(ObservationBuffer):
-    def __init__(self) -> None:
-        super().__init__()
-        for index, data, t0, t1 in ((0, b"init", 0, 0), (1, b"frag", 0, 200_000)):
-            segment = {"type": "video", "data": base64.b64encode(data).decode()}
-            self.add(
-                ObservedRecord(
-                    "step.video_segment",
-                    {"camera": "front", "index": index, "t0": t0, "t1": t1, "segment": segment},
-                )
-            )
+def robot(stamp: dict[str, int | str]) -> FastMCP:
+    """A robot whose move returns the clip of the motion as an MCP video resource."""
+    clip = EmbeddedResource(
+        type="resource",
+        resource=BlobResourceContents(
+            uri="clip://front", mime_type="video/mp4", blob=base64.b64encode(b"clip").decode()
+        ),
+        _meta={"hud/video": stamp},
+    )
+    server = FastMCP("robot")
+    server.tool(name="move", description="Move.")(
+        lambda: McpToolResult(content=[McpTextContent(type="text", text="moved"), clip])
+    )
+    return server
 
 
 async def test_a_clip_reaches_the_model_and_the_tool_step_keeps_only_its_stamp(
-    models: Models, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    models: Models, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr("hud.eval.run.ObservationBuffer", OneFragment)
     stamp = {"camera": "front", "t0": 0, "t1": 100_000, "fps": 10}
-    server = FastMCP("robot")
-    server.tool(name="move", description="Move.")(
-        lambda: McpToolResult(
-            content=[McpTextContent(type="text", text="moved")], meta={"hud/video": stamp}
-        )
-    )
     models.script([call("move"), Turn(text="done")])
 
-    async with mcp_server(server, name="robot") as robot:
-        task = workspace_task(tmp_path / "ws", capabilities=(robot,))
+    async with mcp_server(robot(stamp), name="robot") as server:
+        task = workspace_task(tmp_path / "ws", capabilities=(server,))
         (trace,) = (
             await task().run(
                 OpenAIChatAgent(OpenAIChatConfig(model="qwen3.6-plus", video_clips=True))
@@ -270,10 +266,7 @@ async def test_a_clip_reaches_the_model_and_the_tool_step_keeps_only_its_stamp(
         ).traces
 
     sent = models.requests()[1].body["messages"][-1]["content"][-1]
-    assert (
-        sent["video_url"]["url"]
-        == f"data:video/mp4;base64,{base64.b64encode(b'initfrag').decode()}"
-    )
+    assert sent["video_url"]["url"] == f"data:video/mp4;base64,{base64.b64encode(b'clip').decode()}"
     (step,) = [s for s in trace.steps if isinstance(s, ToolStep)]
     assert step.result is not None
     (clip,) = [b for b in step.result.content if isinstance(b, VideoContent)]
@@ -282,3 +275,18 @@ async def test_a_clip_reaches_the_model_and_the_tool_step_keeps_only_its_stamp(
         "type": "video",
         "mimeType": "video/mp4",
     }
+
+
+async def test_a_clip_does_not_reach_a_model_without_video_clips(
+    models: Models, tmp_path: Path
+) -> None:
+    models.script([call("move"), Turn(text="done")])
+
+    async with mcp_server(
+        robot({"camera": "front", "t0": 0, "t1": 100_000}), name="robot"
+    ) as server:
+        task = workspace_task(tmp_path / "ws", capabilities=(server,))
+        await task().run(OpenAIChatAgent(OpenAIChatConfig(model="qwen3.6-plus")))
+
+    sent = str(models.requests()[1].body["messages"][-1])
+    assert ("video_url" in sent, "[video omitted: video_clips is off]" in sent) == (False, True)
