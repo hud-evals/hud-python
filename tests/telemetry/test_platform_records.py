@@ -311,6 +311,18 @@ NOTING_ENV = """
         flush(timeout=5)
         yield "Say ok."
         yield 1.0
+
+
+    judge = Environment("judge")
+    judge.add_capability(replace(notes, params={**notes.params, "telemetry": True}))
+
+
+    @judge.template(id="check")
+    async def check():
+        yield ""
+        export(get_current_trace_id(), name="judge.note", schema="test.note.v1", payload={})
+        flush(timeout=5)
+        yield 1.0
 """
 
 
@@ -333,3 +345,24 @@ async def test_an_env_without_a_key_records_to_the_rollout_trace_with_the_harnes
         if span["name"] == "env.note"
     ]
     assert (trace.reward, noted) == (1.0, [(trace.trace_id, "k")])
+
+
+async def test_a_verifier_on_its_own_env_records_to_the_rollout_trace_too(
+    reporting: FakeServices, tmp_path: Path
+) -> None:
+    source = tmp_path / "env.py"
+    source.write_text(textwrap.dedent(NOTING_ENV))
+    task = Task(env="noted", id="note", verifier=Task(env="judge", id="check"))
+
+    (trace,) = (await task.run(ScriptedAgent("ok"), runtime=SubprocessRuntime(source))).traces
+
+    noted = [
+        (span["name"], request.params["id"], request.bearer)
+        for request in reporting.requests("telemetry", "POST", "/trace/{id}/telemetry-upload")
+        for span in request.json["telemetry"]
+        if span["name"] in ("env.note", "judge.note")
+    ]
+    assert (trace.reward, sorted(noted)) == (
+        1.0,
+        [("env.note", trace.trace_id, "k"), ("judge.note", trace.trace_id, "k")],
+    )

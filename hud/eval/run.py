@@ -633,6 +633,8 @@ async def rollout(
                             verifier_client.manifest.session_id,
                             archive,
                         )
+                    if (grant := _trace_grant(verifier_client, trace_id)) is not None:
+                        await verifier_client.bind((), trace=grant)
                     client = verifier_client
                     _phase = "verifying"
                     await _verify(live, verifier_client, verifier, actor_result)
