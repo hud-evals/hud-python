@@ -414,6 +414,8 @@ def deploy_command(
         )
 
     CLI.confirm_or_abort(f"Deploy {name}?", yes=yes, default=True)
+    if dotenv_pending or not yes:
+        context_entries = build_context_entries(env_dir)
     hud_console.progress_message("Creating build context tarball...")
     fd, temp_name = tempfile.mkstemp(suffix=".tar.gz", prefix="hud-build-context-")
     os.close(fd)
