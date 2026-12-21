@@ -477,6 +477,7 @@ def _solution(task_dir: Path, config: TaskConfig) -> Solution | None:
                 env={"DEBIAN_FRONTEND": "noninteractive", **config.solution.env},
             )
         ],
+        setup_args={"stage_solution": True},
     )
 
 

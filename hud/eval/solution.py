@@ -92,6 +92,7 @@ class Solution(BaseModel):
     kind: Literal["solution"] = SOLUTION_KIND
     steps: list[SolutionStep] = Field(default_factory=list[SolutionStep])
     answer: str | None = None
+    setup_args: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
 
     @model_validator(mode="after")
     def _check(self) -> Self:

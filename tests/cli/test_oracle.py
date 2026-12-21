@@ -53,6 +53,12 @@ async def guess(secret: str):
     yield 1.0 if answer == secret else 0.0
 
 
+@notes.template()
+async def prepared(staged: bool = False):
+    yield "Do nothing."
+    yield 1.0 if staged else 0.0
+
+
 counter = FastMCP("counter")
 state = {"count": 0}
 
@@ -156,6 +162,11 @@ tasks = [
     solved(guess(secret="hunter2"), "answer", {"kind": "solution", "answer": "hunter2"}),
     solved(guess(secret="hunter2"), "wrong-answer", {"kind": "solution", "answer": "nope"}),
     solved(
+        prepared(),
+        "setup-args",
+        {"kind": "solution", "answer": "done", "setup_args": {"staged": True}},
+    ),
+    solved(
         count_and_report(target=5),
         "steps-and-answer",
         solution(
@@ -235,6 +246,28 @@ def test_the_solutions_answer_is_graded_after_its_steps(hud: Hud, tmp_path: Path
         "steps-and-answer": (1.0, None),
     }
     assert tool_calls(runs["answer"], tmp_path) == []
+
+
+def test_only_the_oracle_starts_the_task_with_its_solutions_setup_args(
+    hud: Hud, tmp_path: Path
+) -> None:
+    (hud.cwd / "tasks.py").write_text(TASKS_PY)
+    rewards: dict[str, Any] = {}
+    for agent in ("oracle", "noop"):
+        result = hud(
+            "eval",
+            "tasks.py",
+            agent,
+            "--task-ids",
+            "setup-args",
+            "--yes",
+            "--json",
+            env={"HUD_TRACE_DIR": str(tmp_path)},
+        )
+        (run,) = result.json["runs"]
+        rewards[agent] = (run["reward"], run["trace_error"])
+
+    assert rewards == {"oracle": (1.0, None), "noop": (0.0, None)}
 
 
 def test_env_values_reach_the_command(hud: Hud, tmp_path: Path) -> None:

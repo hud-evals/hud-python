@@ -18,6 +18,7 @@ from hud.capabilities.base import Capability
 from hud.environment.egress import ANY_HOST
 from hud.environment.env import Environment, current_session_id
 from hud.environment.workspace import Mount, Workspace
+from hud.eval.solution import SOLUTION_ROOT
 from hud.graders.base import Grade
 from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
 from hud.utils.env_templates import resolve_env_templates
@@ -129,6 +130,7 @@ environment_hosts = frozenset(CONFIG.environment.network.allowed_hosts)
 rooted_at_filesystem = len(WORKDIR.parts) == 1
 ARTIFACTS.mkdir(parents=True, exist_ok=True)
 ARTIFACTS.chmod(0o777)
+TASK_SOLUTION = TASK_ROOT / PurePosixPath(SOLUTION_ROOT).relative_to("/")
 task_mounts = (*CONFIG.mounts, Mount("rw", src=str(ARTIFACTS), dst=str(ARTIFACTS)))
 agent_mounts = (
     *task_mounts,
@@ -421,14 +423,45 @@ async def collect(task: TaskSpec, session: Path) -> None:
             raise RuntimeError(f"artifact {source} contains a symbolic link")
 
 
+solution_claimed = False
+
+
+def claim_solution_dir() -> bool:
+    """Create an empty agent-owned ``/solution`` for this controller's one oracle run."""
+    global solution_claimed
+    if solution_claimed:
+        raise RuntimeError(
+            "another oracle run on this controller is using /solution; "
+            "run oracle tasks on separate placements"
+        )
+    if os.path.lexists(TASK_SOLUTION):
+        return False
+    TASK_SOLUTION.mkdir()
+    if agent_account.identity is not None:
+        os.chown(TASK_SOLUTION, *agent_account.identity)
+    solution_claimed = True
+    return True
+
+
+def release_solution_dir() -> None:
+    """Remove the oracle run's ``/solution`` and free the claim."""
+    global solution_claimed
+    shutil.rmtree(TASK_SOLUTION, ignore_errors=True)
+    solution_claimed = False
+
+
 @env.template(id="run", description="Run a Harbor task")
-async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
+async def run(
+    instruction: str, task: TaskSpec, stage_solution: bool = False
+) -> AsyncGenerator[Any, Any]:
     clear_grading_files()
     AGENT_ANSWER.parent.mkdir(parents=True, exist_ok=True)
     AGENT_ANSWER.touch()
     clear(ARTIFACTS)
+    staged_solution = False
     entrypoint = None
     try:
+        staged_solution = stage_solution and claim_solution_dir()
         entrypoint = await start_entrypoint()
         await wait_until_healthy(entrypoint)
         answer = yield instruction
@@ -451,8 +484,12 @@ async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
             await run_collect_hooks(task, compose_services())
             yield await grade(task.id, task.verifier_timeout, answer)
     finally:
-        clear_grading_files()
-        await workspace.discard_sandbox()
+        try:
+            clear_grading_files()
+            await workspace.discard_sandbox()
+        finally:
+            if staged_solution:
+                release_solution_dir()
         if entrypoint is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(entrypoint.wait(), 10.0)

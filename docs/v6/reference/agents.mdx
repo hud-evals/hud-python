@@ -262,6 +262,8 @@ before any step runs, naming them.
 An `env` value that is wholly `${NAME}` or `${NAME:-default}` resolves where the oracle runs: on your
 machine for a local run, and on the HUD host for a hosted one, which has none of your variables.
 
+`setup_args` is merged into the task's `args` only when the oracle starts the task.
+
 ```python
 task = count_to(target=5)
 task.validation = [
