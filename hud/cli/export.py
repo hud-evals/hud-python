@@ -6,7 +6,6 @@ import tempfile
 import time
 import uuid
 import zipfile
-from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -62,7 +61,10 @@ _DOWNLOAD_TIMEOUT = httpx2.Timeout(30.0, read=600.0)
 _ENDED_TRACE_STATUSES = frozenset({"completed", "error", "cancelled"})
 _NAMES_SHOWN = 5
 
-ArchiveStatus = Literal["queued", "running", "completed", "stopped", "failed", "cancelled"]
+ArchiveStatus = Literal[
+    "queued", "starting", "running", "cancelling", "completed", "stopped", "failed", "cancelled"
+]
+_ENDED_ARCHIVE_STATUSES = frozenset({"completed", "stopped", "failed", "cancelled"})
 
 
 class _Record(BaseModel):
@@ -189,7 +191,7 @@ def export_command(
     if not tasks and not rollouts:
         raise CliError(
             "not_found",
-            "The taskset has no tasks and the jobs have no rollouts.",
+            "Nothing to export: the selection has no tasks and no rollouts.",
             input={"taskset": taskset, "jobs": jobs},
         )
     _require_harbor(platform, tasks, rollouts)
@@ -197,8 +199,6 @@ def export_command(
     left_out = _request_trial_archives(platform, rollouts)
     left_out_ids = {item.id for item in left_out}
     exported_tasks: list[dict[str, str]] = []
-    exported_jobs: Counter[tuple[str | None, str]] = Counter()
-    ungrouped_id = str(uuid.uuid4())
     with tempfile.TemporaryDirectory(prefix="hud-export-") as workdir:
         bundle_path = Path(workdir) / destination.name
         with zipfile.ZipFile(bundle_path, "w") as archive:
@@ -223,23 +223,21 @@ def export_command(
                     reason = _archive_reason(current) or "The export restarted before its download"
                     left_out.append(_LeftOut("rollout", rollout.trace.id, rollout.job_name, reason))
                     continue
-                job_id = rollout.job.id if rollout.job else None
-                folder = bundle.add_trial(
-                    job_id=job_id or ungrouped_id,
+                bundle.add_trial(
+                    job_id=rollout.job.id if rollout.job else None,
                     job_name=rollout.job_name,
                     started_at=rollout.trace.created_at,
                     tarball=_download(grant, Path(workdir)),
                 )
-                exported_jobs[(job_id, folder)] += 1
             bundle.finish()
-        if not exported_tasks and not exported_jobs:
+        if not exported_tasks and not bundle.jobs:
             _print_left_out(left_out)
             raise CliError("failure", "Nothing could be exported, so no zip was written.")
         size = bundle_path.stat().st_size
         shutil.move(bundle_path, destination)
 
     _print_left_out(left_out)
-    trials = sum(exported_jobs.values())
+    trials = sum(job.trials for job in bundle.jobs)
     hud_console.success(
         f"Saved {destination} ({_count(len(exported_tasks), 'task')}, "
         f"{_count(trials, 'trial')}, {decimal(size)})"
@@ -250,8 +248,8 @@ def export_command(
         "size_bytes": size,
         "tasks": exported_tasks,
         "jobs": [
-            {"job_id": job_id, "folder": folder, "trials": count}
-            for (job_id, folder), count in exported_jobs.items()
+            {"job_id": job.job_id, "folder": job.folder, "trials": job.trials}
+            for job in bundle.jobs
         ],
         "left_out": [
             {"kind": item.kind, "id": item.id, "name": item.name, "reason": item.reason}
@@ -332,16 +330,18 @@ def _require_harbor(
         if task.latest_version_id is None
         or not _is_harbor(platform, task.id, task.latest_version_id)
     ]
-    versions: dict[str | None, _Rollout] = {}
+    versions: dict[str, _Rollout] = {}
     for rollout in rollouts:
-        versions.setdefault(rollout.trace.task_version_id, rollout)
+        if rollout.trace.task_version_id is None:
+            hud_tasks.append(_task_label(rollout.trace))
+        else:
+            versions.setdefault(rollout.trace.task_version_id, rollout)
     for version_id, rollout in versions.items():
-        trace = rollout.trace
         task_id = rollout.task_id
-        if version_id is not None and task_id is None:
-            task_id = platform.get(f"/trace/{trace.id}/info", _TraceInfo).task_id
-        if version_id is None or task_id is None or not _is_harbor(platform, task_id, version_id):
-            hud_tasks.append(trace.task_slug or f"the task of rollout {trace.id}")
+        if task_id is None:
+            task_id = platform.get(f"/trace/{rollout.trace.id}/info", _TraceInfo).task_id
+        if task_id is None or not _is_harbor(platform, task_id, version_id):
+            hud_tasks.append(_task_label(rollout.trace))
     if not hud_tasks:
         return
     shown = ", ".join(hud_tasks[:_NAMES_SHOWN])
@@ -353,6 +353,10 @@ def _require_harbor(
         suggestion="Export a taskset or rollouts of Harbor tasks.",
         input={"hud_tasks": hud_tasks},
     )
+
+
+def _task_label(trace: _TraceRow) -> str:
+    return trace.task_slug or f"the task of rollout {trace.id}"
 
 
 def _is_harbor(platform: PlatformClient, task_id: str, version_id: str) -> bool:
@@ -394,7 +398,7 @@ def _request_trial_archives(platform: PlatformClient, rollouts: list[_Rollout]) 
 
 
 def _ended(archive: _TraceArchive) -> bool:
-    return archive.status not in {"queued", "running"}
+    return archive.status in _ENDED_ARCHIVE_STATUSES
 
 
 def _archive_reason(archive: _TraceArchive) -> str | None:

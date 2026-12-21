@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import tarfile
+import uuid
 import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -79,9 +80,9 @@ _REGULAR_FILE = 0o100000
 
 
 @dataclass
-class _JobFolder:
+class JobFolder:
     folder: str
-    job_id: str
+    job_id: str | None
     name: str
     started_at: datetime
     trials: int = 0
@@ -96,7 +97,13 @@ class ExportBundle:
         self._paths: set[str] = set()
         self._task_folders: set[str] = set()
         self._job_folders: set[str] = set()
-        self._jobs: dict[str, _JobFolder] = {}
+        self._jobs: dict[str | None, JobFolder] = {}
+        self._ungrouped_id = str(uuid.uuid4())
+
+    @property
+    def jobs(self) -> list[JobFolder]:
+        """Job folders in the order their first trial was added."""
+        return list(self._jobs.values())
 
     def add_task(self, name: str, tarball: Path) -> str:
         """Add a task archive as ``tasks/<folder>``; returns the folder name."""
@@ -107,8 +114,10 @@ class ExportBundle:
                 self._copy(tar, member, f"tasks/{folder}/{path}")
         return folder
 
-    def add_trial(self, *, job_id: str, job_name: str, started_at: datetime, tarball: Path) -> str:
-        """Add a rollout archive as a trial of ``jobs/<folder>``; returns the job folder name."""
+    def add_trial(
+        self, *, job_id: str | None, job_name: str, started_at: datetime, tarball: Path
+    ) -> None:
+        """Add a rollout archive as a trial of ``jobs/<folder>``, one folder per job."""
         with _open_tar(tarball) as tar:
             members = _files(tarball, tar)
             roots = {PurePosixPath(path).parts[0] for path, _ in members}
@@ -119,12 +128,11 @@ class ExportBundle:
             job = self._jobs.get(job_id)
             if job is None:
                 folder = _claim(self._job_folders, _folder_name(job_name, "job"))
-                job = self._jobs[job_id] = _JobFolder(folder, job_id, job_name, started_at)
+                job = self._jobs[job_id] = JobFolder(folder, job_id, job_name, started_at)
             job.started_at = min(job.started_at, started_at)
             job.trials += 1
             for path, member in members:
                 self._copy(tar, member, f"jobs/{job.folder}/{path}")
-        return job.folder
 
     def finish(self) -> None:
         """Write each job folder's ``config.json`` and ``result.json``."""
@@ -133,7 +141,7 @@ class ExportBundle:
             self._write_json(
                 f"jobs/{job.folder}/result.json",
                 {
-                    "id": job.job_id,
+                    "id": job.job_id or self._ungrouped_id,
                     "started_at": job.started_at.astimezone(UTC).isoformat(),
                     "n_total_trials": job.trials,
                     "stats": {},

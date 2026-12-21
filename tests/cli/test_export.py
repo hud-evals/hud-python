@@ -168,7 +168,7 @@ def platform(signed_in: FakeServices) -> FakeServices:
         "api",
         "POST",
         "/v2/trace/archives",
-        json={"archives": [archive(FIRST_TRACE, "queued"), archive(ORACLE_TRACE, "running")]},
+        json={"archives": [archive(FIRST_TRACE, "starting"), archive(ORACLE_TRACE, "running")]},
     )
     signed_in.route("api", "GET", f"/v2/trace/{FIRST_TRACE}/archive", json=first)
     signed_in.route("api", "GET", f"/v2/trace/{ORACLE_TRACE}/archive", json=oracle)
