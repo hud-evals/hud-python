@@ -423,18 +423,28 @@ async def collect(task: TaskSpec, session: Path) -> None:
             raise RuntimeError(f"artifact {source} contains a symbolic link")
 
 
-def create_solution_dir() -> bool:
-    """Create an empty ``/solution`` the agent user owns for an oracle run.
+solution_runs = 0
 
-    The oracle stages a reference solution as the agent user, who may not be able to create a
-    top-level directory. An authored solution directory is left as the image has it.
-    """
-    if os.path.lexists(TASK_SOLUTION):
-        return False
-    TASK_SOLUTION.mkdir()
-    if agent_account.identity is not None:
-        os.chown(TASK_SOLUTION, *agent_account.identity)
+
+def claim_solution_dir() -> bool:
+    """Create, or share, an empty agent-owned ``/solution`` for an oracle run."""
+    global solution_runs
+    if solution_runs == 0:
+        if os.path.lexists(TASK_SOLUTION):
+            return False
+        TASK_SOLUTION.mkdir()
+        if agent_account.identity is not None:
+            os.chown(TASK_SOLUTION, *agent_account.identity)
+    solution_runs += 1
     return True
+
+
+def release_solution_dir() -> None:
+    """Remove ``/solution`` once the last oracle run sharing it ends."""
+    global solution_runs
+    solution_runs -= 1
+    if solution_runs == 0:
+        shutil.rmtree(TASK_SOLUTION, ignore_errors=True)
 
 
 @env.template(id="run", description="Run a Harbor task")
@@ -448,7 +458,7 @@ async def run(
     staged_solution = False
     entrypoint = None
     try:
-        staged_solution = stage_solution and create_solution_dir()
+        staged_solution = stage_solution and claim_solution_dir()
         entrypoint = await start_entrypoint()
         await wait_until_healthy(entrypoint)
         answer = yield instruction
@@ -474,7 +484,7 @@ async def run(
         clear_grading_files()
         await workspace.discard_sandbox()
         if staged_solution:
-            shutil.rmtree(TASK_SOLUTION, ignore_errors=True)
+            release_solution_dir()
         if entrypoint is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(entrypoint.wait(), 10.0)

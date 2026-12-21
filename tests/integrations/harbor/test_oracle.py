@@ -62,8 +62,6 @@ async def test_the_oracle_runs_an_adapted_harbor_tasks_solve_sh(
 
 
 class SolutionProbe(Agent):
-    """Answers whether ``/solution`` exists where the agent runs, as a model agent would see it."""
-
     async def __call__(self, run: Run) -> None:
         ssh = await run.client.open("ssh")
         assert isinstance(ssh, SSHClient)

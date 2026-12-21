@@ -92,8 +92,6 @@ class Solution(BaseModel):
     kind: Literal["solution"] = SOLUTION_KIND
     steps: list[SolutionStep] = Field(default_factory=list[SolutionStep])
     answer: str | None = None
-    # Added to the task's args when the oracle starts the task, so its template can set up what
-    # only an oracle run needs.
     setup_args: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
 
     @model_validator(mode="after")
