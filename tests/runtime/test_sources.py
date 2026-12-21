@@ -3,22 +3,21 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
-import sys
 import textwrap
 from typing import TYPE_CHECKING
-
-import pytest
 
 from hud import Environment, Task, Taskset
 from hud.agents.base import Agent
 from hud.eval.run import rollout
-from hud.runtime import LocalRuntime, SubprocessRuntime
+from hud.runtime import SubprocessRuntime
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.runtime.conftest import gone
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pytest
 
     from hud import Run
 
@@ -50,7 +49,9 @@ async def test_a_package_entry_serves_the_env_its_relative_import_brings_in(
     write(package / "sums.py", LAB)
     entry = write(package / "env.py", "from .sums import env\n")
 
-    job = await Task(env="lab", id="solve").run(ScriptedAgent("x"), runtime=LocalRuntime(entry))
+    job = await Task(env="lab", id="solve").run(
+        ScriptedAgent("x"), runtime=SubprocessRuntime(entry)
+    )
 
     assert job.reward == 1.0
 
@@ -70,10 +71,7 @@ async def where():
 """
 
 
-@pytest.mark.parametrize("serve", [LocalRuntime, SubprocessRuntime])
-async def test_one_source_serves_each_rows_env_unless_env_pins_one(
-    serve: type[LocalRuntime | SubprocessRuntime], tmp_path: Path
-) -> None:
+async def test_one_source_serves_each_rows_env_unless_env_pins_one(tmp_path: Path) -> None:
     root = tmp_path / "project"
     write(root / "alpha.py", WHERE.format(name="alpha"))
     write(root / "beta.py", WHERE.format(name="beta"))
@@ -87,8 +85,10 @@ async def test_one_source_serves_each_rows_env_unless_env_pins_one(
         async def __call__(self, run: Run, prompt: str) -> None:
             prompts.append(prompt.split(" serves", maxsplit=1)[0])
 
-    await Taskset("mixed", rows).run(Reader(), runtime=serve(source), max_concurrent=1)
-    await Taskset("mixed", rows).run(Reader(), runtime=serve(source, env="beta"), max_concurrent=1)
+    await Taskset("mixed", rows).run(Reader(), runtime=SubprocessRuntime(source), max_concurrent=1)
+    await Taskset("mixed", rows).run(
+        Reader(), runtime=SubprocessRuntime(source, env="beta"), max_concurrent=1
+    )
 
     assert prompts == ["alpha", "beta", "beta", "beta"]
 
@@ -125,13 +125,11 @@ async def test_a_template_can_import_a_sibling_module_while_it_runs(tmp_path: Pa
         """,
     )
 
-    path = list(sys.path)
-
     job = await Task(env="lab", id="solve").run(
-        ScriptedAgent("from the sibling"), runtime=LocalRuntime(source)
+        ScriptedAgent("from the sibling"), runtime=SubprocessRuntime(source)
     )
 
-    assert (job.reward, sys.path) == (1.0, path)
+    assert job.reward == 1.0
 
 
 def test_a_live_environment_serves_rollouts_from_one_event_loop_after_another() -> None:

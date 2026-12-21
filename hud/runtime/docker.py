@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import urlsplit
 
-from hud.environment.server import DEFAULT_PORT, PORT_ANNOUNCEMENT
 from hud.utils.docker import docker as _docker
 from hud.utils.process import create_process_group_exec, finish_output, stream_output
 
@@ -23,6 +22,7 @@ from .core import (
     Runtime,
     RuntimeConfig,
 )
+from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
 from .sessions import SESSION_STATE_ROOT, session_dir
 
 if TYPE_CHECKING:
@@ -149,7 +149,7 @@ class DockerRuntime:
         self,
         image: str | None = None,
         *,
-        port: int = DEFAULT_PORT,
+        port: int = CONTROL_PORT,
         run_args: Sequence[str] = (),
         bind_mounts: Sequence[DockerBindMount] = (),
         compose_service_socket: str | Path | None = None,

@@ -172,7 +172,9 @@ collections:
 ```python
 from hud.runtime import LocalRuntime
 
-job = await ts.run(agent, runtime=LocalRuntime("env.py"), group=8, max_concurrent=10)
+from env import env
+
+job = await ts.run(agent, runtime=LocalRuntime(env), group=8, max_concurrent=10)
 ```
 
 | Parameter | Type | Description |

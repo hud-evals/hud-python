@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from hud import Task
 from hud.agents.base import Agent
+from hud.environment import load_environment
 from hud.runtime import (
     DockerEndpoint,
     DockerRuntime,
@@ -81,11 +82,20 @@ async def placed(
 
     match runtime:
         case "LocalRuntime":
-            yield LocalRuntime(path, ready_timeout=startup), nothing_left
+            yield (
+                LocalRuntime(lambda _task: load_environment(path), ready_timeout=startup),
+                nothing_left,
+            )
         case "SubprocessRuntime":
             yield SubprocessRuntime(path, ready_timeout=startup), nothing_left
         case "Shared":
-            yield Shared(LocalRuntime(path, ready_timeout=startup), width=2), nothing_left
+            yield (
+                Shared(
+                    LocalRuntime(lambda _task: load_environment(path), ready_timeout=startup),
+                    width=2,
+                ),
+                nothing_left,
+            )
         case "Runtime":
             async with SubprocessRuntime(path)(Task(env=fixture, id="serve")) as served:
 

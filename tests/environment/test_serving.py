@@ -37,7 +37,7 @@ TREE = {
     + "    await asyncio.Event().wait()\n    yield 1.0\n",
 }
 
-SERVER = [sys.executable, "-m", "hud.environment.server"]
+SERVER = [sys.executable, "-m", "hud.environment"]
 HUD_SERVE = [sys.executable, "-m", "hud.cli", "serve", "--port", "0"]
 
 

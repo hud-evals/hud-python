@@ -6,7 +6,8 @@ from typing import Any
 
 from hud.utils.modules import iter_modules
 
-from .env import Answer, Environment
+from .env import Environment
+from .session import Answer
 from .wire import HudProtocolError, error, read_frame, reply, send_frame
 from .workspace import Mount, Workspace
 

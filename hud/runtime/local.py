@@ -2,17 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import inspect
 import sys
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from weakref import WeakValueDictionary
 
-from hud.environment import load_environment
-from hud.environment.env import Environment
-from hud.environment.server import PORT_ANNOUNCEMENT, bind
 from hud.utils.process import (
     OUTPUT_DRAIN_TIMEOUT,
     create_process_group_exec,
@@ -22,81 +18,46 @@ from hud.utils.process import (
 )
 
 from .core import READY_TIMEOUT_SECONDS, Runtime
+from .serve import PORT_ANNOUNCEMENT
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
 
     from hud.eval.task import Task
 
+    from .serve import Servable
 
-_ENVIRONMENT_LOCKS: WeakValueDictionary[Environment, asyncio.Lock] = WeakValueDictionary()
+
+_TURNS: WeakValueDictionary[tuple[Servable, asyncio.AbstractEventLoop], asyncio.Lock] = (
+    WeakValueDictionary()
+)
 
 
 class LocalRuntime:
-    """Run an environment in this process, serving its control channel on a loopback port."""
+    """Serve an environment in this process on a loopback port."""
 
     def __init__(
         self,
-        source: str | Path | Environment | Callable[[Task], Environment],
+        source: Servable | Callable[[Task], Servable],
+        /,
         *,
-        env: str | None = None,
         ready_timeout: float = READY_TIMEOUT_SECONDS,
     ) -> None:
         self.ready_timeout = ready_timeout
-        self._source_dir: Path | None = None
-        if isinstance(source, Environment):
-            if env is not None:
-                raise TypeError("LocalRuntime: env= applies only to source paths")
-            self._build: Callable[[Task], Environment] = lambda _task: source
-        elif isinstance(source, (str, Path)):
-            path, pinned = Path(source).resolve(), env
-            self._source_dir = path if path.is_dir() else path.parent
-
-            def _load(task: Task) -> Environment:
-                return load_environment(path, name=pinned or task.env)
-
-            self._build: Callable[[Task], Environment] = _load
-        elif callable(source):
-            if env is not None:
-                raise TypeError("LocalRuntime: env= applies only to source paths")
-            self._build = source
-        else:
-            raise TypeError(
-                f"LocalRuntime: expected a source path, an Environment, or a "
-                f"(task) -> Environment constructor; got {source!r}"
-            )
+        self._build = (
+            cast("Callable[[Task], Servable]", source) if callable(source) else lambda _task: source
+        )
 
     @asynccontextmanager
     async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
         if task.runtime_config is not None:
             raise ValueError("LocalRuntime does not support task runtime_config")
-        if self._source_dir is not None:
-            sys.path.insert(0, str(self._source_dir))
-        try:
-            try:
-                env = self._build(task)
-            except RuntimeError as e:
-                if "running event loop" not in str(e):
-                    raise
-                raise RuntimeError(
-                    "the env source ran async code while being imported to place a "
-                    'rollout — guard top-level run calls with `if __name__ == "__main__":`'
-                ) from e
-            if not isinstance(env, Environment):
-                raise TypeError(f"LocalRuntime: constructor returned {env!r}, not an Environment")
-
-            async with _ENVIRONMENT_LOCKS.setdefault(env, asyncio.Lock()):
-                try:
-                    await asyncio.wait_for(env.start(), self.ready_timeout)
-                    async with bind(env) as server:
-                        port = server.sockets[0].getsockname()[1]
-                        yield Runtime(f"tcp://127.0.0.1:{port}")
-                finally:
-                    await env.stop()
-        finally:
-            if self._source_dir is not None:
-                with contextlib.suppress(ValueError):
-                    sys.path.remove(str(self._source_dir))
+        servable = self._build(task)
+        turn = _TURNS.setdefault((servable, asyncio.get_running_loop()), asyncio.Lock())
+        async with turn, contextlib.AsyncExitStack() as stack:
+            async with asyncio.timeout(self.ready_timeout):
+                port = await stack.enter_async_context(servable.serve(host="127.0.0.1", port=0))
+            yield Runtime(f"tcp://127.0.0.1:{port}")
 
 
 class SubprocessRuntime:
@@ -104,26 +65,13 @@ class SubprocessRuntime:
 
     def __init__(
         self,
-        source: str | Path | Environment,
+        source: str | Path,
         *,
         env: str | None = None,
         ready_timeout: float = READY_TIMEOUT_SECONDS,
     ) -> None:
-        if isinstance(source, Environment):
-            if env is not None:
-                raise TypeError("SubprocessRuntime: env= applies only to source paths")
-            files = {Path(inspect.getfile(t.func)).resolve() for t in source.tasks.values()}
-            if len(files) != 1:
-                raise ValueError(
-                    f"SubprocessRuntime: Environment {source.name!r} must declare its "
-                    "@env.template tasks in exactly one source file to be served from source; "
-                    "serve a source path instead"
-                )
-            self.source = files.pop()
-            self.env: str | None = source.name
-        else:
-            self.source = Path(source).resolve()
-            self.env = env
+        self.source = Path(source).resolve()
+        self.env = env
         self.ready_timeout = ready_timeout
 
     @asynccontextmanager
@@ -132,7 +80,7 @@ class SubprocessRuntime:
             raise ValueError("SubprocessRuntime does not support task runtime_config")
         if not self.source.exists():
             raise FileNotFoundError(f"SubprocessRuntime: source not found: {self.source}")
-        cmd = [sys.executable, "-m", "hud.environment.server", str(self.source)]
+        cmd = [sys.executable, "-m", "hud.environment", str(self.source)]
         cmd += ["--env", self.env or task.env]
         proc = await create_process_group_exec(
             *cmd,

@@ -241,7 +241,7 @@ class Taskset:
         ):
             raise ValueError(
                 "no placement: pass runtime= — "
-                'LocalRuntime("env.py") (a source file), LocalRuntime(env) (a live env), '
+                'LocalRuntime(env) (a live env), SubprocessRuntime("env.py") (a source file), '
                 "LocalRuntime(build) (a (task) -> Environment constructor), Runtime(url) "
                 "(a served host), or HUDRuntime() (your deployed env)"
             )

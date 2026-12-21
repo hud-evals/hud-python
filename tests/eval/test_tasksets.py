@@ -248,7 +248,7 @@ async def test_every_rollout_gets_its_own_env_and_max_concurrent_bounds_them(
     assert (len(started), max(seen)) == (6, peak)
 
 
-async def test_rollouts_on_one_live_environment_take_turns() -> None:
+async def test_rollouts_on_one_live_environment_wait_their_turn_past_the_ready_timeout() -> None:
     env = Environment("shared")
     live = []
 
@@ -262,9 +262,10 @@ async def test_rollouts_on_one_live_environment_take_turns() -> None:
 
     class Pauses(Agent):
         async def __call__(self, run: Run) -> None:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.6)
 
-    job = await wait().run(Pauses(), group=3)
+    runtime = LocalRuntime(env, ready_timeout=1)
+    job = await wait().run(Pauses(), runtime=runtime, group=3)
 
     assert [trace.reward for trace in job.traces] == [1.0] * 3
 

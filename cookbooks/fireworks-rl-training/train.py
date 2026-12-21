@@ -16,6 +16,7 @@ from fireworks.training.sdk import FiretitanServiceClient
 from hud import Run, Taskset, Trace
 from hud.agents import Agent
 from hud.agents.types import AgentStep, Sample, Usage
+from hud.environment import load_environment
 from hud.runtime import HUDRuntime, LocalRuntime, Provider
 from hud.types import PromptMessage, TextContent
 from tinker_cookbook.renderers import get_renderer, get_text_content
@@ -23,7 +24,6 @@ from tinker_cookbook.tokenizer_utils import get_tokenizer
 
 from env import multiply
 
-HERE = Path(__file__).resolve().parent
 SERVERLESS_URL = "https://api.fireworks.ai/training/v1/serverless"
 DEFAULT_BASE_MODEL = "accounts/fireworks/models/qwen3p8-27b"
 DEFAULT_TOKENIZER_MODEL = "Qwen/Qwen3.8-27B"
@@ -163,7 +163,7 @@ def resolve_rollout_source(
             eval_count=eval_count,
             seed=args.seed,
         )
-        return train, evaluation, LocalRuntime(str(Path(args.env_path).resolve()))
+        return train, evaluation, LocalRuntime(load_environment(Path(args.env_path)))
 
     source = make_taskset(
         count=args.tasks_per_step + eval_count,
@@ -177,7 +177,7 @@ def resolve_rollout_source(
         eval_count=eval_count,
         seed=args.seed,
     )
-    return train, evaluation, LocalRuntime(str(HERE / "env.py"))
+    return train, evaluation, LocalRuntime(multiply.env)
 
 
 class FireworksAgent(Agent):

@@ -5,15 +5,15 @@ import contextlib
 import inspect
 import logging
 import secrets
-from typing import TYPE_CHECKING, Any, final
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, final
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from hud.runtime.sessions import session_dir
 from hud.types import Grade, Observation, Setup
 from hud.utils.time import now_iso
 
-from .env import Answer, current_session_id
 from .wire import HudProtocolError, validation_problems
 
 if TYPE_CHECKING:
@@ -29,6 +29,17 @@ if TYPE_CHECKING:
 
 
 LOGGER = logging.getLogger("hud.environment.session")
+
+T = TypeVar("T")
+
+current_session_id: ContextVar[str | None] = ContextVar("hud_current_session_id", default=None)
+
+
+class Answer(BaseModel, Generic[T]):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    content: T = Field(description="The parsed structured answer")
+    raw: str = Field(default="", description="Original answer string before parsing")
 
 
 def session_state_dir(session_id: str | None = None) -> PurePosixPath:

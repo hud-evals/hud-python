@@ -176,9 +176,11 @@ from hud import Taskset
 from hud.agents import create_agent
 from hud.runtime import LocalRuntime
 
+from env import env
+
 agent = create_agent("claude_cli")
 taskset = Taskset.from_file("tasks.py")        # scaffolded tasks.py exports a list of tasks
-job = await taskset.run(agent, runtime=LocalRuntime("env.py"))
+job = await taskset.run(agent, runtime=LocalRuntime(env))
 print(job.reward)
 ```
 

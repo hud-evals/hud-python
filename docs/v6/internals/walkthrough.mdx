@@ -371,19 +371,20 @@ TLS, `ws://` or `wss://` for a WebSocket that carries the stream.
 
 ### The serving code
 
-Every host runs one entry point, `serve()` - the `python -m hud.environment.server` a
-`SubprocessRuntime` child runs, and the `hud serve` a container CMD runs both land here. It starts the
-env, binds the control channel, prints the bound port, and serves until torn down.
+Every host serves through one method, `Environment.serve` - the `python -m hud.environment` a
+`SubprocessRuntime` child runs, the `hud serve` a container CMD runs, and `LocalRuntime` in this
+process all land here. It starts the env, binds the control channel, and yields the bound port until
+the block exits; the entry points print that port and serve until torn down.
 
-```python hud/environment/server.py · serve
-async def serve(env, host="127.0.0.1", port=0):
-    await env.start()                              # run @env.initialize hooks
+```python hud/environment/env.py · Environment.serve
+@asynccontextmanager
+async def serve(self, *, host, port):
     try:
-        async with bind(env, host, port) as server:   # bind the control channel
-            print(f"HUD_SERVE_PORT={server.sockets[0].getsockname()[1]}", flush=True)  # announce it
-            await server.serve_forever()
+        await self.start()                            # run @env.initialize hooks
+        async with bind(self, host, port) as server:  # bind the control channel
+            yield server.sockets[0].getsockname()[1]  # the entry point announces HUD_SERVE_PORT=
     finally:
-        await env.stop()                          # @env.shutdown hooks
+        await self.stop()                             # @env.shutdown hooks
 ```
 
 The initialize hooks run *before* serving, so every capability is concrete by the time a client
@@ -405,7 +406,7 @@ needs back: child and container hosts announce it on stdout.
 
 ### The provider
 
-`SubprocessRuntime` starts `python -m hud.environment.server <path> --env name` in a child
+`SubprocessRuntime` starts `python -m hud.environment <path> --env name` in a child
 process, reads `HUD_SERVE_PORT=` from its output, and yields `Runtime(f"tcp://127.0.0.1:{port}")`,
 the `actor_runtime` back in `rollout`. On exit it stops the process, whose `serve` runs `env.stop()`.
 
@@ -420,8 +421,7 @@ port a different way:
 | `HUDRuntime` | a HUD-hosted env | the gateway's WebSocket tunnel (`wss://`), dialed directly |
 | `Runtime(url)` | one already served elsewhere | nothing - the url passes straight through |
 
-`LocalRuntime` calls `env.start()` in this process and serves its control channel on a loopback
-port, so a local session takes the same [connecting](#connecting) hop as a served one -
+`LocalRuntime` enters `env.serve` in this process on a loopback port, so a local session takes the same [connecting](#connecting) hop as a served one -
 handshake, frames, tunnels. Blocking environment code stalls other rollouts on the same event
 loop.
 

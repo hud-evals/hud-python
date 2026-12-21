@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from hud.environment.server import DEFAULT_PORT, default_serve_command
 from hud.utils.process import finish_output, stream_output
 
 from .compose import SECCOMP_PROFILE, ComposeConfig
@@ -20,6 +19,7 @@ from .core import (
     Runtime,
     RuntimeConfig,
 )
+from .serve import CONTROL_PORT, serve_command
 from .sessions import SESSION_STATE_ROOT, session_dir
 
 if TYPE_CHECKING:
@@ -125,7 +125,7 @@ class ModalRuntime:
         app: modal.App | None = None,
         app_name: str | None = None,
         workdir: str | None = None,
-        port: int = DEFAULT_PORT,
+        port: int = CONTROL_PORT,
         runtime_config: RuntimeConfig | dict[str, Any] | None = None,
         env_vars: Mapping[str, str] | None = None,
         sandbox_secrets: Sequence[modal.Secret] | None = None,
@@ -140,7 +140,9 @@ class ModalRuntime:
         self.registry_secret = registry_secret
         self.workdir = workdir
         self.command = (
-            tuple(command) if command is not None else ("sh", "-c", default_serve_command(port))
+            tuple(command)
+            if command is not None
+            else ("sh", "-c", f'PATH="$PWD/.venv/bin:$PATH" {serve_command("env.py", port)}')
         )
         self.app = app
         self.app_name = "hud-envs" if app_name is None else app_name

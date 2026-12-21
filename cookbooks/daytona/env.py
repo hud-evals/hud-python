@@ -65,7 +65,7 @@ async def fix_calc(variant: int = 0):
 
 
 async def test() -> None:
-    job = await fix_calc(variant=0).run(ClaudeCLIAgent(), runtime=LocalRuntime(__file__))
+    job = await fix_calc(variant=0).run(ClaudeCLIAgent(), runtime=LocalRuntime(env))
     print("reward:", job.reward)
 
 

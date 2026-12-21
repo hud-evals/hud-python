@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from hud import Environment
-from hud.environment.env import current_session_id
+from hud.environment.session import current_session_id
 
 env = Environment("sessions")
 

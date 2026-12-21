@@ -11,14 +11,16 @@ runtime changes.
 ```python
 from hud.runtime import LocalRuntime
 
-await taskset.run(agent, runtime=LocalRuntime("env.py"))   # run env.py's tasks in this process
+from env import env
+
+await taskset.run(agent, runtime=LocalRuntime(env))   # run env.py's environment in this process
 ```
 
 ## Built-in runtimes
 
 | Runtime | Where the env runs | When to reach for it |
 |---------|--------------------|----------------------|
-| `LocalRuntime("env.py")` | This process, loading your source per rollout | Fastest iteration; local development |
+| `LocalRuntime(env)` | This process, serving a live environment | Fastest iteration; local development |
 | `SubprocessRuntime("env.py")` | A child process from your source | Local runs isolated from your process |
 | `DockerRuntime("my-env")` | A fresh local container per rollout | Reproducibility and parity with production |
 | `ModalRuntime("my-env")` | A fresh [Modal](https://modal.com/) sandbox per rollout | Cloud scale, no infra to manage |
@@ -156,30 +158,23 @@ The constructor for each built-in runtime:
 ### `LocalRuntime`
 
 ```python
-LocalRuntime(source, *, env=None, ready_timeout=300.0)
+LocalRuntime(source, *, ready_timeout=300.0)
 ```
 
-Runs an environment in the current Python process. The rollout drives its tasks directly, with no
-control channel or tunnels: the agent reaches each capability at the address the environment
-published. `source` can be:
+Runs an environment in the current Python process and serves its control channel on a loopback
+port. `source` can be:
 
-- **A `.py` file or directory:** load the environment from that source.
-- **An `Environment`:** reuse that instance.
+- **An `Environment`:** serve that instance.
 - **A `(task) -> Environment` function:** call it for each rollout.
 
-`env` selects an environment by name when loading a source; it defaults to the task's
-environment. `ready_timeout` limits how long initialization can take.
+`ready_timeout` limits how long initialization can take. To run an environment from a source
+file, import it (`from env import env`) or resolve it with `hud.environment.load_environment`.
 
 The environment's hooks and tasks run on this process's event loop, so blocking code in them stalls
 every concurrent rollout; `SubprocessRuntime` runs them in a process of their own.
 
-Rollouts using the same environment instance run one at a time, including when a
-source or function returns a cached instance. Distinct instances can run concurrently.
-
-Imported modules share state between runs. Loading a second copy of a package from
-another directory, or a source whose sibling modules (such as its `env.py`) another
-directory's source already imported, raises an error. Use `SubprocessRuntime` for
-separate Python processes.
+Rollouts using the same environment instance run one at a time, including when a function
+returns a cached instance. Distinct instances can run concurrently.
 
 ### `SubprocessRuntime`
 
@@ -194,13 +189,9 @@ Starts a new process for each rollout and stops it afterward.
 - **`env`** - the environment name to serve. Defaults to the task's environment.
 - **`ready_timeout`** - seconds to wait for the process to start serving.
 
-You can also pass an `Environment` whose templates all live in one file; the runtime
-serves that file. Each process runs from its source directory and shares host files
-and ports.
-
-Both `LocalRuntime` and `SubprocessRuntime` import a source path as a module, and each
-`SubprocessRuntime` child imports it again, so a script that serves as its own source must guard
-its top-level run call with `if __name__ == "__main__":`.
+Each process runs from its source directory and shares host files and ports. Each child imports
+the source as a module, so a script that serves as its own source must guard its top-level run
+call with `if __name__ == "__main__":`.
 
 ### `DockerRuntime`
 

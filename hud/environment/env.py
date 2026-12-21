@@ -5,14 +5,13 @@ import functools
 import inspect
 import logging
 import types
-from contextvars import ContextVar
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, TypeVar, cast
-
-from pydantic import BaseModel, ConfigDict, Field
 
 from hud.types import Capability
 
 from .file_tracker import OBSERVATION
+from .server import bind
 from .workspace import Workspace
 
 if TYPE_CHECKING:
@@ -28,21 +27,12 @@ LOGGER = logging.getLogger("hud.environment")
 P = ParamSpec("P")
 T = TypeVar("T")
 
-current_session_id: ContextVar[str | None] = ContextVar("hud_current_session_id", default=None)
-
 
 class _TaskFunction(Protocol[P]):
     __name__: str
     __doc__: str | None
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> AsyncGenerator[Any, Any]: ...
-
-
-class Answer(BaseModel, Generic[T]):
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-    content: T = Field(description="The parsed structured answer")
-    raw: str = Field(default="", description="Original answer string before parsing")
 
 
 def _parameter_signature(func: types.FunctionType) -> inspect.Signature:
@@ -238,6 +228,16 @@ class Environment:
                 await hook()
         self._started = False
         self._hooks_done = False
+
+    @asynccontextmanager
+    async def serve(self, *, host: str, port: int) -> AsyncGenerator[int]:
+        """Start this environment and serve its control channel; yields the bound port."""
+        try:
+            await self.start()
+            async with bind(self, host, port) as server:
+                yield server.sockets[0].getsockname()[1]
+        finally:
+            await self.stop()
 
     async def open_session(self) -> None:
         """Start every workspace's sandbox before a new session's first command."""

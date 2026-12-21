@@ -640,6 +640,6 @@ def test_grades_integer_on_last_nonempty_line(a, b, answer, reward, tokenizer, f
         timeout=10,
         max_seq_len=8192,
     )
-    job = asyncio.run(multiply(a=a, b=b).run(agent, runtime=LocalRuntime(training.HERE / "env.py")))
+    job = asyncio.run(multiply(a=a, b=b).run(agent, runtime=LocalRuntime(multiply.env)))
     assert job.traces[0].status == "completed"
     assert job.traces[0].reward == reward

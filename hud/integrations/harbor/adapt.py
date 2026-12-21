@@ -15,7 +15,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic_core import to_jsonable_python
 
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, VISITOR_PORT, Peer
-from hud.environment.server import DEFAULT_PORT
 from hud.environment.workspace import Mount
 from hud.eval.task import Task
 from hud.eval.taskset import Taskset
@@ -33,6 +32,7 @@ from hud.runtime.core import (
     RuntimeResources,
     RuntimeTPU,
 )
+from hud.runtime.serve import CONTROL_PORT
 from hud.types import Capability
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
@@ -62,7 +62,7 @@ CONTROLLER_ROOT = Path("/controller")
 CONTROLLER_MODULE = "hud.integrations.harbor.env:env"
 MOUNTS_ROOT = Path("/mounts")
 TASK_ROOT = Path("/rootfs")
-RESERVED_PORTS = frozenset({BRIDGE_PORT, VISITOR_PORT, DEFAULT_PORT})
+RESERVED_PORTS = frozenset({BRIDGE_PORT, VISITOR_PORT, CONTROL_PORT})
 IGNORED = shutil.ignore_patterns(
     "__pycache__",
     "*.pyc",
@@ -688,7 +688,7 @@ def adapt(
             "--host",
             "0.0.0.0",  # noqa: S104 - container control channel
             "--port",
-            str(DEFAULT_PORT),
+            str(CONTROL_PORT),
         ]
         for service_name, service in compose_project.services.items():
             depends_on = (service.model_extra or {}).get("depends_on")
