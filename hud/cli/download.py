@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
 import tempfile
 import time
 import uuid
@@ -26,7 +25,7 @@ from rich.progress import (
 from rich.table import Table
 
 from hud.cli import CliError, Result
-from hud.cli.harbor_bundle import DownloadBundle
+from hud.cli.harbor_bundle import BundleError, DownloadBundle
 from hud.cli.tasksets import find_taskset
 from hud.utils.exceptions import HudNetworkError, HudRequestError
 from hud.utils.hud_console import HUDConsole
@@ -199,9 +198,17 @@ def download_command(
     left_out = _request_trial_archives(platform, rollouts)
     left_out_ids = {item.id for item in left_out}
     downloaded_tasks: list[dict[str, str]] = []
-    with tempfile.TemporaryDirectory(prefix="hud-download-") as workdir:
-        bundle_path = Path(workdir) / destination.name
-        with zipfile.ZipFile(bundle_path, "w") as archive:
+    try:
+        archive = zipfile.ZipFile(destination, "x")
+    except FileExistsError as exc:
+        raise CliError(
+            "usage",
+            f"{destination} already exists.",
+            suggestion="Pass --output with a new path.",
+            input={"output": str(destination)},
+        ) from exc
+    try:
+        with tempfile.TemporaryDirectory(prefix="hud-download-") as workdir, archive:
             bundle = DownloadBundle(archive)
             for task in tasks:
                 name = task.external_id or task.name
@@ -232,20 +239,28 @@ def download_command(
                     tarball=_download(grant, Path(workdir)),
                 )
             bundle.finish()
-        if not downloaded_tasks and not bundle.jobs:
-            _print_left_out(left_out)
-            raise CliError("failure", "Nothing could be downloaded, so no zip was written.")
-        size = bundle_path.stat().st_size
-        shutil.move(bundle_path, destination)
+    except BundleError as exc:
+        destination.unlink(missing_ok=True)
+        raise CliError("failure", str(exc), input={"output": str(destination)}) from exc
+    except BaseException:
+        destination.unlink(missing_ok=True)
+        raise
 
+    saved = bool(downloaded_tasks or bundle.jobs)
+    size = destination.stat().st_size if saved else 0
+    if not saved:
+        destination.unlink()
     _print_left_out(left_out)
-    trials = sum(job.trials for job in bundle.jobs)
-    hud_console.success(
-        f"Saved {destination} ({_count(len(downloaded_tasks), 'task')}, "
-        f"{_count(trials, 'trial')}, {decimal(size)})"
-    )
+    if saved:
+        trials = sum(job.trials for job in bundle.jobs)
+        hud_console.success(
+            f"Saved {destination} ({_count(len(downloaded_tasks), 'task')}, "
+            f"{_count(trials, 'trial')}, {decimal(size)})"
+        )
+    else:
+        hud_console.error("Nothing could be downloaded, so no zip was written.")
     payload = {
-        "output": str(destination),
+        "output": str(destination) if saved else None,
         "format": _HARBOR,
         "size_bytes": size,
         "tasks": downloaded_tasks,

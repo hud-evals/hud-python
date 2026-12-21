@@ -264,6 +264,27 @@ def test_what_hud_cannot_convert_is_listed_and_the_rest_is_saved_with_exit_1(
     assert json.loads(files["jobs/nightly-run/result.json"][0])["n_total_trials"] == 1
 
 
+def test_when_nothing_can_be_downloaded_the_reasons_are_returned_and_no_zip_is_written(
+    platform: FakeServices, hud: Hud
+) -> None:
+    stopped = archive(FIRST_TRACE, "stopped", summary="ATIF cannot express this trace")
+    failed = archive(ORACLE_TRACE, "failed", error="The sandbox did not start")
+    platform.route("api", "GET", f"/v2/trace/{FIRST_TRACE}/archive", json=stopped)
+    platform.route("api", "GET", f"/v2/trace/{ORACLE_TRACE}/archive", json=failed)
+
+    result = hud("download", "--job", JOB_ID, "-o", OUTPUT, "--json")
+
+    assert result.exit_code == 1, result
+    assert result.json["output"] is None
+    assert sorted((item["id"], item["reason"]) for item in result.json["left_out"]) == sorted(
+        [
+            (FIRST_TRACE, "ATIF cannot express this trace"),
+            (ORACLE_TRACE, "The sandbox did not start"),
+        ]
+    )
+    assert not (hud.cwd / OUTPUT).exists()
+
+
 @pytest.mark.parametrize(
     ("argv", "task_id", "version_id", "named"),
     [
@@ -329,7 +350,7 @@ def test_a_task_archive_with_an_unsafe_entry_writes_no_zip(
 
     result = hud("download", TASKSET_ID, "-o", OUTPUT, "--json")
 
-    assert result.exit_code != 0, result
+    assert (result.exit_code, result.json["error"]) == (1, "failure"), result
     assert "unsafe.tar.gz" in result.json["message"]
     assert not (hud.cwd / OUTPUT).exists()
 
