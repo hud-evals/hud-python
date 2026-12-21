@@ -25,7 +25,6 @@ dependencies = [
     "keysymdef>=1.2,<2",
     "pillow>=11.0.0,<14",
     "websockets>=15.0.1,<18",
-    "e2b-dockerfile-utils>=0.1.2,<0.2",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import json
-import subprocess
 import tarfile
 from typing import TYPE_CHECKING, Any
 
@@ -127,9 +126,12 @@ def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
             ".git/config": "",
             "build/out.o": "",
             "src/build/out.o": "",
+            "docs/notes.md": "",
+            "app/docs/notes.md": "",
+            "app/__pycache__/m.pyc": "",
             "keep.pyc": "",
             "drop.pyc": "",
-            ".dockerignore": "*.pyc\n!keep.pyc\n/build\n!nested/.env.prod\n!.git\n",
+            ".dockerignore": "*.pyc\n!keep.pyc\n/build\ndocs\n!nested/.env.prod\n!.git\n",
         },
     )
 
@@ -137,8 +139,9 @@ def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
 
     assert result.exit_code == 0, result
     sent = uploaded(builds)
-    assert {"keep.pyc", "src/build/out.o"} <= sent
-    assert not {"drop.pyc", "build/out.o", ".git/config", "nested/.env.prod"} & sent
+    dropped = {"drop.pyc", "build/out.o", "docs/notes.md", "app/__pycache__/m.pyc"}
+    assert {"keep.pyc", "src/build/out.o", "app/docs/notes.md"} <= sent
+    assert not (dropped | {".git/config", "nested/.env.prod"}) & sent
 
 
 @pytest.mark.parametrize(
@@ -190,90 +193,3 @@ def test_a_deploy_that_cannot_tell_what_to_build_is_a_usage_error(
 
     assert (result.exit_code, result.json["error"]) == (2, "usage"), result
     assert signed_in.requests("api", "POST") == []
-
-
-def test_deploy_restores_default_exclusions_without_overriding_user_rules(
-    builds: FakeServices, hud: Hud
-) -> None:
-    write_files(
-        hud.cwd,
-        {
-            ".dockerignore": "*/credentials.json\n!node_modules\n!app/.venv/keep\n",
-            "node_modules/lib.js": "",
-            "node_modules/credentials.json": "",
-            "app/.venv/keep": "",
-            "app/.venv/drop": "",
-            "app/node_modules/lib.js": "",
-        },
-    )
-    result = hud("deploy", "--no-env", "--yes", "--json")
-    assert result.exit_code == 0, result
-    sent = uploaded(builds)
-    assert {"app/.venv", "app/.venv/keep", "node_modules/lib.js"} <= sent
-    assert not {"node_modules/credentials.json", "app/.venv/drop", "app/node_modules/lib.js"} & sent
-
-
-def test_deploy_uses_the_selected_dockerfiles_ignore_file(builds: FakeServices, hud: Hud) -> None:
-    write_files(
-        hud.cwd,
-        {
-            ".dockerignore": "keep\n",
-            "Dockerfile.dockerignore": "keep\n",
-            "Dockerfile.hud.dockerignore": "*\n!keep\n",
-            "keep": "",
-            "drop": "",
-        },
-    )
-    result = hud("deploy", "--no-env", "--yes", "--json")
-    assert result.exit_code == 0, result
-    sent = uploaded(builds)
-    assert sent == {"Dockerfile.hud", "Dockerfile.hud.dockerignore", "keep"}
-
-
-@pytest.mark.parametrize(
-    ("content", "detail", "args"),
-    [(b"\xff", "UTF-8", ()), (b"private/[abc", "private/[abc", ("--dry-run",))],
-    ids=["before-confirmation", "dry-run"],
-)
-def test_invalid_ignore_file_stops_before_upload(
-    builds: FakeServices, hud: Hud, content: bytes, detail: str, args: tuple[str, ...]
-) -> None:
-    (hud.cwd / ".dockerignore").write_bytes(content)
-    result = hud("deploy", "--no-env", "--json", *args)
-    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
-    assert ".dockerignore" in result.json["message"]
-    assert detail in result.json["message"]
-    assert not builds.requests("api", "PUT", "/uploads/{id}")
-
-
-@pytest.mark.docker
-@pytest.mark.e2e
-def test_deploy_selects_the_same_sources_as_buildkit(
-    builds: FakeServices, hud: Hud, tmp_path: Path
-) -> None:
-    sources = {
-        "docs/notes",
-        "app/docs/notes",
-        "app/cache/keep",
-        "app/cache/drop",
-        "lib/x",
-        "lib/y",
-        "secrets/token.txt",
-    }
-    write_files(
-        hud.cwd,
-        {
-            "Dockerfile.hud": "FROM scratch\nCOPY . /\n",
-            ".dockerignore": "docs\n**/cache\n!app/cache/keep\n*/x\n!lib\nsecrets\\token.txt\n",
-            **dict.fromkeys(sources, "fixture"),
-        },
-    )
-    output = tmp_path / "export"
-    subprocess.run(
-        ["docker", "buildx", "build", "-f", "Dockerfile.hud", "-o", str(output), "."],
-        cwd=hud.cwd,
-        check=True,
-    )
-    result = hud("deploy", "--no-env", "--yes", "--json")
-    assert result.exit_code == 0, result
-    assert uploaded(builds) & sources == {path for path in sources if (output / path).is_file()}

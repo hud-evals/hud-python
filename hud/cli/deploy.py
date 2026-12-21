@@ -4,6 +4,7 @@ import ast
 import asyncio
 import json
 import os
+import re
 import sys
 import tarfile
 import tempfile
@@ -32,7 +33,6 @@ from hud.cli import (
     Result,
     parse_key_value,
 )
-from hud.cli.build_context import build_context_entries
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.runtime.core import RuntimeConfig
 from hud.utils.exceptions import HudRequestError
@@ -42,6 +42,22 @@ from hud.utils.platform import Page, PlatformClient
 from hud.utils.process import inherit_environment, run_until_terminated
 
 hud_console = HUDConsole()
+
+SENSITIVE_EXCLUDES = ["**/.git", "**/.env", "**/.env.*", "**/*.env"]
+
+DEFAULT_EXCLUDES = [
+    "**/__pycache__",
+    "**/*.pyc",
+    "**/*.pyo",
+    "**/.venv",
+    "**/venv",
+    "**/node_modules",
+    "**/.mypy_cache",
+    "**/.pytest_cache",
+    "**/.ruff_cache",
+    "**/.DS_Store",
+    "**/Thumbs.db",
+]
 
 _UNSEARCHED_DIRS = {
     ".git",
@@ -101,6 +117,27 @@ class RegistryEnvironment(BaseModel):
                 f"Environment {registry_id} is inaccessible or deleted.",
                 suggestion="Run 'hud sync env <name-or-id>' to link an accessible environment.",
             ) from exc
+
+
+def _dockerignore_re(pattern: str) -> re.Pattern[str]:
+    out = [r"\A"]
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("**", i) and (i == 0 or pattern[i - 1] == "/"):
+            after = i + 2
+            if after == len(pattern):
+                out.append(".*")
+                i = after
+                continue
+            if pattern[after] == "/":
+                out.append("(?:.*/)?")
+                i = after + 1
+                continue
+        char = pattern[i]
+        out.append("[^/]*" if char == "*" else "[^/]" if char == "?" else re.escape(char))
+        i += 1
+    out.append(r"\Z")
+    return re.compile("".join(out))
 
 
 class _BuildUpload(TypedDict):
@@ -333,7 +370,6 @@ def deploy_command(
             raise ValueError(f"Invalid --build-arg format: {flag} (expected KEY=VALUE)")
         parsed_build_args[parsed[0]] = parsed[1]
 
-    context_entries = build_context_entries(env_dir)
     hud_console.info(f"Environment name: {name}")
     if env_file:
         hud_console.info(f"Loading environment variables from {env_file}")
@@ -414,16 +450,36 @@ def deploy_command(
         )
 
     CLI.confirm_or_abort(f"Deploy {name}?", yes=yes, default=True)
-    if dotenv_pending or not yes:
-        context_entries = build_context_entries(env_dir)
     hud_console.progress_message("Creating build context tarball...")
+    dockerignore = env_dir / ".dockerignore"
+    rules: list[tuple[re.Pattern[str], bool]] = []
+    for line in (
+        *DEFAULT_EXCLUDES,
+        *(dockerignore.read_text(encoding="utf-8").splitlines() if dockerignore.is_file() else ()),
+        *SENSITIVE_EXCLUDES,
+    ):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        negate = line.startswith("!")
+        rules.append((_dockerignore_re(line.removeprefix("!").strip("/")), negate))
+
+    def keep(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        path = info.name.strip("/")
+        parts = path.split("/")
+        ignored = False
+        for regex, negate in rules:
+            if any(regex.fullmatch("/".join(parts[:depth])) for depth in range(1, len(parts) + 1)):
+                ignored = not negate
+        return None if ignored else info
+
     fd, temp_name = tempfile.mkstemp(suffix=".tar.gz", prefix="hud-build-context-")
     os.close(fd)
     tarball = Path(temp_name)
     try:
-        with tarfile.open(tarball, "w:gz") as archive:
-            for entry in context_entries:
-                archive.add(entry, arcname=entry.relative_to(env_dir).as_posix(), recursive=False)
+        with tarfile.open(tarball, "w:gz") as tar:
+            for child in env_dir.iterdir():
+                tar.add(child, arcname=child.name, filter=keep)
     except BaseException:
         tarball.unlink(missing_ok=True)
         raise

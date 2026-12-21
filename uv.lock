@@ -376,15 +376,6 @@ wheels = [
 ]
 
 [[package]]
-name = "e2b-dockerfile-utils"
-version = "0.1.2"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/38/a1/a9ed52edfccca5bf234eb59a41b13f91d2bd34017a23ab1b32d5bb95eed7/e2b_dockerfile_utils-0.1.2.tar.gz", hash = "sha256:11cefef300ff4ef3a641d65b0e0be4dab3dc1dc988842c2104809b0385dc52a2", size = 17431, upload-time = "2026-11-13T19:10:34.238Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/79/ec/973456753f7ad91b707124be6cb401dc358c8b71638e4f698ba903ce6c31/e2b_dockerfile_utils-0.1.2-py3-none-any.whl", hash = "sha256:5991ec2e4282372464ad39178580e9bb9a3efba7f396b8859b954b0d81050d40", size = 19900, upload-time = "2026-11-13T19:10:33.282Z" },
-]
-
-[[package]]
 name = "email-validator"
 version = "2.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -621,7 +612,6 @@ source = { editable = "." }
 dependencies = [
     { name = "asyncssh" },
     { name = "cryptography" },
-    { name = "e2b-dockerfile-utils" },
     { name = "fastmcp" },
     { name = "httpx2" },
     { name = "keysymdef" },
@@ -659,7 +649,6 @@ dev = [
 requires-dist = [
     { name = "asyncssh", specifier = ">=2.23.0,<3" },
     { name = "cryptography", specifier = ">=43,<51" },
-    { name = "e2b-dockerfile-utils", specifier = ">=0.1.2,<0.2" },
     { name = "fastmcp", specifier = ">=4.1.2,<4.3" },
     { name = "httpx2", specifier = ">=2.0.0,<3" },
     { name = "keysymdef", specifier = ">=1.2,<2" },
