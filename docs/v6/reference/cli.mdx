@@ -328,24 +328,24 @@ Exit code `1` means the import did not complete; tasks or trials it skipped are 
 without failing the command. See [Harbor import](/platform/harbor-import) for the zip layout, what
 an import creates, the report, and limits.
 
-### `hud export`
+### `hud download`
 
-Export a taskset's tasks and chosen rollouts as one bundle zip:
+Download a taskset's tasks and chosen rollouts as one zip:
 
 ```bash
-hud export tb2                                  # every task of the taskset
-hud export tb2 --job <job-id>                   # its tasks and every rollout of a job
-hud export -r <trace-id> -r <trace-id> -o runs.zip
+hud download tb2                                # every task of the taskset
+hud download tb2 --job <job-id>                 # its tasks and every rollout of a job
+hud download -r <trace-id> -r <trace-id> -o runs.zip
 ```
 
-Only Harbor tasks can be exported for now, as a Harbor bundle; a taskset or rollout of a HUD task
-is refused before anything is exported, with the HUD tasks named. The taskset takes a name or ID.
+Only Harbor tasks can be downloaded for now, as a Harbor bundle; a taskset or rollout of a HUD task
+is refused before anything is downloaded, with the HUD tasks named. The taskset takes a name or ID.
 `--rollout` (`-r`) takes a trace ID and `--job` picks every rollout of a job; both repeat, and a
-rollout picked twice is exported once. The zip is written to `--output`, by default
-`hud-export-<date>-<time>.zip` in the current directory, and an existing file is never
-overwritten. A rollout that has not ended, or a job with one, is refused. Exit code `1` means some tasks or rollouts could not be exported; they are
+rollout picked twice is downloaded once. The zip is written to `--output`, by default
+`hud-download-<date>-<time>.zip` in the current directory, and an existing file is never
+overwritten. A rollout that has not ended, or a job with one, is refused. Exit code `1` means some tasks or rollouts could not be downloaded; they are
 listed with the reason, and the zip holds the rest. See
-[Export from the platform](/v6/experimental/harbor#export-from-the-platform) for the bundle layout.
+[Download from the platform](/v6/experimental/harbor#download-from-the-platform) for the bundle layout.
 
 ### QA checks
 

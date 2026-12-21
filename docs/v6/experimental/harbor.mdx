@@ -1,6 +1,6 @@
 ---
 title: "Harbor interoperability"
-description: "Adapt Harbor tasks into runnable HUD tasksets and Compose artifacts, import Harbor tasks and job runs into HUD, export HUD tasks to Harbor folders, or export Harbor tasks and their rollouts back."
+description: "Adapt Harbor tasks into runnable HUD tasksets and Compose artifacts, import Harbor tasks and job runs into HUD, export HUD tasks to Harbor folders, or download Harbor tasks and their rollouts from the platform."
 icon: "ship"
 tag: "Experimental"
 ---
@@ -14,7 +14,7 @@ contracts. `adapt()` packages Harbor tasks without publishing
 images. `export()` materializes HUD tasks as self-contained Harbor folders.
 `hud harbor import` brings Harbor tasks and the runs Harbor recorded into a HUD
 taskset, to browse and compare them on the platform without running them again.
-`hud export` writes Harbor tasks and their rollouts back out as Harbor task folders and trials.
+`hud download` writes Harbor tasks and their rollouts back out as Harbor task folders and trials.
 
 ## Adapt Harbor tasks
 
@@ -235,15 +235,15 @@ task's setup executes once while exporting `instruction.md` and once when the
 container starts the graded task, so setup must be deterministic for its
 arguments. Randomized state belongs in task arguments.
 
-## Export from the platform
+## Download from the platform
 
-`hud export` writes a taskset's Harbor tasks and chosen rollouts of them as one Harbor
+`hud download` writes a taskset's Harbor tasks and chosen rollouts of them as one Harbor
 bundle zip, the same zip the web app's **Export** downloads:
 
 ```bash
-hud export tb2                                  # every task of the taskset
-hud export tb2 --job <job-id> -o tb2-runs.zip   # its tasks and every rollout of a job
-hud export -r <trace-id> -r <trace-id>          # only those rollouts
+hud download tb2                                # every task of the taskset
+hud download tb2 --job <job-id> -o tb2-runs.zip # its tasks and every rollout of a job
+hud download -r <trace-id> -r <trace-id>        # only those rollouts
 ```
 
 Each task becomes a folder under `tasks/`, named after its external ID or name. Each rollout
@@ -254,15 +254,15 @@ trajectory; a rollout with no conversation steps, such as one run by Harbor's `o
 agent, becomes a trial without a trajectory. The zip imports back with
 `hud harbor import`.
 
-Only Harbor tasks can be exported for now: a taskset or rollout of a HUD task is refused.
-A rollout that has not ended, or a job with one, is refused. Tasks and rollouts HUD cannot export
+Only Harbor tasks can be downloaded for now: a taskset or rollout of a HUD task is refused.
+A rollout that has not ended, or a job with one, is refused. Tasks and rollouts HUD cannot convert
 are left out of the zip and listed with the reason, and the command then exits `1`;
-when nothing can be exported, no zip is written. Exports are cached, so running the
-same export again reuses finished conversions.
+when nothing can be downloaded, no zip is written. Conversions are cached, so running the
+same download again reuses finished ones.
 
-### Export through the REST API
+### Download through the REST API
 
-`hud export` is built on three public endpoints, which a script can call directly with
+`hud download` is built on three public endpoints, which a script can call directly with
 `Authorization: Bearer $HUD_API_KEY`:
 
 | Endpoint | Contract |

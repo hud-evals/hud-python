@@ -20,8 +20,8 @@ from packaging.version import parse as parse_version
 
 from hud.cli import CLI, CliError, Identity, parse_key_value, set_env_values
 from hud.cli.deploy import deploy_command
+from hud.cli.download import download_command
 from hud.cli.eval import eval_command
-from hud.cli.export import export_command
 from hud.cli.harbor import harbor_app
 from hud.cli.init import init_command
 from hud.cli.jobs import cancel_job_command, jobs_app
@@ -316,7 +316,7 @@ app.command(name="init")(init_command)
 app.command(name="serve")(serve_command)
 app.command(name="deploy")(deploy_command)
 app.command(name="eval")(eval_command)
-app.command(name="export")(export_command)
+app.command(name="download")(download_command)
 app.add_typer(task_app, name="task")
 app.add_typer(project_app, name="project")
 app.add_typer(sync_app, name="sync")

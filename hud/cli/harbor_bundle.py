@@ -97,7 +97,7 @@ class JobFolder:
     trials: int = 0
 
 
-class ExportBundle:
+class DownloadBundle:
     """Writes HUD task and rollout archives into one Harbor bundle zip."""
 
     def __init__(self, archive: zipfile.ZipFile) -> None:

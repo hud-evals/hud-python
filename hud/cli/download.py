@@ -26,7 +26,7 @@ from rich.progress import (
 from rich.table import Table
 
 from hud.cli import CliError, Result
-from hud.cli.harbor_bundle import ExportBundle
+from hud.cli.harbor_bundle import DownloadBundle
 from hud.cli.tasksets import find_taskset
 from hud.utils.exceptions import HudNetworkError, HudRequestError
 from hud.utils.hud_console import HUDConsole
@@ -139,45 +139,45 @@ class _LeftOut:
     reason: str
 
 
-def export_command(
-    taskset: str | None = typer.Argument(None, help="Taskset name or ID whose tasks to export"),
+def download_command(
+    taskset: str | None = typer.Argument(None, help="Taskset name or ID whose tasks to download"),
     rollout_ids: list[str] = typer.Option(
-        [], "--rollout", "-r", help="Rollout (trace) ID to export (repeatable)"
+        [], "--rollout", "-r", help="Rollout (trace) ID to download (repeatable)"
     ),
     jobs: list[str] = typer.Option(
-        [], "--job", "-j", help="Job ID whose rollouts to export (repeatable)"
+        [], "--job", "-j", help="Job ID whose rollouts to download (repeatable)"
     ),
     output: Path | None = typer.Option(
         None,
         "--output",
         "-o",
-        help="Zip to write. Defaults to hud-export-<date>-<time>.zip in this directory.",
+        help="Zip to write. Defaults to hud-download-<date>-<time>.zip in this directory.",
     ),
 ) -> Any:
-    """Export a taskset's tasks and chosen rollouts as one bundle zip.
+    """Download a taskset's tasks and chosen rollouts as one zip.
 
-    Only Harbor tasks can be exported for now, as a Harbor bundle, the same
+    Only Harbor tasks can be downloaded for now, as a Harbor bundle, the same
     zip the web app's Export downloads. Each task becomes a folder under tasks/.
     Each rollout is converted to a Harbor trial on HUD and filed under jobs/, in
     a folder named for its job (hud-export for rollouts without a job); a rollout
     run by Harbor's oracle agent becomes a trial without a trajectory. --job
     picks every rollout of a job. A taskset or rollout of a HUD task is refused.
-    Tasks and rollouts HUD cannot export are left out and listed, and the
+    Tasks and rollouts HUD cannot convert are left out and listed, and the
     command then exits 1.
 
     Examples:
-        hud export tb2                         # every task of the taskset
-        hud export tb2 --job <job-id>          # its tasks and a job's rollouts
-        hud export -r <trace-id> -r <trace-id> -o runs.zip
-        hud export tb2 --json
+        hud download tb2                       # every task of the taskset
+        hud download tb2 --job <job-id>        # its tasks and a job's rollouts
+        hud download -r <trace-id> -r <trace-id> -o runs.zip
+        hud download tb2 --json
     """
     if taskset is None and not rollout_ids and not jobs:
         raise CliError(
             "usage",
-            "Nothing to export.",
+            "Nothing to download.",
             suggestion="Pass a taskset, --rollout <trace-id>, --job <job-id>, or a mix.",
         )
-    destination = output or Path(datetime.now().strftime("hud-export-%Y-%m-%d-%H%M%S.zip"))
+    destination = output or Path(datetime.now().strftime("hud-download-%Y-%m-%d-%H%M%S.zip"))
     if destination.exists():
         raise CliError(
             "usage",
@@ -191,18 +191,18 @@ def export_command(
     if not tasks and not rollouts:
         raise CliError(
             "not_found",
-            "Nothing to export: the selection has no tasks and no rollouts.",
+            "Nothing to download: the selection has no tasks and no rollouts.",
             input={"taskset": taskset, "jobs": jobs},
         )
     _require_harbor(platform, tasks, rollouts)
 
     left_out = _request_trial_archives(platform, rollouts)
     left_out_ids = {item.id for item in left_out}
-    exported_tasks: list[dict[str, str]] = []
-    with tempfile.TemporaryDirectory(prefix="hud-export-") as workdir:
+    downloaded_tasks: list[dict[str, str]] = []
+    with tempfile.TemporaryDirectory(prefix="hud-download-") as workdir:
         bundle_path = Path(workdir) / destination.name
         with zipfile.ZipFile(bundle_path, "w") as archive:
-            bundle = ExportBundle(archive)
+            bundle = DownloadBundle(archive)
             for task in tasks:
                 name = task.external_id or task.name
                 try:
@@ -213,14 +213,16 @@ def export_command(
                     left_out.append(_LeftOut("task", task.id, name, exc.message))
                     continue
                 folder = bundle.add_task(name, _download(grant, Path(workdir)))
-                exported_tasks.append({"task_id": task.id, "folder": folder})
+                downloaded_tasks.append({"task_id": task.id, "folder": folder})
             for rollout in rollouts:
                 if rollout.trace.id in left_out_ids:
                     continue
                 current = platform.get(f"/trace/{rollout.trace.id}/archive", _TraceArchive)
                 grant = current.archive if current.status == "completed" else None
                 if grant is None:
-                    reason = _archive_reason(current) or "The export restarted before its download"
+                    reason = (
+                        _archive_reason(current) or "The conversion restarted before its download"
+                    )
                     left_out.append(_LeftOut("rollout", rollout.trace.id, rollout.job_name, reason))
                     continue
                 bundle.add_trial(
@@ -230,23 +232,23 @@ def export_command(
                     tarball=_download(grant, Path(workdir)),
                 )
             bundle.finish()
-        if not exported_tasks and not bundle.jobs:
+        if not downloaded_tasks and not bundle.jobs:
             _print_left_out(left_out)
-            raise CliError("failure", "Nothing could be exported, so no zip was written.")
+            raise CliError("failure", "Nothing could be downloaded, so no zip was written.")
         size = bundle_path.stat().st_size
         shutil.move(bundle_path, destination)
 
     _print_left_out(left_out)
     trials = sum(job.trials for job in bundle.jobs)
     hud_console.success(
-        f"Saved {destination} ({_count(len(exported_tasks), 'task')}, "
+        f"Saved {destination} ({_count(len(downloaded_tasks), 'task')}, "
         f"{_count(trials, 'trial')}, {decimal(size)})"
     )
     payload = {
         "output": str(destination),
         "format": _HARBOR,
         "size_bytes": size,
-        "tasks": exported_tasks,
+        "tasks": downloaded_tasks,
         "jobs": [
             {"job_id": job.job_id, "folder": job.folder, "trials": job.trials}
             for job in bundle.jobs
@@ -288,7 +290,7 @@ def _rollout(platform: PlatformClient, trace_id: str) -> _Rollout:
         raise CliError(
             "conflict",
             f"Rollout {info.id} has not ended.",
-            suggestion="Export the rollout once it ends, or cancel it.",
+            suggestion="Download the rollout once it ends, or cancel it.",
             input={"rollout": trace_id},
         )
     job = _JobRecord(id=info.job_id, name=info.job_name) if info.job_id else None
@@ -306,7 +308,7 @@ def _job_rollouts(platform: PlatformClient, job_id: str) -> list[_Rollout]:
         raise CliError(
             "conflict",
             f"Job {job.name or job.id} has {len(live)} rollouts that have not ended.",
-            suggestion="Export the job once its rollouts end, or cancel them.",
+            suggestion="Download the job once its rollouts end, or cancel them.",
             input={"job": job_id},
         )
     return [_Rollout(job, trace) for trace in traces]
@@ -348,9 +350,9 @@ def _require_harbor(
     more = len(hud_tasks) - _NAMES_SHOWN
     raise CliError(
         "usage",
-        f"Only Harbor tasks can be exported for now, and {_count(len(hud_tasks), 'HUD task')} "
+        f"Only Harbor tasks can be downloaded for now, and {_count(len(hud_tasks), 'HUD task')} "
         f"would be included: {shown}{f' and {more} more' if more > 0 else ''}.",
-        suggestion="Export a taskset or rollouts of Harbor tasks.",
+        suggestion="Download a taskset or rollouts of Harbor tasks.",
         input={"hud_tasks": hud_tasks},
     )
 
@@ -385,7 +387,7 @@ def _request_trial_archives(platform: PlatformClient, rollouts: list[_Rollout]) 
                     "timeout",
                     f"{len(pending)} rollouts were still converting after "
                     f"{_ARCHIVE_TIMEOUT_SECONDS // 60} minutes.",
-                    suggestion="Run the export again; finished conversions are reused.",
+                    suggestion="Run the download again; finished conversions are reused.",
                 )
             time.sleep(_ARCHIVE_POLL_SECONDS)
             for trace_id in pending:
@@ -403,11 +405,11 @@ def _ended(archive: _TraceArchive) -> bool:
 
 def _archive_reason(archive: _TraceArchive) -> str | None:
     if archive.status == "completed":
-        return None if archive.archive else "The export finished without a download link"
+        return None if archive.archive else "The conversion finished without a download link"
     if archive.status == "stopped":
         return archive.summary or "HUD cannot express this rollout as a Harbor trial"
     if archive.status in {"failed", "cancelled"}:
-        return archive.error or f"The export was {archive.status}"
+        return archive.error or f"The conversion was {archive.status}"
     return None
 
 
@@ -442,10 +444,12 @@ def _download(grant: _Grant, workdir: Path) -> Path:
     if received != grant.size_bytes:
         raise HudNetworkError(
             f"{grant.filename} downloaded {received} of {grant.size_bytes} bytes; run the "
-            "export again"
+            "download again"
         )
     if grant.sha256 is not None and digest.hexdigest() != grant.sha256:
-        raise HudNetworkError(f"{grant.filename} does not match its checksum; run the export again")
+        raise HudNetworkError(
+            f"{grant.filename} does not match its checksum; run the download again"
+        )
     return path
 
 

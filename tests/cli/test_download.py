@@ -186,7 +186,7 @@ def bundle(path: Path) -> dict[str, tuple[bytes, int]]:
 def test_tasks_and_a_jobs_rollouts_are_written_as_one_harbor_bundle(
     platform: FakeServices, hud: Hud
 ) -> None:
-    result = hud("export", TASKSET_ID, "--job", JOB_ID, "-o", OUTPUT, "--json")
+    result = hud("download", TASKSET_ID, "--job", JOB_ID, "-o", OUTPUT, "--json")
 
     assert result.exit_code == 0, result
     files = bundle(hud.cwd / OUTPUT)
@@ -218,7 +218,7 @@ def test_chosen_rollouts_are_filed_under_their_job_or_hud_export(
     platform.route("api", "GET", f"/v2/trace/{ORACLE_TRACE}/info", json=jobless)
 
     result = hud(
-        "export", "-r", FIRST_TRACE, "-r", ORACLE_TRACE, "-r", FIRST_TRACE, "-o", OUTPUT, "--json"
+        "download", "-r", FIRST_TRACE, "-r", ORACLE_TRACE, "-r", FIRST_TRACE, "-o", OUTPUT, "--json"
     )
 
     assert result.exit_code == 0, result
@@ -236,7 +236,7 @@ def test_chosen_rollouts_are_filed_under_their_job_or_hud_export(
     assert platform.requests("api", "GET", "/v2/jobs/{id}") == []
 
 
-def test_what_hud_cannot_export_is_listed_and_the_rest_is_saved_with_exit_1(
+def test_what_hud_cannot_convert_is_listed_and_the_rest_is_saved_with_exit_1(
     platform: FakeServices, hud: Hud
 ) -> None:
     platform.route(
@@ -249,7 +249,7 @@ def test_what_hud_cannot_export_is_listed_and_the_rest_is_saved_with_exit_1(
     stopped = archive(ORACLE_TRACE, "stopped", summary="ATIF cannot express this trace")
     platform.route("api", "GET", f"/v2/trace/{ORACLE_TRACE}/archive", json=stopped)
 
-    result = hud("export", TASKSET_ID, "--job", JOB_ID, "-o", OUTPUT, "--json")
+    result = hud("download", TASKSET_ID, "--job", JOB_ID, "-o", OUTPUT, "--json")
 
     assert result.exit_code == 1, result
     assert sorted(
@@ -273,7 +273,7 @@ def test_what_hud_cannot_export_is_listed_and_the_rest_is_saved_with_exit_1(
     ],
     ids=["taskset", "job", "rollout"],
 )
-def test_hud_tasks_are_refused_before_anything_is_exported(
+def test_hud_tasks_are_refused_before_anything_is_downloaded(
     argv: list[str],
     task_id: str,
     version_id: str,
@@ -283,7 +283,7 @@ def test_hud_tasks_are_refused_before_anything_is_exported(
 ) -> None:
     platform.route("api", "GET", f"/v2/tasks/{task_id}/versions/{version_id}", json=version(None))
 
-    result = hud("export", *argv, "-o", OUTPUT, "--json")
+    result = hud("download", *argv, "-o", OUTPUT, "--json")
 
     assert (result.exit_code, result.json["error"]) == (2, "usage"), result
     assert result.json["input"] == {"hud_tasks": [named]}
@@ -293,14 +293,16 @@ def test_hud_tasks_are_refused_before_anything_is_exported(
 
 
 @pytest.mark.parametrize("flag", ["--job", "--rollout"])
-def test_a_rollout_still_running_exports_nothing(
+def test_a_rollout_still_running_downloads_nothing(
     flag: str, platform: FakeServices, hud: Hud
 ) -> None:
     running = rollout(FIRST_TRACE, "running", "2026-12-15T10:05:00Z")
     platform.route("api", "GET", f"/v2/jobs/{JOB_ID}/traces", json=page([running]))
     platform.route("api", "GET", f"/v2/trace/{FIRST_TRACE}/info", json=running)
 
-    result = hud("export", flag, JOB_ID if flag == "--job" else FIRST_TRACE, "-o", OUTPUT, "--json")
+    result = hud(
+        "download", flag, JOB_ID if flag == "--job" else FIRST_TRACE, "-o", OUTPUT, "--json"
+    )
 
     assert (result.exit_code, result.json["error"]) == (1, "conflict"), result
     assert platform.requests("api", "POST", "/v2/trace/archives") == []
@@ -325,7 +327,7 @@ def test_a_task_archive_with_an_unsafe_entry_writes_no_zip(
         json=grant(platform, "unsafe.tar.gz", task_archive),
     )
 
-    result = hud("export", TASKSET_ID, "-o", OUTPUT, "--json")
+    result = hud("download", TASKSET_ID, "-o", OUTPUT, "--json")
 
     assert result.exit_code != 0, result
     assert "unsafe.tar.gz" in result.json["message"]
@@ -335,7 +337,7 @@ def test_a_task_archive_with_an_unsafe_entry_writes_no_zip(
 def test_an_existing_output_is_not_overwritten(platform: FakeServices, hud: Hud) -> None:
     (hud.cwd / OUTPUT).write_bytes(b"keep")
 
-    result = hud("export", TASKSET_ID, "-o", OUTPUT, "--json")
+    result = hud("download", TASKSET_ID, "-o", OUTPUT, "--json")
 
     assert (result.exit_code, result.json["error"]) == (2, "usage"), result
     assert (hud.cwd / OUTPUT).read_bytes() == b"keep"
