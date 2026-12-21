@@ -216,6 +216,21 @@ are left out of the zip and listed with the reason, and the command then exits `
 when nothing can be exported, no zip is written. Exports are cached, so running the
 same export again reuses finished conversions.
 
+### Export through the REST API
+
+`hud export` is built on three public endpoints, which a script can call directly with
+`Authorization: Bearer $HUD_API_KEY`:
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /v2/tasks/{task_id}/archive` | Signed download of a task version's source archive, the Harbor task folder as a `.tar.gz`. `?version=` picks a version number and defaults to the latest. `409` when the version has no build, or its build stored no source archive. |
+| `POST /v2/trace/archives` | Body `{"trace_ids": [...]}` with 1 to 100 ended rollouts. Starts converting each rollout to a Harbor trial, reusing a finished conversion that is still current, and returns every archive in request order. `409` when any of them has not ended. |
+| `GET /v2/trace/{trace_id}/archive` | The rollout's archive and its `status`: `queued`, `starting`, `running` or `cancelling` while it converts, then `completed`, `stopped`, `failed` or `cancelled`. Once `completed`, `archive` is the signed download of the trial as a `.tar.gz`. |
+
+A signed download is a `StorageGrant`: send a `GET` to its `url` with exactly the `headers`
+it lists, before `expires_at`, and check the bytes against `size_bytes` and, when present,
+`sha256`. The [OpenAPI reference](https://api.hud.ai/docs) has the full schemas.
+
 ## Validate the mapping
 
 Run each Harbor task's `solution/solve.sh` against the adapted artifact before
