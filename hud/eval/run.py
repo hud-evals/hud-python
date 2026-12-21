@@ -20,9 +20,7 @@ from typing import (
     get_type_hints,
 )
 
-from hud.capabilities.base import Capability
 from hud.environment.client import connect
-from hud.graders.base import Grade
 from hud.telemetry.context import (
     get_current_trace_id,
     get_mcp_trace_id,
@@ -30,7 +28,16 @@ from hud.telemetry.context import (
 )
 from hud.telemetry.exporter import export
 from hud.telemetry.span import normalize_trace_id
-from hud.types import Observation, PromptMessage, Step, TaskCall, TextContent, Trace
+from hud.types import (
+    Capability,
+    Grade,
+    Observation,
+    PromptMessage,
+    Step,
+    TaskCall,
+    TextContent,
+    Trace,
+)
 from hud.utils.futures import report_failure
 from hud.utils.time import now_iso
 
@@ -41,8 +48,8 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
     from hud.agents.base import Agent
-    from hud.environment.env import Setup
     from hud.runtime.core import Provider, RuntimeConfig
+    from hud.types import Setup
     from hud.utils.serialization import JsonObject
 
     from .task import Task

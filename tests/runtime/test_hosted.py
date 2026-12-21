@@ -7,10 +7,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from hud import Task, Taskset
-from hud.agents import PiAgent
+from hud.agents import AgentType, PiAgent
 from hud.agents.types import PiConfig
 from hud.runtime import HostedRuntime
-from hud.types import AgentType
 from tests.conftest import eventually
 from tests.fixtures.services import Reply
 

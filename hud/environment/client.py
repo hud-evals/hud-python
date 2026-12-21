@@ -10,11 +10,10 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, final
 from urllib.parse import urlsplit, urlunsplit
 
-from hud.graders.base import Grade
 from hud.runtime.dial import dialer
+from hud.types import Grade, Setup
 from hud.utils.futures import settle
 
-from .env import Setup
 from .streams import splice
 from .wire import (
     CONTROL_FRAME_LIMIT_BYTES,
@@ -36,10 +35,9 @@ if TYPE_CHECKING:
 
     from pydantic import BaseModel
 
-    from hud.capabilities.base import Capability
     from hud.runtime.core import Runtime
     from hud.runtime.dial import Streams
-    from hud.types import Observation, Trace
+    from hud.types import Capability, Observation, Trace
 
     from .wire import Result
 

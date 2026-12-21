@@ -5,8 +5,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from hud import Taskset
+from hud.agents import AgentType
 from hud.runtime import LocalRuntime
-from hud.types import AgentType
 from tests.fixtures.envs import source
 
 if TYPE_CHECKING:

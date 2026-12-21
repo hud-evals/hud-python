@@ -6,17 +6,11 @@ import inspect
 import logging
 import types
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, TypeVar, cast, final
+from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, TypeVar, cast
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    field_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field
 
-from hud.capabilities.base import Capability
-from hud.types import PromptMessage, TextContent
+from hud.types import Capability
 
 from .file_tracker import OBSERVATION
 from .workspace import Workspace
@@ -49,31 +43,6 @@ class Answer(BaseModel, Generic[T]):
 
     content: T = Field(description="The parsed structured answer")
     raw: str = Field(default="", description="Original answer string before parsing")
-
-
-@final
-class Setup(BaseModel):
-    """What a run's setup hands it: the prompt and the run's capabilities."""
-
-    model_config = ConfigDict(frozen=True)
-
-    prompt: list[PromptMessage]
-    capabilities: list[Capability] = Field(default_factory=list)
-
-    def __init__(
-        self,
-        prompt: str | Sequence[PromptMessage],
-        *,
-        capabilities: Sequence[Capability] = (),
-    ) -> None:
-        super().__init__(prompt=prompt, capabilities=list(capabilities))
-
-    @field_validator("prompt", mode="before")
-    @classmethod
-    def _text_prompt(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            return [PromptMessage(role="user", content=TextContent(type="text", text=value))]
-        return value
 
 
 def _parameter_signature(func: types.FunctionType) -> inspect.Signature:

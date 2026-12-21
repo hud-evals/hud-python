@@ -9,9 +9,9 @@ from fastmcp.client.auth import BearerAuth
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 
 from hud.telemetry.context import TRACE_ID_META_KEY, get_current_trace_id
-from hud.types import Tool, ToolResult
+from hud.types import Capability, Tool, ToolResult
 
-from .base import Capability, CapabilityClient
+from .base import CapabilityClient
 
 
 class MCPClient(CapabilityClient):

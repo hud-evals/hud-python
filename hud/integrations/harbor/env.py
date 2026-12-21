@@ -15,13 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from hud.capabilities.base import Capability
 from hud.environment.egress import ANY_HOST
 from hud.environment.env import Environment
 from hud.environment.session import session_state_dir
 from hud.environment.workspace import Mount, Workspace
-from hud.graders.base import Grade
 from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
+from hud.types import Capability, Grade
 from hud.utils.process import (
     ProcessResult,
     create_process_group_exec,

@@ -14,9 +14,12 @@ from pydantic_core import to_jsonable_python
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from hud.types import Capability
+
     from .connection import Connection
 
-from .base import Capability, CapabilityClient
+
+from .base import CapabilityClient
 
 SSH_RECONNECT_ATTEMPTS = 3
 SSH_RECONNECT_BASE_DELAY_S = 0.25

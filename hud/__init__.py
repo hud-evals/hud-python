@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from .environment.env import Environment, Setup
+from .environment.env import Environment
 from .eval.job import Job
 from .eval.run import Run
 from .eval.task import Task
 from .eval.taskset import Taskset
-from .graders.base import Grade
-from .types import Trace
+from .types import Grade, Setup, Trace
 from .version import __version__
 
 __all__ = [

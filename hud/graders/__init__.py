@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .base import Grader, SubScore
+from hud.types import SubScore
+
+from .base import Grader
 from .bash import BashGrader
 from .combine import combine
 from .judge import LLMJudgeGrader

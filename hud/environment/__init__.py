@@ -6,7 +6,7 @@ from typing import Any
 
 from hud.utils.modules import iter_modules
 
-from .env import Answer, Environment, Setup
+from .env import Answer, Environment
 from .wire import HudProtocolError, error, read_frame, reply, send_frame
 from .workspace import Mount, Workspace
 
@@ -68,7 +68,6 @@ __all__ = [
     "Answer",
     "HudProtocolError",
     "Mount",
-    "Setup",
     "Workspace",
     "error",
     "load_environment",

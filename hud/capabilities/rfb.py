@@ -16,10 +16,12 @@ from keysymdef import keysymdef
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
-from .base import Capability, CapabilityClient
+from .base import CapabilityClient
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+
+    from hud.types import Capability
 
 LOGGER = logging.getLogger("hud.capabilities.rfb")
 

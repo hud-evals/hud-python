@@ -10,8 +10,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model
 
-from hud.capabilities.base import Capability
 from hud.environment import load_environment
+from hud.types import Capability
 from hud.utils.futures import settle
 from hud.utils.process import run_until_terminated
 
@@ -41,9 +41,9 @@ from .wire import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Coroutine
 
-    from hud.graders.base import Grade
+    from hud.types import Grade, Setup
 
-    from .env import Environment, Setup, TaskTemplate
+    from .env import Environment, TaskTemplate
 
 LOGGER = logging.getLogger("hud.environment.server")
 

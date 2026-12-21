@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .base import Capability, CapabilityClient
+from hud.types import Capability
+
+from .base import CapabilityClient
 from .connection import Connection
 from .mcp import MCPClient
 from .rfb import RFBClient

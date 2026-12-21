@@ -141,7 +141,6 @@ lint.ignore = [
 "hud/runtime/modal.py" = ["PLC0415"]
 "tests/conftest.py" = ["PLC0415"]
 "tests/runtime/test_runtimes.py" = ["PLC0415"]
-"hud/types.py" = ["PLC0415"]
 "hud/environment/__init__.py" = ["PLC0415"]
 "hud/environment/env.py" = ["PLC0415"]
 "hud/eval/task.py" = ["PLC0415"]

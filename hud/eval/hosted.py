@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING, Any, NotRequired, cast
 
 from typing_extensions import TypedDict
 
-from hud.types import AgentType, Grade, Step, Trace
+from hud.agents import AgentType
+from hud.types import Grade, Step, Trace
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 

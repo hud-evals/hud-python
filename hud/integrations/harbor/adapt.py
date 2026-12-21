@@ -14,7 +14,6 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic_core import to_jsonable_python
 
-from hud.capabilities.base import Capability
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, VISITOR_PORT, Peer
 from hud.environment.server import DEFAULT_PORT
 from hud.environment.workspace import Mount
@@ -34,6 +33,7 @@ from hud.runtime.core import (
     RuntimeResources,
     RuntimeTPU,
 )
+from hud.types import Capability
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
 

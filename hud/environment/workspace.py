@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any, Literal
 import asyncssh
 from pydantic import TypeAdapter
 
-from hud.capabilities.base import Capability
 from hud.capabilities.connection import Connection
 from hud.capabilities.ssh import PROCESS_CONNECTIONS_REQUEST
 from hud.environment.egress import (
@@ -46,6 +45,7 @@ from hud.environment.namespace import (
 )
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
 from hud.environment.streams import forward_output
+from hud.types import Capability
 from hud.utils.process import (
     ProcessGroup,
     ProcessOutput,

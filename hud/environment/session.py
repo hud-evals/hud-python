@@ -9,12 +9,11 @@ from typing import TYPE_CHECKING, Any, final
 
 from pydantic import TypeAdapter, ValidationError
 
-from hud.graders.base import Grade
 from hud.runtime.sessions import session_dir
-from hud.types import Observation
+from hud.types import Grade, Observation, Setup
 from hud.utils.time import now_iso
 
-from .env import Answer, Setup, current_session_id
+from .env import Answer, current_session_id
 from .wire import HudProtocolError, validation_problems
 
 if TYPE_CHECKING:
@@ -24,7 +23,7 @@ if TYPE_CHECKING:
     )
     from pathlib import PurePosixPath
 
-    from hud.capabilities.base import Capability
+    from hud.types import Capability
 
     from .env import Environment, TaskTemplate
 

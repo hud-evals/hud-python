@@ -1,102 +1,38 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import sys
 import uuid
 from dataclasses import dataclass
-from enum import StrEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias, final
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias, cast, final
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import (
+    AliasChoices,
     AnyUrl,
     BaseModel,
     ConfigDict,
     Field,
     JsonValue,
+    SerializationInfo,
     SerializeAsAny,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
     model_validator,
 )
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 from typing_extensions import TypeVar
 
-from hud.graders.base import Grade
 from hud.utils.serialization import JsonObject
 from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from hud.agents.base import Agent
-    from hud.agents.types import AgentConfig
+    from collections.abc import Callable, Sequence
 
 T = TypeVar("T")
-
-
-class AgentType(StrEnum):
-    CLAUDE = "claude"
-    CLAUDE_CLI = "claude_cli"
-    CODEX_CLI = "codex_cli"
-    OPENAI = "openai"
-    GEMINI = "gemini"
-    OPENAI_COMPATIBLE = "openai_compatible"
-    PI = "pi"
-    NOOP = "noop"
-
-    @property
-    def calls_model(self) -> bool:
-        """Whether the agent needs a model."""
-        return self is not AgentType.NOOP
-
-    @property
-    def cls(self) -> type[Agent]:
-        match self:
-            case AgentType.CLAUDE | AgentType.CLAUDE_CLI:
-                from hud.agents.claude.cli.agent import ClaudeCLIAgent
-
-                return ClaudeCLIAgent
-            case AgentType.OPENAI | AgentType.CODEX_CLI:
-                from hud.agents.codex.agent import CodexCLIAgent
-
-                return CodexCLIAgent
-            case AgentType.OPENAI_COMPATIBLE | AgentType.PI:
-                from hud.agents.pi.agent import PiAgent
-
-                return PiAgent
-            case AgentType.NOOP:
-                from hud.agents.noop import NoopAgent
-
-                return NoopAgent
-            case AgentType.GEMINI:
-                raise ValueError(_NO_GEMINI_AGENT)
-
-    @property
-    def config_cls(self) -> type[AgentConfig]:
-        """The agent's config class, without importing the agent."""
-        from hud.agents.types import ClaudeCLIConfig, CodexCLIConfig, NoopConfig, PiConfig
-
-        match self:
-            case AgentType.CLAUDE | AgentType.CLAUDE_CLI:
-                return ClaudeCLIConfig
-            case AgentType.OPENAI | AgentType.CODEX_CLI:
-                return CodexCLIConfig
-            case AgentType.OPENAI_COMPATIBLE | AgentType.PI:
-                return PiConfig
-            case AgentType.NOOP:
-                return NoopConfig
-            case AgentType.GEMINI:
-                raise ValueError(_NO_GEMINI_AGENT)
-
-    @classmethod
-    def of(cls, agent: object) -> AgentType | None:
-        """The agent type ``agent`` is an instance of, or ``None``."""
-        for agent_type in (cls.CLAUDE_CLI, cls.CODEX_CLI, cls.PI, cls.NOOP):
-            if isinstance(agent, agent_type.cls):
-                return agent_type
-        return None
-
-
-_NO_GEMINI_AGENT = (
-    "agent type 'gemini' has no agent in this hud release; the Gemini CLI agent it will run "
-    "is not available yet"
-)
 
 
 class TextContent(BaseModel):
@@ -151,6 +87,170 @@ ContentBlock: TypeAlias = (
 class PromptMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: ContentBlock
+
+
+ClientT_co = TypeVar("ClientT_co", covariant=True, default=Any)
+
+
+def _normalize_url(url: str, *, default_scheme: str, default_port: int | None) -> str:
+    s = url if "://" in url else f"{default_scheme}://{url}"
+    parts = urlsplit(s)
+    if parts.scheme == "":
+        raise ValueError(f"invalid URL (no scheme): {url!r}")
+    if parts.hostname is None:
+        raise ValueError(f"invalid URL (no host): {url!r}")
+    if parts.port is None and default_port is not None:
+        userinfo = f"{parts.netloc.rpartition('@')[0]}@" if "@" in parts.netloc else ""
+        hostname = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+        return urlunsplit(
+            (
+                parts.scheme,
+                f"{userinfo}{hostname}:{default_port}",
+                parts.path,
+                parts.query,
+                parts.fragment,
+            )
+        )
+    return s
+
+
+@pydantic_dataclass(frozen=True)
+class Capability(Generic[ClientT_co]):
+    name: str
+    protocol: str
+    url: str
+    params: dict[str, Any] = Field(default_factory=dict)
+    env_url: str = ""
+    observations: dict[str, str] = Field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.env_url:
+            object.__setattr__(self, "env_url", self.url)
+        if self.protocol == "mcp" and "transport" not in self.params:
+            scheme = urlsplit(self.url).scheme
+            transport = "websocket" if scheme in {"ws", "wss"} else "streamable-http"
+            object.__setattr__(self, "params", {**self.params, "transport": transport})
+
+    @model_serializer
+    def _as_published(self) -> dict[str, Any]:
+        published: dict[str, Any] = {
+            "name": self.name,
+            "protocol": self.protocol,
+            "url": self.env_url,
+            "params": self.params,
+        }
+        if self.observations:
+            published["observations"] = self.observations
+        return published
+
+    @classmethod
+    def ssh(
+        cls,
+        *,
+        name: str = "shell",
+        url: str,
+        user: str = "agent",
+        host_pubkey: str,
+        client_key: str | None = None,
+        client_key_path: str | os.PathLike[str] | None = None,
+        shell: str | None = None,
+        cwd: str | None = None,
+        isolation: Literal["bwrap", "none"] | None = None,
+        process_connections: bool = False,
+    ) -> Capability:
+        """``ssh``: an SSH daemon with publickey auth."""
+        normalized = _normalize_url(url, default_scheme="ssh", default_port=22)
+        if shell is None:
+            shell = "cmd" if sys.platform == "win32" else "bash"
+        params: dict[str, Any] = {"user": user, "host_pubkey": host_pubkey, "shell": shell}
+        if client_key is not None:
+            params["client_key"] = client_key
+        if client_key_path is not None:
+            params["client_key_path"] = os.fspath(client_key_path)
+        if cwd is not None:
+            params["cwd"] = cwd
+        if isolation is not None:
+            params["isolation"] = isolation
+        if process_connections:
+            params["process_connections"] = True
+        return Capability(name=name, protocol="ssh", url=normalized, params=params)
+
+    @classmethod
+    def rfb(
+        cls,
+        *,
+        name: str = "screen",
+        url: str,
+        password: str | None = None,
+        display: int = 0,
+    ) -> Capability:
+        """``rfb``: a VNC/RFB server; a URL without a port gets ``5900 + display``."""
+        normalized = _normalize_url(url, default_scheme="rfb", default_port=5900 + display)
+        params: dict[str, Any] = {"display": display}
+        if password is not None:
+            params["password"] = password
+        return Capability(name=name, protocol="rfb", url=normalized, params=params)
+
+    @classmethod
+    def mcp(
+        cls,
+        *,
+        name: str = "tools",
+        url: str,
+        auth_token: str | None = None,
+        transport: Literal["sse", "streamable-http", "websocket"] | None = None,
+    ) -> Capability:
+        m = re.match(r"^([a-zA-Z][a-zA-Z0-9+\-.]*):", url)
+        if m and "://" not in url:
+            raise ValueError(
+                f"mcp: only ws/wss/http/https URLs are supported, got {m.group(1)!r}",
+            )
+        normalized = _normalize_url(url, default_scheme="ws", default_port=None)
+        scheme = urlsplit(normalized).scheme
+        if scheme not in {"ws", "wss", "http", "https"}:
+            raise ValueError(
+                f"mcp: only ws/wss/http/https URLs are supported, got {scheme!r}",
+            )
+        if transport == "websocket" and scheme not in {"ws", "wss"}:
+            raise ValueError("mcp websocket transport requires a ws:// or wss:// URL")
+        if transport in {"sse", "streamable-http"} and scheme not in {"http", "https"}:
+            raise ValueError(f"mcp {transport} transport requires an http:// or https:// URL")
+        if transport is None:
+            transport = "websocket" if scheme in {"ws", "wss"} else "streamable-http"
+        normalized = _normalize_url(
+            normalized,
+            default_scheme="ws",
+            default_port=443 if scheme in {"https", "wss"} else 80,
+        )
+        params: dict[str, Any] = {"transport": transport}
+        if auth_token is not None:
+            params["auth_token"] = auth_token
+        return Capability(name=name, protocol="mcp", url=normalized, params=params)
+
+
+@final
+class Setup(BaseModel):
+    """What a run's setup hands it: the prompt and the run's capabilities."""
+
+    model_config = ConfigDict(frozen=True)
+
+    prompt: list[PromptMessage]
+    capabilities: list[Capability] = Field(default_factory=list)
+
+    def __init__(
+        self,
+        prompt: str | Sequence[PromptMessage],
+        *,
+        capabilities: Sequence[Capability] = (),
+    ) -> None:
+        super().__init__(prompt=prompt, capabilities=list(capabilities))
+
+    @field_validator("prompt", mode="before")
+    @classmethod
+    def _text_prompt(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return [PromptMessage(role="user", content=TextContent(type="text", text=value))]
+        return value
 
 
 class Tool(BaseModel):
@@ -216,6 +316,100 @@ class ToolResult(BaseModel):
             return f"✗ {content_summary}"
         else:
             return f"✓ {content_summary}"
+
+
+_SUMMARY_SERIALIZATION_CONTEXT = "hud_summary"
+
+
+class SubScore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., description="Name of this subscore component")
+    weight: float = Field(
+        default=1.0,
+        description="Weight of this subscore (for weighted average). "
+        "Negative weights represent penalties.",
+    )
+    value: float = Field(..., ge=0.0, le=1.0, description="Value of this subscore, 0.0 to 1.0")
+    children: list[SubScore] | None = Field(
+        default=None,
+        description="Input subscores this node was combined from",
+    )
+    info: dict[str, Any] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("info", "metadata"),
+        description="Grader-specific details recorded on the evaluation span",
+    )
+
+    @model_serializer(mode="wrap")
+    def _serialize(
+        self,
+        handler: SerializerFunctionWrapHandler,
+        serialization_info: SerializationInfo,
+    ) -> dict[str, Any]:
+        data = cast("dict[str, Any]", handler(self))
+        if (serialization_info.context or {}).get(_SUMMARY_SERIALIZATION_CONTEXT):
+            data.pop("info", None)
+        return data
+
+    def to_summary(self) -> dict[str, Any]:
+        """Serialize the score breakdown without span-only info."""
+        return self.model_dump(
+            mode="json",
+            context={_SUMMARY_SERIALIZATION_CONTEXT: True},
+        )
+
+
+class Grade(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+        validate_by_name=True,
+        validate_by_alias=True,
+        serialize_by_alias=True,
+    )
+
+    reward: float = Field(default=0.0, alias="score", strict=True, allow_inf_nan=False)
+    done: bool = True
+    content: str | None = None
+    info: dict[str, Any] = Field(default_factory=dict)
+    is_error: bool = Field(default=False, alias="isError")
+    subscores: list[SubScore] | None = None
+
+    @model_validator(mode="after")
+    def _states_its_reward(self) -> Grade:
+        if self.model_extra and "reward" in self.model_extra:
+            raise ValueError("a grade's reward is 'score'; 'reward' is not a grade key")
+        if "reward" in self.model_fields_set or self.is_error:
+            return self
+        keys = sorted(self.model_fields_set)
+        raise ValueError(
+            f"a grade needs a reward ('score'); got keys {keys}. A run that could not "
+            "be graded is Grade(is_error=True, content=...)"
+        )
+
+    @model_validator(mode="after")
+    def _subscores_explain_reward(self) -> Grade:
+        if not self.subscores:
+            return self
+        weighted = sum(subscore.value * subscore.weight for subscore in self.subscores)
+        if abs(weighted - self.reward) > 0.01:
+            raise ValueError(
+                f"subscores don't explain the reward: value x weight sums to {weighted:.4f}, "
+                f"the reward is {self.reward:.4f}; set the reward to the weighted sum, or the "
+                "weights to what the reward used"
+            )
+        return self
+
+    def to_summary(self) -> dict[str, Any]:
+        """The frame the platform records, without ``info`` at any level."""
+        frame = self.model_dump(mode="json", exclude={"info"})
+        if self.subscores is not None:
+            frame["subscores"] = [subscore.to_summary() for subscore in self.subscores]
+        return frame
+
+    @classmethod
+    def ungraded(cls) -> Grade:
+        return cls(is_error=True, content="not graded")
 
 
 STEP_SCHEMA = "hud.step.v2"

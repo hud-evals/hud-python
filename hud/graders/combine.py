@@ -4,7 +4,7 @@ import asyncio
 from collections import Counter
 from collections.abc import Awaitable
 
-from .base import Grade, SubScore
+from hud.types import Grade, SubScore
 
 
 async def combine(*items: SubScore | Awaitable[SubScore]) -> Grade:

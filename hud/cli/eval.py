@@ -12,6 +12,7 @@ from pydantic import AnyUrl, BaseModel, ConfigDict, Field, UrlConstraints
 from rich import box
 from rich.table import Table
 
+from hud.agents import AgentType
 from hud.cli import CLI, CliError, Result, parse_key_value
 from hud.eval.taskset import Taskset, containers_or, is_container_row
 from hud.runtime.core import Runtime
@@ -21,7 +22,7 @@ from hud.runtime.hud import HUDRuntime
 from hud.runtime.local import SubprocessRuntime
 from hud.runtime.modal import ModalRuntime
 from hud.telemetry import trace_dir
-from hud.types import AgentType, TextContent
+from hud.types import TextContent
 from hud.utils.gateway import list_gateway_models, resolve_gateway_model
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
