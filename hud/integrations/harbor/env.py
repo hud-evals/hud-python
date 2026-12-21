@@ -423,28 +423,31 @@ async def collect(task: TaskSpec, session: Path) -> None:
             raise RuntimeError(f"artifact {source} contains a symbolic link")
 
 
-solution_runs = 0
+solution_claimed = False
 
 
 def claim_solution_dir() -> bool:
-    """Create, or share, an empty agent-owned ``/solution`` for an oracle run."""
-    global solution_runs
-    if solution_runs == 0:
-        if os.path.lexists(TASK_SOLUTION):
-            return False
-        TASK_SOLUTION.mkdir()
-        if agent_account.identity is not None:
-            os.chown(TASK_SOLUTION, *agent_account.identity)
-    solution_runs += 1
+    """Create an empty agent-owned ``/solution`` for this controller's one oracle run."""
+    global solution_claimed
+    if solution_claimed:
+        raise RuntimeError(
+            "another oracle run on this controller is using /solution; "
+            "run oracle tasks on separate placements"
+        )
+    if os.path.lexists(TASK_SOLUTION):
+        return False
+    TASK_SOLUTION.mkdir()
+    if agent_account.identity is not None:
+        os.chown(TASK_SOLUTION, *agent_account.identity)
+    solution_claimed = True
     return True
 
 
 def release_solution_dir() -> None:
-    """Remove ``/solution`` once the last oracle run sharing it ends."""
-    global solution_runs
-    solution_runs -= 1
-    if solution_runs == 0:
-        shutil.rmtree(TASK_SOLUTION, ignore_errors=True)
+    """Remove the oracle run's ``/solution`` and free the claim."""
+    global solution_claimed
+    shutil.rmtree(TASK_SOLUTION, ignore_errors=True)
+    solution_claimed = False
 
 
 @env.template(id="run", description="Run a Harbor task")
@@ -481,10 +484,12 @@ async def run(
             await run_collect_hooks(task, compose_services())
             yield await grade(task.id, task.verifier_timeout, answer)
     finally:
-        clear_grading_files()
-        await workspace.discard_sandbox()
-        if staged_solution:
-            release_solution_dir()
+        try:
+            clear_grading_files()
+            await workspace.discard_sandbox()
+        finally:
+            if staged_solution:
+                release_solution_dir()
         if entrypoint is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(entrypoint.wait(), 10.0)

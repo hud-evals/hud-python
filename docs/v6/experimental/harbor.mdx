@@ -97,7 +97,7 @@ hud eval .hud-adapt/<environment>/tasks.json oracle --all
 ```
 
 `solve.sh` runs as the agent user, in a `/solution` the controller creates only for the oracle's
-run. The folder travels in the task, so it is capped at 1 MiB. A task without `solution/solve.sh`
+run, one oracle run per controller at a time. The folder travels in the task, so it is capped at 1 MiB. A task without `solution/solve.sh`
 fails the oracle's run before its environment starts.
 
 ### Deploy and sync
