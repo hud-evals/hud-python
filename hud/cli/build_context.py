@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import tarfile
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING
 
@@ -53,7 +52,7 @@ def _matchers(ignore: Path) -> tuple[PatternMatcher, PatternMatcher]:
         ) from exc
 
 
-def write_build_context(root: Path, destination: Path) -> None:
+def build_context_entries(root: Path) -> Iterator[Path]:
     dockerfile = "Dockerfile.hud" if (root / "Dockerfile.hud").is_file() else "Dockerfile"
     ignore = root / f"{dockerfile}.dockerignore"
     if not ignore.is_file():
@@ -83,6 +82,4 @@ def write_build_context(root: Path, destination: Path) -> None:
                 yield first
             yield from descendants
 
-    with tarfile.open(destination, "w:gz") as archive:
-        for entry in entries(root):
-            archive.add(entry, arcname=entry.relative_to(root).as_posix(), recursive=False)
+    return entries(root)

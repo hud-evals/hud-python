@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import sys
+import tarfile
 import tempfile
 import time
 from dataclasses import asdict, dataclass, field
@@ -31,7 +32,7 @@ from hud.cli import (
     Result,
     parse_key_value,
 )
-from hud.cli.build_context import write_build_context
+from hud.cli.build_context import build_context_entries
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.runtime.core import RuntimeConfig
 from hud.utils.exceptions import HudRequestError
@@ -332,6 +333,7 @@ def deploy_command(
             raise ValueError(f"Invalid --build-arg format: {flag} (expected KEY=VALUE)")
         parsed_build_args[parsed[0]] = parsed[1]
 
+    context_entries = build_context_entries(env_dir)
     hud_console.info(f"Environment name: {name}")
     if env_file:
         hud_console.info(f"Loading environment variables from {env_file}")
@@ -417,7 +419,9 @@ def deploy_command(
     os.close(fd)
     tarball = Path(temp_name)
     try:
-        write_build_context(env_dir, tarball)
+        with tarfile.open(tarball, "w:gz") as archive:
+            for entry in context_entries:
+                archive.add(entry, arcname=entry.relative_to(env_dir).as_posix(), recursive=False)
     except BaseException:
         tarball.unlink(missing_ok=True)
         raise

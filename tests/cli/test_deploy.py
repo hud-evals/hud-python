@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import subprocess
 import tarfile
 from typing import TYPE_CHECKING, Any
@@ -126,13 +125,11 @@ def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
         {
             "nested/.env.prod": "SECRET=1",
             ".git/config": "",
-            "docs/guide": "",
-            "src/docs/guide": "",
             "build/out.o": "",
             "src/build/out.o": "",
             "keep.pyc": "",
             "drop.pyc": "",
-            ".dockerignore": "*.pyc\n!keep.pyc\ndocs\n/build\n!nested/.env.prod\n!.git\n",
+            ".dockerignore": "*.pyc\n!keep.pyc\n/build\n!nested/.env.prod\n!.git\n",
         },
     )
 
@@ -140,8 +137,8 @@ def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
 
     assert result.exit_code == 0, result
     sent = uploaded(builds)
-    assert {"keep.pyc", "src/build/out.o", "src/docs/guide"} <= sent
-    assert not {"drop.pyc", "build/out.o", "docs/guide", ".git/config", "nested/.env.prod"} & sent
+    assert {"keep.pyc", "src/build/out.o"} <= sent
+    assert not {"drop.pyc", "build/out.o", ".git/config", "nested/.env.prod"} & sent
 
 
 @pytest.mark.parametrize(
@@ -216,22 +213,6 @@ def test_deploy_restores_default_exclusions_without_overriding_user_rules(
     assert not {"node_modules/credentials.json", "app/.venv/drop", "app/node_modules/lib.js"} & sent
 
 
-def test_deploy_respects_native_ignore_separators(builds: FakeServices, hud: Hud) -> None:
-    write_files(
-        hud.cwd,
-        {
-            ".dockerignore": "secrets\\token.txt\n",
-            "secrets/token.txt": "",
-            "secrets/keep": "",
-        },
-    )
-    result = hud("deploy", "--no-env", "--yes", "--json")
-    assert result.exit_code == 0, result
-    sent = uploaded(builds)
-    assert "secrets/keep" in sent
-    assert ("secrets/token.txt" in sent) == (os.sep == "/")
-
-
 def test_deploy_uses_the_selected_dockerfiles_ignore_file(builds: FakeServices, hud: Hud) -> None:
     write_files(
         hud.cwd,
@@ -250,13 +231,15 @@ def test_deploy_uses_the_selected_dockerfiles_ignore_file(builds: FakeServices, 
 
 
 @pytest.mark.parametrize(
-    ("content", "detail"), [(b"\xff", "UTF-8"), (b"private/[abc", "private/[abc")]
+    ("content", "detail", "args"),
+    [(b"\xff", "UTF-8", ()), (b"private/[abc", "private/[abc", ("--dry-run",))],
+    ids=["before-confirmation", "dry-run"],
 )
 def test_invalid_ignore_file_stops_before_upload(
-    builds: FakeServices, hud: Hud, content: bytes, detail: str
+    builds: FakeServices, hud: Hud, content: bytes, detail: str, args: tuple[str, ...]
 ) -> None:
     (hud.cwd / ".dockerignore").write_bytes(content)
-    result = hud("deploy", "--no-env", "--yes", "--json")
+    result = hud("deploy", "--no-env", "--json", *args)
     assert (result.exit_code, result.json["error"]) == (2, "usage"), result
     assert ".dockerignore" in result.json["message"]
     assert detail in result.json["message"]
@@ -268,12 +251,20 @@ def test_invalid_ignore_file_stops_before_upload(
 def test_deploy_selects_the_same_sources_as_buildkit(
     builds: FakeServices, hud: Hud, tmp_path: Path
 ) -> None:
-    sources = {"docs/notes", "app/docs/notes", "app/cache/keep", "app/cache/drop", "lib/x", "lib/y"}
+    sources = {
+        "docs/notes",
+        "app/docs/notes",
+        "app/cache/keep",
+        "app/cache/drop",
+        "lib/x",
+        "lib/y",
+        "secrets/token.txt",
+    }
     write_files(
         hud.cwd,
         {
             "Dockerfile.hud": "FROM scratch\nCOPY . /\n",
-            ".dockerignore": "docs\n**/cache\n!app/cache/keep\n*/x\n!lib\n",
+            ".dockerignore": "docs\n**/cache\n!app/cache/keep\n*/x\n!lib\nsecrets\\token.txt\n",
             **dict.fromkeys(sources, "fixture"),
         },
     )
