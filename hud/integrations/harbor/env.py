@@ -130,12 +130,7 @@ environment_hosts = frozenset(CONFIG.environment.network.allowed_hosts)
 rooted_at_filesystem = len(WORKDIR.parts) == 1
 ARTIFACTS.mkdir(parents=True, exist_ok=True)
 ARTIFACTS.chmod(0o777)
-# The oracle stages a reference solution as the agent user, who may not be able to create
-# a top-level directory; an authored solution directory is left as the image has it.
 TASK_SOLUTION = TASK_ROOT / PurePosixPath(SOLUTION_ROOT).relative_to("/")
-if agent_account.identity is not None and not os.path.lexists(TASK_SOLUTION):
-    TASK_SOLUTION.mkdir()
-    os.chown(TASK_SOLUTION, *agent_account.identity)
 task_mounts = (*CONFIG.mounts, Mount("rw", src=str(ARTIFACTS), dst=str(ARTIFACTS)))
 agent_mounts = (
     *task_mounts,
@@ -428,14 +423,32 @@ async def collect(task: TaskSpec, session: Path) -> None:
             raise RuntimeError(f"artifact {source} contains a symbolic link")
 
 
+def create_solution_dir() -> bool:
+    """Create an empty ``/solution`` the agent user owns for an oracle run.
+
+    The oracle stages a reference solution as the agent user, who may not be able to create a
+    top-level directory. An authored solution directory is left as the image has it.
+    """
+    if os.path.lexists(TASK_SOLUTION):
+        return False
+    TASK_SOLUTION.mkdir()
+    if agent_account.identity is not None:
+        os.chown(TASK_SOLUTION, *agent_account.identity)
+    return True
+
+
 @env.template(id="run", description="Run a Harbor task")
-async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
+async def run(
+    instruction: str, task: TaskSpec, stage_solution: bool = False
+) -> AsyncGenerator[Any, Any]:
     clear_grading_files()
     AGENT_ANSWER.parent.mkdir(parents=True, exist_ok=True)
     AGENT_ANSWER.touch()
     clear(ARTIFACTS)
+    staged_solution = False
     entrypoint = None
     try:
+        staged_solution = stage_solution and create_solution_dir()
         entrypoint = await start_entrypoint()
         await wait_until_healthy(entrypoint)
         answer = yield instruction
@@ -460,6 +473,8 @@ async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
     finally:
         clear_grading_files()
         await workspace.discard_sandbox()
+        if staged_solution:
+            shutil.rmtree(TASK_SOLUTION, ignore_errors=True)
         if entrypoint is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(entrypoint.wait(), 10.0)

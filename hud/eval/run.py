@@ -515,8 +515,10 @@ async def rollout(
                     await asyncio.shield(cleanup)
 
                 scope.push_async_callback(close_actor)
-                arguments = (
-                    {"solution": require_solution(task)} if isinstance(agent, OracleAgent) else {}
+                solution = require_solution(task) if isinstance(agent, OracleAgent) else None
+                arguments = {"solution": solution} if solution is not None else {}
+                task_args = (
+                    {**task.args, **solution.setup_args} if solution is not None else task.args
                 )
                 addr = await actor.enter_async_context(runtime(task))
                 if (
@@ -540,7 +542,7 @@ async def rollout(
                     live = Run(
                         actor_client,
                         task.id,
-                        task.args,
+                        task_args,
                         best_effort_grade=task.verifier is not None,
                         runtime_config=addr.config or actor_runtime_config,
                         connections=bound,

@@ -252,7 +252,7 @@ task graded on the state it leaves.
 
 | Step | Fields |
 | --- | --- |
-| `ssh` | `files` staged under `/solution`, each `{path, content, encoding: "utf-8" or "base64", executable}` with `path` relative to it, up to 1 MiB per solution; then `command`, run as the agent's commands run, with `env`. A step needs a command or files, and `env` needs a command. A non-zero exit fails the step. POSIX shells only; the agent user must be able to create `/solution`, and a workspace that stages files must be sandboxed (an unsandboxed one would put `/solution` on the host). |
+| `ssh` | `files` staged under `/solution`, each `{path, content, encoding: "utf-8" or "base64", executable}` with `path` relative to it, up to 1 MiB per solution; then `command`, run as the agent's commands run, with `env`. A step needs a command or files, and `env` needs a command. A non-zero exit fails the step. POSIX shells only; the agent user must be able to create `/solution`, or the task's template creates it for the oracle (see `setup_args`), and a workspace that stages files must be sandboxed (an unsandboxed one would put `/solution` on the host). |
 | `mcp` | `tool` and `arguments`; a result with `isError` fails the step. |
 
 Each step kind runs on the environment's one capability of its protocol. If the solution has a step
@@ -261,6 +261,10 @@ before any step runs, naming them.
 
 An `env` value that is wholly `${NAME}` or `${NAME:-default}` resolves where the oracle runs: on your
 machine for a local run, and on the HUD host for a hosted one, which has none of your variables.
+
+`setup_args` is added to the task's `args` when the oracle starts the task, so its template can
+prepare what only an oracle run needs; other agents start the task with its own `args`. The
+template must accept each key.
 
 ```python
 task = count_to(target=5)
