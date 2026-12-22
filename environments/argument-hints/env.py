@@ -15,6 +15,7 @@ straight to ``LLMJudgeGrader``, whose input shape they are.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import tempfile
@@ -36,6 +37,7 @@ else:
     WORKSPACE_ROOT = Path(tempfile.gettempdir()) / "hud-argument-hints" / str(os.getpid())
     _LOCAL = True
 FILES_DIRNAME = "files"
+MOUNTED_FILES_ROOT = Path(os.environ.get("DATA_FILES_DIR", "/data/files"))
 
 _TIMEOUT = httpx.Timeout(30.0, read=300.0)
 _CHUNK = 1 << 20
@@ -94,48 +96,27 @@ def _destination(root: Path, relative: str) -> Path:
     return root / candidate
 
 
+def _mounted(file_id: str) -> Path | None:
+    """The file a hosted run mounted for ``file_id``, if there is one."""
+    directory = _destination(MOUNTED_FILES_ROOT, file_id)
+    return next(directory.iterdir(), None) if directory.is_dir() else None
+
+
 async def _stage(
     refs: list[DataFileRef],
     root: Path,
 ) -> list[dict[str, str]]:
-    """Pull each referenced file into ``root``; returns the start-frame declarations."""
-    if not refs:
-        return []
-    api_key = (settings.api_key or "").strip()
-    if not api_key:
-        raise DataFileError("HUD_API_KEY is unset; the environment cannot read data files")
-
-    base = settings.hud_api_url.rstrip("/")
-    headers = {"Authorization": f"Bearer {api_key}"}
+    """Put each referenced file into ``root``; returns the start-frame declarations."""
     declared: list[dict[str, str]] = []
-
     async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
-
-        async def read_json(path: str) -> dict[str, Any]:
-            response = await client.get(f"{base}{path}", headers=headers)
-            if response.is_error:
-                raise DataFileError(f"GET {path} failed: {response.status_code}")
-            return response.json()
-
         for ref in refs:
-            metadata = await read_json(f"/v2/data/{ref.file_id}")
-            filename = metadata.get("filename")
-            if not isinstance(filename, str) or not filename:
-                raise DataFileError(f"data file {ref.file_id} has no filename")
-            destination = _destination(root, ref.path or filename)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-
-            url = (await read_json(f"/v2/data/{ref.file_id}/download")).get("url")
-            if not isinstance(url, str) or not url:
-                raise DataFileError(f"data file {ref.file_id} has no download url")
-            # The presigned URL carries its own credentials; ours would be rejected.
-            async with client.stream("GET", url) as response:
-                if response.is_error:
-                    raise DataFileError(f"downloading data file {ref.file_id} failed: {response.status_code}")
-                with destination.open("wb") as out:
-                    async for chunk in response.aiter_bytes(_CHUNK):
-                        out.write(chunk)
-
+            mounted = _mounted(ref.file_id)
+            if mounted is None:
+                destination = await _download(client, ref, root)
+            else:
+                destination = _destination(root, ref.path or mounted.name)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(shutil.copyfile, mounted, destination)
             declared.append(
                 {
                     "path": str(destination.relative_to(WORKSPACE_ROOT)),
@@ -143,6 +124,41 @@ async def _stage(
                 }
             )
     return declared
+
+
+async def _download(client: httpx.AsyncClient, ref: DataFileRef, root: Path) -> Path:
+    """Download one referenced file from the HUD API into ``root``."""
+    api_key = (settings.api_key or "").strip()
+    if not api_key:
+        raise DataFileError("HUD_API_KEY is unset; the environment cannot read data files")
+
+    base = settings.hud_api_url.rstrip("/")
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    async def read_json(path: str) -> dict[str, Any]:
+        response = await client.get(f"{base}{path}", headers=headers)
+        if response.is_error:
+            raise DataFileError(f"GET {path} failed: {response.status_code}")
+        return response.json()
+
+    metadata = await read_json(f"/v2/data/{ref.file_id}")
+    filename = metadata.get("filename")
+    if not isinstance(filename, str) or not filename:
+        raise DataFileError(f"data file {ref.file_id} has no filename")
+    destination = _destination(root, ref.path or filename)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    url = (await read_json(f"/v2/data/{ref.file_id}/download")).get("url")
+    if not isinstance(url, str) or not url:
+        raise DataFileError(f"data file {ref.file_id} has no download url")
+    # The presigned URL carries its own credentials; ours would be rejected.
+    async with client.stream("GET", url) as response:
+        if response.is_error:
+            raise DataFileError(f"downloading data file {ref.file_id} failed: {response.status_code}")
+        with destination.open("wb") as out:
+            async for chunk in response.aiter_bytes(_CHUNK):
+                out.write(chunk)
+    return destination
 
 
 async def _grade(answer: str, question: str, criteria: list[Criterion]) -> Grade:
