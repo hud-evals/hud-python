@@ -126,9 +126,12 @@ def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
             ".git/config": "",
             "build/out.o": "",
             "src/build/out.o": "",
+            "docs/notes.md": "",
+            "app/docs/notes.md": "",
+            "app/__pycache__/m.pyc": "",
             "keep.pyc": "",
             "drop.pyc": "",
-            ".dockerignore": "*.pyc\n!keep.pyc\n/build\n!nested/.env.prod\n!.git\n",
+            ".dockerignore": "*.pyc\n!keep.pyc\n/build\ndocs\n!nested/.env.prod\n!.git\n",
         },
     )
 
@@ -136,8 +139,9 @@ def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
 
     assert result.exit_code == 0, result
     sent = uploaded(builds)
-    assert {"keep.pyc", "src/build/out.o"} <= sent
-    assert not {"drop.pyc", "build/out.o", ".git/config", "nested/.env.prod"} & sent
+    dropped = {"drop.pyc", "build/out.o", "docs/notes.md", "app/__pycache__/m.pyc"}
+    assert {"keep.pyc", "src/build/out.o", "app/docs/notes.md"} <= sent
+    assert not (dropped | {".git/config", "nested/.env.prod"}) & sent
 
 
 @pytest.mark.parametrize(
