@@ -47,21 +47,21 @@ from hud.utils.process import run_until_terminated
 hud_console = HUDConsole()
 
 # Never uploaded. Applied last, so a ``.dockerignore`` negation cannot re-include them.
-SENSITIVE_EXCLUDES = [".git", ".env", ".env.*", "*.env"]
+SENSITIVE_EXCLUDES = ["**/.git", "**/.env", "**/.env.*", "**/*.env"]
 
 # Local junk no image needs. Applied first, so ``.dockerignore`` can re-include any of it.
 DEFAULT_EXCLUDES = [
-    "__pycache__",
-    "*.pyc",
-    "*.pyo",
-    ".venv",
-    "venv",
-    "node_modules",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".DS_Store",
-    "Thumbs.db",
+    "**/__pycache__",
+    "**/*.pyc",
+    "**/*.pyo",
+    "**/.venv",
+    "**/venv",
+    "**/node_modules",
+    "**/.mypy_cache",
+    "**/.pytest_cache",
+    "**/.ruff_cache",
+    "**/.DS_Store",
+    "**/Thumbs.db",
 ]
 
 # Directories skipped when looking for ``Environment(...)`` declarations.
@@ -128,14 +128,6 @@ class RegistryEnvironment(BaseModel):
 
 def _dockerignore_re(pattern: str) -> re.Pattern[str]:
     """Compile one ``.dockerignore`` glob: ``*`` is one segment, ``**`` is any depth."""
-    if pattern.startswith("/"):
-        pattern, anchored = pattern[1:], True
-    else:
-        anchored = "/" in pattern
-    if pattern in {"", "**"}:
-        return re.compile(r"\A.*\Z")
-    if not anchored:
-        pattern = f"**/{pattern}"
     out = [r"\A"]
     i = 0
     while i < len(pattern):
@@ -469,7 +461,7 @@ def deploy_command(
     CLI.confirm_or_abort(f"Deploy {name}?", yes=yes, default=True)
     hud_console.progress_message("Creating build context tarball...")
     dockerignore = env_dir / ".dockerignore"
-    rules: list[tuple[re.Pattern[str], bool, bool]] = []
+    rules: list[tuple[re.Pattern[str], bool]] = []
     for line in (
         *DEFAULT_EXCLUDES,
         *(dockerignore.read_text(encoding="utf-8").splitlines() if dockerignore.is_file() else ()),
@@ -479,17 +471,14 @@ def deploy_command(
         if not line or line.startswith("#"):
             continue
         negate = line.startswith("!")
-        body = line.removeprefix("!")
-        rules.append((_dockerignore_re(body.rstrip("/")), negate, body.endswith("/")))
+        rules.append((_dockerignore_re(line.removeprefix("!").strip("/")), negate))
 
     def keep(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         path = info.name.strip("/")
         parts = path.split("/")
         ignored = False
-        for regex, negate, dir_only in rules:
-            if ((not dir_only or info.isdir()) and regex.fullmatch(path)) or any(
-                regex.fullmatch("/".join(parts[:depth])) for depth in range(1, len(parts))
-            ):
+        for regex, negate in rules:
+            if any(regex.fullmatch("/".join(parts[:depth])) for depth in range(1, len(parts) + 1)):
                 ignored = not negate
         return None if ignored else info
 
