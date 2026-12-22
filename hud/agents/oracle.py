@@ -117,8 +117,9 @@ async def _stage(ssh: SSHClient, files: list[SolutionFile]) -> None:
     created = await ssh.run(f"mkdir -p {shlex.quote(SOLUTION_ROOT)}", check=False, encoding=None)
     if created.returncode != 0:
         raise RuntimeError(
-            f"the agent user cannot create {SOLUTION_ROOT!r} to stage solution files; the "
-            f"environment must let it: {_decode(created.stderr).strip()}"
+            f"the agent user cannot create {SOLUTION_ROOT!r} to stage solution files; serve the "
+            "environment with a hud release whose workspaces create it for the oracle, or let "
+            f"the agent user create it: {_decode(created.stderr).strip()}"
         )
     for file in files:
         path = posixpath.join(SOLUTION_ROOT, file.path)

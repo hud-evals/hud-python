@@ -419,6 +419,9 @@ DEFAULT_SYSTEM_MOUNTS: tuple[Mount, ...] = (
 
 _DEFAULT_USER = "agent"
 
+SOLUTION_ROOT = "/solution"
+_SOLUTION_ROOT_PRESENT = 10
+
 # What the sandbox runs so it stays alive between sessions. It must outlast
 # every rollout without waking (a sandbox is discarded, never expired) and
 # come from the task's own image, since the serving venv is masked inside.
@@ -647,6 +650,7 @@ class Workspace:
         # Sessions start concurrently (an agent can issue parallel tool calls),
         # and two that each started a sandbox would not share one.
         self._sandbox_lock = asyncio.Lock()
+        self._solution_claimed = False
         # The bridge has one fixed visitor route, so its socket and policy have
         # one owner for the full lifetime of each visiting command.
         self._visitor_lock = asyncio.Lock()
@@ -1106,6 +1110,64 @@ class Workspace:
             scope=scope,
             privileges=self._privileges(identity, no_new_privs=no_new_privs),
         )
+
+    async def claim_solution_dir(self) -> bool:
+        """Create an empty ``SOLUTION_ROOT`` in the sessions' sandbox, owned by the shell identity.
+
+        For one oracle run at a time, which stages its solution there as the agent user;
+        ``release_solution_dir`` removes it. False, changing nothing, where sessions run
+        unsandboxed or the sandbox already has the path, which stays as the environment
+        made it.
+        """
+        if self._solution_claimed:
+            raise RuntimeError(
+                f"another oracle run on this workspace is using {SOLUTION_ROOT}; "
+                "run oracle tasks on separate environments"
+            )
+        if await self.sandbox_pid() is None:
+            return False
+        path = shlex.quote(SOLUTION_ROOT)
+        script = f"if [ -e {path} ] || [ -L {path} ]; then exit {_SOLUTION_ROOT_PRESENT}; fi; "
+        script += f"mkdir {path}"
+        if (identity := self._shell_identity()) is not None:
+            script += f" && chown {identity[0]}:{identity[1]} {path}"
+        result = await self._run_in_sessions_view(script)
+        if result.returncode == _SOLUTION_ROOT_PRESENT:
+            return False
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"cannot create {SOLUTION_ROOT} in the workspace sandbox for the oracle: "
+                f"{result.stderr.decode('utf-8', 'replace').strip()}"
+            )
+        self._solution_claimed = True
+        return True
+
+    async def release_solution_dir(self) -> None:
+        """Remove the ``SOLUTION_ROOT`` that ``claim_solution_dir`` created, and free the claim."""
+        try:
+            result = await self._run_in_sessions_view(f"rm -rf {shlex.quote(SOLUTION_ROOT)}")
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"cannot remove the oracle's {SOLUTION_ROOT} from the workspace sandbox: "
+                    f"{result.stderr.decode('utf-8', 'replace').strip()}"
+                )
+        finally:
+            self._solution_claimed = False
+
+    async def _run_in_sessions_view(self, script: str) -> ProcessResult:
+        """Run ``script`` as the server's identity in the mount view agent sessions share."""
+        if await self.sandbox_pid() is None:
+            raise RuntimeError("workspace commands require a live sandbox")
+        assert self._namespace is not None
+        path = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")}
+        process = await self._namespace.spawn(
+            _payload_argv(["sh", "-c", script], path),
+            cwd=self.root,
+            env=path,
+            mount_view="workspace",
+            privileges=Privileges(),
+        )
+        return await process.complete()
 
     @property
     def bwrap_available(self) -> bool:

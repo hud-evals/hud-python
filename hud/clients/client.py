@@ -322,10 +322,19 @@ class HudClient:
         self,
         task_id: str,
         args: dict[str, Any] | None = None,
+        *,
+        stage_solution: bool = False,
     ) -> dict[str, Any]:
-        """Start a task; returns the first yield (``{"prompt": ...}``)."""
+        """Start a task; returns the first yield (``{"prompt": ...}``).
+
+        ``stage_solution`` has the environment give the run an agent-owned ``/solution``
+        for the oracle to stage its solution in.
+        """
         warn_outside_hud("`HudClient.start_task`", "use `client.setup(task_id, args)` there")
-        return await self._call("tasks.start", {"id": task_id, "args": args or {}})
+        params: dict[str, Any] = {"id": task_id, "args": args or {}}
+        if stage_solution:
+            params["stage_solution"] = True
+        return await self._call("tasks.start", params)
 
     async def grade(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Send ``tasks.grade``; returns the evaluation dict (``{"score": ...}``)."""

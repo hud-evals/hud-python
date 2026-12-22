@@ -237,6 +237,7 @@ class Run:
         best_effort_grade: bool = False,
         runtime_config: RuntimeConfig | None = None,
         connections: Sequence[Connection] = (),
+        stage_solution: bool = False,
     ) -> None:
         warn_outside_hud(
             "Building a `Run` to drive a task",
@@ -247,6 +248,7 @@ class Run:
         self._args = args
         self._best_effort_grade = best_effort_grade
         self._runtime_config = runtime_config
+        self._stage_solution = stage_solution
         self._connections = {connection.name: connection for connection in connections}
         self._prompt: str | list[Any] | None = None
         # Episode-scoped connection data (a slot token, a per-episode url) refining the
@@ -299,7 +301,9 @@ class Run:
 
     async def __aenter__(self) -> Self:
         started_at = now_iso()
-        started = await self.client.start_task(self._task_id, self._args)
+        started = await self.client.start_task(
+            self._task_id, self._args, stage_solution=self._stage_solution
+        )
         self._prompt = started.get("prompt")
         self._bindings = _episode_bindings(started)
         self.record(
@@ -546,6 +550,7 @@ async def rollout(
                         best_effort_grade=task.verifier is not None,
                         runtime_config=addr.config or actor_runtime_config,
                         connections=bound,
+                        stage_solution=solution is not None and solution.stages_files,
                     )
                     live.trace.trace_id = trace_id
                     live.trace.runtime = addr.url

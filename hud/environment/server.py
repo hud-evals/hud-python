@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
 
     from .env import Environment, TaskTemplate
+    from .workspace import Workspace
 
 LOGGER = logging.getLogger("hud.environment.server")
 
@@ -153,9 +154,17 @@ def _setup_prompt(prompt: Any) -> bool:
 class TaskRunner:
     """Holds one task's suspended generator between ``tasks.start`` and ``tasks.grade``."""
 
-    def __init__(self, task: TaskTemplate[Any], args: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        task: TaskTemplate[Any],
+        args: dict[str, Any] | None = None,
+        *,
+        stage_solution: bool = False,
+    ) -> None:
         self.task = task
         self._args = args or {}
+        self._stage_solution = stage_solution
+        self._solution_dirs: list[Workspace] = []
         self._gen: AsyncGenerator[Any, Any] | None = None
 
         # Fail fast on bad args (TypeError before any side-effects run).
@@ -167,6 +176,8 @@ class TaskRunner:
             ) from exc
 
     async def start(self) -> dict[str, Any]:
+        if self._stage_solution:
+            self._solution_dirs = await self.task.env.claim_solution_dirs()
         self._gen = self.task.func(**_coerce_args(self.task.id, self.task.sig, self._args))
         prompt = await self._gen.__anext__()
         if isinstance(prompt, dict) and "prompt" in prompt:
@@ -218,11 +229,17 @@ class TaskRunner:
         return grade.model_dump(mode="json")
 
     async def cancel(self) -> None:
-        if self._gen is not None:
-            with contextlib.suppress(Exception):
-                await self._gen.aclose()
-            self._gen = None
-        await self.task.env.end_task()
+        solution_dirs, self._solution_dirs = self._solution_dirs, []
+        try:
+            # Before the template's teardown, which may discard the sandbox that holds it.
+            for workspace in solution_dirs:
+                await workspace.release_solution_dir()
+        finally:
+            if self._gen is not None:
+                with contextlib.suppress(Exception):
+                    await self._gen.aclose()
+                self._gen = None
+            await self.task.env.end_task()
 
 
 class _NoTaskInProgress(RuntimeError):
@@ -254,9 +271,11 @@ class _ControlChannel:
         self.runners: dict[str, TaskRunner] = {}
         self.live: set[str] = set()
 
-    async def start(self, session_id: str, task_id: str, args: dict[str, Any]) -> dict[str, Any]:
+    async def start(
+        self, session_id: str, task_id: str, args: dict[str, Any], *, stage_solution: bool
+    ) -> dict[str, Any]:
         await self._cancel_runner(session_id)
-        runner = TaskRunner(self.env.tasks[task_id], args)
+        runner = TaskRunner(self.env.tasks[task_id], args, stage_solution=stage_solution)
         self.runners[session_id] = runner
         try:
             return await runner.start()
@@ -503,10 +522,14 @@ class _Session:
         if not isinstance(args, dict):
             await self._error(msg_id, -32602, "tasks.start: 'args' must be an object")
             return
+        stage_solution = params.get("stage_solution", False)
+        if not isinstance(stage_solution, bool):
+            await self._error(msg_id, -32602, "tasks.start: 'stage_solution' must be a boolean")
+            return
         if task_id not in self.env.tasks:
             await self._error(msg_id, -32602, f"unknown task: {task_id!r}")
             return
-        prompt = await self.channel.start(self.id, task_id, args)
+        prompt = await self.channel.start(self.id, task_id, args, stage_solution=stage_solution)
         try:
             await self._reply(msg_id, prompt)
         except FrameTooLargeError:

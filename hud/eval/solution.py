@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING, Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
 from hud.agents.types import EnvironmentName
+from hud.environment.workspace import SOLUTION_ROOT
 
 if TYPE_CHECKING:
     from .task import Task
 
 SOLUTION_KIND = "solution"
-SOLUTION_ROOT = "/solution"
 MAX_SOLUTION_BYTES = 1024 * 1024
 
 
@@ -110,6 +110,11 @@ class Solution(BaseModel):
                 "for a solution carried in its task"
             )
         return self
+
+    @property
+    def stages_files(self) -> bool:
+        """Whether a step stages files under ``SOLUTION_ROOT``."""
+        return any(isinstance(step, SSHStep) and step.files for step in self.steps)
 
 
 def require_solution(task: Task) -> Solution:

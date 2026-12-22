@@ -388,6 +388,21 @@ class Environment:
         for workspace in self._workspaces.values():
             await workspace.sandbox_pid()
 
+    async def claim_solution_dirs(self) -> list[Workspace]:
+        """Claim an agent-owned ``SOLUTION_ROOT`` in every workspace's sandbox for one oracle
+        run; returns the workspaces that created one, for ``release_solution_dir``."""
+        claimed: list[Workspace] = []
+        for workspace in self._workspaces.values():
+            try:
+                created = await workspace.claim_solution_dir()
+            except BaseException:
+                for held in claimed:
+                    await held.release_solution_dir()
+                raise
+            if created:
+                claimed.append(workspace)
+        return claimed
+
     async def bind_connections(self, connections: Sequence[Connection], *, session: str) -> None:
         """Install one control session's controller connections into their workspaces.
 
