@@ -309,11 +309,6 @@ class Trace(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    @classmethod
-    def failed(cls, error: str) -> Trace:
-        """The trace of an evaluation that failed before it started."""
-        return cls(status="error", steps=[Step(source="system", error=error)])
-
     @property
     def reward(self) -> float:
         return self.grade.reward

@@ -21,8 +21,9 @@ from hud.utils.exceptions import HudRequestError
 from hud.utils.modules import iter_modules
 from hud.utils.platform import PlatformClient
 
-from .hosted import PlatformRow, hosted_rollout
+from .hosted import hosted_rollout
 from .job import Job, job_enter
+from .platform_row import PlatformRow
 from .run import rollout, validate_rollout_timeouts
 
 if TYPE_CHECKING:

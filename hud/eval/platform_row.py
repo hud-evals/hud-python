@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from pydantic import AliasChoices, BaseModel, Field, JsonValue
+
+from hud.environment.task import HudTask
+from hud.types.runtime import RuntimeConfig
+from hud.types.solution import Solution
+
+logger = logging.getLogger("hud.eval")
+
+
+class PlatformRow(BaseModel):
+    """A HUD row as the platform's task fields carry it, with ``metadata`` as ``columns``."""
+
+    env: str
+    id: str = Field(validation_alias=AliasChoices("id", "scenario"))
+    slug: str = Field(validation_alias=AliasChoices("slug", "name"))
+    args: dict[str, Any] = {}
+    agent_config: dict[str, Any] | None = None
+    columns: dict[str, JsonValue] | None = None
+    runtime_config: dict[str, Any] | None = None
+    validation: list[dict[str, JsonValue]] | None = None
+    verifier: PlatformRow | None = None
+
+    @classmethod
+    def of(cls, task: HudTask) -> PlatformRow:
+        """``task`` in the platform's fields; its solution is its one ``validation`` entry."""
+        return cls(
+            env=task.env,
+            id=task.id,
+            slug=task.slug,
+            args=task.args,
+            agent_config=task.agent_config,
+            columns=task.metadata or None,
+            runtime_config=None
+            if task.runtime_config is None
+            else task.runtime_config.model_dump(mode="json", exclude_unset=True),
+            validation=None if task.solution is None else [task.solution.model_dump(mode="json")],
+            verifier=None if task.verifier is None else cls.of(task.verifier),
+        )
+
+    def task(self) -> HudTask:
+        """The row as a ``HudTask``; ``validation`` entries other than the solution are dropped."""
+        validation = self.validation or []
+        solutions = [entry for entry in validation if entry.get("kind") == "solution"]
+        if dropped := len(validation) - len(solutions):
+            logger.warning(
+                "task %r: dropped %d validation entries that are not a solution", self.slug, dropped
+            )
+        if len(solutions) > 1:
+            raise ValueError(
+                f"task {self.slug!r} has {len(solutions)} solution rows; a task has one"
+            )
+        return HudTask(
+            env=self.env,
+            id=self.id,
+            slug=self.slug,
+            args=self.args,
+            agent_config=self.agent_config,
+            metadata=self.columns or {},
+            runtime_config=None
+            if self.runtime_config is None
+            else RuntimeConfig.model_validate(self.runtime_config),
+            solution=Solution.model_validate(solutions[0]) if solutions else None,
+            verifier=None if self.verifier is None else self.verifier.task(),
+        )
