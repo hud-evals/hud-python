@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -112,6 +113,23 @@ async def test_a_run_capability_replaces_the_environments_for_that_run() -> None
     ]
     assert read == [("pick up the cube", {"token": "slot-7"})]
     assert recorded.capabilities == [robot]
+
+
+def test_an_agent_with_a_parameter_no_run_can_supply_is_refused_when_it_is_defined() -> None:
+    with pytest.raises(TypeError, match=r"Counter\.__call__: 'attempts' is <class 'int'>"):
+
+        class Counter(Agent):
+            async def __call__(self, run: Run, attempts: int) -> None: ...
+
+    with pytest.raises(TypeError, match=r"Collector\.__call__: 'prompts' is variadic keyword"):
+
+        class Collector(Agent):
+            async def __call__(self, run: Run, **prompts: str) -> None: ...
+
+    with pytest.raises(TypeError, match=r"Gatherer\.__call__: 'prompts' is variadic positional"):
+
+        class Gatherer(Agent):
+            async def __call__(self, run: Run, *prompts: str) -> None: ...
 
 
 @pytest.mark.parametrize(
@@ -506,6 +524,27 @@ async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
     assert (trace.status, trace.runtime) == ("timeout", None)
     assert trace.error is not None
     assert "during provisioning" in trace.error
+
+
+async def test_the_rollout_timeout_ends_a_run_whose_agent_ignores_its_cancellation() -> None:
+    class IgnoresCancellation(Agent):
+        async def __call__(self, run: Run) -> None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(30)
+            await asyncio.sleep(3)
+
+    trace = await rollout(
+        HudTask(env="checked", id="check"),
+        IgnoresCancellation(),
+        runtime=LocalRuntime(checked()),
+        rollout_timeout=1,
+    )
+
+    assert (trace.reward, trace.status, trace.error) == (
+        0.0,
+        "timeout",
+        "rollout timed out after 1s during agent loop",
+    )
 
 
 async def test_a_placement_failure_shows_the_notes_its_provider_attached() -> None:

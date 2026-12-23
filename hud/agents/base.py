@@ -1,25 +1,48 @@
 from __future__ import annotations
 
+import inspect
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Self, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Generic,
+    NamedTuple,
+    Self,
+    TypeAlias,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from typing_extensions import TypeVar
 
 from hud.agents.types import AgentConfig
+from hud.types.capability import Capability
+from hud.types.trace import PromptMessage, Run, TextContent
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
 
-    from hud.types.trace import Run
+    from hud.types.capability import Setup
 
 ConfigT_co = TypeVar("ConfigT_co", bound=AgentConfig, covariant=True, default=AgentConfig)
 
 
+Argument: TypeAlias = str | list[PromptMessage] | Capability | list[Capability] | None
+
+
 class Agent(ABC, Generic[ConfigT_co]):
-    """Drives a live ``Run``, recording its trajectory and final answer."""
+    """Drives a live ``Run``; the types of ``__call__``'s parameters choose what a run gives it."""
 
     config_cls: ClassVar[type[AgentConfig]] = AgentConfig
     config: ConfigT_co
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if cls.__call__ is not Agent.__call__:
+            _parameters(cls)
 
     def __init__(self, config: ConfigT_co | None = None) -> None:
         self.config = config or cast("ConfigT_co", self.config_cls())
@@ -34,3 +57,62 @@ class Agent(ABC, Generic[ConfigT_co]):
     @classmethod
     def load(cls, data: dict[str, JsonValue]) -> Self:
         return cls(cast("ConfigT_co", cls.config_cls.model_validate(data)))
+
+
+class _Parameter(NamedTuple):
+    name: str
+    hint: object
+    kind: type[Capability] | None
+
+
+def _parameters(agent: type[Agent]) -> list[_Parameter]:
+    hints = get_type_hints(agent.__call__, localns={"Run": Run})
+    parameters: list[_Parameter] = []
+    for name, parameter in list(inspect.signature(agent.__call__).parameters.items())[2:]:
+        if parameter.kind not in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY):
+            raise TypeError(
+                f"{agent.__name__}.__call__: {name!r} is {parameter.kind.description}; "
+                "a run passes each parameter by name, so declare it as an ordinary one"
+            )
+        hint = hints.get(name)
+        kind = next((t for t in (hint, *get_args(hint)) if get_origin(t) is Capability), None)
+        allowed = (str, list[PromptMessage]) if kind is None else (kind, kind | None, list[kind])
+        if hint not in allowed:
+            raise TypeError(
+                f"{agent.__name__}.__call__: {name!r} is {hint!r}; a parameter takes str, "
+                "list[PromptMessage], Capability[Client], Capability[Client] | None "
+                "or list[Capability[Client]]"
+            )
+        parameters.append(_Parameter(name, hint, kind))
+    return parameters
+
+
+def call_arguments(agent: Agent, setup: Setup) -> dict[str, Argument]:
+    """What ``agent`` takes after ``run``; ``ValueError`` when ``setup`` cannot supply it."""
+    owner = type(agent).__name__
+    arguments: dict[str, Argument] = {}
+    for name, hint, kind in _parameters(type(agent)):
+        if hint == list[PromptMessage]:
+            arguments[name] = setup.prompt
+            continue
+        if kind is None:
+            match setup.prompt:
+                case [PromptMessage(role="user", content=TextContent(text=text))]:
+                    arguments[name] = text
+                    continue
+            turns = ", ".join(f"{m.role} {m.content.type}" for m in setup.prompt) or "empty"
+            raise ValueError(f"{owner} takes one user text turn; the task's prompt is {turns}")
+        protocol = get_args(kind)[0].protocol
+        matches = [c for c in setup.capabilities if c.protocol == protocol]
+        if get_origin(hint) is list:
+            arguments[name] = matches
+        elif len(matches) == 1 or (hint != kind and not matches):
+            arguments[name] = matches[0] if matches else None
+        else:
+            wanted = "exactly one" if hint == kind else "at most one"
+            published = ", ".join(f"{c.name} ({c.protocol})" for c in setup.capabilities)
+            raise ValueError(
+                f"{owner} needs {wanted} {protocol} capability for {name!r}; "
+                f"the environment publishes {published or 'nothing'}"
+            )
+    return arguments

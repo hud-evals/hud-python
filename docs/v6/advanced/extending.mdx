@@ -41,8 +41,9 @@ class MyHarness(Agent):
         run.trace.content = "the final answer"
 ```
 
-The rollout reads these annotations when the run starts, so every type they name other than `Run`
-must be imported at runtime in the agent's module, not only under `if TYPE_CHECKING:`.
+These annotations are read when the class is defined, and one that is not in the tables below raises
+a `TypeError` there. Every type they name other than `Run` must be imported at runtime in the agent's
+module, not only under `if TYPE_CHECKING:`.
 
 The rollout supplies those arguments before `__call__`. A task that cannot - no `ssh`
 capability, two of them, or a prompt the agent cannot take - ends as an error naming the agent and

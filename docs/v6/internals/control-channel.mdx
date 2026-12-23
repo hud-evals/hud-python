@@ -106,8 +106,9 @@ A capability's `observations` name what it can report of a run, each mapped to t
 its records. The session reads them with `observe` on its own control connection; the agent's
 routes only ever reach the capability itself, so what an observation reports reaches the
 trace alone. Every reply is `{"records": [...]}`, each record already the span it becomes:
-`{"name": ..., "schema": ..., "payload": {...}, "started_at": ...}`, named after its
-observation (a `filetracking` diff is `filetracking.diff`).
+`{"name": ..., "schema": ..., "payload": {...}, "started_at": ..., "ended_at": ..., "error": ...}`,
+where `ended_at` and `error` may be null, named after its observation (a `filetracking` diff
+is `filetracking.diff`).
 
 | Call | Records |
 | --- | --- |

@@ -10,13 +10,14 @@ from typing_extensions import TypedDict
 
 from hud.agents import AgentType
 from hud.environment.task import HudTask
+from hud.telemetry.context import parent_trace
 from hud.types.runtime import RuntimeConfig
 from hud.types.solution import Solution
 from hud.types.trace import Grade, Step, Trace
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 
-from .run import parent_trace, validate_rollout_timeouts
+from .run import validate_rollout_timeouts
 
 if TYPE_CHECKING:
     from hud.agents.base import Agent

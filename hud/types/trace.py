@@ -282,12 +282,14 @@ TraceStatus: TypeAlias = Literal["completed", "error", "cancelled", "timeout"]
 @final
 @dataclass(frozen=True, slots=True)
 class Observation:
-    """One schema-tagged record a session makes of a run; exported as a span named ``name``."""
+    """One schema-tagged record of a run; exported as a span named ``name``."""
 
     name: str
     schema: str
     payload: dict[str, JsonValue]
     started_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    error: str | None = None
 
 
 class Trace(BaseModel):
@@ -354,9 +356,18 @@ class Run:
     """What an agent sees of one task besides its ``__call__`` arguments: the trace it writes."""
 
     trace: Trace
-    export: Callable[[Step], None]
+    export: Callable[[Observation], None]
 
     def record(self, step: Step) -> None:
         """Append ``step`` to the trace and export it."""
         self.trace.record(step)
-        self.export(step)
+        self.export(
+            Observation(
+                name=f"step.{step.source}",
+                schema=step.schema_tag,
+                payload=step.model_dump(mode="json", exclude_none=True),
+                started_at=step.started_at or datetime.now(UTC),
+                ended_at=step.ended_at,
+                error=step.error,
+            )
+        )

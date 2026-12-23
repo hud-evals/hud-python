@@ -28,7 +28,7 @@ from hud.utils.platform import PlatformClient
 from hud.utils.requests import make_request_sync
 
 if TYPE_CHECKING:
-    from pydantic import AwareDatetime, JsonValue
+    from hud.types.trace import Observation
 
 logger = logging.getLogger(__name__)
 
@@ -47,31 +47,21 @@ class _Upload(NamedTuple):
     api_key: str
 
 
-def export(
-    trace_id: str,
-    *,
-    name: str,
-    schema: str,
-    payload: dict[str, JsonValue],
-    started_at: AwareDatetime | None = None,
-    ended_at: AwareDatetime | None = None,
-    error: str | None = None,
-) -> None:
-    """Export one schema-tagged record of the trace ``trace_id``; times default to now."""
-    now = datetime.now(UTC)
+def export(trace_id: str, observation: Observation) -> None:
+    """Export ``observation`` as a span of the trace ``trace_id``; one with no end ends now."""
     export_span(
         Span(
-            name=name,
+            name=observation.name,
             trace_id=normalize_trace_id(trace_id),
             span_id=new_span_id(),
-            start_time=started_at or now,
-            end_time=ended_at or now,
-            status_code="ERROR" if error else "OK",
-            status_message=error,
+            start_time=observation.started_at,
+            end_time=observation.ended_at or datetime.now(UTC),
+            status_code="ERROR" if observation.error else "OK",
+            status_message=observation.error,
             attributes={
-                SCHEMA_ATTRIBUTE: schema,
+                SCHEMA_ATTRIBUTE: observation.schema,
                 TASK_RUN_ID_ATTRIBUTE: trace_id,
-                PAYLOAD_ATTRIBUTE: payload,
+                PAYLOAD_ATTRIBUTE: observation.payload,
             },
         )
     )

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import contextvars
+import uuid
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from fastmcp.server.dependencies import get_context, get_http_headers
+
+from hud.telemetry.span import normalize_trace_id
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -40,6 +43,17 @@ def get_mcp_trace_id() -> str | None:
     if trace_id is not None and not isinstance(trace_id, str):
         raise TypeError(f"{TRACE_ID_META_KEY} must be a string")
     return trace_id
+
+
+def parent_trace(trace_id: str) -> uuid.UUID | None:
+    """The ambient trace a rollout of ``trace_id`` runs inside."""
+    ambient = get_current_trace_id() or get_mcp_trace_id()
+    if ambient is None or normalize_trace_id(ambient) == normalize_trace_id(trace_id):
+        return None
+    try:
+        return uuid.UUID(ambient)
+    except ValueError:
+        return None
 
 
 @contextmanager
