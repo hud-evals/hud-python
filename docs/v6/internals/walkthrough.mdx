@@ -79,33 +79,33 @@ job = await taskset.run(agent, runtime=SubprocessRuntime("env.py"))   # <- the p
 
 ## Start point: the scheduler
 
-The pointer enters `Taskset.run`. It expands the rows, registers one `Job`, takes the caller's
-placement, then fans out one `rollout` per (task, group) pair with `asyncio.gather`.
+The pointer enters `Taskset.run`. It binds each row to the caller's placement, registers one `Job`,
+then fans out one `rollout` per (task, group) pair with `asyncio.gather`.
 
 <Accordion title="Full code">
 ```python hud/eval/taskset.py · Taskset.run
-async def run(self, agent, *, runtime=None, group=None, max_concurrent=None, ...):
-    group = group or 1
-
-    # expand: task x group; the `group` repeats of one task share a group_id (the GRPO group)
-    expanded = []
-    for task in list(self):
-        group_id = uuid.uuid4().hex
-        expanded += [(task, group_id) for _ in range(group)]
+async def run(self, agent, *, runtime, group=None, max_concurrent=None, ...):
+    # how each row starts: here, or on the platform
+    if isinstance(runtime, HostedRuntime):
+        starts = [partial(hosted_rollout, runtime, row, agent) for row in rows]
+    else:
+        starts = [partial(rollout, row, agent, runtime=runtime) for row in self]    # <- next hop
 
     if job is None:                                  # one platform Job as the receipt
         job = Job(name=..., group=group, ...)
     await job_enter(job.id, ...)                     # register it (an upsert)
+    limit = asyncio.Semaphore(max_concurrent) if max_concurrent else contextlib.nullcontext()
 
-    # one placement for the whole batch: the runtime= the caller passed
-    sem = asyncio.Semaphore(max_concurrent) if max_concurrent else None
+    async def run_one(start, group_id):
+        async with limit:                            # cap parallelism
+            return await start(job_id=job.id, group_id=group_id, rollout_timeout=...)
 
-    async def _one(task, group_id):
-        async with sem or contextlib.nullcontext():  # cap parallelism
-            return await rollout(task, agent, runtime=runtime,     # <- next hop
-                                 job_id=job.id, group_id=group_id, rollout_timeout=...)
-
-    job.traces.extend(await asyncio.gather(*(_one(t, gid) for t, gid in expanded)))
+    # expand: task x group; the `group` repeats of one task share a group_id (the GRPO group)
+    group_ids = [uuid.uuid4().hex for _ in starts]
+    traces = await asyncio.gather(*(
+        run_one(start, group_id)
+        for start, group_id in zip(starts, group_ids) for _ in range(group)))
+    job.traces.extend(traces)
     return job
 ```
 </Accordion>
@@ -113,10 +113,10 @@ async def run(self, agent, *, runtime=None, group=None, max_concurrent=None, ...
 <div className="guide-row">
 <div className="guide-main">
 
-<div className="part-label">1 · Expand rows into (task, group) pairs</div>
+<div className="part-label">1 · Decide how each row starts</div>
 
-Each row in the taskset becomes `group` entries (default `1`), and the repeats of one task share a
-`group_id` - the tag that later ties their rewards together into one GRPO group.
+Each row becomes one callable that runs it once: `rollout` on the caller's `runtime`, or
+`hosted_rollout` when the platform runs the whole rollout. Everything after this is the same for both.
 
 </div>
 <div className="guide-aside">
@@ -124,14 +124,14 @@ Each row in the taskset becomes `group` entries (default `1`), and the repeats o
 <p className="aside-label">taskset.py · Taskset.run</p>
 
 ```python
-async def run(self, agent, *, runtime=None,
-               group=None, max_concurrent=None, ...):
-    group = group or 1
-    expanded = []
-    for task in list(self):
-        group_id = uuid.uuid4().hex
-        expanded += [(task, group_id)
-                     for _ in range(group)]
+async def run(self, agent, *, runtime,
+              group=None, max_concurrent=None, ...):
+    if isinstance(runtime, HostedRuntime):
+        starts = [partial(hosted_rollout, runtime, row, agent)
+                  for row in rows]
+    else:
+        starts = [partial(rollout, row, agent, runtime=runtime)
+                  for row in self]             # <- next hop
 ```
 
 </div>
@@ -143,7 +143,7 @@ async def run(self, agent, *, runtime=None,
 <div className="part-label">2 · Register the Job receipt</div>
 
 A `Job` is the accumulator this call fills in and returns - every trace below lands in `job.traces`.
-`Job.start` registers it with the platform so a running batch shows up before any rollout finishes.
+`job_enter` registers it with the platform so a running batch shows up before any rollout finishes.
 
 </div>
 <div className="guide-aside">
@@ -174,8 +174,8 @@ becomes the semaphore's capacity, capping how many rollouts run at once.
 <p className="aside-label">taskset.py · Taskset.run</p>
 
 ```python
-    sem = (asyncio.Semaphore(max_concurrent)
-           if max_concurrent else None)
+    limit = (asyncio.Semaphore(max_concurrent)
+             if max_concurrent else contextlib.nullcontext())
 ```
 
 </div>
@@ -184,12 +184,13 @@ becomes the semaphore's capacity, capping how many rollouts run at once.
 <div className="guide-row">
 <div className="guide-main">
 
-<div className="part-label">4 · Fan out one rollout per pair, collect into the job</div>
+<div className="part-label">4 · Fan out `group` rollouts per task, collect into the job</div>
 
-`_one` is the unit `gather` schedules: acquire the semaphore (if there is one), then call
-`rollout` - the next hop, for every placement, hosted included. `gather` starts every `_one` at
-once, but the semaphore blocks all but `max_concurrent` of them until a running rollout exits
-and frees a slot. `gather` returns the traces in order, and `job.traces` takes them as they are.
+Each task runs `group` times (default `1`), and its repeats share a `group_id` - the tag that later
+ties their rewards together into one GRPO group. `run_one` is the unit `gather` schedules: acquire
+the semaphore (if there is one), then start the row. `gather` starts every `run_one` at once, but the
+semaphore blocks all but `max_concurrent` of them until a running rollout exits and frees a slot.
+`gather` returns the traces in order, and `job.traces` takes them as they are.
 
 </div>
 <div className="guide-aside">
@@ -197,15 +198,18 @@ and frees a slot. `gather` returns the traces in order, and `job.traces` takes t
 <p className="aside-label">taskset.py · Taskset.run</p>
 
 ```python
-    async def _one(task, group_id):
-        async with sem or contextlib.nullcontext():
-            return await rollout(
-                task, agent, runtime=runtime,     # <- next hop
+    async def run_one(start, group_id):
+        async with limit:
+            return await start(
                 job_id=job.id, group_id=group_id,
                 rollout_timeout=...)
 
-    job.traces.extend(await asyncio.gather(
-        *(_one(t, gid) for t, gid in expanded)))
+    group_ids = [uuid.uuid4().hex for _ in starts]
+    traces = await asyncio.gather(*(
+        run_one(start, group_id)
+        for start, group_id in zip(starts, group_ids)
+        for _ in range(group)))
+    job.traces.extend(traces)
     return job
 ```
 
@@ -647,7 +651,7 @@ Every hop above, in order:
 
 <div className="step-list">
 
-1. `Taskset.run` - expand rows, register a `Job`, resolve placement, `gather` one `rollout` per (task, group).
+1. `Taskset.run` - bind each row to the placement, register a `Job`, `gather` one `rollout` per (task, group).
 2. `rollout` - run the steps as one asyncio task under the deadline: provider, then connect, then setup, agent and grade.
 3. `runtime(task)` - bring the env up in its host: `SubprocessRuntime` spawns the serve entry point and reads its announced port; `LocalRuntime` starts the env in this process and serves it on a loopback port.
 4. `serve` (in the host) - `env.start()` (initialize hooks), `bind()` a TCP server, `serve_forever()`; the provider yields a `Runtime(url)`.

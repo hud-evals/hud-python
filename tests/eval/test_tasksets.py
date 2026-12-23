@@ -97,6 +97,14 @@ _private = solve(n=5)
 """
 
 
+def test_a_bad_row_is_reported_with_its_file_and_position(tmp_path: Path) -> None:
+    source = tmp_path / "tasks.jsonl"
+    source.write_text('{"env": "sums", "id": "add"}\n{"env": "sums"}\n')
+
+    with pytest.raises(ValueError, match=r"tasks\.jsonl: task 2: 'id': Field required"):
+        Taskset.from_file(source)
+
+
 def test_a_python_source_holds_the_tasks_and_tasksets_it_defines(tmp_path: Path) -> None:
     (tmp_path / "tasks.py").write_text(SOURCE)
 
