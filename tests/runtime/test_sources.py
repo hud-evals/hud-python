@@ -71,7 +71,9 @@ async def where():
 """
 
 
-async def test_one_source_serves_each_rows_env_unless_env_pins_one(tmp_path: Path) -> None:
+async def test_a_source_with_several_envs_serves_the_one_the_runtime_names(
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "project"
     write(root / "alpha.py", WHERE.format(name="alpha"))
     write(root / "beta.py", WHERE.format(name="beta"))
@@ -85,12 +87,11 @@ async def test_one_source_serves_each_rows_env_unless_env_pins_one(tmp_path: Pat
         async def __call__(self, run: Run, prompt: str) -> None:
             prompts.append(prompt.split(" serves", maxsplit=1)[0])
 
-    await Taskset("mixed", rows).run(Reader(), runtime=SubprocessRuntime(source), max_concurrent=1)
-    await Taskset("mixed", rows).run(
-        Reader(), runtime=SubprocessRuntime(source, env="beta"), max_concurrent=1
-    )
+    await Taskset("mixed", rows).run(Reader(), runtime=SubprocessRuntime(source, "beta"))
+    unnamed = await Taskset("mixed", rows[:1]).run(Reader(), runtime=SubprocessRuntime(source))
 
-    assert prompts == ["alpha", "beta", "beta", "beta"]
+    assert prompts == ["beta", "beta"]
+    assert "select one by name" in (unnamed.traces[0].error or "")
 
 
 async def test_a_child_process_serves_from_its_sources_directory(tmp_path: Path) -> None:

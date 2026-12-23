@@ -114,7 +114,7 @@ async def placed(
                     deleted = len(services.requests("runtime", "DELETE", SESSION))
                     return created == deleted > 0
 
-                yield HUDRuntime(), released
+                yield HUDRuntime(fixture), released
         case "DockerRuntime":
             label = uuid.uuid4().hex
             image = request.getfixturevalue("fixture_image")(fixture)
@@ -301,7 +301,7 @@ async def test_a_runtime_that_cannot_mount_volumes_refuses_them() -> None:
     )
 
     with pytest.raises(ValueError, match="volumes"):
-        async with HUDRuntime()(task):
+        async with HUDRuntime("echo")(task):
             pass
 
 

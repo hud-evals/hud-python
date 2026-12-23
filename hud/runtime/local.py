@@ -61,13 +61,13 @@ class LocalRuntime:
 
 
 class SubprocessRuntime:
-    """The child-process provider: serve the placed row's env from ``source``."""
+    """Serve the environment ``env`` from ``source`` in a child process."""
 
     def __init__(
         self,
         source: str | Path,
-        *,
         env: str | None = None,
+        *,
         ready_timeout: float = READY_TIMEOUT_SECONDS,
     ) -> None:
         self.source = Path(source).resolve()
@@ -81,7 +81,8 @@ class SubprocessRuntime:
         if not self.source.exists():
             raise FileNotFoundError(f"SubprocessRuntime: source not found: {self.source}")
         cmd = [sys.executable, "-m", "hud.environment", str(self.source)]
-        cmd += ["--env", self.env or task.env]
+        if self.env is not None:
+            cmd += ["--env", self.env]
         proc = await create_process_group_exec(
             *cmd,
             term_timeout=10.0,

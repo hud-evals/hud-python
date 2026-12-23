@@ -72,7 +72,9 @@ async def test_a_refused_session_fails_the_run_with_the_platform_reason(
         json={"error": "bad_request", "source": "user", "detail": reason},
     )
 
-    job = await Task(env="checked", id="check").run(ScriptedAgent("yes"), runtime=HUDRuntime())
+    job = await Task(env="checked", id="check").run(
+        ScriptedAgent("yes"), runtime=HUDRuntime("checked")
+    )
 
     (trace,) = job.traces
     assert trace.grade.is_error
@@ -95,7 +97,7 @@ async def test_a_tunnel_that_keeps_dropping_ends_at_the_deadline_and_releases_th
     services.websocket("runtime", TUNNEL, dropped)
 
     job = await Task(env="checked", id="check").run(
-        ScriptedAgent("yes"), runtime=HUDRuntime(), rollout_timeout=2
+        ScriptedAgent("yes"), runtime=HUDRuntime("checked"), rollout_timeout=2
     )
 
     (trace,) = job.traces
@@ -122,6 +124,8 @@ async def test_a_tunnel_that_answers_503_while_warming_up_is_dialed_again_until_
             await forward(websocket, params)
 
         services.websocket("runtime", TUNNEL, warming)
-        job = await Task(env="checked", id="check").run(ScriptedAgent("yes"), runtime=HUDRuntime())
+        job = await Task(env="checked", id="check").run(
+            ScriptedAgent("yes"), runtime=HUDRuntime("checked")
+        )
 
     assert job.reward == 1.0

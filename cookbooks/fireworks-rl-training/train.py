@@ -153,7 +153,8 @@ def resolve_rollout_source(
             eval_count=eval_count,
             seed=args.seed,
         )
-        return train, evaluation, HUDRuntime()
+        deployed = {name: HUDRuntime(name) for name in source.environment_names()}
+        return train, evaluation, lambda task: deployed[task.env](task)
 
     if args.tasks_file:
         source = Taskset.from_file(args.tasks_file)

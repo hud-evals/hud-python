@@ -72,7 +72,7 @@ async def test_an_open_pool_stays_warm_across_calls_and_stops_when_its_scope_clo
     assert events == ["up", "down"]
 
 
-async def test_each_environment_and_runtime_configuration_gets_its_own_host() -> None:
+async def test_each_runtime_configuration_gets_its_own_host() -> None:
     placed = []
 
     def build(task: Task) -> Environment:
@@ -97,12 +97,11 @@ async def test_each_environment_and_runtime_configuration_gets_its_own_host() ->
         Task(env="sim", id="step", slug="small", runtime_config={"resources": {"cpu": 1}}),
         Task(env="sim", id="step", slug="small-again", runtime_config={"resources": {"cpu": 1}}),
         Task(env="sim", id="step", slug="large", runtime_config={"resources": {"cpu": 4}}),
-        Task(env="lab", id="step", slug="elsewhere", runtime_config={"resources": {"cpu": 1}}),
     ]
     job = await Taskset("sim", rows).run(ScriptedAgent("x"), runtime=Shared(sized, width=4))
 
     assert job.reward == 1.0
-    assert sorted(placed) == [("lab", 1), ("sim", 1), ("sim", 4)]
+    assert sorted(placed) == [("sim", 1), ("sim", 4)]
 
 
 async def test_a_failed_boot_fails_its_own_lease_and_the_next_lease_boots_again() -> None:

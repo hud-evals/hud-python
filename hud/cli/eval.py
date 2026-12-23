@@ -363,16 +363,22 @@ def eval_command(
                     "locally. Run it with --runtime hosted, --runtime hud, or --runtime tcp://host:port."
                 )
             source_path = Path(source).resolve()
-            beside = SubprocessRuntime(source_path if source_path.is_dir() else source_path.parent)
+            beside = source_path if source_path.is_dir() else source_path.parent
+            spawners = {
+                (row.environment is not None, row.env): SubprocessRuntime(
+                    source_path if row.environment is not None else beside, row.env
+                )
+                for row in taskset.placed_rows()
+                if not is_container_row(row)
+            }
 
             def spawn(task: Task) -> AbstractAsyncContextManager[Runtime]:
-                return (SubprocessRuntime(source_path) if task.environment is not None else beside)(
-                    task
-                )
+                return spawners[task.environment is not None, task.env](task)
 
             placement = containers_or(spawn)
         case Placement.HUD:
-            placement = HUDRuntime()
+            deployed = {name: HUDRuntime(name) for name in taskset.environment_names()}
+            placement = lambda task: deployed[task.env](task)
         case Placement.HOSTED:
             placement = HostedRuntime()
         case Placement.DOCKER:

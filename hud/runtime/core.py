@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 
 class Shared:
-    """Lease provider: at most ``width`` rollouts share each task placement."""
+    """Lease provider: up to ``width`` rollouts share each host, one host per runtime config."""
 
     def __init__(self, inner: Provider, *, width: int) -> None:
         if width < 1:
@@ -22,10 +22,10 @@ class Shared:
         self.inner = inner
         self.width = width
         self._boot = asyncio.Lock()
-        self._semaphores: dict[tuple[str, str], asyncio.Semaphore] = {}
-        self._addresses: dict[tuple[str, str], Runtime] = {}
-        self._contexts: dict[tuple[str, str], contextlib.AsyncExitStack] = {}
-        self._deadlines: dict[tuple[str, str], float] = {}
+        self._semaphores: dict[str, asyncio.Semaphore] = {}
+        self._addresses: dict[str, Runtime] = {}
+        self._contexts: dict[str, contextlib.AsyncExitStack] = {}
+        self._deadlines: dict[str, float] = {}
         self._opens = 0
 
     async def __aenter__(self) -> Self:
@@ -51,7 +51,7 @@ class Shared:
                 "Shared hosts outlive single rollouts; lease inside the scope "
                 "(Taskset.run opens it for you, or wrap calls in `async with Shared(...)`)"
             )
-        config = (
+        key = (
             json.dumps(
                 task.runtime_config.model_dump(mode="python", exclude_unset=True),
                 sort_keys=True,
@@ -60,7 +60,6 @@ class Shared:
             if task.runtime_config is not None
             else ""
         )
-        key = (task.env, config)
         semaphore = self._semaphores.setdefault(key, asyncio.Semaphore(self.width))
         async with semaphore:
             async with self._boot:

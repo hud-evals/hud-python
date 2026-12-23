@@ -234,16 +234,17 @@ class Taskset:
 
     def _resolve_placement(self) -> Provider:
         if self.taskset_id is not None:
-            return HUDRuntime()
+            deployed = {name: HUDRuntime(name) for name in self.environment_names()}
+            return lambda task: deployed[task.env](task)
         rows = self.placed_rows()
         if not rows or not all(
             is_container_row(task) or task.environment is not None for task in rows
         ):
             raise ValueError(
-                "no placement: pass runtime= — "
-                'LocalRuntime(env) (a live env), SubprocessRuntime("env.py") (a source file), '
+                "no placement: pass runtime= — LocalRuntime(env) (a live env), "
+                'SubprocessRuntime("env.py", name) (a source file), '
                 "LocalRuntime(build) (a (task) -> Environment constructor), Runtime(url) "
-                "(a served host), or HUDRuntime() (your deployed env)"
+                "(a served host), or HUDRuntime(name) (your deployed env)"
             )
         live: dict[int, LocalRuntime] = {}
         for task in rows:

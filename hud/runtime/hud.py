@@ -23,7 +23,10 @@ logger = logging.getLogger("hud.runtime")
 
 
 class HUDRuntime:
-    def __init__(self) -> None:
+    """Lease a session on the deployed environment ``env`` and tunnel to it."""
+
+    def __init__(self, env: str, /) -> None:
+        self.env = env
         self._warned_unsupported_config = False
 
     def __call__(self, task: Task) -> AbstractAsyncContextManager[Runtime]:
@@ -67,7 +70,7 @@ class HUDRuntime:
                 )
         platform = PlatformClient.from_settings()
         api_key, runtime_url = platform.require_key(), platform.runtime_url
-        session_id = await self._create_runtime_session(runtime_url, api_key, task)
+        session_id = await self._create_runtime_session(runtime_url, api_key)
         try:
             yield Runtime(
                 _runtime_tunnel_ws_url(runtime_url, session_id),
@@ -77,8 +80,8 @@ class HUDRuntime:
         finally:
             await self._delete_runtime_session(runtime_url, api_key, session_id)
 
-    async def _create_runtime_session(self, runtime_url: str, api_key: str, task: Task) -> str:
-        payload: dict[str, Any] = {"environment": task.env}
+    async def _create_runtime_session(self, runtime_url: str, api_key: str) -> str:
+        payload: dict[str, Any] = {"environment": self.env}
         trace_id = get_current_trace_id()
         if trace_id is not None and is_reporting():
             with contextlib.suppress(ValueError):
@@ -96,7 +99,7 @@ class HUDRuntime:
                 error = None
             detail = error.get("detail") if isinstance(error, dict) else None
             raise httpx2.HTTPStatusError(
-                f"HUD runtime refused a session for environment {task.env!r} "
+                f"HUD runtime refused a session for environment {self.env!r} "
                 f"({resp.status_code}): {detail if isinstance(detail, str) else resp.text}",
                 request=resp.request,
                 response=resp,

@@ -21,12 +21,12 @@ await taskset.run(agent, runtime=LocalRuntime(env))   # run env.py's environment
 | Runtime | Where the env runs | When to reach for it |
 |---------|--------------------|----------------------|
 | `LocalRuntime(env)` | This process, serving a live environment | Fastest iteration; local development |
-| `SubprocessRuntime("env.py")` | A child process from your source | Local runs isolated from your process |
+| `SubprocessRuntime("env.py", "my-env")` | A child process from your source | Local runs isolated from your process |
 | `DockerRuntime("my-env")` | A fresh local container per rollout | Reproducibility and parity with production |
 | `ModalRuntime("my-env")` | A fresh [Modal](https://modal.com/) sandbox per rollout | Cloud scale, no infra to manage |
 | `Runtime("tcp://host:8765")` | A host you already started | Attaching to a long-lived container or sandbox you own |
-| `Shared(inner, width=N)` | One host from `inner` per environment and runtime config, shared by up to N concurrent connections | Multi-agent evals - agents that share, compete, or coordinate over one live environment |
-| `HUDRuntime()` | A HUD-hosted env, leased by name and tunneled | Local agent loop against a deployed env |
+| `Shared(inner, width=N)` | One host from `inner` per runtime config, shared by up to N concurrent connections | Multi-agent evals - agents that share, compete, or coordinate over one live environment |
+| `HUDRuntime("my-env")` | A HUD-hosted env, leased by name and tunneled | Local agent loop against a deployed env |
 | `HostedRuntime()` | The whole rollout managed by HUD | Agent and env execute remotely together |
 
 Every runtime imports from `hud.runtime` (`from hud.runtime import LocalRuntime, DockerRuntime,
@@ -179,14 +179,14 @@ returns a cached instance. Distinct instances can run concurrently.
 ### `SubprocessRuntime`
 
 ```python
-SubprocessRuntime(source, *, env=None, ready_timeout=300.0)
+SubprocessRuntime(source, env=None, *, ready_timeout=300.0)
 ```
 
 Starts a new process for each rollout and stops it afterward.
 
 - **`source`** - a `.py` file or directory exporting environments or tasks created by
   `@env.template`. The source must import all templates and hooks needed for the run.
-- **`env`** - the environment name to serve. Defaults to the task's environment.
+- **`env`** - the environment name to serve. Required when the source defines more than one.
 - **`ready_timeout`** - seconds to wait for the process to start serving.
 
 Each process runs from its source directory and shares host files and ports. Each child imports
@@ -256,10 +256,10 @@ Requires the `modal` extra and a configured token.
 ### `HUDRuntime`
 
 ```python
-HUDRuntime()
+HUDRuntime(env)
 ```
 
-The SDK leases your deployed env by name and tunnels to its control channel; the agent loop runs local.
+The SDK leases the deployed environment named `env` and tunnels to its control channel; the agent loop runs local.
 
 ### `HostedRuntime`
 
@@ -316,12 +316,11 @@ Shared(inner, *, width)
 - **`inner`** - the `Provider` that boots each shared host, e.g. `DockerRuntime("my-env")`.
 - **`width`** - how many concurrent connections each host accepts.
 
-A lease pool with one host per environment and runtime config: a host boots through `inner` on the
-first lease for its key and lives for the enclosing `async with` scope, or until its run timeout,
-when the next lease boots a fresh one. Every rollout of one environment and config in that scope is
-handed the same address - agents
-that need to share, compete, or coordinate in the same environment (the slots of a vectorized
-simulator are one case). Lease
+A lease pool for one environment, with one host per runtime config: a host boots through `inner`
+on the first lease for its config and lives for the enclosing `async with` scope, or until its run
+timeout, when the next lease boots a fresh one. Every rollout of one config in that scope is handed
+the same address - agents that need to share, compete, or coordinate in the same environment (the
+slots of a vectorized simulator are one case). Give each environment its own `Shared`. Lease
 `width + 1` waits for a slot to free instead of erroring, so `group` and `max_concurrent` keep
 their ordinary meanings. `Taskset.run` scopes a context-manager placement to the call, so a bare
 `runtime=Shared(...)` boots once per `run(...)`; open the scope yourself to keep the host
