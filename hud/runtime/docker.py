@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import urlsplit
 
-from hud.types.compose import ComposeConfig
 from hud.types.runtime import (
     READY_TIMEOUT_SECONDS,
     SESSION_STATE_ROOT,
@@ -24,7 +23,7 @@ from hud.types.runtime import (
 from hud.utils.docker import docker as _docker
 from hud.utils.process import create_process_group_exec, finish_output, stream_output
 
-from .compose import SECCOMP_PROFILE, DockerBindMount, stage
+from .compose import SECCOMP_PROFILE, DockerBindMount, load_compose, stage
 from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
 
 if TYPE_CHECKING:
@@ -187,7 +186,7 @@ class DockerRuntime:
             compose = compose.resolve()
             if self.run_args:
                 raise ValueError("DockerRuntime run_args apply only to image environments")
-            compose_config = ComposeConfig.from_file(compose)
+            compose_config = load_compose(compose)
             port_service = compose_config.network_owner("main")
             if (
                 resources is not None

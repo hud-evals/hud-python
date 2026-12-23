@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from hud.types.compose import ComposeConfig
 from hud.types.runtime import (
     READY_TIMEOUT_SECONDS,
     SESSION_STATE_ROOT,
@@ -21,7 +20,7 @@ from hud.types.runtime import (
 )
 from hud.utils.process import finish_output, stream_output
 
-from .compose import SECCOMP_PROFILE, stage
+from .compose import SECCOMP_PROFILE, load_compose, stage
 from .serve import CONTROL_PORT, serve_command
 
 if TYPE_CHECKING:
@@ -185,7 +184,7 @@ class ModalRuntime:
                 "ModalRuntime sandbox secrets require an image runtime; attaching them to "
                 "the outer Docker-in-Docker sandbox would not expose them to main"
             )
-        compose_config = ComposeConfig.from_file(compose) if compose is not None else None
+        compose_config = load_compose(compose) if compose is not None else None
         port_service = compose_config.network_owner("main") if compose_config else "main"
         if compose is not None:
             image = modal.Image.from_registry("docker:28.3.3-dind")

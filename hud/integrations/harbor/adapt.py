@@ -18,16 +18,17 @@ from hud.environment.egress import ANY_HOST, BRIDGE_PORT, VISITOR_PORT, Peer
 from hud.environment.task import HudTask
 from hud.environment.workspace import Mount
 from hud.eval.taskset import Taskset
+from hud.runtime.compose import (
+    ComposeUnboundVariableError,
+    ComposeUnsupportedError,
+    load_compose,
+)
 from hud.runtime.serve import CONTROL_PORT
 from hud.types.capability import Capability
-from hud.types.compose import (
+from hud.types.runtime import (
     ComposeConfig,
     ComposeProject,
     ComposeService,
-    ComposeUnboundVariableError,
-    ComposeUnsupportedError,
-)
-from hud.types.runtime import (
     RuntimeConfig,
     RuntimeGPU,
     RuntimeLimits,
@@ -291,7 +292,7 @@ def _inspect_task(task_dir: Path) -> tuple[HarborTask | None, tuple[AdaptFinding
     base_image: str | None = None
     if compose_path.is_file():
         try:
-            compose = ComposeConfig.from_file(
+            compose = load_compose(
                 compose_path,
                 variables=environment.compose_variables(main_image=built_base_image),
             )

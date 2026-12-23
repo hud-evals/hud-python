@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from hud.types.compose import ComposeConfig
+    from hud.types.runtime import ComposeConfig
 
     from .adapt import HarborTask
 

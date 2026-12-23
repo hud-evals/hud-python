@@ -2,24 +2,199 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from hud.types.compose import ComposeConfig
-from hud.types.runtime import SESSION_STATE_ROOT
+import yaml
+from dotenv import dotenv_values
+from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
+
+from hud.types.runtime import SESSION_STATE_ROOT, ComposeConfig, ComposeProjectRef
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
 
-    from hud.types.compose import ComposeProject
-    from hud.types.runtime import Volume
+    from hud.types.runtime import ComposeProject, RuntimeConfig, Volume
 
 # Applied to every HUD environment, and default-allow on purpose: Workspace's bwrap
 # sessions need the namespace and mount syscalls; unrelated kernel interfaces stay denied.
 SECCOMP_PROFILE = Path(__file__).parent / "docker-seccomp.json"
+
+_COMPOSE_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+class ComposeUnboundVariableError(ValueError):
+    """A Compose variable depends on values outside the packaged project."""
+
+
+class ComposeUnsupportedError(ValueError):
+    """A Compose document uses a feature the serialized project contract excludes."""
+
+
+def _interpolate_compose_value(
+    value: str,
+    environment: Mapping[str, str],
+    *,
+    escape_dollars: bool = True,
+) -> str:
+    result: list[str] = []
+    index = 0
+    while index < len(value):
+        marker = value.find("$", index)
+        if marker < 0:
+            result.append(value[index:])
+            break
+        result.append(value[index:marker])
+        if marker + 1 >= len(value):
+            result.append("$$")
+            break
+        following = value[marker + 1]
+        if following == "$":
+            result.append("$$")
+            index = marker + 2
+            continue
+        if following == "{":
+            depth = 1
+            end = marker + 2
+            while end < len(value) and depth:
+                if value.startswith("${", end):
+                    depth += 1
+                    end += 2
+                    continue
+                if value[end] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                end += 1
+            if depth:
+                raise ValueError("invalid Compose interpolation: unclosed variable")
+            expression = value[marker + 2 : end]
+            result.append(_resolve_compose_variable(expression, environment))
+            index = end + 1
+            continue
+        match = _COMPOSE_VARIABLE.match(value, marker + 1)
+        if match is None:
+            result.append("$$")
+            index = marker + 1
+            continue
+        name = match.group()
+        if name not in environment:
+            raise ComposeUnboundVariableError(
+                f"Compose variable {name!r} is not set by the project .env"
+            )
+        result.append(environment[name].replace("$", "$$"))
+        index = match.end()
+    resolved = "".join(result)
+    return resolved if escape_dollars else resolved.replace("$$", "$")
+
+
+def _resolve_compose_variable(expression: str, environment: Mapping[str, str]) -> str:
+    match = _COMPOSE_VARIABLE.match(expression)
+    if match is None:
+        raise ValueError(f"invalid Compose interpolation expression {expression!r}")
+    name = match.group()
+    suffix = expression[match.end() :]
+    value = environment.get(name)
+    escaped = value.replace("$", "$$") if value is not None else ""
+    if not suffix:
+        if value is None:
+            raise ComposeUnboundVariableError(
+                f"Compose variable {name!r} is not set by the project .env"
+            )
+        return escaped
+
+    operator = next(
+        (item for item in (":-", ":?", ":+", "-", "?", "+") if suffix.startswith(item)), None
+    )
+    if operator is None:
+        raise ValueError(f"invalid Compose interpolation expression {expression!r}")
+    operand = suffix[len(operator) :]
+    is_set = value is not None
+    is_nonempty = is_set and value != ""
+    if operator == ":-":
+        return escaped if is_nonempty else _interpolate_compose_value(operand, environment)
+    if operator == "-":
+        return escaped if is_set else _interpolate_compose_value(operand, environment)
+    if operator == ":+":
+        return _interpolate_compose_value(operand, environment) if is_nonempty else ""
+    if operator == "+":
+        return _interpolate_compose_value(operand, environment) if is_set else ""
+    if (operator == ":?" and not is_nonempty) or (operator == "?" and not is_set):
+        detail = operand or f"Compose variable {name!r} is required"
+        raise ComposeUnboundVariableError(detail)
+    return escaped
+
+
+def _interpolate_compose_node(
+    node: Node,
+    environment: Mapping[str, str],
+    seen: set[int],
+) -> None:
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, MappingNode):
+        for _, value in node.value:
+            _interpolate_compose_node(value, environment, seen)
+    elif isinstance(node, SequenceNode):
+        for value in node.value:
+            _interpolate_compose_node(value, environment, seen)
+    elif isinstance(node, ScalarNode) and node.tag == "tag:yaml.org,2002:str":
+        node.value = (
+            node.value.replace("$", "$$")
+            if node.style == "'"
+            else _interpolate_compose_value(node.value, environment)
+        )
+
+
+def load_compose(path: Path, *, variables: Mapping[str, str] | None = None) -> ComposeConfig:
+    """The Compose file at ``path``, its variables filled in from the project's ``.env``."""
+    source = path.read_text(encoding="utf-8")
+    environment: dict[str, str] = dict(variables or {})
+    for key, value in dotenv_values(path.parent / ".env", interpolate=False).items():
+        if value is not None and key not in environment:
+            environment[key] = _interpolate_compose_value(
+                value,
+                environment,
+                escape_dollars=False,
+            )
+    loader = yaml.SafeLoader(source)
+    try:
+        node = loader.get_single_node()
+        if node is None:
+            raise ValueError(f"{path.name} is not a Compose document")
+        _interpolate_compose_node(node, environment, set())
+        raw = loader.construct_document(node)
+    finally:
+        loader.dispose()
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path.name} is not a Compose document")
+    services = raw.get("services")
+    if "include" in raw or (
+        isinstance(services, dict)
+        and any(isinstance(service, dict) and "extends" in service for service in services.values())
+    ):
+        raise ComposeUnsupportedError(
+            "remote adaptation does not support Compose include or extends"
+        )
+    return ComposeConfig.model_validate(raw)
+
+
+def inline_compose(config: RuntimeConfig) -> RuntimeConfig:
+    """``config`` with its Compose file's contents in place of the local path."""
+    project = config.compose
+    if project is None or not isinstance(project.document, Path):
+        return config
+    path = project.document.resolve()
+    changes: dict[str, ComposeConfig | ComposeProjectRef] = {"document": load_compose(path)}
+    if isinstance(project.root, Path):
+        relative = path.relative_to(project.root.resolve()).as_posix()
+        changes["root"] = ComposeProjectRef(compose_path=relative)
+    return config.model_copy(update={"compose": project.model_copy(update=changes)})
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +314,7 @@ def stage(
         root = Path(directory)
         normalized = root / "compose.json"
         normalized.write_text(
-            json.dumps(ComposeConfig.from_file(compose).model_dump(mode="json", exclude_none=True)),
+            json.dumps(load_compose(compose).model_dump(mode="json", exclude_none=True)),
             encoding="utf-8",
         )
         override = root / "override.json"

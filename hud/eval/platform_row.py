@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import AliasChoices, BaseModel, Field, JsonValue
 
 from hud.environment.task import HudTask
+from hud.runtime.compose import inline_compose
 from hud.types.runtime import RuntimeConfig
 from hud.types.solution import Solution
 
@@ -37,7 +38,7 @@ class PlatformRow(BaseModel):
             columns=task.metadata or None,
             runtime_config=None
             if task.runtime_config is None
-            else task.runtime_config.model_dump(mode="json", exclude_unset=True),
+            else inline_compose(task.runtime_config).model_dump(mode="json", exclude_unset=True),
             validation=None if task.solution is None else [task.solution.model_dump(mode="json")],
             verifier=None if task.verifier is None else cls.of(task.verifier),
         )

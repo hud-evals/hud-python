@@ -17,7 +17,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from hud.eval.taskset import Taskset
-    from hud.types.task import Task
     from hud.utils.platform import PlatformClient
 
 
@@ -35,7 +34,7 @@ class SyncPlan:
     to_create: list[HudTask] = field(default_factory=list)
     to_update: list[HudTask] = field(default_factory=list)
     unchanged: list[HudTask] = field(default_factory=list)
-    remote_only: list[Task] = field(default_factory=list)
+    remote_only: list[HudTask] = field(default_factory=list)
     taskset_name: str = ""
 
     @property
@@ -53,7 +52,7 @@ class SyncPlan:
 
 def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
     """Classify local tasks against a remote taskset: matched by slug, compared by content."""
-    remote_by_slug = dict(remote.tasks)
+    remote_by_slug = {task.slug: task for task in hud_rows(remote)}
     to_create: list[HudTask] = []
     to_update: list[HudTask] = []
     unchanged: list[HudTask] = []
@@ -64,7 +63,7 @@ def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
             to_create.append(task)
             continue
         local_row, remote_row = (
-            json.dumps(row.model_dump(mode="json"), sort_keys=True) for row in (task, existing)
+            json.dumps(task_upload_payload(row), sort_keys=True) for row in (task, existing)
         )
         if local_row == remote_row:
             unchanged.append(task)

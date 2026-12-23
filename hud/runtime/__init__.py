@@ -1,5 +1,5 @@
-from hud.types.compose import ComposeProject
 from hud.types.runtime import (
+    ComposeProject,
     Provider,
     Runtime,
     RuntimeConfig,
