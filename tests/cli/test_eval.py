@@ -496,3 +496,15 @@ def test_the_gemini_agent_type_is_refused_until_it_has_an_agent(
     assert result.exit_code != 0, result
     assert "agent type 'gemini' has no agent" in result.json["message"], result
     assert pi.captures() == []
+
+
+@pytest.mark.parametrize("argv", [["--runtime", "hud"], ["--runtime", "hosted"], ["--gateway"]])
+def test_eval_that_needs_the_platform_stops_before_running_when_signed_out(
+    hud: Hud, hud_env: HudEnv, argv: list[str]
+) -> None:
+    (hud.cwd / "tasks.py").write_text(tasks_source())
+
+    result = hud("eval", "tasks.py", "noop", *argv, "--yes", "--json")
+
+    assert result.exit_code != 0, result
+    assert result.json["error"] == "permission_denied", result

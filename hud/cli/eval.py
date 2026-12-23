@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import time
+from collections import defaultdict
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, assert_never, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import typer
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, UrlConstraints
 from rich import box
 from rich.table import Table
 
@@ -31,8 +32,8 @@ from hud.utils.process import run_until_terminated
 
 if TYPE_CHECKING:
     from hud.environment.task import HudTask
+    from hud.eval.job import Job
     from hud.types.runtime import Provider
-    from hud.types.trace import Trace
     from hud.utils.gateway import GatewayModelInfo
 
 hud_console = HUDConsole()
@@ -49,50 +50,7 @@ class Placement(StrEnum):
     MODAL = "modal"
 
 
-TcpUrl = Annotated[AnyUrl, UrlConstraints(allowed_schemes=["tcp"])]
-
-
-def _prompt_cell(trace: Trace) -> str:
-    user = next((step for step in trace.steps if step.source == "user"), None)
-    if user is None:
-        return ""
-    return " ".join(
-        message.content.text
-        if isinstance(message.content, TextContent)
-        else f"[{message.content.type}]"
-        for message in user.messages
-    )
-
-
-class EvalConfig(BaseModel):
-    """The run settings, plus per-agent config sections keyed by agent type."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    source: str | None = None
-    agent_type: AgentType | None = None
-    model: str | None = None
-    task_ids: list[str] | None = None
-    all: bool = False
-    max_concurrent: int = 30
-    verbose: bool = False
-    very_verbose: bool = False
-    group_size: int = 1
-    gateway: bool = False
-    runtime: Placement | TcpUrl | None = None
-    agent_config: dict[str, dict[str, Any]] = Field(default_factory=dict)
-
-    def merge(self, overrides: dict[str, Any]) -> EvalConfig:
-        """Layer ``overrides`` on this config; agent sections merge one level deep."""
-        data = self.model_dump()
-        for name, params in overrides.get("agent_config", {}).items():
-            data["agent_config"][name] = {**data["agent_config"].get(name, {}), **params}
-        return self.model_validate(
-            {**data, **{k: v for k, v in overrides.items() if k != "agent_config"}}
-        )
-
-
-def _taskset(source: str, config: EvalConfig) -> tuple[Taskset, list[HudTask]]:
+def _load(source: str, task_ids: list[str] | None, *, every: bool) -> Taskset:
     if Path(source).exists():
         hud_console.info(f"Loading tasks from: {source}")
         taskset = Taskset.from_file(source)
@@ -105,26 +63,136 @@ def _taskset(source: str, config: EvalConfig) -> tuple[Taskset, list[HudTask]]:
             "`@env.template` and expose Tasks (for example, `t = my_task(arg=...)`)."
         )
     rows = hud_rows(taskset)
-    if config.task_ids:
-        wanted = set(config.task_ids)
+    if task_ids:
         rows = [
             row
             for index, row in enumerate(rows)
-            if row.slug in wanted or row.id in wanted or str(index) in wanted
+            if not {row.slug, row.id, str(index)}.isdisjoint(task_ids)
         ]
         if not rows:
-            raise ValueError(f"No tasks matching: {', '.join(config.task_ids)}")
+            raise ValueError(f"No tasks matching: {', '.join(task_ids)}")
         hud_console.info(f"Filtered to {len(rows)} task(s)")
-    elif not config.all:
-        total = len(rows)
+    elif not every and len(rows) > 1:
+        hud_console.warning(
+            f"Running only 1 of {len(rows)} tasks (the first). "
+            f"Add --all to run all {len(rows)}, or --task-ids to pick specific ones."
+        )
         rows = rows[:1]
-        if total > 1:
-            hud_console.warning(
-                f"Running only 1 of {total} tasks (the first). "
-                f"Add --all to run all {total}, or --task-ids to pick specific ones."
-            )
     hud_console.info(f"Loaded {len(rows)} task(s)")
-    return taskset.filter(row.slug for row in rows), rows
+    return taskset.filter(row.slug for row in rows)
+
+
+def _pick_agent(model: str | None) -> tuple[AgentType, dict[str, Any]]:
+    agent_type = AgentType(
+        hud_console.select(
+            "Select an agent:", choices=[agent.value for agent in _RUNNABLE_AGENTS], default=0
+        )
+    )
+    if model is not None or not agent_type.calls_model:
+        return agent_type, {}
+    if PlatformClient.from_settings().api_key is None:
+        hud_console.info(
+            f"Using the {agent_type.value} agent's default model "
+            f"({agent_type.config_cls().model}); set HUD_API_KEY to pick from the catalog."
+        )
+        return agent_type, {}
+    models = sorted(
+        (
+            entry
+            for entry in list_gateway_models()
+            if entry.sdk_agent_type == agent_type.value
+            and entry.deprecated_at is None
+            and entry.model_name
+        ),
+        key=lambda entry: entry.recency,
+        reverse=True,
+    )
+    if not models:
+        raise ValueError(f"The model catalog has no {agent_type.value} models.")
+    choices: list[str | dict[str, Any]] = [
+        {"name": f"{m.name or m.model_name} ({m.model_name})", "value": m} for m in models
+    ]
+    picked = cast(
+        "GatewayModelInfo", hud_console.select("Select a model:", choices=choices, default=0)
+    )
+    return agent_type, {
+        "model": picked.model_name,
+        **({"model_name": picked.name} if picked.name else {}),
+    }
+
+
+def _provider(runtime: str, source: str, rows: list[HudTask]) -> Provider | HostedRuntime:
+    match runtime:
+        case Placement.HOSTED:
+            return HostedRuntime()
+        case Placement.DOCKER:
+            return DockerRuntime()
+        case Placement.MODAL:
+            return ModalRuntime()
+        case _ if runtime.startswith("tcp://"):
+            return Runtime(runtime)
+
+    path = Path(source).resolve()
+    directory = path if path.is_dir() else path.parent
+    deployed: dict[str, HUDRuntime] = {}
+    providers: dict[int, Provider] = {}
+    verifiers = [row.verifier for row in rows if row.verifier is not None]
+    for row in (*rows, *(judge for judge in verifiers if judge.runtime_config is not None)):
+        config = row.runtime_config
+        if runtime == Placement.HUD:
+            provider = deployed.setdefault(row.env, HUDRuntime(row.env))
+        elif config is not None and (config.image is not None or config.compose is not None):
+            provider = DockerRuntime()
+        elif path.exists():
+            live = row.environment is not None
+            provider = SubprocessRuntime(path if live else directory, row.env)
+        else:
+            raise ValueError(
+                f"{source} is a platform taskset, so there is no env source to spawn "
+                "locally. Run it with --runtime hosted, --runtime hud, or "
+                "--runtime tcp://host:port."
+            )
+        providers[id(row)] = provider
+    return lambda task: providers[id(task)](task)
+
+
+def _print_results(source: str, job: Job, elapsed: float, *, hosted: bool) -> None:
+    hud_console.print(f"\n[bold]'{source}' Results[/bold]")
+    hud_console.print(f"  [dim]Runs:[/dim] {len(job.traces)}")
+    hud_console.print(f"  [dim]Time:[/dim] {elapsed:.1f}s")
+    if len(job.errors) < len(job.traces):
+        hud_console.print(f"  [dim]Mean reward:[/dim] [green]{job.reward:.3f}[/green]")
+    else:
+        hud_console.print("  [dim]Mean reward:[/dim] [red]no graded traces[/red]")
+    if job.errors:
+        hud_console.print(f"  [dim]Errors:[/dim] [red]{len(job.errors)}[/red]")
+    failed_mid_run = sum(trace.is_error and not trace.grade.is_error for trace in job.traces)
+    if failed_mid_run:
+        hud_console.print(f"  [dim]Failed mid-run, graded:[/dim] [yellow]{failed_mid_run}[/yellow]")
+    if not hosted and (local := trace_dir()) is not None:
+        hud_console.print(f"  [dim]Local traces:[/dim] {local}")
+    if len(job.traces) <= 50:
+        details = Table(title="Details", show_header=True, header_style="bold")
+        details.add_column("#", style="dim", justify="right", width=4)
+        details.add_column("Prompt", style="dim", max_width=35)
+        details.add_column("Answer", style="dim", max_width=35)
+        details.add_column("Reward", justify="right", style="green", width=8)
+        for index, trace in enumerate(job.traces):
+            asked = next((step.messages for step in trace.steps if step.source == "user"), [])
+            prompt = " ".join(
+                part.content.text
+                if isinstance(part.content, TextContent)
+                else f"[{part.content.type}]"
+                for part in asked
+            )
+            cells = []
+            for text in (prompt, trace.content or ""):
+                flat = text.replace("\n", " ").strip()
+                cells.append((flat[:33] + ".." if len(flat) > 35 else flat) or "—")
+            reward = "[red]error[/red]" if trace.grade.is_error else f"{trace.reward:.3f}"
+            details.add_row(str(index), *cells, reward)
+        hud_console.print(details)
+    hud_console.print()
 
 
 EVAL_HELP = """Run an agent over a tasks file or a platform taskset.
@@ -161,12 +229,10 @@ def eval_command(
         "(claude.max_tokens=32768); the value read as JSON when it parses (5, true, {...}), "
         "else as text",
     ),
-    max_concurrent: int | None = typer.Option(
-        None, "--max-concurrent", help="Max concurrent tasks"
-    ),
+    max_concurrent: int = typer.Option(30, "--max-concurrent", help="Max concurrent tasks"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
     very_verbose: bool = typer.Option(False, "--very-verbose", "-vv", help="Debug logs"),
-    group_size: int | None = typer.Option(None, "--group", help="Runs per task"),
+    group_size: int = typer.Option(1, "--group", help="Runs per task"),
     task_ids: str | None = typer.Option(
         None,
         "--task-ids",
@@ -193,94 +259,34 @@ def eval_command(
     ),
 ) -> dict[str, Any] | Result:
     hud_console.info("Initializing evaluation...")
-    cfg = EvalConfig()
-
-    overrides: dict[str, Any] = {
-        key: value
-        for key, value in {
-            "source": source,
-            "model": model,
-            "max_concurrent": max_concurrent,
-            "group_size": group_size,
-            "runtime": runtime,
-        }.items()
-        if value is not None
-    }
-    overrides.update(
-        {
-            key: True
-            for key, value in {
-                "all": all,
-                "verbose": verbose,
-                "very_verbose": very_verbose,
-                "gateway": gateway,
-            }.items()
-            if value
-        }
-    )
+    agent_type: AgentType | None = None
     if agent in {member.value for member in AgentType}:
-        overrides["agent_type"] = AgentType(agent)
+        agent_type = AgentType(agent)
     elif agent is not None:
         entry = resolve_gateway_model(agent)
-        overrides["agent_type"] = AgentType(entry.sdk_agent_type)
-        overrides.setdefault("model", entry.model_name)
-    if task_ids is not None:
-        overrides["task_ids"] = [t.strip() for t in task_ids.split(",") if t.strip()]
-    if config:
-        selected = overrides.get("agent_type", cfg.agent_type)
-        sections: dict[str, dict[str, Any]] = {}
-        for item in config:
-            parsed = parse_key_value(item)
-            if parsed is None:
-                raise ValueError(f"--config expects key=value, got {item!r}")
-            key, value = parsed
-            section, sep, param = key.partition(".")
-            if not sep:
-                if selected is None:
-                    raise ValueError(
-                        f"--config {key}=... needs an agent; pass one or write <agent>.{key}=..."
-                    )
-                section, param = selected.value, key
-            try:
-                parsed_value = json.loads(value)
-            except json.JSONDecodeError:
-                parsed_value = value
-            sections.setdefault(AgentType(section).value, {})[param] = parsed_value
-        overrides["agent_config"] = sections
-    cfg = cfg.merge(overrides)
-
-    if dry_run:
-        agent_type = cfg.agent_type
-        if cfg.source is None:
-            raise CliError(
-                "usage", "Dry-run requires an explicit task source (or a configured default)."
+        agent_type, model = AgentType(entry.sdk_agent_type), model or entry.model_name
+    sections: dict[AgentType, dict[str, Any]] = defaultdict(dict)
+    for item in config or []:
+        parsed = parse_key_value(item)
+        if parsed is None:
+            raise ValueError(f"--config expects key=value, got {item!r}")
+        key, value = parsed
+        section, sep, param = key.partition(".")
+        if sep:
+            configured = AgentType(section)
+        elif agent_type is not None:
+            configured, param = agent_type, key
+        else:
+            raise ValueError(
+                f"--config {key}=... needs an agent; pass one or write <agent>.{key}=..."
             )
-        planned = cfg.runtime or (
-            Placement.LOCAL if Path(cfg.source).exists() else Placement.HOSTED
-        )
-        _, planned_rows = _taskset(cfg.source, cfg)
-        rows = [{"slug": row.slug, "id": row.id, "args": row.args} for row in planned_rows]
-        for row in rows:
-            args = f" {json.dumps(row['args'])}" if row["args"] else ""
-            typer.echo(f"{row['slug']}\t{row['id']}{args}")
-        hud_console.info("--dry-run: no evaluation started")
-        return {
-            "dry_run": True,
-            "action": "eval",
-            "source": cfg.source,
-            "tasks": rows,
-            "agent": agent_type.value if agent_type is not None else None,
-            "model": cfg.model
-            or (cfg.agent_config.get(agent_type.value, {}).get("model") if agent_type else None),
-            "runtime": planned,
-            "remote": planned is Placement.HOSTED,
-            "all": cfg.all,
-            "max_concurrent": cfg.max_concurrent,
-            "group_size": cfg.group_size,
-            "task_ids": cfg.task_ids,
-        }
+        with contextlib.suppress(json.JSONDecodeError):
+            value = json.loads(value)
+        sections[configured][param] = value
 
-    if cfg.source is None:
+    if source is None:
+        if dry_run:
+            raise CliError("usage", "Dry-run requires an explicit task source.")
         names = sorted(
             path.name
             for path in Path.cwd().iterdir()
@@ -289,241 +295,115 @@ def eval_command(
         if not names:
             raise FileNotFoundError("No task JSON or JSONL files found in current directory")
         chosen = names[0] if len(names) == 1 else hud_console.select("Select a tasks file", names)
-        cfg = cfg.merge({"source": chosen})
-        hud_console.success(f"Selected: {cfg.source}")
+        source = str(chosen)
+        hud_console.success(f"Selected: {source}")
+    if runtime is None:
+        runtime = Placement.LOCAL if Path(source).exists() else Placement.HOSTED
+    elif runtime not in {*Placement} and not runtime.startswith("tcp://"):
+        raise ValueError(f"--runtime takes {', '.join(Placement)} or a tcp:// url, got {runtime!r}")
+    if not dry_run and (gateway or runtime in (Placement.HUD, Placement.HOSTED)):
+        PlatformClient.from_settings().require_key()
 
-    if cfg.agent_type is None:
-        picked_type = AgentType(
-            hud_console.select(
-                "Select an agent:",
-                choices=[agent.value for agent in _RUNNABLE_AGENTS],
-                default=0,
-            )
-        )
-        picked: dict[str, Any] = {"agent_type": picked_type}
-        if picked_type.calls_model and PlatformClient.from_settings().api_key:
-            models = sorted(
-                (
-                    catalog_model
-                    for catalog_model in list_gateway_models()
-                    if catalog_model.sdk_agent_type == picked_type.value
-                    and catalog_model.deprecated_at is None
-                    and catalog_model.model_name
-                ),
-                key=lambda catalog_model: catalog_model.recency,
-                reverse=True,
-            )
-            if not models:
-                raise ValueError(f"The model catalog has no {picked_type.value} models.")
-            picked_model = cast(
-                "GatewayModelInfo",
-                hud_console.select(
-                    "Select a model:",
-                    choices=[
-                        {"name": f"{m.name or m.model_name} ({m.model_name})", "value": m}
-                        for m in models
-                    ],
-                    default=0,
-                ),
-            )
-            picked["model"] = picked_model.model_name
-            if picked_model.name:
-                picked["agent_config"] = {picked_type.value: {"model_name": picked_model.name}}
-        elif picked_type.calls_model:
-            hud_console.info(
-                f"Using the {picked_type.value} agent's default model "
-                f"({picked_type.config_cls().model}); set HUD_API_KEY to pick from the catalog."
-            )
-        cfg = cfg.merge(picked)
+    selected = [item.strip() for item in (task_ids or "").split(",") if item.strip()] or None
+    taskset = _load(source, selected, every=all)
+    rows = hud_rows(taskset)
+    provider = _provider(runtime, source, rows)
 
-    agent_type, source = cfg.agent_type, cfg.source
-    assert agent_type is not None and source is not None
-    if cfg.runtime is None:
-        is_file = Path(source).exists()
-        cfg = cfg.merge({"runtime": Placement.LOCAL if is_file else Placement.HOSTED})
-    assert cfg.runtime is not None
+    if dry_run:
+        for row in rows:
+            args = f" {json.dumps(row.args)}" if row.args else ""
+            typer.echo(f"{row.slug}\t{row.id}{args}")
+        hud_console.info("--dry-run: no evaluation started")
+        return {
+            "dry_run": True,
+            "action": "eval",
+            "source": source,
+            "tasks": [{"slug": row.slug, "id": row.id, "args": row.args} for row in rows],
+            "agent": agent_type,
+            "model": model or (sections[agent_type].get("model") if agent_type else None),
+            "runtime": runtime,
+            "remote": runtime == Placement.HOSTED,
+            "all": all,
+            "max_concurrent": max_concurrent,
+            "group_size": group_size,
+            "task_ids": selected,
+        }
 
-    if cfg.gateway or cfg.runtime in (Placement.HUD, Placement.HOSTED):
-        PlatformClient.from_settings()
+    picked: dict[str, Any] = {}
+    if agent_type is None:
+        agent_type, picked = _pick_agent(model)
+    agent_config = {**sections[agent_type], **picked}
+    if model:
+        agent_config["model"] = model
+    if gateway:
+        agent_config["gateway"] = True
 
-    taskset, rows = _taskset(source, cfg)
-
-    placed = [
-        *rows,
-        *(
-            row.verifier
-            for row in rows
-            if row.verifier is not None and row.verifier.runtime_config is not None
-        ),
-    ]
-    by_row: dict[int, Provider] = {}
-    placement: Provider | HostedRuntime
-    match cfg.runtime:
-        case AnyUrl():
-            placement = Runtime(str(cfg.runtime))
-        case Placement.LOCAL:
-            source_path = Path(source).resolve()
-            beside = source_path if source_path.is_dir() else source_path.parent
-            docker = DockerRuntime()
-            spawners: dict[tuple[bool, str], SubprocessRuntime] = {}
-            for row in placed:
-                row_config = row.runtime_config
-                if row_config is not None and (
-                    row_config.image is not None or row_config.compose is not None
-                ):
-                    by_row[id(row)] = docker
-                    continue
-                if not source_path.exists():
-                    raise ValueError(
-                        f"{source} is a platform taskset, so there is no env source to spawn "
-                        "locally. Run it with --runtime hosted, --runtime hud, or "
-                        "--runtime tcp://host:port."
-                    )
-                live = row.environment is not None
-                by_row[id(row)] = spawners.setdefault(
-                    (live, row.env), SubprocessRuntime(source_path if live else beside, row.env)
-                )
-            placement = lambda task: by_row[id(task)](task)
-        case Placement.HUD:
-            deployed = {row.env: HUDRuntime(row.env) for row in placed}
-            by_row.update({id(row): deployed[row.env] for row in placed})
-            placement = lambda task: by_row[id(task)](task)
-        case Placement.HOSTED:
-            placement = HostedRuntime()
-        case Placement.DOCKER:
-            placement = DockerRuntime()
-        case Placement.MODAL:
-            placement = ModalRuntime()
-        case _:
-            assert_never(cfg.runtime)
-
-    agent_kwargs = dict(cfg.agent_config.get(agent_type.value, {}))
-    if cfg.model:
-        agent_kwargs["model"] = cfg.model
-    if cfg.gateway:
-        agent_kwargs["gateway"] = True
-
+    shown: dict[str, Any] = {"source": source, "runtime": runtime, "agent": agent_type}
+    if selected:
+        shown["task_ids"] = ", ".join(selected[:5]) + ("..." if len(selected) > 5 else "")
+    shown |= {"all": all, "max_concurrent": max_concurrent}
+    if group_size > 1:
+        shown["group_size"] = group_size
+    flags = {"very_verbose": very_verbose, "verbose": verbose, "gateway": gateway}
+    shown |= {name: "[bold green]True[/bold green]" for name, given in flags.items() if given}
     table = Table(title="Evaluation Settings", title_style="bold cyan", box=box.ROUNDED)
     table.add_column("Setting", style="yellow")
     table.add_column("Value", style="green")
-    table.add_row("source", cfg.source)
-    table.add_row("runtime", str(cfg.runtime))
-    table.add_row("agent", agent_type.value)
-    if cfg.task_ids:
-        shown = ", ".join(cfg.task_ids[:5])
-        table.add_row("task_ids", shown + ("..." if len(cfg.task_ids) > 5 else ""))
-    table.add_row("all", str(cfg.all))
-    table.add_row("max_concurrent", str(cfg.max_concurrent))
-    if cfg.group_size > 1:
-        table.add_row("group_size", str(cfg.group_size))
-    for flag in ("very_verbose", "verbose", "gateway"):
-        if getattr(cfg, flag):
-            table.add_row(flag, "[bold green]True[/bold green]")
+    for name, value in shown.items():
+        table.add_row(name, str(value))
     table.add_row("", "")
     table.add_row(f"[dim]{agent_type.value} config[/dim]", "")
-    for name, value in agent_kwargs.items():
+    for name, value in agent_config.items():
         table.add_row(f"  {name}", str(value))
     hud_console.print(table)
     CLI.confirm_or_abort("Proceed?", yes=yes, default=True)
 
-    single_run = len(taskset) == 1 and cfg.group_size == 1
-    if cfg.very_verbose:
+    single_run = len(rows) == 1 and group_size == 1
+    if very_verbose:
         logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(name)s - %(message)s")
         logging.getLogger("hud.agents").setLevel(logging.DEBUG)
         logging.getLogger("httpx2").setLevel(logging.WARNING)
         logging.getLogger("httpcore2").setLevel(logging.WARNING)
-    elif cfg.verbose or single_run:
+    elif verbose or single_run:
         logging.getLogger("hud.agents").setLevel(logging.INFO)
     if not single_run:
         hud_console.info(
-            f"Running evaluation (max_concurrent: {cfg.max_concurrent}, "
-            f"group_size: {cfg.group_size})"
+            f"Running evaluation (max_concurrent: {max_concurrent}, group_size: {group_size})"
         )
-
-    agent_instance = agent_type.cls.load(agent_kwargs)
-
     job_logger = logging.getLogger("hud.eval.job")
-    previous_level, previous_propagate = job_logger.level, job_logger.propagate
-    handler = logging.StreamHandler()
-    job_logger.addHandler(handler)
+    job_logger.addHandler(logging.StreamHandler())
     job_logger.setLevel(logging.INFO)
     job_logger.propagate = False
+
+    agent_instance = agent_type.cls.load(agent_config)
     started = time.monotonic()
-    try:
-        job = run_until_terminated(
-            taskset.run(
-                agent_instance,
-                runtime=placement,
-                group=cfg.group_size,
-                max_concurrent=cfg.max_concurrent,
-            )
+    job = run_until_terminated(
+        taskset.run(
+            agent_instance, runtime=provider, group=group_size, max_concurrent=max_concurrent
         )
-    finally:
-        job_logger.removeHandler(handler)
-        handler.close()
-        job_logger.setLevel(previous_level)
-        job_logger.propagate = previous_propagate
+    )
     elapsed = time.monotonic() - started
+    _print_results(source, job, elapsed, hosted=runtime == Placement.HOSTED)
+
+    graded = len(job.errors) < len(job.traces)
     task_id_by_slug = {row.slug: row.id for row in rows}
-
-    errors = set(map(id, job.errors))
-    graded = len(errors) < len(job.traces)
-    if job.traces:
-        hud_console.print(f"\n[bold]'{cfg.source}' Results[/bold]")
-        hud_console.print(f"  [dim]Runs:[/dim] {len(job.traces)}")
-        hud_console.print(f"  [dim]Time:[/dim] {elapsed:.1f}s")
-        if graded:
-            hud_console.print(f"  [dim]Mean reward:[/dim] [green]{job.reward:.3f}[/green]")
-        else:
-            hud_console.print("  [dim]Mean reward:[/dim] [red]no graded traces[/red]")
-        if errors:
-            hud_console.print(f"  [dim]Errors:[/dim] [red]{len(errors)}[/red]")
-        failed_mid_run = sum(trace.is_error and not trace.grade.is_error for trace in job.traces)
-        if failed_mid_run:
-            hud_console.print(
-                f"  [dim]Failed mid-run, graded:[/dim] [yellow]{failed_mid_run}[/yellow]"
-            )
-        if not isinstance(placement, HostedRuntime) and (local := trace_dir()) is not None:
-            hud_console.print(f"  [dim]Local traces:[/dim] {local}")
-        if len(job.traces) <= 50:
-            details = Table(title="Details", show_header=True, header_style="bold")
-            details.add_column("#", style="dim", justify="right", width=4)
-            details.add_column("Prompt", style="dim", max_width=35)
-            details.add_column("Answer", style="dim", max_width=35)
-            details.add_column("Reward", justify="right", style="green", width=8)
-            for index, trace in enumerate(job.traces):
-                cells = []
-                for text in (_prompt_cell(trace), trace.content):
-                    flat = str(text).replace("\n", " ").strip() if text else ""
-                    cells.append((flat[:33] + ".." if len(flat) > 35 else flat) or "—")
-                details.add_row(
-                    str(index),
-                    *cells,
-                    "[red]error[/red]" if id(trace) in errors else f"{trace.reward:.3f}",
-                )
-            hud_console.print(details)
-        hud_console.print()
-
-    runs = []
-    for trace in job.traces:
-        assert trace.slug is not None
-        runs.append(
+    result = {
+        "job_id": job.id,
+        "source": source,
+        "run_count": len(job.traces),
+        "mean_reward": job.reward if graded else 0.0,
+        "error_count": len(job.errors),
+        "elapsed_seconds": elapsed,
+        "runs": [
             {
-                "task_id": task_id_by_slug[trace.slug],
+                "task_id": task_id_by_slug[cast("str", trace.slug)],
                 "slug": trace.slug,
                 "reward": trace.reward,
-                "is_error": id(trace) in errors,
+                "is_error": trace.grade.is_error,
                 "trace_error": trace.error if trace.is_error else None,
                 "trace_id": trace.trace_id,
             }
-        )
-    result = {
-        "job_id": job.id,
-        "source": cfg.source,
-        "run_count": len(job.traces),
-        "mean_reward": job.reward if graded else 0.0,
-        "error_count": len(errors),
-        "elapsed_seconds": elapsed,
-        "runs": runs,
+            for trace in job.traces
+        ],
     }
     return result if graded else Result(result)
