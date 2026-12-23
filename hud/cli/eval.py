@@ -14,7 +14,8 @@ from rich.table import Table
 
 from hud.agents import AgentType
 from hud.cli import CLI, CliError, Result, parse_key_value
-from hud.eval.taskset import Taskset, containers_or, is_container_row
+from hud.cli.tasksets import hud_rows
+from hud.eval.taskset import Taskset
 from hud.runtime.docker import DockerRuntime
 from hud.runtime.hosted import HostedRuntime
 from hud.runtime.hud import HUDRuntime
@@ -29,9 +30,7 @@ from hud.utils.platform import PlatformClient
 from hud.utils.process import run_until_terminated
 
 if TYPE_CHECKING:
-    from contextlib import AbstractAsyncContextManager
-
-    from hud.eval.task import Task
+    from hud.environment.task import HudTask
     from hud.types.runtime import Provider
     from hud.types.trace import Trace
     from hud.utils.gateway import GatewayModelInfo
@@ -93,7 +92,7 @@ class EvalConfig(BaseModel):
         )
 
 
-def _taskset(source: str, config: EvalConfig) -> Taskset:
+def _taskset(source: str, config: EvalConfig) -> tuple[Taskset, list[HudTask]]:
     if Path(source).exists():
         hud_console.info(f"Loading tasks from: {source}")
         taskset = Taskset.from_file(source)
@@ -105,26 +104,27 @@ def _taskset(source: str, config: EvalConfig) -> Taskset:
             f"No runnable Tasks found in {source}. Define a `hud.Environment` with "
             "`@env.template` and expose Tasks (for example, `t = my_task(arg=...)`)."
         )
+    rows = hud_rows(taskset)
     if config.task_ids:
         wanted = set(config.task_ids)
-        taskset = taskset.filter(
-            slug
-            for index, (slug, task) in enumerate(taskset.items())
-            if slug in wanted or task.id in wanted or str(index) in wanted
-        )
-        if not taskset:
+        rows = [
+            row
+            for index, row in enumerate(rows)
+            if row.slug in wanted or row.id in wanted or str(index) in wanted
+        ]
+        if not rows:
             raise ValueError(f"No tasks matching: {', '.join(config.task_ids)}")
-        hud_console.info(f"Filtered to {len(taskset)} task(s)")
+        hud_console.info(f"Filtered to {len(rows)} task(s)")
     elif not config.all:
-        total = len(taskset)
-        taskset = taskset.filter([next(iter(taskset.tasks))])
+        total = len(rows)
+        rows = rows[:1]
         if total > 1:
             hud_console.warning(
                 f"Running only 1 of {total} tasks (the first). "
                 f"Add --all to run all {total}, or --task-ids to pick specific ones."
             )
-    hud_console.info(f"Loaded {len(taskset)} task(s)")
-    return taskset
+    hud_console.info(f"Loaded {len(rows)} task(s)")
+    return taskset.filter(row.slug for row in rows), rows
 
 
 EVAL_HELP = """Run an agent over a tasks file or a platform taskset.
@@ -258,10 +258,8 @@ def eval_command(
         planned = cfg.runtime or (
             Placement.LOCAL if Path(cfg.source).exists() else Placement.HOSTED
         )
-        rows = [
-            {"slug": slug, "id": task.id, "args": task.args}
-            for slug, task in _taskset(cfg.source, cfg).items()
-        ]
+        _, planned_rows = _taskset(cfg.source, cfg)
+        rows = [{"slug": row.slug, "id": row.id, "args": row.args} for row in planned_rows]
         for row in rows:
             args = f" {json.dumps(row['args'])}" if row["args"] else ""
             typer.echo(f"{row['slug']}\t{row['id']}{args}")
@@ -348,37 +346,48 @@ def eval_command(
     if cfg.gateway or cfg.runtime in (Placement.HUD, Placement.HOSTED):
         PlatformClient.from_settings()
 
-    taskset = _taskset(source, cfg)
+    taskset, rows = _taskset(source, cfg)
 
+    placed = [
+        *rows,
+        *(
+            row.verifier
+            for row in rows
+            if row.verifier is not None and row.verifier.runtime_config is not None
+        ),
+    ]
+    by_row: dict[int, Provider] = {}
     placement: Provider | HostedRuntime
     match cfg.runtime:
         case AnyUrl():
             placement = Runtime(str(cfg.runtime))
         case Placement.LOCAL:
-            if not Path(source).exists() and any(
-                not is_container_row(task) for task in taskset.placed_rows()
-            ):
-                raise ValueError(
-                    f"{source} is a platform taskset, so there is no env source to spawn "
-                    "locally. Run it with --runtime hosted, --runtime hud, or --runtime tcp://host:port."
-                )
             source_path = Path(source).resolve()
             beside = source_path if source_path.is_dir() else source_path.parent
-            spawners = {
-                (row.environment is not None, row.env): SubprocessRuntime(
-                    source_path if row.environment is not None else beside, row.env
+            docker = DockerRuntime()
+            spawners: dict[tuple[bool, str], SubprocessRuntime] = {}
+            for row in placed:
+                row_config = row.runtime_config
+                if row_config is not None and (
+                    row_config.image is not None or row_config.compose is not None
+                ):
+                    by_row[id(row)] = docker
+                    continue
+                if not source_path.exists():
+                    raise ValueError(
+                        f"{source} is a platform taskset, so there is no env source to spawn "
+                        "locally. Run it with --runtime hosted, --runtime hud, or "
+                        "--runtime tcp://host:port."
+                    )
+                live = row.environment is not None
+                by_row[id(row)] = spawners.setdefault(
+                    (live, row.env), SubprocessRuntime(source_path if live else beside, row.env)
                 )
-                for row in taskset.placed_rows()
-                if not is_container_row(row)
-            }
-
-            def spawn(task: Task) -> AbstractAsyncContextManager[Runtime]:
-                return spawners[task.environment is not None, task.env](task)
-
-            placement = containers_or(spawn)
+            placement = lambda task: by_row[id(task)](task)
         case Placement.HUD:
-            deployed = {name: HUDRuntime(name) for name in taskset.environment_names()}
-            placement = lambda task: deployed[task.env](task)
+            deployed = {row.env: HUDRuntime(row.env) for row in placed}
+            by_row.update({id(row): deployed[row.env] for row in placed})
+            placement = lambda task: by_row[id(task)](task)
         case Placement.HOSTED:
             placement = HostedRuntime()
         case Placement.DOCKER:
@@ -455,7 +464,7 @@ def eval_command(
         job_logger.setLevel(previous_level)
         job_logger.propagate = previous_propagate
     elapsed = time.monotonic() - started
-    task_id_by_slug = {task.slug: task.id for task in taskset}
+    task_id_by_slug = {row.slug: row.id for row in rows}
 
     errors = set(map(id, job.errors))
     graded = len(errors) < len(job.traces)

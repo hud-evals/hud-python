@@ -1,15 +1,13 @@
 import asyncio
 import os
-from typing import TYPE_CHECKING, Annotated, Any
+from collections.abc import Awaitable
+from typing import Annotated, Any
 
 from hud import Environment
 from hud.capabilities import Capability
 from hud.graders import BashGrader, LLMJudgeGrader, SubScore, combine
 from hud.utils.platform import PlatformClient
 from pydantic import Field
-
-if TYPE_CHECKING:
-    from collections.abc import Awaitable
 
 env = Environment(name="cua")
 _task_started = False

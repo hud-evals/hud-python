@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Environment, Grade
+from hud import Environment, Grade, rollout
 from hud.graders import BashGrader, Grader, LLMJudgeGrader, SubScore, combine
+from hud.runtime import LocalRuntime
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.models import Turn
 
@@ -34,7 +35,7 @@ async def test_repeated_graders_are_named_apart_and_weighted_into_the_reward() -
             SubScore(name="BashGrader-1", value=0.0, weight=0.4),
         )
 
-    (trace,) = (await check().run(ScriptedAgent(ANSWER))).traces
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
     assert trace.reward == pytest.approx(0.6)
     assert trace.grade.to_summary()["subscores"] == [
@@ -60,7 +61,7 @@ async def test_a_negative_weight_is_a_penalty_taken_off_the_reward(
             SubScore(name="penalty", value=1.0, weight=-0.2),
         )
 
-    (trace,) = (await check().run(ScriptedAgent(ANSWER))).traces
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
     assert trace.reward == pytest.approx(reward)
     assert [s["weight"] for s in trace.grade.to_summary()["subscores"]] == [1.0, -0.2]
@@ -78,10 +79,9 @@ async def test_positive_weights_not_summing_to_one_are_a_grading_error() -> None
             SubScore(name="c", value=0.0, weight=0.3),
         )
 
-    job = await check().run(ScriptedAgent(ANSWER))
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
-    assert trace in job.errors
+    assert trace.grade.is_error
     assert "must sum to 1.0, got 1.1000" in (trace.error or "")
 
 
@@ -121,7 +121,7 @@ async def test_a_custom_grader_returns_a_number_a_pair_or_a_subscore() -> None:
             ),
         )
 
-    (trace,) = (await check().run(ScriptedAgent(ANSWER))).traces
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
     assert trace.grade.subscores is not None
     info = {s.name: s.info or {} for s in trace.grade.subscores}
@@ -168,7 +168,7 @@ async def test_the_bash_grader_scores_by_exit_code_and_reports_what_ran(
         yield await combine(BashGrader.grade(weight=1.0, command=command, timeout_seconds=limit))
 
     started = time.monotonic()
-    (trace,) = (await check().run(ScriptedAgent(ANSWER))).traces
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
     assert trace.grade.subscores is not None
     (subscore,) = trace.grade.subscores
@@ -254,10 +254,9 @@ async def test_the_judge_asks_once_per_criterion_and_weighs_each_verdict(
         )
         yield await combine(judged)
 
-    job = await check().run(ScriptedAgent(ANSWER))
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
-    assert (trace.reward, trace in job.errors) == (pytest.approx(reward), children is None)
+    assert (trace.reward, trace.grade.is_error) == (pytest.approx(reward), children is None)
     if children is not None:
         assert trace.grade.subscores is not None
         (judge,) = trace.grade.subscores
@@ -280,10 +279,9 @@ async def test_a_negative_criterion_is_a_grading_error_without_asking_the_judge(
             LLMJudgeGrader.grade(weight=1.0, answer=answer, criteria=[("invents facts", -1.0)])
         )
 
-    job = await check().run(ScriptedAgent(ANSWER))
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
-    assert trace in job.errors
+    assert trace.grade.is_error
     assert "weights of 0 or more" in (trace.error or "")
     assert models.requests() == []
 
@@ -300,7 +298,7 @@ async def test_a_grade_a_task_yields_is_the_trace_grade() -> None:
         yield "go"
         yield Grade(reward=0.75, content="tests pass", info={"run": 1}, subscores=subscores)
 
-    (trace,) = (await check().run(ScriptedAgent(ANSWER))).traces
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
     grade = trace.grade
     assert (grade.reward, grade.content, grade.info, grade.is_error) == (

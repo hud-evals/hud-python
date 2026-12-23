@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from daytona import Image
+from hud import rollout
 from hud.agents import ClaudeCLIAgent
 from hud.environment.client import connect
 
@@ -43,9 +44,10 @@ async def one_rollout(provider, idx: int) -> dict:
     t0 = time.perf_counter()
     row = {"idx": idx, "spin_up_s": None, "connect_s": None, "ok": False, "error": ""}
     try:
-        job = await fix_calc().run(ClaudeCLIAgent(), runtime=timed)
-        row["ok"] = True
-        row["reward"] = job.reward
+        trace = await rollout(fix_calc(), ClaudeCLIAgent(), runtime=timed)
+        row["ok"] = not trace.grade.is_error
+        row["reward"] = trace.reward
+        row["error"] = trace.error or ""
         row["spin_up_s"] = timed.spin_ups[0] if timed.spin_ups else None
     except Exception as exc:
         row["error"] = f"{type(exc).__name__}: {exc}"

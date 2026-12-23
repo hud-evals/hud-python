@@ -172,10 +172,12 @@ Then run at scale across models with `group=` for reward spread:
 ```python
 from hud import Taskset
 from hud.agents import create_agent
+from hud.runtime import HUDRuntime
 
 taskset = Taskset.from_api("my-taskset")
+runtime = HUDRuntime("my-env")  # the deployed environment's name
 for model in ["claude-opus-4-8", "claude-sonnet-4-6", "gpt-5.4"]:
-    job = await taskset.run(create_agent(model), group=8)
+    job = await taskset.run(create_agent(model), runtime=runtime, group=8)
     print(f"{model}: {job.reward:.2f}")
 ```
 

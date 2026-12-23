@@ -4,6 +4,7 @@ import asyncio
 import time
 
 from daytona import Image
+from hud import rollout
 from hud.agents import create_agent
 
 from env import fix_calc
@@ -22,11 +23,11 @@ async def main() -> None:
     )
 
     t0 = time.perf_counter()
-    job = await fix_calc().run(create_agent(MODEL), runtime=provider)
+    trace = await rollout(fix_calc(), create_agent(MODEL), runtime=provider)
     total = time.perf_counter() - t0
 
     spin_up = provider.spin_ups[0] if provider.spin_ups else float("nan")
-    print(f"\n[result]  reward={job.reward}")
+    print(f"\n[result]  reward={trace.reward}")
     print(f"[timing]  spin_up={spin_up:.1f}s  agent={total - spin_up:.1f}s  total={total:.1f}s")
     if provider.failures:
         print(f"[failures] {provider.failures}")

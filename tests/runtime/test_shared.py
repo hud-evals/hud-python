@@ -4,7 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
-from hud import Environment, Task, Taskset
+from hud import Environment, HudTask, Task, Taskset, rollout
 from hud.agents.base import Agent
 from hud.runtime import LocalRuntime, Runtime, Shared
 from tests.conftest import eventually
@@ -65,8 +65,8 @@ async def test_an_open_pool_stays_warm_across_calls_and_stops_when_its_scope_clo
         yield 1.0
 
     async with Shared(LocalRuntime(env), width=2) as pool:
-        await step().run(ScriptedAgent("x"), runtime=pool)
-        await step().run(ScriptedAgent("x"), runtime=pool)
+        await rollout(step(), ScriptedAgent("x"), runtime=pool)
+        await rollout(step(), ScriptedAgent("x"), runtime=pool)
         assert events == ["up"]
 
     assert events == ["up", "down"]
@@ -76,6 +76,7 @@ async def test_each_runtime_configuration_gets_its_own_host() -> None:
     placed = []
 
     def build(task: Task) -> Environment:
+        assert isinstance(task, HudTask)
         env = Environment(task.env)
 
         @env.template()
@@ -87,6 +88,7 @@ async def test_each_runtime_configuration_gets_its_own_host() -> None:
 
     @asynccontextmanager
     async def sized(task: Task) -> AsyncGenerator[Runtime]:
+        assert isinstance(task, HudTask)
         assert task.runtime_config is not None and task.runtime_config.resources is not None
         placed.append((task.env, task.runtime_config.resources.cpu))
         unsized = task.model_copy(update={"runtime_config": None})
@@ -94,9 +96,9 @@ async def test_each_runtime_configuration_gets_its_own_host() -> None:
             yield runtime
 
     rows = [
-        Task(env="sim", id="step", slug="small", runtime_config={"resources": {"cpu": 1}}),
-        Task(env="sim", id="step", slug="small-again", runtime_config={"resources": {"cpu": 1}}),
-        Task(env="sim", id="step", slug="large", runtime_config={"resources": {"cpu": 4}}),
+        HudTask(env="sim", id="step", slug="small", runtime_config={"resources": {"cpu": 1}}),
+        HudTask(env="sim", id="step", slug="small-again", runtime_config={"resources": {"cpu": 1}}),
+        HudTask(env="sim", id="step", slug="large", runtime_config={"resources": {"cpu": 4}}),
     ]
     job = await Taskset("sim", rows).run(ScriptedAgent("x"), runtime=Shared(sized, width=4))
 
@@ -121,7 +123,8 @@ async def test_a_failed_boot_fails_its_own_lease_and_the_next_lease_boots_again(
         async with LocalRuntime(env)(task) as runtime:
             yield runtime
 
-    job = await step().run(
+    row = step()
+    job = await Taskset(row.slug, [row]).run(
         ScriptedAgent("x"), runtime=Shared(flaky, width=1), group=2, max_concurrent=1
     )
 

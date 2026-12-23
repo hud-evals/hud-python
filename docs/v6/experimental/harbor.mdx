@@ -32,7 +32,7 @@ job = await result.taskset.run(agent, runtime=DockerRuntime())
 ```
 
 Each returned row carries its instruction and grading configuration in `args`,
-Harbor metadata in `columns`, resource requirements in `runtime_config`, and,
+Harbor metadata in `metadata`, resource requirements in `runtime_config`, and,
 when declared, a [`Task.verifier`](/v6/experimental/verifier-environments).
 The row's Compose path points into a generated project under `.hud-adapt/`.
 Tasks that cannot be adapted appear in `result.failures`, with every detectable

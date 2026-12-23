@@ -4,7 +4,7 @@ description: "Reference for HUD runtimes: local Docker, remote workers, and the 
 icon: "rocket"
 ---
 
-A **runtime** chooses where each rollout's environment runs. You pass it to `task.run` /
+A **runtime** chooses where each rollout's environment runs. You pass it to `rollout` /
 `taskset.run` at execution time, and the same task and the same `env.py` run anywhere - only the
 runtime changes.
 
@@ -106,7 +106,7 @@ Docker and Modal tear the environment down after `run_timeout_s`. `LocalRuntime`
 Without one, `DockerRuntime` sets no lifetime bound, while `ModalRuntime` and HUD-hosted Modal
 rollouts allow the task's agent timeout (`agent_config.timeout_seconds`) plus 3600 seconds for
 startup, grading, and teardown.
-The optional `rollout_timeout` passed to `Task.run` or `Taskset.run` is the execution deadline
+The optional `rollout_timeout` passed to `rollout` or `Taskset.run` is the execution deadline
 through grading, including submission, queueing, and provisioning. It is not an upper bound on
 method-return latency: cancellation and trace reporting still run after expiry, and `Taskset.run`
 then flushes telemetry. Once a runtime is placed, the limits it applied are checked: `startup_timeout_s` and
@@ -271,7 +271,7 @@ HostedRuntime(*, poll_interval=5.0)
 
 For example, a task with `RuntimeLimits(run_timeout_s=18_000)` can omit `rollout_timeout` to avoid
 adding an SDK-wide cap. To add one, pass a larger value such as
-`task.run(agent, runtime=HostedRuntime(), rollout_timeout=18_600)`, leaving time for queueing and
+`taskset.run(agent, runtime=HostedRuntime(), rollout_timeout=18_600)`, leaving time for queueing and
 provisioning.
 
 When the rollout is cancelled locally or `rollout_timeout` expires, `HostedRuntime` asks HUD to

@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from hud.types.runtime import Runtime
     from hud.types.trace import Observation, Trace
 
+    from .task import HudTask
     from .wire import Result
 
 LOGGER = logging.getLogger("hud.environment.client")
@@ -69,9 +70,10 @@ class HudClient:
         self._task: tuple[str, dict[str, Any]] | None = None
 
     @property
-    def session_id(self) -> str:
+    def id(self) -> str:
+        """The control-channel session this connection opened."""
         if self._session_id is None:
-            raise RuntimeError("call hello() before accessing session_id")
+            raise RuntimeError("call hello() before reading the session id")
         return self._session_id
 
     async def close(self) -> None:
@@ -105,12 +107,12 @@ class HudClient:
     @asynccontextmanager
     async def setup(
         self,
-        task_id: str,
-        args: dict[str, Any],
+        task: HudTask,
         *,
         observe: Callable[[Observation], None] | None = None,
     ) -> AsyncGenerator[Setup]:
-        setup = await self._set_up(task_id, args)
+        """Set up the row's template on this session; yields its prompt and routed capabilities."""
+        setup = await self._set_up(task.id, task.args)
         async with contextlib.AsyncExitStack() as scope:
             if observe is not None and any(c.observations for c in setup.capabilities):
                 await scope.enter_async_context(self._observing(observe))
@@ -195,7 +197,7 @@ class HudClient:
             await call(
                 (reader, writer),
                 Method.TUNNEL_OPEN,
-                tunnel.model_copy(update={"session_id": self.session_id}),
+                tunnel.model_copy(update={"session_id": self.id}),
                 TunnelOpened,
                 msg_id=1,
                 max_bytes=CONTROL_FRAME_LIMIT_BYTES,
@@ -205,14 +207,12 @@ class HudClient:
             raise
         return reader, writer
 
-    async def grade(
-        self, task_id: str, args: dict[str, Any], rollouts: Sequence[Trace]
-    ) -> list[Grade]:
-        """Grade one rollout with ``task_id``, setting it up first unless this session holds it."""
+    async def grade(self, task: HudTask, rollouts: Sequence[Trace]) -> list[Grade]:
+        """Grade one rollout with the row, setting it up first unless this session holds it."""
         if len(rollouts) != 1:
             raise ValueError(f"a HUD task grades one rollout at a time, got {len(rollouts)}")
-        if self._task != (task_id, args):
-            await self._set_up(task_id, args)
+        if self._task != (task.id, task.args):
+            await self._set_up(task.id, task.args)
         self._task = None
         return [await self._call(Method.TASKS_GRADE, TaskGrade(answer=rollouts[0].content), Grade)]
 

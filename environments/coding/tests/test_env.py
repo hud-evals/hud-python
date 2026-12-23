@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
-from hud import Task, Trace
+from hud import HudTask, Trace
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
 from hud.runtime import SubprocessRuntime
@@ -36,7 +36,7 @@ new file mode 100644
 """
 
 
-def widget_task(**overrides: object) -> Task:
+def widget_task(**overrides: object) -> HudTask:
     return coding_task(
         **{
             "description": "\nFix the widget.\n",
@@ -58,7 +58,7 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 @asynccontextmanager
-async def served(row: Task):
+async def served(row: HudTask):
     async with SubprocessRuntime(ENV_SOURCE)(row) as runtime, connect(runtime) as client:
         yield client
 
@@ -80,7 +80,7 @@ def tamper_with_the_tests(repo: Path) -> None:
 
 async def test_the_description_is_the_prompt(repo):
     row = widget_task()
-    async with served(row) as client, client.setup(row.id, row.args) as setup:
+    async with served(row) as client, client.setup(row) as setup:
         (prompt,) = setup.prompt
 
     assert prompt.content.text == "Fix the widget."
@@ -102,10 +102,10 @@ async def test_hidden_tests_grade_the_agents_repository(
 ):
     row = widget_task(**overrides)
     async with served(row) as client:
-        async with client.setup(row.id, row.args):
+        async with client.setup(row):
             pass
         edit(repo)
-        (grade,) = await client.grade(row.id, row.args, [Trace(content="done")])
+        (grade,) = await client.grade(row, [Trace(content="done")])
 
     assert not grade.is_error, grade
     assert grade.reward == score
@@ -115,9 +115,9 @@ async def test_hidden_tests_grade_the_agents_repository(
 async def test_a_run_without_a_junit_report_scores_zero(repo):
     row = widget_task(test_command="true {junit_path}")
     async with served(row) as client:
-        async with client.setup(row.id, row.args):
+        async with client.setup(row):
             pass
-        (grade,) = await client.grade(row.id, row.args, [Trace(content="done")])
+        (grade,) = await client.grade(row, [Trace(content="done")])
 
     assert not grade.is_error, grade
     assert grade.reward == 0.0
@@ -129,7 +129,7 @@ async def test_hidden_tests_must_sit_at_the_top_level(test_path: str, repo: Path
     row = widget_task(test_path=test_path)
     async with served(row) as client:
         with pytest.raises(HudProtocolError) as failure:
-            async with client.setup(row.id, row.args):
+            async with client.setup(row):
                 pass
 
     assert "test_path must be a top-level file or directory" in failure.value.message
@@ -139,11 +139,11 @@ async def test_hidden_tests_must_sit_at_the_top_level(test_path: str, repo: Path
 async def test_a_new_task_starts_from_a_clean_baseline(repo):
     row = widget_task()
     async with served(row) as client:
-        async with client.setup(row.id, row.args):
+        async with client.setup(row):
             pass
         fix_the_widget(repo)
-        await client.grade(row.id, row.args, [Trace(content="done")])
-        async with client.setup(row.id, row.args):
+        await client.grade(row, [Trace(content="done")])
+        async with client.setup(row):
             pass
 
     assert not (repo / "test_widget.py").exists()
@@ -154,15 +154,15 @@ async def test_a_new_task_starts_from_a_clean_baseline(repo):
 @pytest.mark.parametrize("bundled", tasks.tasks, ids=lambda task: task.slug)
 @pytest.mark.parametrize(("ref", "score"), [("baseline", 0.0), ("golden", 1.0)])
 async def test_bundled_tasks_score_zero_at_baseline_and_one_with_the_reference_fix(
-    bundled: Task, ref: str, score: float, repo: Path, monkeypatch: pytest.MonkeyPatch
+    bundled: HudTask, ref: str, score: float, repo: Path, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.delenv("REPO_URL")
     base_ref = bundled.args["base_ref"].replace("_baseline", f"_{ref}")
     row = bundled.model_copy(update={"args": {**bundled.args, "base_ref": base_ref}})
     async with served(row) as client:
-        async with client.setup(row.id, row.args):
+        async with client.setup(row):
             pass
-        (grade,) = await client.grade(row.id, row.args, [Trace(content="done")])
+        (grade,) = await client.grade(row, [Trace(content="done")])
 
     assert not grade.is_error, grade
     assert grade.reward == score

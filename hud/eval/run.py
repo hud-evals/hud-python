@@ -8,11 +8,10 @@ import logging
 import traceback
 import types
 import uuid
-from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import (
     TYPE_CHECKING,
     Any,
-    Protocol,
     Union,
     cast,
     get_args,
@@ -20,7 +19,6 @@ from typing import (
     get_type_hints,
 )
 
-from hud.environment.client import connect
 from hud.telemetry.context import (
     get_current_trace_id,
     get_mcp_trace_id,
@@ -29,38 +27,31 @@ from hud.telemetry.context import (
 from hud.telemetry.exporter import export
 from hud.telemetry.span import normalize_trace_id
 from hud.types.capability import Capability
-from hud.types.trace import Grade, Observation, PromptMessage, Step, TaskCall, TextContent, Trace
+from hud.types.task import Task
+from hud.types.trace import (
+    Grade,
+    Observation,
+    PromptMessage,
+    Run,
+    Step,
+    TaskCall,
+    TextContent,
+    Trace,
+)
 from hud.utils.futures import report_failure
-from hud.utils.time import now_iso
 
 from .job import job_enter, trace_enter, trace_exit
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-    from contextlib import AbstractAsyncContextManager
+    from collections.abc import Sequence
+
+    from pydantic import JsonValue
 
     from hud.agents.base import Agent
-    from hud.types.capability import Setup
     from hud.types.runtime import Provider, RuntimeConfig
-    from hud.utils.serialization import JsonObject
-
-    from .task import Task
+    from hud.types.task import EnvironmentSession
 
 logger = logging.getLogger("hud.eval.run")
-
-
-class EnvironmentSession(Protocol):
-    def setup(
-        self,
-        task_id: str,
-        args: dict[str, Any],
-        *,
-        observe: Callable[[Observation], None] | None = None,
-    ) -> AbstractAsyncContextManager[Setup]: ...
-
-    async def grade(
-        self, task_id: str, args: dict[str, Any], rollouts: Sequence[Trace]
-    ) -> list[Grade]: ...
 
 
 def validate_rollout_timeouts(
@@ -120,13 +111,12 @@ def parent_trace(trace_id: str) -> uuid.UUID | None:
         return None
 
 
-def export_step(trace_id: str, step: Step[Any]) -> None:
-    """Export ``step`` as a span of the trace ``trace_id``, for steps recorded outside a run."""
+def _export_step(trace_id: str, step: Step[Any]) -> None:
     export(
         trace_id,
         name=f"step.{step.source}",
         schema=step.schema_tag,
-        payload=cast("JsonObject", step.model_dump(mode="json", exclude_none=True)),
+        payload=cast("dict[str, JsonValue]", step.model_dump(mode="json", exclude_none=True)),
         started_at=step.started_at,
         ended_at=step.ended_at,
         error=step.error,
@@ -141,19 +131,6 @@ def _export_observation(trace_id: str, observation: Observation) -> None:
         payload=observation.payload,
         started_at=observation.started_at,
     )
-
-
-@dataclass
-class Run:
-    """What an agent sees of one task besides its ``__call__`` arguments: the trace it writes."""
-
-    trace: Trace
-
-    def record(self, step: Step) -> None:
-        """Append ``step`` to the trace and export it; a trace without an id stays in memory."""
-        self.trace.record(step)
-        if self.trace.trace_id is not None:
-            export_step(self.trace.trace_id, step)
 
 
 def _arguments(
@@ -210,15 +187,16 @@ async def rollout(
     trace_id: str | None = None,
     rollout_timeout: float | None = None,
 ) -> Trace:
+    """Run ``task`` once with ``agent`` on the runtime ``runtime`` provides; return its trace."""
     agent_timeout = validate_rollout_timeouts(task, agent, rollout_timeout)
     if job_id is None:
         job_id = uuid.uuid4().hex
-        await job_enter(job_id, name=task.id, group=1)
+        await job_enter(job_id, name=task.slug, group=1)
     trace = Trace(
         trace_id=trace_id or uuid.uuid4().hex, job_id=job_id, group_id=group_id, slug=task.slug
     )
     assert trace.trace_id is not None
-    run = Run(trace)
+    run = Run(trace, functools.partial(_export_step, trace.trace_id))
     observe = functools.partial(_export_observation, trace.trace_id)
     parent = parent_trace(trace.trace_id)
     parent_trace_id = parent.hex if parent is not None else None
@@ -228,9 +206,10 @@ async def rollout(
         trace,
         model=agent_model,
         parent_trace_id=parent_trace_id,
-        started_at=now_iso(),
+        started_at=datetime.now(UTC),
     )
     verifier = task.verifier
+    separate = verifier is not None and verifier.runtime_config is not None
     phase = "provisioning"
     task_started = False
     abandoned = False
@@ -248,25 +227,27 @@ async def rollout(
                 agent_timeout=agent_timeout,
                 rollout_timeout=rollout_timeout,
             )
-            shares = verifier is not None and (
-                task.shares_verifier_runtime
-                or (verifier.env == task.env and not actor_runtime.transports_sessions)
-            )
-            if shares and not task.shares_verifier_runtime:
-                logger.warning(
-                    "verifier runtime_config ignored: %s cannot transport the actor's "
-                    "session, so the verifier runs beside the actor",
-                    type(actor_runtime).__name__,
+            if separate and not actor_runtime.transports_sessions:
+                raise ValueError(
+                    f"{type(actor_runtime).__name__} cannot move the actor's session to a "
+                    "separate verifier: place with DockerRuntime or ModalRuntime, or drop "
+                    "the verifier's runtime_config"
                 )
             phase = "starting task"
-            async with connect(actor_runtime) as session:
-                started_at = now_iso()
-                async with session.setup(task.id, task.args, observe=observe) as setup:
+            async with type(task).session(actor_runtime) as session:
+                started_at = datetime.now(UTC)
+                async with session.setup(task, observe=observe) as setup:
                     recorded = setup.model_dump(mode="json")
                     for capability in recorded["capabilities"]:
                         del capability["params"]
                     call = TaskCall(
-                        phase="setup", name=task.id, arguments=task.args, result=recorded
+                        phase="setup",
+                        name=task.slug,
+                        arguments=task.model_dump(
+                            mode="json",
+                            include=set(type(task).model_fields) - set(Task.model_fields),
+                        ),
+                        result=recorded,
                     )
                     run.record(Step(source="task", task_call=call, started_at=started_at))
                     run.record(Step(source="user", messages=setup.prompt))
@@ -291,20 +272,18 @@ async def rollout(
                             logger.warning("rollout failed (%s)", phase, exc_info=True)
                             _record_failure(run, phase, exc)
                 phase = "grading"
-                await _grade(run, session, task.id, task.args, phase)
+                await _grade(run, session, task, phase)
                 if verifier is not None:
                     trace.grade = Grade.ungraded()
-                if shares:
+                if verifier is not None and not separate:
                     phase = "verifying"
-                    await _grade(run, session, verifier.id, verifier.args, phase)
-            if verifier is None or shares:
+                    await _grade(run, session, verifier, phase)
+            if verifier is None or not separate:
                 phase = "actor cleanup"
                 await _close_shielded(actor)
                 return
             phase = "snapshotting actor"
-            archive = await snapshot.enter_async_context(
-                actor_runtime.snapshot_session(session.session_id)
-            )
+            archive = await snapshot.enter_async_context(actor_runtime.snapshot_session(session.id))
             phase = "actor cleanup"
             await _close_shielded(actor)
             if abandoned:
@@ -317,11 +296,11 @@ async def rollout(
                     agent_timeout=None,
                     rollout_timeout=rollout_timeout,
                 )
-                async with connect(verifier_runtime) as verifier_session:
+                async with type(verifier).session(verifier_runtime) as verifier_session:
                     if archive is not None:
-                        await verifier_runtime.restore_session(verifier_session.session_id, archive)
+                        await verifier_runtime.restore_session(verifier_session.id, archive)
                     phase = "verifying"
-                    await _grade(run, verifier_session, verifier.id, verifier.args, phase)
+                    await _grade(run, verifier_session, verifier, phase)
                     phase = "cleanup"
         finally:
             await _close_shielded(actor)
@@ -369,13 +348,11 @@ async def rollout(
     return trace
 
 
-async def _grade(
-    run: Run, session: EnvironmentSession, task_id: str, args: dict[str, Any], phase: str
-) -> None:
+async def _grade(run: Run, session: EnvironmentSession[Task], task: Task, phase: str) -> None:
     trace = run.trace
-    started_at = now_iso()
+    started_at = datetime.now(UTC)
     try:
-        (grade,) = await session.grade(task_id, args, [trace])
+        (grade,) = await session.grade(task, [trace])
     except Exception as exc:
         logger.warning("rollout failed (%s)", phase, exc_info=True)
         _record_failure(run, phase, exc)
@@ -383,7 +360,7 @@ async def _grade(
     trace.grade = grade
     call = TaskCall(
         phase="evaluate",
-        name=task_id,
+        name=task.slug,
         arguments={"answer": trace.content},
         result=grade.model_dump(mode="json"),
     )

@@ -68,9 +68,12 @@ async def test_one_agent_drives_concurrent_rollouts_each_with_its_own_cli(
     stub.install()
     task, agent = workspace_task(tmp_path / "ws", env=stub.shell_env()), AgentType(agent_type).cls()
 
-    jobs = await asyncio.gather(task(prompt="first").run(agent), task(prompt="second").run(agent))
+    traces = await asyncio.gather(
+        rollout(task(prompt="first"), agent, runtime=LocalRuntime(task.env)),
+        rollout(task(prompt="second"), agent, runtime=LocalRuntime(task.env)),
+    )
 
-    assert [trace.status for job in jobs for trace in job.traces] == ["completed", "completed"]
+    assert [trace.status for trace in traces] == ["completed", "completed"]
     assert sorted(clis.prompt(cli, capture["stdin"]) for capture in stub.captures()) == [
         "first",
         "second",
@@ -86,7 +89,7 @@ async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_li
     stub.install()
     started = time.monotonic()
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    await task().run(kind())
+    await rollout(task(), kind(), runtime=LocalRuntime(task.env))
     timeout = 1.0 + 2 * (time.monotonic() - started)
     hung = clis.Stub(
         tmp_path / "ws" / ".stub",
@@ -165,7 +168,7 @@ async def test_how_the_cli_exits_decides_how_the_run_ends(
     stub.install()
 
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(ClaudeCLIAgent())).traces
+    trace = await rollout(task(), ClaudeCLIAgent(), runtime=LocalRuntime(task.env))
 
     assert (trace.status, trace.content) == (status, content)
     assert trace.error == (None if error is None else f"[agent loop] RuntimeError: {error}")
@@ -198,7 +201,9 @@ async def test_the_cli_drives_the_screen_through_the_computer_bridge(
     async with fake_screen() as screen:
         rfb = replace(Capability.rfb(url=screen.url), env_url="rfb://screen.invalid:5900")
         task = workspace_task(tmp_path / "ws", env=stub.shell_env(), capabilities=(rfb,), **backing)
-        (trace,) = (await task().run(agent(agent.config_cls(**config)))).traces
+        trace = await rollout(
+            task(), agent(agent.config_cls(**config)), runtime=LocalRuntime(task.env)
+        )
 
     (capture,) = stub.captures()
     assert trace.status == "completed"
@@ -220,7 +225,7 @@ async def test_pi_on_a_text_only_model_is_refused_a_screen(tmp_path: Path) -> No
         task = workspace_task(
             tmp_path / "ws", env=stub.shell_env(), capabilities=(Capability.rfb(url=screen.url),)
         )
-        (trace,) = (await task().run(PiAgent())).traces
+        trace = await rollout(task(), PiAgent(), runtime=LocalRuntime(task.env))
 
     assert trace.status == "error" and trace.error is not None
     assert 'model_info["input"]' in trace.error
@@ -266,7 +271,7 @@ async def test_the_cli_calls_the_tools_of_the_environments_mcp_server_under_its_
 
     async with mcp_server(notes, name="notes") as tools:
         task = workspace_task(tmp_path / "ws", env=stub.shell_env(), capabilities=(tools,))
-        (trace,) = (await task().run(AgentType(agent_type).cls())).traces
+        trace = await rollout(task(), AgentType(agent_type).cls(), runtime=LocalRuntime(task.env))
 
     (capture,) = stub.captures()
     assert trace.status == "completed"
@@ -415,7 +420,7 @@ async def test_claude_code_refuses_config_variables_the_agent_sets(
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
     agent = ClaudeCLIAgent(ClaudeCLIConfig(env={variable: "key"}))
 
-    (trace,) = (await task().run(agent)).traces
+    trace = await rollout(task(), agent, runtime=LocalRuntime(task.env))
 
     assert trace.error is not None
     assert variable in trace.error
@@ -502,7 +507,7 @@ async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
     stub.install()
 
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(CodexCLIAgent())).traces
+    trace = await rollout(task(), CodexCLIAgent(), runtime=LocalRuntime(task.env))
 
     (recorded,) = [step for step in trace.steps if isinstance(step, ToolStep)]
     assert recorded.call is not None and recorded.result is not None
@@ -582,7 +587,7 @@ async def test_how_codex_exits_decides_how_the_run_ends(
     stub.install()
 
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(CodexCLIAgent())).traces
+    trace = await rollout(task(), CodexCLIAgent(), runtime=LocalRuntime(task.env))
 
     assert (trace.status, trace.content, trace.error) == (
         "completed" if error is None else "error",
@@ -648,7 +653,7 @@ async def test_each_tool_pi_ran_lands_on_the_trace_as_a_tool_step(
     stub.install()
 
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(PiAgent())).traces
+    trace = await rollout(task(), PiAgent(), runtime=LocalRuntime(task.env))
 
     (recorded,) = [step for step in trace.steps if isinstance(step, ToolStep)]
     assert recorded.call is not None and recorded.result is not None
@@ -694,7 +699,7 @@ async def test_how_pi_exits_decides_how_the_run_ends(
     stub.install()
 
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(PiAgent())).traces
+    trace = await rollout(task(), PiAgent(), runtime=LocalRuntime(task.env))
 
     assert (trace.status, trace.content, trace.error) == (
         "error",
@@ -713,7 +718,7 @@ async def test_pi_records_each_model_call_with_its_token_usage(tmp_path: Path) -
     stub.install()
 
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(PiAgent())).traces
+    trace = await rollout(task(), PiAgent(), runtime=LocalRuntime(task.env))
 
     (step,) = [step for step in trace.steps if isinstance(step, AgentStep)]
     assert step.usage is not None
@@ -761,7 +766,7 @@ async def test_the_cli_calls_the_environments_mcp_tools_with_a_token_kept_out_of
                 ),
             ),
         )
-        (trace,) = (await task().run(AgentType(agent_type).cls())).traces
+        trace = await rollout(task(), AgentType(agent_type).cls(), runtime=LocalRuntime(task.env))
 
     (capture,) = stub.captures()
     assert trace.status == "completed"
@@ -776,7 +781,7 @@ async def test_pi_without_a_model_endpoint_is_refused(hud_env: HudEnv, tmp_path:
     stub.install()
 
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(PiAgent())).traces
+    trace = await rollout(task(), PiAgent(), runtime=LocalRuntime(task.env))
 
     assert trace.error is not None
     assert "pi needs a model endpoint" in trace.error
@@ -797,7 +802,7 @@ async def test_a_run_pi_aborts_ends_as_an_error(tmp_path: Path) -> None:
     stub.install()
 
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(PiAgent())).traces
+    trace = await rollout(task(), PiAgent(), runtime=LocalRuntime(task.env))
 
     assert (trace.status, trace.error, trace.content) == (
         "error",
@@ -820,7 +825,7 @@ async def test_claude_code_records_why_a_model_call_ended_and_the_tool_call_it_c
     stub.install()
 
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(ClaudeCLIAgent())).traces
+    trace = await rollout(task(), ClaudeCLIAgent(), runtime=LocalRuntime(task.env))
 
     steps = [step for step in trace.steps if isinstance(step, AgentStep)]
     *finished, cut_off = [call.arguments for step in steps for call in step.tool_calls]
@@ -839,7 +844,7 @@ async def test_a_pi_answer_cut_off_at_the_output_limit_stops_for_length(tmp_path
     stub.install()
 
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    (trace,) = (await task().run(PiAgent())).traces
+    trace = await rollout(task(), PiAgent(), runtime=LocalRuntime(task.env))
 
     last = trace.final(lambda step: step.finish_reason if isinstance(step, AgentStep) else None)
     assert (trace.status, last, trace.content) == ("completed", "length", "par")
@@ -907,6 +912,6 @@ async def test_a_configured_pi_extension_adds_its_tool_and_hooks_its_calls(
             timeout_seconds=120,
         )
     )
-    (trace,) = (await echo().run(agent)).traces
+    trace = await rollout(echo(), agent, runtime=LocalRuntime(env))
 
     assert (trace.reward, trace.error) == (1.0, None), f"answered {trace.content!r}"

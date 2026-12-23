@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import pytest
 from pydantic_core import to_jsonable_python
 
-from hud import Environment
+from hud import Environment, HudTask
 from hud.capabilities import SSHClient
 from hud.environment.client import connect
 from hud.runtime import LocalRuntime, Runtime
@@ -38,7 +38,7 @@ async def shell(tmp_path: Path) -> AsyncGenerator[tuple[SSHClient, FlakyRelay, P
     async with (
         LocalRuntime(environment)(task) as runtime,
         connect(runtime) as control,
-        control.setup(task.id, task.args) as setup,
+        control.setup(task) as setup,
         relayed(next(cap for cap in setup.capabilities if cap.name == "shell")) as (
             capability,
             flaky,
@@ -116,7 +116,7 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
     async with (
         LocalRuntime(env)(task) as runtime,
         connect(runtime) as workspace,
-        workspace.setup(task.id, task.args) as setup,
+        workspace.setup(task) as setup,
     ):
         served = next(cap for cap in setup.capabilities if cap.name == "shell")
         address = urlsplit(served.url)
@@ -132,7 +132,7 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
             ) as peer:
                 async with (
                     connect(Runtime(peer.url)) as client,
-                    client.setup("task", {}) as tunneled,
+                    client.setup(HudTask(env="peer", id="task")) as tunneled,
                     SSHClient.open(
                         next(cap for cap in tunneled.capabilities if cap.name == "shell")
                     ) as opened,

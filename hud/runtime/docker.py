@@ -30,7 +30,7 @@ from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
 
-    from hud.eval.task import Task
+    from hud.types.task import Task
 
 logger = logging.getLogger("hud.runtime")
 

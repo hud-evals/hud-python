@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 import json
-from typing import Any, TypeAlias
+from typing import Any
 
 import pydantic_core
-from pydantic import JsonValue
-
-JsonObject: TypeAlias = dict[str, JsonValue]
 
 
 def _unserializable_placeholder(value: Any) -> str:

@@ -19,7 +19,7 @@ from hud.cli import (
 )
 from hud.cli.deploy import RegistryEnvironment
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
-from hud.cli.tasksets import diff, find_taskset, upload_taskset
+from hud.cli.tasksets import diff, find_taskset, hud_rows, upload_taskset
 from hud.eval.taskset import Taskset
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
@@ -163,6 +163,7 @@ def sync_tasks_command(
         local_taskset = local_taskset.filter([task_filter])
         if not local_taskset:
             raise ValueError(f"No task found with slug '{task_filter}'")
+    local_rows = hud_rows(local_taskset)
 
     if link.registry_id is not None:
         linked_name = RegistryEnvironment.resolve(platform, str(link.registry_id)).name
@@ -192,7 +193,7 @@ def sync_tasks_command(
             input={"taskset": target_ref},
             suggestion="Pass a taskset name to create it, or use an existing id.",
         )
-    plan = diff(local_taskset, remote_taskset)
+    plan = diff(local_rows, remote_taskset)
 
     plan_payload = {
         "taskset": plan.taskset_name,

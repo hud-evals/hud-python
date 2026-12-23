@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from hud.agents.types import AgentStep, FinishReason, ToolStep, Usage
@@ -15,10 +16,11 @@ from hud.types.trace import (
     ToolCall,
     ToolResult,
 )
-from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
-    from hud.eval.run import Run
+    from pydantic import AwareDatetime
+
+    from hud.types.trace import Run
 
 logger = logging.getLogger(__name__)
 
@@ -82,10 +84,10 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
 
 
 class ClaudeEvents:
-    def __init__(self, run: Run, *, started_at: str) -> None:
+    def __init__(self, run: Run, *, started_at: AwareDatetime) -> None:
         self.run = run
         self.agent_started_at = started_at
-        self.pending_calls: dict[str, tuple[ToolCall, str]] = {}
+        self.pending_calls: dict[str, tuple[ToolCall, AwareDatetime]] = {}
         self.saw_result = False
         self.error: str | None = None
 
@@ -94,7 +96,7 @@ class ClaudeEvents:
         if not line:
             return
         message = json.loads(line)
-        received_at = now_iso()
+        received_at = datetime.now(UTC)
         match message.get("type"):
             case "system" if message.get("subtype") == "init":
                 self.agent_started_at = received_at

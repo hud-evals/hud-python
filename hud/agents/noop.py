@@ -6,7 +6,7 @@ from hud.agents.base import Agent
 from hud.agents.types import NoopConfig
 
 if TYPE_CHECKING:
-    from hud.eval.run import Run
+    from hud.types.trace import Run
 
 
 class NoopAgent(Agent[NoopConfig]):

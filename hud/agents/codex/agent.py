@@ -5,6 +5,7 @@ import logging
 import re
 import shlex
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
@@ -20,13 +21,15 @@ from hud.agents.cli import (
 from hud.agents.types import AgentStep, CodexCLIConfig, ToolStep
 from hud.telemetry.context import get_trace_headers
 from hud.types.trace import Step, TextContent, ToolCall, ToolResult
-from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.capabilities import Capability, MCPClient, RFBClient, SSHClient
-    from hud.eval.run import Run
+    from pydantic import AwareDatetime
+
+    from hud.capabilities import MCPClient, RFBClient, SSHClient
+    from hud.types.capability import Capability
+    from hud.types.trace import Run
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +41,11 @@ def _toml_table(values: dict[str, str]) -> str:
 
 
 class CodexEvents:
-    def __init__(self, run: Run, *, model: str, started_at: str) -> None:
+    def __init__(self, run: Run, *, model: str, started_at: AwareDatetime) -> None:
         self.run = run
         self.model = model
         self.agent_started_at = started_at
-        self.item_started_at: dict[str, str] = {}
+        self.item_started_at: dict[str, AwareDatetime] = {}
         self.saw_completion = False
         self.error: str | None = None
 
@@ -51,7 +54,7 @@ class CodexEvents:
         if not line:
             return
         event = json.loads(line)
-        received_at = now_iso()
+        received_at = datetime.now(UTC)
         match event.get("type"):
             case "thread.started":
                 self.run.trace.extra["codex_thread_id"] = event["thread_id"]
@@ -84,7 +87,7 @@ class CodexEvents:
             self.run.trace.extra["stderr"] = stderr
         raise RuntimeError(error or fallback)
 
-    def record(self, item: dict[str, Any], received_at: str) -> None:
+    def record(self, item: dict[str, Any], received_at: AwareDatetime) -> None:
         item_id = item["id"]
         started_at = self.item_started_at.pop(item_id, self.agent_started_at)
         match item["type"]:
@@ -123,7 +126,9 @@ class CodexEvents:
                 )
         self.agent_started_at = received_at
 
-    def record_tool(self, item: dict[str, Any], started_at: str, ended_at: str) -> None:
+    def record_tool(
+        self, item: dict[str, Any], started_at: AwareDatetime, ended_at: AwareDatetime
+    ) -> None:
         call_id = item["id"]
         match item["type"]:
             case "command_execution":
@@ -311,5 +316,5 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             cli = " ".join(shlex.quote(arg) for arg in args)
             command = f'export PATH="$HOME/.local/bin:$PATH"; exec env {env_prefix} {cli}'
 
-        events = CodexEvents(run, model=self.config.model, started_at=now_iso())
+        events = CodexEvents(run, model=self.config.model, started_at=datetime.now(UTC))
         yield CLILaunch(command, prompt, events.consume, events.finish)

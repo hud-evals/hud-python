@@ -27,11 +27,11 @@ async def test_a_workspace_lives_exactly_while_its_environment_serves(tmp_path: 
 
     task = scenario(env)
     async with LocalRuntime(env)(task) as runtime:
-        async with connect(runtime) as client, client.setup(task.id, task.args) as setup:
+        async with connect(runtime) as client, client.setup(task) as setup:
             first = next(cap for cap in setup.capabilities if cap.name == "shell").params[
                 "host_pubkey"
             ]
-        async with connect(runtime) as client, client.setup(task.id, task.args) as setup:
+        async with connect(runtime) as client, client.setup(task) as setup:
             again = next(cap for cap in setup.capabilities if cap.name == "shell").params[
                 "host_pubkey"
             ]

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Task
+from hud import HudTask
 from hud.eval.run import rollout
 from hud.runtime import (
     ComposeProject,
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
     from tests.conftest import HudEnv
 
-ECHO = Task(env="echo", id="echo", args={"word": "tangerine"})
+ECHO = HudTask(env="echo", id="echo", args={"word": "tangerine"})
 
 
 def inspect(container: str) -> dict[str, Any]:
@@ -204,18 +204,6 @@ async def test_a_row_whose_sub_path_its_volume_does_not_hold_fails_and_leaves_no
 
 @pytest.mark.e2e
 @pytest.mark.docker
-async def test_a_row_that_names_an_image_runs_there_without_a_runtime(
-    fixture_image: Callable[[str], str],
-) -> None:
-    row = ECHO.model_copy(update={"runtime_config": RuntimeConfig(image=fixture_image("echo"))})
-
-    job = await row.run(ScriptedAgent("tangerine"))
-
-    assert job.reward == 1.0
-
-
-@pytest.mark.e2e
-@pytest.mark.docker
 async def test_a_container_past_its_run_limit_is_removed_while_held(
     fixture_image: Callable[[str], str],
 ) -> None:
@@ -253,7 +241,7 @@ async def test_a_container_that_exits_before_serving_fails_at_once_with_its_outp
     fixture_image: Callable[[str], str],
 ) -> None:
     label, flags = labelled()
-    row = Task(
+    row = HudTask(
         env="broken",
         id="never",
         runtime_config=RuntimeConfig(limits=RuntimeLimits(startup_timeout_s=60)),
@@ -355,7 +343,7 @@ async def test_a_compose_project_whose_main_exits_before_serving_fails_at_once_w
             image: {fixture_image("broken")}
         """,
     )
-    row = Task(
+    row = HudTask(
         env="broken",
         id="never",
         runtime_config=RuntimeConfig(compose=project, limits=RuntimeLimits(startup_timeout_s=60)),

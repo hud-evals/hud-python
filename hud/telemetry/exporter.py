@@ -7,6 +7,7 @@ import queue
 import threading
 import time
 from collections import defaultdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, final
 
@@ -25,10 +26,9 @@ from hud.telemetry.span import (
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 from hud.utils.requests import make_request_sync
-from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
-    from hud.utils.serialization import JsonObject
+    from pydantic import AwareDatetime, JsonValue
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +52,13 @@ def export(
     *,
     name: str,
     schema: str,
-    payload: JsonObject,
-    started_at: str | None = None,
-    ended_at: str | None = None,
+    payload: dict[str, JsonValue],
+    started_at: AwareDatetime | None = None,
+    ended_at: AwareDatetime | None = None,
     error: str | None = None,
 ) -> None:
     """Export one schema-tagged record of the trace ``trace_id``; times default to now."""
-    now = now_iso()
+    now = datetime.now(UTC)
     export_span(
         Span(
             name=name,

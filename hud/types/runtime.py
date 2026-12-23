@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
     from pathlib import Path
 
-    from hud.eval.task import Task
+    from .task import Task
 
 SESSION_STATE_ROOT = PurePosixPath("/runtime/sessions")
 

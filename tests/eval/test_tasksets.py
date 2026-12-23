@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from hud import Environment, Task, Taskset
+from hud import Environment, HudTask, Task, Taskset
 from hud.agents.base import Agent
 from hud.agents.types import AgentConfig
 from hud.runtime import ComposeProject, LocalRuntime, RuntimeConfig, Volume
@@ -27,16 +27,16 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
     project.mkdir(parents=True)
     (project / "compose.yaml").write_text("services:\n  main:\n    image: lab\n")
     rows = [
-        Task(env="lab", id="add", args={"a": 2, "b": 3}),
-        Task.model_validate(
+        HudTask(env="lab", id="add", args={"a": 2, "b": 3}),
+        HudTask.model_validate(
             {
                 "env": "lab",
                 "id": "add",
                 "args": {"a": 1, "b": 1},
                 "slug": "one-plus-one",
-                "validation": [{"name": "answer", "arguments": {"expected": 2}}],
+                "solution": {"answer": "2"},
                 "agent_config": {"timeout_seconds": 30.0},
-                "columns": {"difficulty": "easy"},
+                "metadata": {"difficulty": "easy"},
                 "runtime_config": {
                     "image": "registry.test/trainer:1",
                     "resources": {
@@ -47,10 +47,15 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
                     "limits": {"startup_timeout_s": 600},
                     "volumes": None,
                 },
-                "verifier": {"env": "judge", "id": "verify", "args": {"expected": "2"}},
+                "verifier": {
+                    "env": "judge",
+                    "id": "verify",
+                    "args": {"expected": "2"},
+                    "runtime_config": {"image": "judge:1"},
+                },
             }
         ),
-        Task(
+        HudTask(
             env="compose",
             id="solve",
             runtime_config=RuntimeConfig(
@@ -98,7 +103,7 @@ def test_a_python_source_holds_the_tasks_and_tasksets_it_defines(tmp_path: Path)
     loaded = Taskset.from_file(tmp_path / "tasks.py")
 
     assert loaded.name == "tasks"
-    assert sorted(row.args["n"] for row in loaded) == [1, 2, 3, 4]
+    assert sorted(row.args["n"] for row in loaded if isinstance(row, HudTask)) == [1, 2, 3, 4]
 
 
 def test_a_directory_holds_the_tasks_of_every_source_in_it(tmp_path: Path) -> None:
@@ -144,7 +149,9 @@ def test_a_platform_taskset_loads_by_name_or_id(
     assert (loaded.name, loaded.taskset_id) == ("SheetBench-50", taskset_id)
     looked_up = [r.query.get("name") for r in services.requests("api", "GET", "/v2/tasksets")]
     assert looked_up == ([] if reference == taskset_id else [[reference]])
-    assert [(row.slug, row.env, row.id, row.args) for row in loaded] == [
+    assert [
+        (row.slug, row.env, row.id, row.args) for row in loaded if isinstance(row, HudTask)
+    ] == [
         ("sum-a", "sheets", "sum", {"cell": "A1"}),
         ("sum-b", "sheets", "sum", {}),
     ]
@@ -202,7 +209,7 @@ async def test_each_row_runs_group_times_in_task_major_order_under_one_job() -> 
             run.trace.content = str(int(a) + int(b))
 
     first, second = add(a=1, b=2), add(a=3, b=4)
-    job = await Taskset("sums", [first, second]).run(Adds(), group=3)
+    job = await Taskset("sums", [first, second]).run(Adds(), runtime=LocalRuntime(env), group=3)
 
     assert [trace.slug for trace in job.traces] == [first.slug] * 3 + [second.slug] * 3
     assert [trace.reward for trace in job.traces] == [1.0] * 6
@@ -243,7 +250,7 @@ async def test_every_rollout_gets_its_own_env_and_max_concurrent_bounds_them(
             seen.append(live[0])
             live[0] -= 1
 
-    rows = [Task(env="sums", id="add", args={"a": a, "b": 1}) for a in (1, 2)]
+    rows = [HudTask(env="sums", id="add", args={"a": a, "b": 1}) for a in (1, 2)]
     await Taskset("sums", rows).run(
         Overlaps(), runtime=LocalRuntime(build), group=3, max_concurrent=max_concurrent
     )
@@ -267,8 +274,9 @@ async def test_rollouts_on_one_live_environment_wait_their_turn_past_the_ready_t
         async def __call__(self, run: Run) -> None:
             await asyncio.sleep(0.6)
 
+    row = wait()
     runtime = LocalRuntime(env, ready_timeout=1)
-    job = await wait().run(Pauses(), runtime=runtime, group=3)
+    job = await Taskset(row.slug, [row]).run(Pauses(), runtime=runtime, group=3)
 
     assert [trace.reward for trace in job.traces] == [1.0] * 3
 
@@ -293,8 +301,8 @@ async def test_a_jobs_reward_averages_its_graded_runs_and_its_errors_are_the_res
             await asyncio.sleep(30)
 
     rows = [
-        Task(env="mixed", id="check", slug="timed-out-after-answering"),
-        Task(env="mixed", id="grade_raises", slug="grader-raised"),
+        HudTask(env="mixed", id="check", slug="timed-out-after-answering"),
+        HudTask(env="mixed", id="grade_raises", slug="grader-raised"),
     ]
     agent = AnswersThenWaits(AgentConfig(timeout_seconds=0.3))
     job = await Taskset("mixed", rows).run(agent, runtime=LocalRuntime(env))
@@ -331,7 +339,7 @@ async def test_cancelling_a_run_cancels_every_rollout_and_stops_their_envs() -> 
             prompted.append(prompt)
             await asyncio.sleep(30)
 
-    rows = [Task(env="sums", id="add", args={"a": a, "b": 1}) for a in (1, 2)]
+    rows = [HudTask(env="sums", id="add", args={"a": a, "b": 1}) for a in (1, 2)]
     pending = asyncio.create_task(
         Taskset("sums", rows).run(Waits(), runtime=LocalRuntime(build), group=2)
     )

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Environment, Task, Taskset
+from hud import Environment, HudTask, Taskset
 from hud.agents import Agent
 from hud.agents.types import ToolStep
 from hud.eval.run import rollout
@@ -39,7 +39,7 @@ def spans_env() -> Environment:
     return env
 
 
-TASK = Task(env="spans", id="answer")
+TASK = HudTask(env="spans", id="answer")
 
 
 @pytest.mark.parametrize(
@@ -127,7 +127,7 @@ async def test_every_rollout_step_is_uploaded_to_its_own_trace(
     reporting: FakeServices, broken: bool, reward: float
 ) -> None:
     agent = ScriptedAgent("ok")
-    task = Task(env="upload", id="answer", args={"broken": broken})
+    task = HudTask(env="upload", id="answer", args={"broken": broken})
 
     job = await Taskset("t", [task]).run(agent, runtime=LocalRuntime(upload_env()), group=2)
 
@@ -157,7 +157,7 @@ async def test_flush_returns_false_at_its_deadline_while_an_upload_hangs(
     reporting.route("telemetry", "POST", UPLOAD, Reply(json={}, delay=2.0))
 
     trace: Trace = await rollout(
-        Task(env="upload", id="answer"), ScriptedAgent("ok"), runtime=LocalRuntime(upload_env())
+        HudTask(env="upload", id="answer"), ScriptedAgent("ok"), runtime=LocalRuntime(upload_env())
     )
 
     assert trace.reward == 1.0
@@ -175,7 +175,7 @@ def test_spans_still_queued_at_interpreter_exit_are_uploaded(
             """
             import asyncio
             from hud import Environment
-            from hud import Task
+            from hud import HudTask
             from hud.eval.run import rollout
             from hud.runtime import LocalRuntime
             from tests.fixtures.agents import ScriptedAgent
@@ -187,7 +187,7 @@ def test_spans_still_queued_at_interpreter_exit_are_uploaded(
                 reply = yield "Reply with ok."
                 yield 1.0 if reply == "ok" else 0.0
 
-            task = Task(env="upload", id="answer")
+            task = HudTask(env="upload", id="answer")
             run = asyncio.run(rollout(task, ScriptedAgent("ok"), runtime=LocalRuntime(env)))
             print(run.trace_id)
             """

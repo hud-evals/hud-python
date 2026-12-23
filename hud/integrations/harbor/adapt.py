@@ -15,8 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic_core import to_jsonable_python
 
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, VISITOR_PORT, Peer
+from hud.environment.task import HudTask
 from hud.environment.workspace import Mount
-from hud.eval.task import Task
 from hud.eval.taskset import Taskset
 from hud.runtime.serve import CONTROL_PORT
 from hud.types.capability import Capability
@@ -807,10 +807,10 @@ def adapt(
             verifier_uses_actor = (
                 verifier_resources == task.resources and verifier_limits == runtime_limits
             )
-            columns = dict(config.metadata)
+            metadata = dict(config.metadata)
             if config.task.keywords:
-                columns.setdefault("keywords", config.task.keywords)
-            row = Task(
+                metadata.setdefault("keywords", config.task.keywords)
+            row = HudTask(
                 env=environment_name,
                 id="run",
                 args={
@@ -823,7 +823,7 @@ def adapt(
                     if config.agent.timeout_sec is not None
                     else None
                 ),
-                columns=columns or None,
+                metadata=metadata,
                 runtime_config=RuntimeConfig(
                     compose=ComposeProject(
                         document=compose_document,
@@ -834,7 +834,7 @@ def adapt(
                     limits=runtime_limits,
                 ),
                 verifier=(
-                    Task(
+                    HudTask(
                         env=environment_name,
                         id="verify",
                         args={"task": task_config},

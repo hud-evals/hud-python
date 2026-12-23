@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from hud import Environment, Task
+from hud import Environment, HudTask
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -21,7 +21,7 @@ def checked() -> Environment:
     return env
 
 
-def scenario(env: Environment) -> Task:
+def scenario(env: Environment) -> HudTask:
 
     @env.template(id="scenario")
     async def run():

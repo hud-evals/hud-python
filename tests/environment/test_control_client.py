@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from hud import Setup
+from hud import HudTask, Setup
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
 from hud.runtime import Runtime
@@ -38,7 +38,7 @@ async def test_connect_retries_an_env_that_hangs_up_until_it_answers_hello(
         control_peer(not_ready, not_ready, [Action("answer", result=HELLO)]) as peer,
         connect(Runtime(peer.url, ready_timeout=10)) as client,
     ):
-        assert client.session_id == "s-1"
+        assert client.id == "s-1"
 
     assert peer.accepted == 3
 
@@ -63,7 +63,7 @@ async def test_connect_retries_a_port_that_refuses_until_the_env_starts_listenin
 
     later = asyncio.create_task(listen_later())
     async with connect(Runtime(f"tcp://127.0.0.1:{port}", ready_timeout=10)) as client:
-        session_id = client.session_id
+        session_id = client.id
     server = await later
     server.close()
 
@@ -119,7 +119,7 @@ async def test_each_capability_resolves_to_its_own_local_tunnel(name: str, schem
                 },
             ) as peer,
             connect(Runtime(peer.url)) as client,
-            client.setup("task", {}) as setup,
+            client.setup(HudTask(env="peer", id="task")) as setup,
         ):
             url = urlsplit(next(cap for cap in setup.capabilities if cap.name == name).url)
             reader, writer = await asyncio.open_connection(url.hostname, url.port)
@@ -136,7 +136,7 @@ async def test_a_stream_the_env_refuses_ends_the_local_connection() -> None:
     async with (
         control_peer([Action("answer", result=HELLO), started(CAPABILITIES[:1])]) as peer,
         connect(Runtime(peer.url)) as client,
-        client.setup("task", {}) as setup,
+        client.setup(HudTask(env="peer", id="task")) as setup,
     ):
         local = urlsplit(next(cap for cap in setup.capabilities if cap.name == "shell").url)
         reader, writer = await asyncio.open_connection(local.hostname, local.port)

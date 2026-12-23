@@ -228,6 +228,15 @@ LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float, int]]] = {
         "tasks.py",
         (1, 1.0, 0),
     ),
+    "a taskset of templates imported from the env": (
+        {
+            "env.py": ENV + SOLVE,
+            "tasks.py": "from hud import Taskset\nfrom env import solve\n"
+            'TASKS = Taskset("t", [solve()])\n',
+        },
+        "tasks.py",
+        (1, 1.0, 0),
+    ),
     "json rows beside the env": (
         {"env.py": ENV + SOLVE, "tasks.json": json.dumps([{"env": "local-test", "id": "solve"}])},
         "tasks.json",
@@ -251,21 +260,19 @@ LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float, int]]] = {
         ".",
         (1, 0.0, 1),
     ),
-    "a verifier in another env of the project": (
+    "a verifier in another module of the project": (
         {
             "core.py": 'from hud import Environment\nactor = Environment("actor")\n'
-            + 'judge = Environment("judge")\n'
             + workspace("actor"),
             "actor.py": "from core import actor\n"
             '@actor.template(id="solve")\nasync def solve():\n'
             '    answer = yield "answer ok"\n    yield {"score": 0.0, "answer": answer}\n',
-            "judge.py": "from core import judge\n"
-            '@judge.template(id="verify")\nasync def verify():\n'
+            "judge.py": "from core import actor\n"
+            '@actor.template(id="verify")\nasync def verify():\n'
             '    answer = yield ""\n    yield 1.0 if answer == "ok" else 0.0\n',
-            "env.py": "from core import actor, judge\n"
-            "from actor import solve\nfrom judge import verify\n",
-            "tasks.py": "from env import solve, verify\n"
-            "tasks = [solve()]\ntasks[0].verifier = verify()\n",
+            "env.py": "from core import actor\nfrom actor import solve\nfrom judge import verify\n",
+            "tasks.py": "from hud import HudTask\nfrom env import verify\n"
+            'tasks = [HudTask(env="actor", id="solve", verifier=verify())]\n',
         },
         "tasks.py",
         (1, 1.0, 0),

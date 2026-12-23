@@ -92,7 +92,7 @@ _fix_parser = coding_task(
     fail_to_pass=["test_parser.test_new_input"],
     pass_to_pass=["test_parser.test_existing_input"],
 )
-_fix_parser.slug = "fix-parser"
+_fix_parser = _fix_parser.model_copy(update={"slug": "fix-parser"})
 
 tasks = [_fix_parser]
 ```

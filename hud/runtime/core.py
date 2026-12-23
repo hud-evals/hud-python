@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Self
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.eval.task import Task
     from hud.types.runtime import Provider, Runtime
+    from hud.types.task import Task
 
 
 class Shared:

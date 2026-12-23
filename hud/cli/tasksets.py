@@ -8,12 +8,16 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, with_config
 from typing_extensions import TypedDict
 
+from hud.environment.task import HudTask
+from hud.eval.hosted import PlatformRow
 from hud.eval.taskset import taskset_id_for
 from hud.utils.exceptions import HudRequestError
 
 if TYPE_CHECKING:
-    from hud.eval.task import Task
+    from collections.abc import Sequence
+
     from hud.eval.taskset import Taskset
+    from hud.types.task import Task
     from hud.utils.platform import PlatformClient
 
 
@@ -28,14 +32,14 @@ class TaskUploadResult(TypedDict):
 
 @dataclass(slots=True)
 class SyncPlan:
-    to_create: list[Task] = field(default_factory=list)
-    to_update: list[Task] = field(default_factory=list)
-    unchanged: list[Task] = field(default_factory=list)
+    to_create: list[HudTask] = field(default_factory=list)
+    to_update: list[HudTask] = field(default_factory=list)
+    unchanged: list[HudTask] = field(default_factory=list)
     remote_only: list[Task] = field(default_factory=list)
     taskset_name: str = ""
 
     @property
-    def to_apply(self) -> list[Task]:
+    def to_apply(self) -> list[HudTask]:
         return [*self.to_create, *self.to_update]
 
     def summary(self) -> str:
@@ -47,15 +51,15 @@ class SyncPlan:
         return "\n".join(lines)
 
 
-def diff(local: Taskset, remote: Taskset) -> SyncPlan:
+def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
     """Classify local tasks against a remote taskset: matched by slug, compared by content."""
     remote_by_slug = dict(remote.tasks)
-    to_create: list[Task] = []
-    to_update: list[Task] = []
-    unchanged: list[Task] = []
+    to_create: list[HudTask] = []
+    to_update: list[HudTask] = []
+    unchanged: list[HudTask] = []
 
-    for slug, task in local.tasks.items():
-        existing = remote_by_slug.pop(slug, None)
+    for task in local:
+        existing = remote_by_slug.pop(task.slug, None)
         if existing is None:
             to_create.append(task)
             continue
@@ -72,14 +76,14 @@ def diff(local: Taskset, remote: Taskset) -> SyncPlan:
         to_update=to_update,
         unchanged=unchanged,
         remote_only=list(remote_by_slug.values()),
-        taskset_name=remote.name or local.name,
+        taskset_name=remote.name,
     )
 
 
 def upload_taskset(
     platform: PlatformClient,
     name: str,
-    tasks: list[Task],
+    tasks: Sequence[HudTask],
     *,
     project_id: str | None = None,
     taskset_id: str | None = None,
@@ -96,8 +100,21 @@ def upload_taskset(
     return platform.post("/tasks/upload", TaskUploadResult, json=payload)
 
 
-def task_upload_payload(task: Task) -> dict[str, Any]:
-    row = task.model_dump(mode="json", exclude_none=True)
+def hud_rows(taskset: Taskset) -> list[HudTask]:
+    """The taskset's rows, all of them HUD environment rows, which the CLI and the platform take."""
+    rows = [task for task in taskset if isinstance(task, HudTask)]
+    if len(rows) < len(taskset):
+        other = next(task for task in taskset if not isinstance(task, HudTask))
+        raise ValueError(
+            f"task {other.slug!r} is a {type(other).__name__}, not a HUD environment row; the "
+            "CLI and the platform take HUD rows, so run it from Python with hud.rollout or "
+            "Taskset.run"
+        )
+    return rows
+
+
+def task_upload_payload(task: HudTask) -> dict[str, Any]:
+    row = PlatformRow.of(task).model_dump(mode="json", exclude_none=True)
     return {
         "name": row.pop("slug"),
         "env": {"name": row.pop("env")},

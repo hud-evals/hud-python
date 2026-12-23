@@ -76,10 +76,10 @@ async def echo(word: str):
 
 
 async def test_a_graded_rollout_reports_its_reward(reporting):
-    job = await echo(word="hi").run(ScriptedAgent("hi"))
+    trace = await rollout(echo(word="hi"), ScriptedAgent("hi"), runtime=LocalRuntime(env))
 
     (exited,) = reporting.bodies("api", "POST", "/v2/trace/{id}/exit")
-    assert (job.reward, exited["reward"]) == (1.0, 1.0)
+    assert (trace.reward, exited["reward"]) == (1.0, 1.0)
 ```
 
 ### Code Quality

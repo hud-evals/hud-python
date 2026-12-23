@@ -8,8 +8,9 @@ from typing_extensions import TypeVar
 from hud.agents.types import AgentConfig
 
 if TYPE_CHECKING:
-    from hud.eval.run import Run
-    from hud.utils.serialization import JsonObject
+    from pydantic import JsonValue
+
+    from hud.types.trace import Run
 
 ConfigT_co = TypeVar("ConfigT_co", bound=AgentConfig, covariant=True, default=AgentConfig)
 
@@ -27,9 +28,9 @@ class Agent(ABC, Generic[ConfigT_co]):
     async def __call__(self, run: Run, *args: Any, **kwargs: Any) -> None:
         """Fill ``run.trace`` with the trajectory and final answer."""
 
-    def dump(self) -> JsonObject:
+    def dump(self) -> dict[str, JsonValue]:
         return self.config.model_dump(mode="json")
 
     @classmethod
-    def load(cls, data: JsonObject) -> Self:
+    def load(cls, data: dict[str, JsonValue]) -> Self:
         return cls(cast("ConfigT_co", cls.config_cls.model_validate(data)))

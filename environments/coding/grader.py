@@ -4,13 +4,10 @@ import shlex
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 from xml.etree import ElementTree
 
+from hud.environment import Workspace
 from hud.graders import SubScore
-
-if TYPE_CHECKING:
-    from hud.environment import Workspace
 
 
 @dataclass(frozen=True, slots=True)

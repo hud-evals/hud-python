@@ -16,6 +16,7 @@ from hud.capabilities.rfb import (
     ScreenshotEncoding,
     WebPScreenshotEncoding,
 )
+from hud.types.solution import ShellVariableName
 from hud.types.trace import Step, StepSource, ToolCall, ToolResult, Trace
 from hud.utils.serialization import json_safe_value
 
@@ -23,7 +24,6 @@ FinishReason = Literal["stop", "length", "tool_calls", "refusal", "error"]
 
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
 CodexReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
-ShellVariableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
 
 

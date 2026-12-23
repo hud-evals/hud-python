@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from hud import Task
+from hud import HudTask, rollout
 from hud.runtime import LocalRuntime
 from hud.telemetry import flush
 from tests.fixtures.agents import ScriptedAgent
@@ -25,11 +25,11 @@ async def test_a_span_directory_that_cannot_be_created_does_not_fail_the_run(
     (tmp_path / "a-file").write_text("")
     hud_env.set(HUD_TRACE_DIR=str(tmp_path / "a-file" / "spans"))
 
-    job = await Task(env="checked", id="check").run(
-        ScriptedAgent("yes"), runtime=LocalRuntime(checked())
+    trace = await rollout(
+        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=LocalRuntime(checked())
     )
 
-    assert (job.reward, job.traces[0].status) == (1.0, "completed")
+    assert (trace.reward, trace.grade.is_error, trace.status) == (1.0, False, "completed")
 
 
 async def test_a_telemetry_service_that_is_down_does_not_fail_the_run(
@@ -37,12 +37,12 @@ async def test_a_telemetry_service_that_is_down_does_not_fail_the_run(
 ) -> None:
     hud_env.set(HUD_TELEMETRY_URL="http://127.0.0.1:9")
 
-    job = await Task(env="checked", id="check").run(
-        ScriptedAgent("yes"), runtime=LocalRuntime(checked())
+    trace = await rollout(
+        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=LocalRuntime(checked())
     )
     assert flush(timeout=10)
 
-    assert (job.reward, job.traces[0].status) == (1.0, "completed")
+    assert (trace.reward, trace.grade.is_error, trace.status) == (1.0, False, "completed")
 
 
 @pytest.mark.parametrize(
@@ -68,14 +68,14 @@ async def test_a_rejected_report_is_retried_intact_and_never_fails_the_run(
 ) -> None:
     reporting.route(service, "POST", path, *(Reply(status=code, json={}) for code in statuses))
 
-    job = await Task(env="checked", id="check").run(
-        ScriptedAgent("yes"), runtime=LocalRuntime(checked())
+    trace = await rollout(
+        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=LocalRuntime(checked())
     )
     assert flush(timeout=10)
 
     first, *retries = reporting.requests(service, "POST", path)
     warned = any(r.name == "hud.eval.job" and r.levelno == logging.WARNING for r in caplog.records)
-    assert (job.reward, job.traces[0].status) == (1.0, "completed")
+    assert (trace.reward, trace.grade.is_error, trace.status) == (1.0, False, "completed")
     assert retries
     assert retries[-1].json == first.json
     assert warned is gave_up

@@ -54,8 +54,8 @@ safe to persist.
 ## `Job`
 
 The receipt for one execution: the graded [traces](#trace) of a batch under one platform job id. Every
-trace reports under a job, so even a single `task.run` returns a job of one. You get one back from
-[`task.run` / `taskset.run`](/v6/reference/tasks#running).
+trace reports under a job, so even a single `rollout` opens a job of one. You get one back from
+[`taskset.run`](/v6/reference/tasks#running).
 
 | Member | Type | Description |
 |--------|------|-------------|

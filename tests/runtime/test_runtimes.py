@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pydantic import ValidationError
 
-from hud import Task
+from hud import HudTask, Task, Taskset, rollout
 from hud.agents.base import Agent
 from hud.environment import load_environment
 from hud.runtime import (
@@ -97,7 +97,7 @@ async def placed(
                 nothing_left,
             )
         case "Runtime":
-            async with SubprocessRuntime(path)(Task(env=fixture, id="serve")) as served:
+            async with SubprocessRuntime(path)(HudTask(env=fixture, id="serve")) as served:
 
                 async def still_serving() -> bool:
                     return serves(served.url)
@@ -106,7 +106,7 @@ async def placed(
         case "HUDRuntime":
             services: FakeServices = request.getfixturevalue("services")
             request.getfixturevalue("hud_env").set(HUD_API_KEY="k")
-            async with SubprocessRuntime(path)(Task(env=fixture, id="serve")) as served:
+            async with SubprocessRuntime(path)(HudTask(env=fixture, id="serve")) as served:
                 host_on_runtime(services, served.url)
 
                 async def released() -> bool:
@@ -210,10 +210,10 @@ async def test_a_runtime_places_the_env_carries_its_frames_and_leaves_nothing_be
     runtime: str,
     request: pytest.FixtureRequest,
 ) -> None:
-    row = Task(env=fixture, id=template, args={"word": word} if word else {})
+    row = HudTask(env=fixture, id=template, args={"word": word} if word else {})
 
     async with placed(runtime, fixture, request) as (provider, nothing_left):
-        job = await row.run(ScriptedAgent(word or "x"), runtime=provider)
+        job = await Taskset(row.slug, [row]).run(ScriptedAgent(word or "x"), runtime=provider)
         await eventually(nothing_left)
 
     (trace,) = job.traces
@@ -232,7 +232,8 @@ async def test_an_env_that_cannot_serve_fails_the_run_before_the_prompt_and_is_c
     fixture: str, runtime: str, request: pytest.FixtureRequest
 ) -> None:
     async with placed(runtime, fixture, request, startup=5) as (provider, nothing_left):
-        job = await Task(env=fixture, id="never").run(ScriptedAgent("x"), runtime=provider)
+        row = HudTask(env=fixture, id="never")
+        job = await Taskset(row.slug, [row]).run(ScriptedAgent("x"), runtime=provider)
         await eventually(nothing_left)
 
     (trace,) = job.traces
@@ -254,8 +255,8 @@ async def test_cancelling_a_rollout_propagates_and_leaves_nothing_behind(
             await asyncio.sleep(3600)
 
     async with placed(runtime, "echo", request) as (provider, nothing_left):
-        row = Task(env="echo", id="echo", args={"word": "tangerine"})
-        pending = asyncio.create_task(row.run(Waits(), runtime=provider))
+        row = HudTask(env="echo", id="echo", args={"word": "tangerine"})
+        pending = asyncio.create_task(Taskset(row.slug, [row]).run(Waits(), runtime=provider))
         await asyncio.wait_for(prompted.wait(), timeout=90)
         pending.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -269,7 +270,7 @@ async def test_cancelling_a_rollout_propagates_and_leaves_nothing_behind(
 async def test_a_verifier_in_its_own_sandbox_receives_the_actors_session_files(
     link: bool, reward: float, runtime: str, request: pytest.FixtureRequest
 ) -> None:
-    row = Task.model_validate(
+    row = HudTask.model_validate(
         {
             "env": "sessions",
             "id": "solve",
@@ -283,16 +284,15 @@ async def test_a_verifier_in_its_own_sandbox_receives_the_actors_session_files(
     )
 
     async with placed(runtime, "sessions", request) as (provider, nothing_left):
-        job = await row.run(ScriptedAgent("secret"), runtime=provider)
+        trace = await rollout(row, ScriptedAgent("secret"), runtime=provider)
         await eventually(nothing_left)
 
-    (trace,) = job.traces
     assert trace.reward == reward
     assert ("runtime session contains" in (trace.error or "")) is link
 
 
 async def test_a_runtime_that_cannot_mount_volumes_refuses_them() -> None:
-    task = Task(
+    task = HudTask(
         env="echo",
         id="echo",
         runtime_config=RuntimeConfig(

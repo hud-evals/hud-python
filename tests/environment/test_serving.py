@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from hud import Environment, Task
+from hud import Environment, HudTask
 from hud.environment.client import connect
 from hud.runtime import LocalRuntime
 from hud.utils.process import inherit_environment
@@ -138,7 +138,7 @@ async def test_initialize_hooks_finish_before_hello_and_shutdown_hooks_run_in_re
         log.append("second down")
 
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="scenario")) as runtime,
+        LocalRuntime(env)(HudTask(env=env.name, id="scenario")) as runtime,
         connect(runtime),
     ):
         seen_at_hello = list(log)

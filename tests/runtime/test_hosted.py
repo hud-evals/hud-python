@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Task, Taskset
+from hud import HudTask, Taskset
 from hud.agents import AgentType, PiAgent
 from hud.agents.types import PiConfig
 from hud.runtime import HostedRuntime
@@ -46,7 +46,7 @@ async def test_a_hosted_rollout_submits_the_row_and_its_agent_then_polls_to_its_
         Reply(json={"status": "running"}),
         Reply(json={"status": "completed", "reward": 0.5}),
     )
-    row = Task.model_validate(
+    row = HudTask.model_validate(
         {
             "env": "sums",
             "id": "add",
@@ -169,7 +169,8 @@ async def test_the_trace_the_platform_ends_with_is_the_runs_outcome(
     services.route("api", "POST", SUBMIT, json={"status": "queued"})
     services.route("api", "GET", POLL, json=state)
 
-    job = await Task(env="sums", id="add").run(pi_agent(), runtime=HostedRuntime(poll_interval=0))
+    row = HudTask(env="sums", id="add")
+    job = await Taskset(row.slug, [row]).run(pi_agent(), runtime=HostedRuntime(poll_interval=0))
 
     (trace,) = job.traces
     assert (trace.reward, trace.status, trace in job.errors) == (reward, status, not graded)
@@ -190,7 +191,8 @@ async def test_a_hosted_rollout_past_its_deadline_is_cancelled_on_the_platform(
     services.route("api", "GET", POLL, json={"status": "running"})
     services.route("api", "POST", CANCEL, json={"status": "accepted"})
 
-    job = await Task(env="sums", id="add").run(
+    row = HudTask(env="sums", id="add")
+    job = await Taskset(row.slug, [row]).run(
         pi_agent(), runtime=HostedRuntime(poll_interval=0), rollout_timeout=1
     )
 
@@ -207,7 +209,8 @@ async def test_a_platform_that_refuses_the_cancel_still_leaves_the_run_timed_out
     services.route("api", "GET", POLL, json={"status": "running"})
     services.route("api", "POST", CANCEL, Reply(status=500, json={"detail": "unavailable"}))
 
-    job = await Task(env="sums", id="add").run(
+    row = HudTask(env="sums", id="add")
+    job = await Taskset(row.slug, [row]).run(
         pi_agent(), runtime=HostedRuntime(poll_interval=0), rollout_timeout=1
     )
 
@@ -223,8 +226,9 @@ async def test_cancelling_a_hosted_rollout_cancels_it_on_the_platform(
     services.route("api", "GET", POLL, json={"status": "running"})
     services.route("api", "POST", CANCEL, json={"status": "accepted"})
 
+    row = HudTask(env="sums", id="add")
     pending = asyncio.create_task(
-        Task(env="sums", id="add").run(pi_agent(), runtime=HostedRuntime(poll_interval=0))
+        Taskset(row.slug, [row]).run(pi_agent(), runtime=HostedRuntime(poll_interval=0))
     )
     await eventually(lambda: services.requests("api", "POST", SUBMIT) != [])
     pending.cancel()
@@ -254,7 +258,8 @@ async def test_the_submission_carries_the_agents_type_and_the_users_config(
     kind = AgentType(agent_type).cls
     agent = kind(kind.config_cls.model_validate({**config, "gateway": True}))
 
-    await Task(env="sums", id="add").run(agent, runtime=HostedRuntime(poll_interval=0))
+    row = HudTask(env="sums", id="add")
+    await Taskset(row.slug, [row]).run(agent, runtime=HostedRuntime(poll_interval=0))
 
     (body,) = services.bodies("api", "POST", SUBMIT)
     assert body["agent"]["type"] == sent

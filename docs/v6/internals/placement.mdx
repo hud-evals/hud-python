@@ -14,9 +14,9 @@ callable.
 
 | Concept | What it is |
 | --- | --- |
-| **Task row** | A `Task` (`hud/eval/task.py`): an env *name*, a task id, bound args. The name is the join key; a row a template minted also carries the live `environment`, which is never serialized - see [what we start with](/v6/internals/walkthrough#what-we-start-with). |
+| **Task row** | A `Task` (`hud/types/task.py`), whose class is its format and opens its sessions. A HUD row is a `HudTask` (`hud/environment/task.py`): an env *name*, a task id, bound args. The name is the join key; a row a template minted also carries the live `environment`, which is never serialized - see [what we start with](/v6/internals/walkthrough#what-we-start-with). |
 | **Provider** | Anything callable as `(task) -> async context manager yielding a Runtime` (`hud/runtime/`). Entering the context provisions; exiting tears down. |
-| **Runtime** | One acquired host: its control-channel address (`url`, with `headers` and `ready_timeout` for dialing it, and the `config` its provider applied), and moving a session's files to another host. `hud.environment.client.connect(runtime)` opens a session on it. |
+| **Runtime** | One acquired host: its control-channel address (`url`, with `headers` and `ready_timeout` for dialing it, and the `config` its provider applied), and moving a session's files to another host. `type(task).session(runtime)` opens a session on it; for a `HudTask` that is `hud.environment.client.connect(runtime)`. |
 | **Host** | The provisioned instance behind a url - a local env, a subprocess, a container, a cloud sandbox. |
 
 ## The contract
@@ -76,26 +76,16 @@ channel. `LocalRuntime` starts the environment in this process and serves it on 
 
 ## Resolution
 
-Placement is chosen **once per batch**. The scheduler, `Taskset.run(agent, runtime=...)`
-(`hud/eval/taskset.py`), resolves a single provider for all rows and threads it into every rollout;
-per-row behavior happens inside the provider, never in the scheduler.
+Placement is chosen **once per batch**. The caller builds a provider and passes it to the
+scheduler, `Taskset.run(agent, runtime=...)` (`hud/eval/taskset.py`), which threads it into every
+rollout; per-row behavior happens inside the provider, never in the scheduler. `runtime=` is
+required: pass `LocalRuntime(env)` for a live environment, `HUDRuntime(name)` for a deployed one,
+or a container provider.
 
-When `runtime=` is omitted, `_resolve_placement` uses what the process already knows:
-
-<div className="step-list">
-
-- A platform taskset runs against the platform (`HUDRuntime`).
-- A row whose `runtime_config` names an image or Compose project starts it (`DockerRuntime`).
-- A row minted by a live `@env.template` runs against that environment in this process
-  (`LocalRuntime(env)`), so envs that exist only in memory still have a placement.
-- Anything else raises, naming the forms to pass.
-
-For local files, `hud eval` uses `SubprocessRuntime` for Python environments and
-`DockerRuntime` for image or Compose configurations. Platform tasksets default to
-`HostedRuntime`. They support `--runtime local` when every task and any verifier
-that runs separately has an image or Compose configuration.
-
-</div>
+`hud eval` is the one entry point that builds a default. For local files it uses `SubprocessRuntime`
+for Python environments and `DockerRuntime` for image or Compose configurations. Platform tasksets
+default to `HostedRuntime`. They support `--runtime local` when every task and any verifier that
+runs separately has an image or Compose configuration.
 
 One placement decision is also *local-drive vs delegated*: every provider yields a channel that
 this process drives through the [rollout atom](/v6/internals/walkthrough#into-the-rollout-atom), except

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shlex
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
@@ -18,15 +19,15 @@ from hud.agents.cli import (
 from hud.agents.computer import mcp as computer_mcp
 from hud.agents.types import ClaudeCLIConfig
 from hud.telemetry.context import get_trace_headers
-from hud.utils.time import now_iso
 
 from .events import ClaudeEvents
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.capabilities import Capability, MCPClient, RFBClient, SSHClient
-    from hud.eval.run import Run
+    from hud.capabilities import MCPClient, RFBClient, SSHClient
+    from hud.types.capability import Capability
+    from hud.types.trace import Run
 
 
 _MCP_SERVER_TYPES = {"streamable-http": "http", "sse": "sse", "websocket": "ws"}
@@ -165,5 +166,5 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
             if windows:
                 await ssh.write_text(input_path, input_text)
 
-            events = ClaudeEvents(run, started_at=now_iso())
+            events = ClaudeEvents(run, started_at=datetime.now(UTC))
             yield CLILaunch(command, None if windows else input_text, events.consume, events.finish)

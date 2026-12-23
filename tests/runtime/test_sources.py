@@ -6,10 +6,10 @@ import signal
 import textwrap
 from typing import TYPE_CHECKING
 
-from hud import Environment, Task, Taskset
+from hud import Environment, HudTask, Taskset
 from hud.agents.base import Agent
 from hud.eval.run import rollout
-from hud.runtime import SubprocessRuntime
+from hud.runtime import LocalRuntime, SubprocessRuntime
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.runtime.conftest import gone
@@ -49,11 +49,11 @@ async def test_a_package_entry_serves_the_env_its_relative_import_brings_in(
     write(package / "sums.py", LAB)
     entry = write(package / "env.py", "from .sums import env\n")
 
-    job = await Task(env="lab", id="solve").run(
-        ScriptedAgent("x"), runtime=SubprocessRuntime(entry)
+    trace = await rollout(
+        HudTask(env="lab", id="solve"), ScriptedAgent("x"), runtime=SubprocessRuntime(entry)
     )
 
-    assert job.reward == 1.0
+    assert (trace.reward, trace.grade.is_error) == (1.0, False)
 
 
 WHERE = """
@@ -80,7 +80,7 @@ async def test_a_source_with_several_envs_serves_the_one_the_runtime_names(
     source = write(
         root / "env.py", "from alpha import env as alpha\nfrom beta import env as beta\n"
     )
-    rows = [Task(env=name, id="where", slug=name) for name in ("alpha", "beta")]
+    rows = [HudTask(env=name, id="where", slug=name) for name in ("alpha", "beta")]
     prompts = []
 
     class Reader(Agent):
@@ -102,7 +102,7 @@ async def test_a_child_process_serves_from_its_sources_directory(tmp_path: Path)
         async def __call__(self, run: Run, prompt: str) -> None:
             prompts.append(prompt)
 
-    await Task(env="lab", id="where").run(Reader(), runtime=SubprocessRuntime(source))
+    await rollout(HudTask(env="lab", id="where"), Reader(), runtime=SubprocessRuntime(source))
 
     assert prompts == [f"lab serves from {tmp_path / 'project'}"]
 
@@ -126,11 +126,13 @@ async def test_a_template_can_import_a_sibling_module_while_it_runs(tmp_path: Pa
         """,
     )
 
-    job = await Task(env="lab", id="solve").run(
-        ScriptedAgent("from the sibling"), runtime=SubprocessRuntime(source)
+    trace = await rollout(
+        HudTask(env="lab", id="solve"),
+        ScriptedAgent("from the sibling"),
+        runtime=SubprocessRuntime(source),
     )
 
-    assert job.reward == 1.0
+    assert (trace.reward, trace.grade.is_error) == (1.0, False)
 
 
 def test_a_live_environment_serves_rollouts_from_one_event_loop_after_another() -> None:
@@ -141,7 +143,13 @@ def test_a_live_environment_serves_rollouts_from_one_event_loop_after_another() 
         yield "go"
         yield 1.0
 
-    rewards = [asyncio.run(solve().run(ScriptedAgent("x"), group=2)).reward for _ in range(2)]
+    row = solve()
+    rewards = [
+        asyncio.run(
+            Taskset(row.slug, [row]).run(ScriptedAgent("x"), runtime=LocalRuntime(env), group=2)
+        ).reward
+        for _ in range(2)
+    ]
 
     assert rewards == [1.0, 1.0]
 
@@ -163,9 +171,8 @@ async def test_an_env_whose_initialize_raises_is_still_shut_down() -> None:
         yield "go"
         yield 1.0
 
-    job = await solve().run(ScriptedAgent("x"))
+    trace = await rollout(solve(), ScriptedAgent("x"), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
     assert trace.error is not None
     assert "daemon failed to start" in trace.error
     assert events == ["shut down"]
@@ -196,7 +203,7 @@ async def test_a_child_that_exits_before_serving_reports_its_output_and_takes_it
     )
 
     trace = await rollout(
-        Task(env="leaky", id="solve"), ScriptedAgent("x"), runtime=SubprocessRuntime(source)
+        HudTask(env="leaky", id="solve"), ScriptedAgent("x"), runtime=SubprocessRuntime(source)
     )
 
     assert trace.error is not None
@@ -240,12 +247,12 @@ async def test_a_child_streams_its_output_to_the_terminal(
         """,
     )
 
-    job = await Task(env="lab", id="solve").run(
-        ScriptedAgent("x"), runtime=SubprocessRuntime(source)
+    trace = await rollout(
+        HudTask(env="lab", id="solve"), ScriptedAgent("x"), runtime=SubprocessRuntime(source)
     )
 
     out, err = capfd.readouterr()
-    assert job.reward == 1.0
+    assert (trace.reward, trace.grade.is_error) == (1.0, False)
     assert "x" * 100_000 + "\nenvironment booted\n" in out
     assert "solving\n" in out
     assert "y" * 100_000 + "\nenvironment warning\n" in err

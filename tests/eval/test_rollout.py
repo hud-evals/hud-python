@@ -6,7 +6,7 @@ from typing import Any, ClassVar, Self
 
 import pytest
 
-from hud import Environment, Run, Setup, Task
+from hud import Environment, HudTask, Run, Setup, Task, rollout
 from hud.agents import Agent
 from hud.agents.types import AgentConfig
 from hud.capabilities import Capability, CapabilityClient
@@ -15,6 +15,7 @@ from hud.types import ImageContent, PromptMessage, Step, TextContent
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked
+from tests.fixtures.formats import Quiz
 from tests.fixtures.services import FakeServices
 from tests.serving import serving
 
@@ -38,7 +39,7 @@ async def test_the_agent_is_handed_the_prompt_as_turns() -> None:
         async def __call__(self, run: Run, prompt: list[PromptMessage]) -> None:
             handed.append([(m.role, getattr(m.content, "text", None)) for m in prompt])
 
-    await ask().run(Reader())
+    await rollout(ask(), Reader(), runtime=LocalRuntime(env))
 
     assert handed == [[("assistant", "hi"), ("user", None)]]
 
@@ -53,6 +54,35 @@ class OpenpiClient(CapabilityClient):
 
     async def close(self) -> None:
         pass
+
+
+async def test_a_row_format_of_its_own_runs_and_its_verifier_grades_on_the_actors_session() -> None:
+    placed = []
+
+    @asynccontextmanager
+    async def place(task: Task) -> AsyncGenerator[Runtime]:
+        placed.append(task.slug)
+        yield Runtime("memory://quiz")
+
+    task = Quiz(
+        slug="capital",
+        question="What is the capital of France?",
+        expected="paris",
+        verifier=Quiz(slug="capital-check", question="", expected="Paris"),
+    )
+    trace = await rollout(task, ScriptedAgent("Paris"), runtime=place)
+
+    assert (trace.status, trace.reward, placed) == ("completed", 1.0, ["capital"])
+    assert trace.grade.info == {"asked": ["What is the capital of France?"]}
+    (setup,) = [
+        step.task_call
+        for step in trace.steps
+        if step.task_call is not None and step.task_call.phase == "setup"
+    ]
+    assert (setup.name, setup.arguments) == (
+        "capital",
+        {"question": "What is the capital of France?", "expected": "paris"},
+    )
 
 
 async def test_a_run_capability_replaces_the_environments_for_that_run() -> None:
@@ -73,9 +103,8 @@ async def test_a_run_capability_replaces_the_environments_for_that_run() -> None
             read.append((prompt, robot.params))
 
     async with serving(env) as served:
-        job = await claim().run(Robot(), runtime=Runtime(served.url))
+        trace = await rollout(claim(), Robot(), runtime=Runtime(served.url))
 
-    (trace,) = job.traces
     (recorded,) = [
         Setup.model_validate(step.task_call.result)
         for step in trace.steps
@@ -120,9 +149,8 @@ async def test_a_task_that_cannot_supply_what_the_agent_declares_never_runs_it(
         async def __call__(self, run: Run, prompt: str, robot: Capability[OpenpiClient]) -> None:
             ran.append(run)
 
-    job = await ask().run(Robot(), runtime=LocalRuntime(env))
+    trace = await rollout(ask(), Robot(), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
     assert (trace.status, ran) == ("error", [])
     assert trace.error is not None
     assert f"Robot {refusal}" in trace.error
@@ -191,11 +219,10 @@ async def test_what_the_task_grades_with_is_the_runs_reward_or_its_error(
         yield "go"
         yield grade
 
-    job = await grade_it().run(ScriptedAgent("x"))
+    trace = await rollout(grade_it(), ScriptedAgent("x"), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
     assert (trace.reward, trace.grade.content, trace.status) == (reward, content, status)
-    assert (trace in job.errors) is (error is not None)
+    assert trace.grade.is_error is (error is not None)
     if error is None:
         assert trace.error is None
     else:
@@ -211,10 +238,9 @@ async def test_a_task_that_ends_without_a_reward_is_an_error_grade() -> None:
     async def forgets():
         yield "go"
 
-    job = await forgets().run(ScriptedAgent("x"))
+    trace = await rollout(forgets(), ScriptedAgent("x"), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
-    assert trace in job.errors
+    assert trace.grade.is_error
     assert trace.grade.content == "task 'forgets' ended without yielding a reward"
 
 
@@ -227,7 +253,7 @@ async def test_the_recorded_setup_holds_no_capability_credentials() -> None:
         yield "go"
         yield 1.0
 
-    (trace,) = (await solve().run(ScriptedAgent("x"))).traces
+    trace = await rollout(solve(), ScriptedAgent("x"), runtime=LocalRuntime(env))
 
     assert "secret-token" not in trace.model_dump_json()
 
@@ -237,10 +263,11 @@ async def test_an_agent_that_raises_before_answering_is_graded_on_no_answer() ->
         async def __call__(self, run: Run) -> None:
             raise RuntimeError("agent exploded")
 
-    job = await Task(env="checked", id="check").run(Raises(), runtime=LocalRuntime(checked()))
+    trace = await rollout(
+        HudTask(env="checked", id="check"), Raises(), runtime=LocalRuntime(checked())
+    )
 
-    (trace,) = job.traces
-    assert (trace.reward, trace.status, job.errors) == (0.0, "error", [])
+    assert (trace.reward, trace.status, trace.grade.is_error) == (0.0, "error", False)
     assert trace.error is not None
     assert trace.error.startswith("[agent loop] ")
     assert "agent exploded" in trace.error
@@ -257,10 +284,11 @@ async def test_an_agent_that_raises_after_answering_keeps_its_grade(error: Excep
             run.trace.content = "yes"
             raise error
 
-    job = await Task(env="checked", id="check").run(RaisesAfter(), runtime=LocalRuntime(checked()))
+    trace = await rollout(
+        HudTask(env="checked", id="check"), RaisesAfter(), runtime=LocalRuntime(checked())
+    )
 
-    (trace,) = job.traces
-    assert (trace.reward, trace.status, job.reward) == (1.0, "error", 1.0)
+    assert (trace.reward, trace.status, trace.grade.is_error) == (1.0, "error", False)
     assert trace.error is not None
     assert trace.error.startswith("[agent loop] ")
     assert "agent exploded" in trace.error
@@ -274,7 +302,7 @@ async def test_a_step_error_the_agent_recovered_from_is_not_the_runs_error(
             run.record(Step(source="tool", error="tool call failed"))
             run.trace.content = "yes"
 
-    await Task(env="checked", id="check").run(Recovers(), runtime=LocalRuntime(checked()))
+    await rollout(HudTask(env="checked", id="check"), Recovers(), runtime=LocalRuntime(checked()))
 
     (exited,) = reporting.bodies("api", "POST", "/v2/trace/{id}/exit")
     assert (exited["status"], exited["reward"], "error" in exited) == ("completed", 1.0, False)
@@ -293,13 +321,14 @@ async def test_the_agent_timeout_stops_the_agent_and_still_grades(
             run.trace.content = "yes"
             await asyncio.sleep(30)
 
-    task = Task(env="checked", id="check")
-    if task_timeout is not None:
-        task.agent_config = {"timeout_seconds": task_timeout}
+    task = HudTask(
+        env="checked",
+        id="check",
+        agent_config=None if task_timeout is None else {"timeout_seconds": task_timeout},
+    )
     agent = AnswersThenWaits(AgentConfig(timeout_seconds=agent_timeout))
-    job = await task.run(agent, runtime=LocalRuntime(checked()))
+    trace = await rollout(task, agent, runtime=LocalRuntime(checked()))
 
-    (trace,) = job.traces
     assert (trace.reward, trace.status) == (1.0, "timeout")
     assert trace.error is not None
     assert "agent timed out" in trace.error
@@ -317,11 +346,12 @@ async def test_a_timed_out_run_whose_grading_then_fails_stays_timed_out() -> Non
         async def __call__(self, run: Run) -> None:
             await asyncio.sleep(30)
 
-    job = await Task(env="late", id="fails_to_grade").run(
-        Waits(AgentConfig(timeout_seconds=0.3)), runtime=LocalRuntime(env)
+    trace = await rollout(
+        HudTask(env="late", id="fails_to_grade"),
+        Waits(AgentConfig(timeout_seconds=0.3)),
+        runtime=LocalRuntime(env),
     )
 
-    (trace,) = job.traces
     assert trace.status == "timeout"
     assert trace.error is not None
     assert "grader exploded" in trace.error
@@ -336,10 +366,9 @@ async def test_a_grader_that_raises_leaves_the_run_ungraded() -> None:
         raise RuntimeError("grader exploded")
         yield 0.0
 
-    job = await grade_raises().run(ScriptedAgent("x"))
+    trace = await rollout(grade_raises(), ScriptedAgent("x"), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
-    assert (trace.reward, trace.status, job.errors) == (0.0, "error", [trace])
+    assert (trace.reward, trace.status, trace.grade.is_error) == (0.0, "error", True)
     assert trace.error is not None
     assert trace.error.startswith("[grading] ")
     assert "grader exploded" in trace.error
@@ -386,17 +415,19 @@ async def test_the_rollout_timeout_ends_the_run_naming_its_phase_and_stops_the_e
             if prompt == "take your time":
                 await asyncio.sleep(30)
 
-    job = await Task(env="slow", id=template).run(
-        WaitsWhenAsked(), runtime=LocalRuntime(env), rollout_timeout=2
+    trace = await rollout(
+        HudTask(env="slow", id=template),
+        WaitsWhenAsked(),
+        runtime=LocalRuntime(env),
+        rollout_timeout=2,
     )
 
-    (trace,) = job.traces
     assert (trace.reward, trace.status, trace.error) == (
         0.0,
         "timeout",
         f"rollout timed out after 2s during {phase}",
     )
-    assert job.errors == [trace]
+    assert trace.grade.is_error
     await eventually(lambda: events == ["stopped"])
 
 
@@ -418,7 +449,7 @@ async def test_a_rollout_cancelled_on_an_env_served_elsewhere_closes_its_task_th
             await asyncio.sleep(30)
 
     async with serving(env) as served:
-        pending = asyncio.create_task(wait().run(Waits(), runtime=Runtime(served.url)))
+        pending = asyncio.create_task(rollout(wait(), Waits(), runtime=Runtime(served.url)))
         await eventually(lambda: events == ["prompted"])
         pending.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -455,12 +486,11 @@ async def test_a_rollout_timed_out_on_an_env_served_elsewhere_closes_its_task_th
         async def __call__(self, run: Run) -> None:
             await asyncio.sleep(30)
 
-    task = Task(env="served", id=template)
+    task = HudTask(env="served", id=template)
     async with serving(env) as served:
-        job = await task.run(Waits(), runtime=Runtime(served.url), rollout_timeout=0.3)
+        trace = await rollout(task, Waits(), runtime=Runtime(served.url), rollout_timeout=0.3)
 
         await eventually(lambda: events == ["task closed"])
-    (trace,) = job.traces
     assert (trace.status, trace.runtime) == ("timeout", served.url)
 
 
@@ -470,10 +500,9 @@ async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
         await asyncio.sleep(30)
         yield Runtime("tcp://127.0.0.1:1")
 
-    task = Task(env="checked", id="check")
-    job = await task.run(ScriptedAgent("yes"), runtime=never_ready, rollout_timeout=0.3)
+    task = HudTask(env="checked", id="check")
+    trace = await rollout(task, ScriptedAgent("yes"), runtime=never_ready, rollout_timeout=0.3)
 
-    (trace,) = job.traces
     assert (trace.status, trace.runtime) == ("timeout", None)
     assert trace.error is not None
     assert "during provisioning" in trace.error
@@ -487,9 +516,10 @@ async def test_a_placement_failure_shows_the_notes_its_provider_attached() -> No
         raise error
         yield Runtime("tcp://127.0.0.1:1")
 
-    job = await Task(env="checked", id="check").run(ScriptedAgent("yes"), runtime=fails_to_start)
+    trace = await rollout(
+        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=fails_to_start
+    )
 
-    (trace,) = job.traces
     assert trace.error is not None
     assert "env output: no module named sums" in trace.error
 
@@ -498,11 +528,10 @@ async def test_a_limit_the_placed_runtime_applied_that_does_not_fit_errors_the_r
     applied = RuntimeConfig(limits=RuntimeLimits(run_timeout_s=600))
     placed = Runtime("tcp://127.0.0.1:1", config=applied)
 
-    job = await Task(env="checked", id="check").run(
-        ScriptedAgent("yes"), runtime=placed, rollout_timeout=60
+    trace = await rollout(
+        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=placed, rollout_timeout=60
     )
 
-    (trace,) = job.traces
     assert trace.status == "error"
     assert trace.error is not None
     assert "runtime_config.limits.run_timeout_s (600s) must be less than rollout_timeout" in (
@@ -521,12 +550,14 @@ async def test_a_rollout_timeout_in_teardown_keeps_the_grade_and_lets_teardown_f
         await release.wait()
         events.append("torn down")
 
-    job = await Task(env="checked", id="check").run(
-        ScriptedAgent("yes"), runtime=slow_to_stop, rollout_timeout=2
+    trace = await rollout(
+        HudTask(env="checked", id="check"),
+        ScriptedAgent("yes"),
+        runtime=slow_to_stop,
+        rollout_timeout=2,
     )
     release.set()
 
-    (trace,) = job.traces
     assert (trace.reward, trace.status) == (1.0, "timeout")
     assert trace.error is not None
     assert "during actor cleanup" in trace.error

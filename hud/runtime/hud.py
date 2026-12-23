@@ -17,7 +17,7 @@ from hud.utils.platform import PlatformClient
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.eval.task import Task
+    from hud.types.task import Task
 
 logger = logging.getLogger("hud.runtime")
 

@@ -3,9 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Literal, TypeAlias
 
-from pydantic import BaseModel, ConfigDict, Field
-
-from hud.utils.serialization import JsonObject
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue
 
 SpanKind: TypeAlias = Literal["INTERNAL", "SERVER", "CLIENT", "PRODUCER", "CONSUMER"]
 SpanStatusCode: TypeAlias = Literal["UNSET", "OK", "ERROR"]
@@ -18,8 +16,8 @@ TRACE_ROOT_SCHEMA = "hud.trace.v2"
 
 class SpanEvent(BaseModel):
     name: str
-    timestamp: str
-    attributes: JsonObject = Field(default_factory=dict)
+    timestamp: AwareDatetime
+    attributes: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class Span(BaseModel):
@@ -31,13 +29,13 @@ class Span(BaseModel):
     parent_span_id: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{16}$")
     kind: SpanKind = "INTERNAL"
 
-    start_time: str  # ISO format
-    end_time: str  # ISO format
+    start_time: AwareDatetime
+    end_time: AwareDatetime
 
     status_code: SpanStatusCode = "UNSET"
     status_message: str | None = None
 
-    attributes: JsonObject = Field(default_factory=dict)
+    attributes: dict[str, JsonValue] = Field(default_factory=dict)
     events: list[SpanEvent] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")

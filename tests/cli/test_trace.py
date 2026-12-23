@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Environment, Task
+from hud import Environment, HudTask
 from hud.agents import PiAgent
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
@@ -85,7 +85,7 @@ async def write_a_report(hud_env: HudEnv, tmp_path: Path, monkeypatch: pytest.Mo
         yield 1.0
 
     trace = await rollout(
-        Task(env="report", id="write_report"), PiAgent(), runtime=LocalRuntime(env)
+        HudTask(env="report", id="write_report"), PiAgent(), runtime=LocalRuntime(env)
     )
     assert trace.reward == 1.0
     assert trace.trace_id is not None

@@ -5,6 +5,7 @@ import logging
 import re
 import shlex
 from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
@@ -19,13 +20,15 @@ from hud.agents.computer import mcp as computer_mcp
 from hud.agents.types import AgentStep, FinishReason, PiConfig, ToolStep, Usage
 from hud.telemetry.context import get_trace_headers
 from hud.types.trace import ContentBlock, ImageContent, Step, TextContent, ToolCall, ToolResult
-from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.capabilities import Capability, MCPClient, RFBClient, SSHClient
-    from hud.eval.run import Run
+    from pydantic import AwareDatetime
+
+    from hud.capabilities import MCPClient, RFBClient, SSHClient
+    from hud.types.capability import Capability
+    from hud.types.trace import Run
 
 logger = logging.getLogger(__name__)
 
@@ -48,11 +51,11 @@ def _finish_reason(stop_reason: str) -> FinishReason:
 
 
 class PiEvents:
-    def __init__(self, run: Run, *, started_at: str) -> None:
+    def __init__(self, run: Run, *, started_at: AwareDatetime) -> None:
         self.run = run
         self.message_started_at = started_at
         self.aborted = False
-        self.pending_calls: dict[str, tuple[ToolCall, str]] = {}
+        self.pending_calls: dict[str, tuple[ToolCall, AwareDatetime]] = {}
         self.settled = False
         self.error: str | None = None
 
@@ -61,7 +64,7 @@ class PiEvents:
         if not line:
             return
         event = json.loads(line)
-        received_at = now_iso()
+        received_at = datetime.now(UTC)
         match event["type"]:
             case "session":
                 self.run.trace.extra["pi_session_id"] = event["id"]
@@ -73,7 +76,7 @@ class PiEvents:
                 self.settled = True
                 self.aborted = event["aborted"]
 
-    def record(self, message: dict[str, Any], received_at: str) -> None:
+    def record(self, message: dict[str, Any], received_at: AwareDatetime) -> None:
         match message["role"]:
             case "user":
                 return
@@ -107,7 +110,7 @@ class PiEvents:
                     )
                 )
 
-    def record_assistant(self, message: dict[str, Any], received_at: str) -> None:
+    def record_assistant(self, message: dict[str, Any], received_at: AwareDatetime) -> None:
         texts: list[str] = []
         thoughts: list[str] = []
         calls: list[ToolCall] = []
@@ -289,5 +292,5 @@ class PiAgent(CLIAgent[PiConfig]):
             statements.append(f"exec env {env_prefix} {cli}")
             command = "; ".join(statements)
 
-            events = PiEvents(run, started_at=now_iso())
+            events = PiEvents(run, started_at=datetime.now(UTC))
             yield CLILaunch(command, prompt, events.consume, events.finish)

@@ -196,8 +196,8 @@ forwarders and cuts the open tunnels, so the agent's access ends with the setup 
 
 ```python hud/environment/client.py · HudClient.setup
 @asynccontextmanager
-async def setup(self, task_id, args):
-    setup = await self._set_up(task_id, args)
+async def setup(self, task):
+    setup = await self._set_up(task.id, task.args)
     try:
         yield Setup(setup.prompt, capabilities=routed(setup.capabilities))  # local forwarders
     finally:

@@ -12,13 +12,12 @@ from hud.types.capability import Capability
 
 from .file_tracker import OBSERVATION
 from .server import bind
+from .task import HudTask
 from .workspace import Workspace
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
     from pathlib import Path
-
-    from hud.eval.task import Task as EvalTask
 
     from .file_tracker import ObservationCall, ObservationRecord
 
@@ -47,7 +46,7 @@ def _parameter_signature(func: types.FunctionType) -> inspect.Signature:
 
 
 class TaskTemplate(Generic[P]):
-    """A registered ``@env.template``; calling it with args returns a runnable ``Task``."""
+    """A registered ``@env.template``; calling it with args returns a runnable ``HudTask``."""
 
     def __init__(
         self,
@@ -68,11 +67,11 @@ class TaskTemplate(Generic[P]):
         self.sig = _parameter_signature(cast("types.FunctionType", func))
         functools.update_wrapper(self, func)
 
-    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> EvalTask:
-        from hud.eval.task import Task
-
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> HudTask:
         bound = self.sig.bind(*args, **kwargs)
-        return Task(env=self.env.name, id=self.id, args=dict(bound.arguments), environment=self.env)
+        return HudTask(
+            env=self.env.name, id=self.id, args=dict(bound.arguments), environment=self.env
+        )
 
 
 class Environment:
@@ -106,7 +105,7 @@ class Environment:
         input: Any = None,
         returns: Any = None,
     ) -> Callable[[_TaskFunction[P]], TaskTemplate[P]]:
-        """Register an async-generator task template; calling it with args returns a ``Task``."""
+        """Register an async-generator task template; calling it with args returns a ``HudTask``."""
 
         def decorate(func: _TaskFunction[P]) -> TaskTemplate[P]:
             if not inspect.isasyncgenfunction(func):
@@ -243,3 +242,6 @@ class Environment:
         """Start every workspace's sandbox before a new session's first command."""
         for workspace in self._workspaces.values():
             await workspace.sandbox_pid()
+
+
+HudTask.model_rebuild()

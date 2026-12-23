@@ -6,8 +6,9 @@ from typing import Any
 
 from hud.utils.modules import iter_modules
 
-from .env import Environment
+from .env import Environment, TaskTemplate
 from .session import Answer
+from .task import HudTask
 from .wire import HudProtocolError, error, read_frame, reply, send_frame
 from .workspace import Mount, Workspace
 
@@ -30,8 +31,6 @@ def load_environment(
         and (path / "__init__.py").is_file()
     )
     if path.exists() and not package_attribute:
-        from hud.eval.taskset import module_tasks
-
         if args:
             raise ValueError(f"args= applies to factory targets, not source path {target}")
         modules = list(iter_modules(path))
@@ -42,14 +41,24 @@ def load_environment(
             if isinstance(env, Environment) and (name is None or name in (attr, env.name))
         }
         for module in modules:
-            for task in module_tasks(module):
-                for row in (task, task.verifier):
-                    if (
-                        row is not None
-                        and (env := row.environment) is not None
-                        and (name is None or name == env.name)
-                    ):
-                        matched[id(env)] = env
+            for value in vars(module).values():
+                for task in value if isinstance(value, list | tuple) else (value,):
+                    if not isinstance(task, HudTask):
+                        continue
+                    for row in (task, task.verifier):
+                        if (
+                            row is not None
+                            and (env := row.environment) is not None
+                            and (name is None or name == env.name)
+                        ):
+                            matched[id(env)] = env
+        if not matched:
+            matched = {
+                id(template.env): template.env
+                for module in modules
+                for template in vars(module).values()
+                if isinstance(template, TaskTemplate) and name in (None, template.env.name)
+            }
         if not matched:
             raise ValueError(f"no Environment{f' named {name!r}' if name else ''} found in {path}")
         if len(matched) > 1:

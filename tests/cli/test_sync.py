@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Task
+from hud import HudTask
 
 from .conftest import TEAM_ID, USER_ID
 
@@ -31,13 +31,13 @@ async def solve(n: int = 0):
 
 tasks = [solve(n=1), solve(n=2)]
 """
-ONE, TWO = (Task(env="example", id="solve", args={"n": n}).slug for n in (1, 2))
+ONE, TWO = (HudTask(env="example", id="solve", args={"n": n}).slug for n in (1, 2))
 
 
 def exported(*ns: int, env: str = "example") -> list[dict[str, Any]]:
     return [
         {
-            "name": Task(env="example", id="solve", args={"n": n}).slug,
+            "name": HudTask(env="example", id="solve", args={"n": n}).slug,
             "env": env,
             "scenario": "solve",
             "args": {"n": n},

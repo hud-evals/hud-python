@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
     import modal
 
-    from hud.eval.task import Task
+    from hud.types.task import Task
 
 logger = logging.getLogger("hud.runtime")
 

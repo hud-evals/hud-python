@@ -6,6 +6,7 @@ import inspect
 import logging
 import secrets
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, final
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -13,7 +14,6 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from hud.types.capability import Setup
 from hud.types.runtime import session_dir
 from hud.types.trace import Grade, Observation
-from hud.utils.time import now_iso
 
 from .wire import HudProtocolError, validation_problems
 
@@ -158,7 +158,7 @@ class Session:
                 if key in self._dropped:
                     continue
                 call = "open" if key not in self._opened else "close" if final else "poll"
-                started_at = now_iso()
+                started_at = datetime.now(UTC)
                 try:
                     source = self.env.observer(capability.name, name)
                     records = await asyncio.to_thread(source, call)

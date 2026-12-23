@@ -3,11 +3,13 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias, cast, final
 
 from pydantic import (
     AliasChoices,
     AnyUrl,
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -19,9 +21,6 @@ from pydantic import (
     model_validator,
 )
 from typing_extensions import TypeVar
-
-from hud.utils.serialization import JsonObject
-from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -270,9 +269,9 @@ class Step(BaseModel, Generic[SourceT_co]):
     task_call: TaskCall | None = None
 
     error: str | None = None
-    started_at: str | None = None
-    ended_at: str | None = None
-    extra: JsonObject = Field(default_factory=dict)
+    started_at: AwareDatetime | None = None
+    ended_at: AwareDatetime | None = None
+    extra: dict[str, JsonValue] = Field(default_factory=dict)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -287,8 +286,8 @@ class Observation:
 
     name: str
     schema: str
-    payload: JsonObject
-    started_at: str
+    payload: dict[str, JsonValue]
+    started_at: AwareDatetime
 
 
 class Trace(BaseModel):
@@ -298,7 +297,7 @@ class Trace(BaseModel):
     content: str | None = Field(default=None)
     grade: Grade = Field(default_factory=Grade.ungraded)
 
-    extra: JsonObject = Field(default_factory=dict)
+    extra: dict[str, JsonValue] = Field(default_factory=dict)
 
     trace_id: str | None = Field(default=None)
     job_id: str | None = None
@@ -346,5 +345,18 @@ class Trace(BaseModel):
         """Number and append one step; callers stamp its ``started_at``."""
         step.step_id = len(self.steps) + 1
         if step.ended_at is None:
-            step.ended_at = now_iso()
+            step.ended_at = datetime.now(UTC)
         self.steps.append(step)
+
+
+@dataclass
+class Run:
+    """What an agent sees of one task besides its ``__call__`` arguments: the trace it writes."""
+
+    trace: Trace
+    export: Callable[[Step], None]
+
+    def record(self, step: Step) -> None:
+        """Append ``step`` to the trace and export it."""
+        self.trace.record(step)
+        self.export(step)

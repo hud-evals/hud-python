@@ -14,8 +14,9 @@ from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
+    from pydantic import AwareDatetime, JsonValue
+
     from hud.types.trace import Trace
-    from hud.utils.serialization import JsonObject
 
 logger = logging.getLogger("hud.eval.job")
 
@@ -86,12 +87,12 @@ async def trace_enter(
 
 
 async def trace_exit(
-    trace: Trace, *, model: str | None, parent_trace_id: str | None, started_at: str
+    trace: Trace, *, model: str | None, parent_trace_id: str | None, started_at: AwareDatetime
 ) -> None:
     """Export the trace's root span and report the trace's end to the platform."""
     assert trace.trace_id is not None
     error = trace.error if trace.is_error else None
-    outcome: JsonObject = {
+    outcome: dict[str, JsonValue] = {
         "status": trace.status or "completed",
         "reward": trace.reward,
         "error": error,
@@ -100,7 +101,7 @@ async def trace_exit(
         ),
         "metadata": trace.extra or None,
     }
-    root: JsonObject = {
+    root: dict[str, JsonValue] = {
         "job_id": trace.job_id,
         "group_id": trace.group_id,
         "task_slug": trace.slug,

@@ -23,7 +23,7 @@ from .serve import PORT_ANNOUNCEMENT
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
 
-    from hud.eval.task import Task
+    from hud.types.task import Task
 
     from .serve import Servable
 
