@@ -4,7 +4,7 @@ import asyncio
 import logging
 from typing import Any
 
-from hud.types import SubScore
+from hud.types.trace import SubScore
 from hud.utils.process import create_process_group_exec
 
 from .base import Grader

@@ -22,7 +22,7 @@ from hud.telemetry.span import (
     TRACE_ROOT_SCHEMA,
     normalize_trace_id,
 )
-from hud.types import STEP_SCHEMA, Step, TextContent
+from hud.types.trace import STEP_SCHEMA, Step, TextContent
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient

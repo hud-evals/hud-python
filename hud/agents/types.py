@@ -16,13 +16,7 @@ from hud.capabilities.rfb import (
     ScreenshotEncoding,
     WebPScreenshotEncoding,
 )
-from hud.types import (
-    Step,
-    StepSource,
-    ToolCall,
-    ToolResult,
-    Trace,
-)
+from hud.types.trace import Step, StepSource, ToolCall, ToolResult, Trace
 from hud.utils.serialization import json_safe_value
 
 FinishReason = Literal["stop", "length", "tool_calls", "refusal", "error"]

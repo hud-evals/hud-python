@@ -14,7 +14,7 @@ from pydantic_core import to_jsonable_python
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from hud.types import Capability
+    from hud.types.capability import Capability
 
     from .connection import Connection
 

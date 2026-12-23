@@ -8,7 +8,7 @@ import pytest
 from hud import Environment, Task, Taskset
 from hud.agents.base import Agent
 from hud.agents.types import AgentConfig
-from hud.runtime import ComposeProject, LocalRuntime, RuntimeConfig
+from hud.runtime import ComposeProject, LocalRuntime, RuntimeConfig, Volume
 from tests.conftest import eventually
 
 if TYPE_CHECKING:
@@ -45,6 +45,7 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
                         "tpu": {"type": "v5e", "topology": "2x4"},
                     },
                     "limits": {"startup_timeout_s": 600},
+                    "volumes": None,
                 },
                 "verifier": {"env": "judge", "id": "verify", "args": {"expected": "2"}},
             }
@@ -65,6 +66,8 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
 
     assert loaded.name == "tasks"
     assert [row.model_dump() for row in loaded] == [row.model_dump() for row in rows]
+    provided = RuntimeConfig(volumes=[Volume(name="data", path="/data")])
+    assert provided.with_overrides(loaded["one-plus-one"].runtime_config).volumes is None
     assert moved.runtime_config is not None
     assert moved.runtime_config.compose is not None
     assert moved.runtime_config.compose.document == tmp_path / "moved" / "project" / "compose.yaml"

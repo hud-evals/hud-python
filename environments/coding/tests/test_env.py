@@ -6,11 +6,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
-from hud import Task
+from hud import Task, Trace
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
 from hud.runtime import SubprocessRuntime
-from hud.types import Trace
 
 import tasks
 from env import coding_task

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from hud.types import Observation
+from hud.types.trace import Observation
 
 if TYPE_CHECKING:
     from hud.runtime.dial import Streams

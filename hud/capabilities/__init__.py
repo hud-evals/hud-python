@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from hud.types import Capability
+from hud.types.capability import Capability
 
 from .base import CapabilityClient
 from .connection import Connection

@@ -5,7 +5,8 @@ from .eval.job import Job
 from .eval.run import Run
 from .eval.task import Task
 from .eval.taskset import Taskset
-from .types import Grade, Setup, Trace
+from .types.capability import Setup
+from .types.trace import Grade, Trace
 from .version import __version__
 
 __all__ = [

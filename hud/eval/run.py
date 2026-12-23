@@ -28,16 +28,8 @@ from hud.telemetry.context import (
 )
 from hud.telemetry.exporter import export
 from hud.telemetry.span import normalize_trace_id
-from hud.types import (
-    Capability,
-    Grade,
-    Observation,
-    PromptMessage,
-    Step,
-    TaskCall,
-    TextContent,
-    Trace,
-)
+from hud.types.capability import Capability
+from hud.types.trace import Grade, Observation, PromptMessage, Step, TaskCall, TextContent, Trace
 from hud.utils.futures import report_failure
 from hud.utils.time import now_iso
 
@@ -48,8 +40,8 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
     from hud.agents.base import Agent
-    from hud.runtime.core import Provider, RuntimeConfig
-    from hud.types import Setup
+    from hud.types.capability import Setup
+    from hud.types.runtime import Provider, RuntimeConfig
     from hud.utils.serialization import JsonObject
 
     from .task import Task

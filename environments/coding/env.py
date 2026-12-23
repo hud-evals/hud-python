@@ -7,14 +7,16 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from hud import Environment, Grade
-from hud.environment import Workspace
 from hud.graders import combine
 from pydantic import Field
 
 from grader import check_selection, grade_tests
+
+if TYPE_CHECKING:
+    from hud.environment import Workspace
 
 logger = logging.getLogger(__name__)
 

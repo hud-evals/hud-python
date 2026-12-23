@@ -20,7 +20,7 @@ from hud.agents.computer.claude import ACTIONS, ClaudeComputer
 from hud.agents.computer.screen import Screen
 from hud.capabilities.rfb import RFBClient, ScreenshotEncoding
 from hud.settings import HudSettings
-from hud.types import Capability
+from hud.types.capability import Capability
 from hud.utils.process import inherit_environment
 
 if TYPE_CHECKING:

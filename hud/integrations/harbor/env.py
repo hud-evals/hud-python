@@ -20,7 +20,8 @@ from hud.environment.env import Environment
 from hud.environment.session import session_state_dir
 from hud.environment.workspace import Mount, Workspace
 from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
-from hud.types import Capability, Grade
+from hud.types.capability import Capability
+from hud.types.trace import Grade
 from hud.utils.process import (
     ProcessResult,
     create_process_group_exec,

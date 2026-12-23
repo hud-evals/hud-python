@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from hud.types import SubScore
+from hud.types.trace import SubScore
 
 from .base import Grader
 from .bash import BashGrader

@@ -5,7 +5,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from hud.agents.types import AgentStep, FinishReason, ToolStep, Usage
-from hud.types import (
+from hud.types.trace import (
     BlobResourceContents,
     ContentBlock,
     EmbeddedResource,

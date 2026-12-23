@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from weakref import WeakValueDictionary
 
+from hud.types.runtime import READY_TIMEOUT_SECONDS, Runtime
 from hud.utils.process import (
     OUTPUT_DRAIN_TIMEOUT,
     create_process_group_exec,
@@ -17,7 +18,6 @@ from hud.utils.process import (
     stream_output,
 )
 
-from .core import READY_TIMEOUT_SECONDS, Runtime
 from .serve import PORT_ANNOUNCEMENT
 
 if TYPE_CHECKING:

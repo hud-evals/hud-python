@@ -11,16 +11,18 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from hud.utils.process import finish_output, stream_output
-
-from .compose import SECCOMP_PROFILE, ComposeConfig
-from .core import (
+from hud.types.compose import ComposeConfig
+from hud.types.runtime import (
     READY_TIMEOUT_SECONDS,
+    SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
+    session_dir,
 )
+from hud.utils.process import finish_output, stream_output
+
+from .compose import SECCOMP_PROFILE, stage
 from .serve import CONTROL_PORT, serve_command
-from .sessions import SESSION_STATE_ROOT, session_dir
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
@@ -292,7 +294,8 @@ class ModalRuntime:
                     / compose.relative_to(project_root.resolve()).as_posix()
                 )
                 project_directory = str(PurePosixPath(compose_path).parent)
-                with project.stage(
+                with stage(
+                    project,
                     f"{self.port}:{self.port}",
                     port_service=port_service,
                     seccomp="/hud/docker-seccomp.json",
@@ -366,7 +369,7 @@ class ModalRuntime:
             yield ModalEndpoint(
                 url=f"tcp://{host}:{port}",
                 ready_timeout=ready_timeout,
-                config=config if config.model_dump(exclude_none=True) else None,
+                config=config if config != RuntimeConfig() else None,
                 sandbox=sb,
                 compose=compose_path,
             )

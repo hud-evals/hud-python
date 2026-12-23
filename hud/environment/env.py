@@ -8,7 +8,7 @@ import types
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, TypeVar, cast
 
-from hud.types import Capability
+from hud.types.capability import Capability
 
 from .file_tracker import OBSERVATION
 from .server import bind

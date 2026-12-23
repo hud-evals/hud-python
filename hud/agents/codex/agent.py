@@ -19,7 +19,7 @@ from hud.agents.cli import (
 )
 from hud.agents.types import AgentStep, CodexCLIConfig, ToolStep
 from hud.telemetry.context import get_trace_headers
-from hud.types import Step, TextContent, ToolCall, ToolResult
+from hud.types.trace import Step, TextContent, ToolCall, ToolResult
 from hud.utils.time import now_iso
 
 if TYPE_CHECKING:

@@ -18,14 +18,7 @@ from hud.agents.cli import (
 from hud.agents.computer import mcp as computer_mcp
 from hud.agents.types import AgentStep, FinishReason, PiConfig, ToolStep, Usage
 from hud.telemetry.context import get_trace_headers
-from hud.types import (
-    ContentBlock,
-    ImageContent,
-    Step,
-    TextContent,
-    ToolCall,
-    ToolResult,
-)
+from hud.types.trace import ContentBlock, ImageContent, Step, TextContent, ToolCall, ToolResult
 from hud.utils.time import now_iso
 
 if TYPE_CHECKING:

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, NotRequired, cast
 from typing_extensions import TypedDict
 
 from hud.agents import AgentType
-from hud.types import Grade, Step, Trace
+from hud.types.trace import Grade, Step, Trace
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 
@@ -17,7 +17,7 @@ from .run import parent_trace, validate_rollout_timeouts
 if TYPE_CHECKING:
     from hud.agents.base import Agent
     from hud.runtime.hosted import HostedRuntime
-    from hud.types import TraceStatus
+    from hud.types.trace import TraceStatus
 
     from .task import Task
 

@@ -11,7 +11,7 @@ from hud.environment.egress import Peer
 from hud.environment.workspace import Mount
 
 if TYPE_CHECKING:
-    from hud.runtime.compose import ComposeHealthcheck
+    from hud.types.compose import ComposeHealthcheck
 
 
 class Artifact(BaseModel):

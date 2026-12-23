@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from hud.types import SubScore
+from hud.types.trace import SubScore
 from hud.utils.gateway import build_gateway_client
 
 from .base import Grader

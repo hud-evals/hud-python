@@ -13,17 +13,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import urlsplit
 
+from hud.types.compose import ComposeConfig
+from hud.types.runtime import (
+    READY_TIMEOUT_SECONDS,
+    SESSION_STATE_ROOT,
+    Runtime,
+    RuntimeConfig,
+    session_dir,
+)
 from hud.utils.docker import docker as _docker
 from hud.utils.process import create_process_group_exec, finish_output, stream_output
 
-from .compose import SECCOMP_PROFILE, ComposeConfig, DockerBindMount
-from .core import (
-    READY_TIMEOUT_SECONDS,
-    Runtime,
-    RuntimeConfig,
-)
+from .compose import SECCOMP_PROFILE, DockerBindMount, stage
 from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
-from .sessions import SESSION_STATE_ROOT, session_dir
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
@@ -166,7 +168,7 @@ class DockerRuntime:
         config = RuntimeConfig(image=image) if image is not None else RuntimeConfig()
         if runtime_config is not None:
             config = config.with_overrides(RuntimeConfig.model_validate(runtime_config))
-        self.runtime_config = config if config.model_dump(exclude_none=True) else None
+        self.runtime_config = config if config != RuntimeConfig() else None
 
     @asynccontextmanager
     async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
@@ -209,7 +211,8 @@ class DockerRuntime:
                         )
                     service_socket = parsed.path
             project = f"hud-{uuid.uuid4().hex[:12]}"
-            with compose_project.stage(
+            with stage(
+                compose_project,
                 f"127.0.0.1::{self.port}",
                 port_service=port_service,
                 seccomp=SECCOMP_PROFILE,
@@ -286,7 +289,7 @@ class DockerRuntime:
                             yield DockerEndpoint(
                                 f"tcp://127.0.0.1:{host_port}",
                                 ready_timeout=ready_timeout,
-                                config=config if config.model_dump(exclude_none=True) else None,
+                                config=config if config != RuntimeConfig() else None,
                                 container=container,
                             )
                 finally:

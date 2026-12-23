@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import AsyncExitStack
-from typing import Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import fastmcp
 import mcp.types as mcp_types
@@ -9,9 +9,12 @@ from fastmcp.client.auth import BearerAuth
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 
 from hud.telemetry.context import TRACE_ID_META_KEY, get_current_trace_id
-from hud.types import Capability, Tool, ToolResult
+from hud.types.trace import Tool, ToolResult
 
 from .base import CapabilityClient
+
+if TYPE_CHECKING:
+    from hud.types.capability import Capability
 
 
 class MCPClient(CapabilityClient):

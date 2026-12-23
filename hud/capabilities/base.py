@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, ClassVar, Self
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.types import Capability
+    from hud.types.capability import Capability
 
 LOGGER = logging.getLogger("hud.capabilities")
 

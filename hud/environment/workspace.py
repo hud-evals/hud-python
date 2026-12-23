@@ -45,7 +45,7 @@ from hud.environment.namespace import (
 )
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
 from hud.environment.streams import forward_output
-from hud.types import Capability
+from hud.types.capability import Capability
 from hud.utils.process import (
     ProcessGroup,
     ProcessOutput,

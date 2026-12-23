@@ -11,9 +11,8 @@ import httpx2
 
 from hud.telemetry import is_reporting
 from hud.telemetry.context import get_current_trace_id
+from hud.types.runtime import READY_TIMEOUT_SECONDS, Runtime
 from hud.utils.platform import PlatformClient
-
-from .core import READY_TIMEOUT_SECONDS, Runtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -53,8 +52,10 @@ class HUDRuntime:
                     "limits or volumes on an "
                     "already-deployed env; run it on a placement that provisions them"
                 )
-            softly_ignored = task.runtime_config.model_dump(
-                exclude_none=True, exclude={"image", "compose"}
+            softly_ignored = sorted(
+                name
+                for name, value in task.runtime_config
+                if value is not None and name not in {"image", "compose"}
             )
             if softly_ignored and not self._warned_unsupported_config:
                 self._warned_unsupported_config = True
@@ -62,7 +63,7 @@ class HUDRuntime:
                     "HUDRuntime cannot honor task runtime_config %s on an "
                     "already-deployed env; rollouts proceed on the platform's "
                     "defaults",
-                    sorted(softly_ignored),
+                    softly_ignored,
                 )
         platform = PlatformClient.from_settings()
         api_key, runtime_url = platform.require_key(), platform.runtime_url

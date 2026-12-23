@@ -18,22 +18,22 @@ from hud.environment.egress import ANY_HOST, BRIDGE_PORT, VISITOR_PORT, Peer
 from hud.environment.workspace import Mount
 from hud.eval.task import Task
 from hud.eval.taskset import Taskset
-from hud.runtime.compose import (
+from hud.runtime.serve import CONTROL_PORT
+from hud.types.capability import Capability
+from hud.types.compose import (
     ComposeConfig,
     ComposeProject,
     ComposeService,
     ComposeUnboundVariableError,
     ComposeUnsupportedError,
 )
-from hud.runtime.core import (
+from hud.types.runtime import (
     RuntimeConfig,
     RuntimeGPU,
     RuntimeLimits,
     RuntimeResources,
     RuntimeTPU,
 )
-from hud.runtime.serve import CONTROL_PORT
-from hud.types import Capability
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
 

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal
 from PIL import Image
 
 from hud.capabilities.rfb import RFBClient, ScreenshotEncoding, WebPScreenshotEncoding
-from hud.types import ImageContent, ToolResult
+from hud.types.trace import ImageContent, ToolResult
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

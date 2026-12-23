@@ -15,14 +15,14 @@ from rich.table import Table
 from hud.agents import AgentType
 from hud.cli import CLI, CliError, Result, parse_key_value
 from hud.eval.taskset import Taskset, containers_or, is_container_row
-from hud.runtime.core import Runtime
 from hud.runtime.docker import DockerRuntime
 from hud.runtime.hosted import HostedRuntime
 from hud.runtime.hud import HUDRuntime
 from hud.runtime.local import SubprocessRuntime
 from hud.runtime.modal import ModalRuntime
 from hud.telemetry import trace_dir
-from hud.types import TextContent
+from hud.types.runtime import Runtime
+from hud.types.trace import TextContent
 from hud.utils.gateway import list_gateway_models, resolve_gateway_model
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
@@ -32,8 +32,8 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
     from hud.eval.task import Task
-    from hud.runtime.core import Provider
-    from hud.types import Trace
+    from hud.types.runtime import Provider
+    from hud.types.trace import Trace
     from hud.utils.gateway import GatewayModelInfo
 
 hud_console = HUDConsole()

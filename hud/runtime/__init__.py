@@ -1,5 +1,5 @@
-from .compose import ComposeProject, DockerBindMount
-from .core import (
+from hud.types.compose import ComposeProject
+from hud.types.runtime import (
     Provider,
     Runtime,
     RuntimeConfig,
@@ -7,9 +7,11 @@ from .core import (
     RuntimeLimits,
     RuntimeResources,
     RuntimeTPU,
-    Shared,
     Volume,
 )
+
+from .compose import DockerBindMount
+from .core import Shared
 from .docker import DockerEndpoint, DockerRuntime
 from .hosted import HostedRuntime
 from .hud import HUDRuntime

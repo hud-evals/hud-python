@@ -21,7 +21,7 @@ from .base import CapabilityClient
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-    from hud.types import Capability
+    from hud.types.capability import Capability
 
 LOGGER = logging.getLogger("hud.capabilities.rfb")
 

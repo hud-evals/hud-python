@@ -8,18 +8,16 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    SerializationInfo,
-    field_serializer,
     field_validator,
 )
 
 from hud.environment.env import Environment
-from hud.runtime.core import RuntimeConfig
+from hud.types.runtime import RuntimeConfig
 
 if TYPE_CHECKING:
     from hud.agents.base import Agent
-    from hud.runtime.core import Provider
     from hud.runtime.hosted import HostedRuntime
+    from hud.types.runtime import Provider
 
     from .job import Job
 
@@ -65,22 +63,6 @@ class Task(BaseModel):
             self.verifier is not None
             and self.verifier.env == self.env
             and self.verifier.runtime_config is None
-        )
-
-    @field_serializer("runtime_config")
-    def _serialize_runtime_config(
-        self,
-        config: RuntimeConfig | None,
-        info: SerializationInfo,
-    ) -> dict[str, Any] | None:
-        return (
-            config.model_dump(
-                mode=info.mode,
-                exclude_unset=True,
-                context=info.context,
-            )
-            if config is not None
-            else None
         )
 
     async def run(

@@ -9,12 +9,12 @@ from typing import TYPE_CHECKING, Any
 from hud.telemetry import is_reporting
 from hud.telemetry.exporter import export
 from hud.telemetry.span import TRACE_ROOT_SCHEMA
-from hud.types import Grade
+from hud.types.trace import Grade
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
-    from hud.types import Trace
+    from hud.types.trace import Trace
     from hud.utils.serialization import JsonObject
 
 logger = logging.getLogger("hud.eval.job")

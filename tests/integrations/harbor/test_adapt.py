@@ -30,7 +30,8 @@ def load_case(case: str, tmp_path: Path, hud_env: HudEnv) -> Path:
 def placement(config: RuntimeConfig | None) -> dict[str, Any]:
     if config is None:
         return {}
-    return config.model_dump(mode="json", exclude_none=True, include={"resources", "limits"})
+    declared = config.model_dump(mode="json", include={"resources", "limits"})
+    return {name: value for name, value in declared.items() if value is not None}
 
 
 def file_tree(root: Path) -> dict[str, bytes | str]:

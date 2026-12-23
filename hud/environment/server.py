@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model
 
 from hud.runtime.serve import PORT_ANNOUNCEMENT
-from hud.types import Capability
+from hud.types.capability import Capability
 from hud.utils.futures import settle
 
 from .session import Session
@@ -39,7 +39,8 @@ from .wire import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Coroutine
 
-    from hud.types import Grade, Setup
+    from hud.types.capability import Setup
+    from hud.types.trace import Grade
 
     from .env import Environment, TaskTemplate
 

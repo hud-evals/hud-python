@@ -27,8 +27,8 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
     from hud.agents.base import Agent
-    from hud.runtime.core import Provider, Runtime
-    from hud.types import Trace
+    from hud.types.runtime import Provider, Runtime
+    from hud.types.trace import Trace
 
 logger = logging.getLogger("hud.eval.taskset")
 
