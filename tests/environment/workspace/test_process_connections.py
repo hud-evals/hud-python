@@ -20,7 +20,7 @@ from hud.environment import process_guard
 from hud.environment.client import connect
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, Peer
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from tests.fixtures.environments import scenario
 
 if TYPE_CHECKING:

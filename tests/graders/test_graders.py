@@ -8,7 +8,7 @@ import pytest
 
 from hud import Environment, Grade, rollout
 from hud.graders import BashGrader, Grader, LLMJudgeGrader, SubScore, combine
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.models import Turn
 

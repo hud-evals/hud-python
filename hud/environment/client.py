@@ -10,7 +10,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, final
 from urllib.parse import urlsplit, urlunsplit
 
-from hud.runtime.dial import dialer
+from hud.runtimes.dial import dialer
 from hud.types.capability import Setup
 from hud.types.trace import Grade
 from hud.utils.futures import settle
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
     from pydantic import BaseModel
 
-    from hud.runtime.dial import Streams
+    from hud.runtimes.dial import Streams
     from hud.types.capability import Capability
     from hud.types.runtime import Runtime
     from hud.types.trace import Observation, Trace

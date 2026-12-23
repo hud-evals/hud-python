@@ -15,7 +15,7 @@ from hud.agents.noop import NoopAgent
 from hud.agents.types import AgentConfig
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
-from hud.runtime import LocalRuntime, Runtime
+from hud.runtimes import LocalRuntime, Runtime
 from hud.telemetry import flush
 from hud.telemetry.context import set_trace_context
 from tests.fixtures.agents import ScriptedAgent

@@ -9,7 +9,7 @@ from hud import Environment
 from hud.capabilities import Connection, SSHClient
 from hud.environment.client import connect
 from hud.environment.process_guard import process_connections_supported
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX
 from tests.fixtures.environments import scenario

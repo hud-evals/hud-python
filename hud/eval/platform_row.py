@@ -6,7 +6,7 @@ from typing import Any
 from pydantic import AliasChoices, BaseModel, Field, JsonValue
 
 from hud.environment.task import HudTask
-from hud.runtime.compose import inline_compose
+from hud.runtimes.compose import inline_compose
 from hud.types.runtime import RuntimeConfig
 from hud.types.solution import Solution
 

@@ -10,12 +10,12 @@ import pytest
 from hud.agents.base import Agent
 from hud.capabilities import Capability, MCPClient, SSHClient
 from hud.integrations import harbor
-from hud.runtime import DockerBindMount, DockerRuntime, Shared
+from hud.runtimes import DockerBindMount, DockerRuntime, Shared
 from tests.integrations.harbor.cases import assemble_case, read_expected
 
 if TYPE_CHECKING:
     from hud import Run, Trace
-    from hud.runtime import Provider
+    from hud.runtimes import Provider
 
 TASKS = Path(__file__).parent / "tasks"
 

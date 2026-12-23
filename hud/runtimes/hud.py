@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
     from hud.types.task import Task
 
-logger = logging.getLogger("hud.runtime")
+logger = logging.getLogger("hud.runtimes")
 
 
 class HUDRuntime:

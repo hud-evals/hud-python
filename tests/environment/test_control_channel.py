@@ -13,7 +13,7 @@ from hud import Environment, HudTask, Setup, Trace
 from hud.capabilities import Capability
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from tests.environment.conftest import CONTROL_FRAME_LIMIT_BYTES, encode, session, wire
 from tests.serving import serving
 

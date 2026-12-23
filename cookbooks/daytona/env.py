@@ -9,7 +9,7 @@ from pathlib import Path
 
 from hud import Environment, rollout
 from hud.agents import ClaudeCLIAgent
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 
 import bugs
 

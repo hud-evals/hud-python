@@ -155,7 +155,7 @@ hud eval env.py claude --runtime hud    # same env, executed on HUD's hosted inf
 [runtime](/v6/reference/runtime) and run a taskset against it:
 
 ```python
-from hud.runtime import DockerRuntime, HUDRuntime, LocalRuntime, ModalRuntime
+from hud.runtimes import DockerRuntime, HUDRuntime, LocalRuntime, ModalRuntime
 
 from env import env
 
@@ -201,7 +201,7 @@ You can run this programmatically:
 
 ```python
 from hud.agents import create_agent
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 
 from env import env
 from tasks import TASKS

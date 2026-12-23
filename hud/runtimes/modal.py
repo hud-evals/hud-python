@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
     from hud.types.task import Task
 
-logger = logging.getLogger("hud.runtime")
+logger = logging.getLogger("hud.runtimes")
 
 _MODAL_COMPOSE_CPU = 4.0
 _MODAL_COMPOSE_MEMORY_MB = 8192

@@ -11,7 +11,7 @@ from hud import Environment, HudTask, Taskset
 from hud.agents import Agent
 from hud.agents.types import ToolStep
 from hud.eval.run import rollout
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from hud.telemetry import flush
 from hud.types import ImageContent, ToolCall, ToolResult
 from tests.conftest import ROOT, spans
@@ -177,7 +177,7 @@ def test_spans_still_queued_at_interpreter_exit_are_uploaded(
             from hud import Environment
             from hud import HudTask
             from hud.eval.run import rollout
-            from hud.runtime import LocalRuntime
+            from hud.runtimes import LocalRuntime
             from tests.fixtures.agents import ScriptedAgent
 
             env = Environment("upload")

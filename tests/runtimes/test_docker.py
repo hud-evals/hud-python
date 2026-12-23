@@ -13,7 +13,7 @@ import pytest
 
 from hud import HudTask
 from hud.eval.run import rollout
-from hud.runtime import (
+from hud.runtimes import (
     ComposeProject,
     DockerBindMount,
     DockerEndpoint,

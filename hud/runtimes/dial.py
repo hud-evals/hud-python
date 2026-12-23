@@ -13,7 +13,7 @@ from websockets.exceptions import ConnectionClosedOK, InvalidStatus, WebSocketEx
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
 
-LOGGER = logging.getLogger("hud.runtime")
+LOGGER = logging.getLogger("hud.runtimes")
 
 Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 

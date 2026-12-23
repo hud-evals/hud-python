@@ -13,7 +13,7 @@ from pydantic_core import to_jsonable_python
 from hud import Environment, HudTask
 from hud.capabilities import SSHClient
 from hud.environment.client import connect
-from hud.runtime import LocalRuntime, Runtime
+from hud.runtimes import LocalRuntime, Runtime
 from tests.capabilities.conftest import relayed
 from tests.conftest import eventually
 from tests.fixtures.control_peer import Action, control_peer

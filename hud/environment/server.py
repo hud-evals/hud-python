@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model
 
-from hud.runtime.serve import PORT_ANNOUNCEMENT
+from hud.runtimes.serve import PORT_ANNOUNCEMENT
 from hud.types.capability import Capability
 from hud.utils.futures import settle
 

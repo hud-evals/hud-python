@@ -10,7 +10,7 @@ import pytest
 
 from hud import Environment, HudTask
 from hud.environment.client import connect
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from hud.utils.process import inherit_environment
 from tests.environment.conftest import wire
 

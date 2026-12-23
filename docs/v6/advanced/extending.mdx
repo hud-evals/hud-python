@@ -231,7 +231,7 @@ To measure variance (or feed training), run each task several times. `group` rep
 group:
 
 ```python run.py
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 
 taskset = Taskset("bugs", [fix_bug(difficulty=d) for d in range(1, 6)])
 job = await taskset.run(agent, runtime=LocalRuntime(env), group=8, max_concurrent=10)
@@ -265,7 +265,7 @@ result. Wrap that in a function and return the agent's answer:
 ```python subagents.py
 from hud import rollout
 from hud.agents import create_agent
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from tasks import env, investigate   # the environment and an @env.template you defined
 
 _specialist = create_agent("claude-haiku-4-5")   # one stateless instance drives every call

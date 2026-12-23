@@ -34,7 +34,7 @@ from hud.cli import (
     parse_key_value,
 )
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
-from hud.runtime.compose import inline_compose
+from hud.runtimes.compose import inline_compose
 from hud.types.runtime import RuntimeConfig
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole

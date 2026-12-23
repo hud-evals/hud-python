@@ -9,7 +9,7 @@ import pytest
 from hud import Environment, HudTask
 from hud.agents import PiAgent
 from hud.eval.run import rollout
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from hud.telemetry.span import PAYLOAD_ATTRIBUTE, SCHEMA_ATTRIBUTE, TRACE_ROOT_SCHEMA
 from hud.types import STEP_SCHEMA
 from tests.fixtures import clis

@@ -11,7 +11,7 @@ from hud import Environment, HudTask, Run, Setup, Task, rollout
 from hud.agents import Agent
 from hud.agents.types import AgentConfig
 from hud.capabilities import Capability, CapabilityClient
-from hud.runtime import LocalRuntime, Runtime, RuntimeConfig, RuntimeLimits
+from hud.runtimes import LocalRuntime, Runtime, RuntimeConfig, RuntimeLimits
 from hud.types import ImageContent, PromptMessage, Step, TextContent
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent

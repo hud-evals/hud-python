@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from hud.environment.task import HudTask
 from hud.environment.wire import validation_problems
-from hud.runtime.hosted import HostedRuntime
+from hud.runtimes.hosted import HostedRuntime
 from hud.telemetry import flush
 from hud.types.task import Task
 from hud.utils.exceptions import HudRequestError

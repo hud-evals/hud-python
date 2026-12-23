@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from hud.types.trace import Observation
 
 if TYPE_CHECKING:
-    from hud.runtime.dial import Streams
+    from hud.runtimes.dial import Streams
 
 
 CONTROL_FRAME_LIMIT_BYTES = 16 * 1024 * 1024

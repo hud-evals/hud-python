@@ -9,7 +9,7 @@ A **runtime** chooses where each rollout's environment runs. You pass it to `rol
 runtime changes.
 
 ```python
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 
 from env import env
 
@@ -29,10 +29,10 @@ await taskset.run(agent, runtime=LocalRuntime(env))   # run env.py's environment
 | `HUDRuntime("my-env")` | A HUD-hosted env, leased by name and tunneled | Local agent loop against a deployed env |
 | `HostedRuntime()` | The whole rollout managed by HUD | Agent and env execute remotely together |
 
-Every runtime imports from `hud.runtime` (`from hud.runtime import LocalRuntime, DockerRuntime,
+Every runtime imports from `hud.runtimes` (`from hud.runtimes import LocalRuntime, DockerRuntime,
 HUDRuntime, HostedRuntime, ModalRuntime, Runtime`). Placing a task yourself with
 `DockerRuntime` or `ModalRuntime` yields a `DockerEndpoint` (with its `container` id) or a
-`ModalEndpoint` (with its `sandbox`), both also in `hud.runtime`.
+`ModalEndpoint` (with its `sandbox`), both also in `hud.runtimes`.
 
 <Note>
 **You can usually omit `runtime=`.** A run without one uses its known placement:
@@ -57,7 +57,7 @@ Compose project, hardware, and timeouts. Set it on the runtime (`runtime_config=
 supports.
 
 ```python
-from hud.runtime import (
+from hud.runtimes import (
     ComposeProject,
     RuntimeConfig,
     RuntimeGPU,
@@ -234,7 +234,7 @@ ModalRuntime(image_name=None, *, image=None, command=None, app=None, app_name=No
 
 ```python
 import modal
-from hud.runtime import ModalRuntime, RuntimeConfig
+from hud.runtimes import ModalRuntime, RuntimeConfig
 
 ModalRuntime(
     runtime_config=RuntimeConfig(image="ghcr.io/org/private:tag"),
@@ -342,7 +342,7 @@ Runloop, your own Kubernetes:
 
 ```python run.py
 from contextlib import asynccontextmanager
-from hud.runtime import Runtime
+from hud.runtimes import Runtime
 
 @asynccontextmanager
 async def my_runtime(task):

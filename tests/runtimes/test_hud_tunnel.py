@@ -6,11 +6,11 @@ from typing import TYPE_CHECKING
 from starlette.responses import Response
 
 from hud import HudTask, Taskset, rollout
-from hud.runtime import HUDRuntime
+from hud.runtimes import HUDRuntime
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked
-from tests.runtime.conftest import SESSION, SESSIONS, TUNNEL, host_on_runtime, tunnel
+from tests.runtimes.conftest import SESSION, SESSIONS, TUNNEL, host_on_runtime, tunnel
 from tests.serving import serving
 
 if TYPE_CHECKING:

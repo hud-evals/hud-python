@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from hud import Environment, HudTask, Task, Taskset, rollout
 from hud.agents.base import Agent
-from hud.runtime import LocalRuntime, Runtime, Shared
+from hud.runtimes import LocalRuntime, Runtime, Shared
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 

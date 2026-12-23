@@ -17,11 +17,11 @@ from hud.agents import AgentType
 from hud.cli import CLI, CliError, Result, parse_key_value
 from hud.cli.tasksets import hud_rows
 from hud.eval.taskset import Taskset
-from hud.runtime.docker import DockerRuntime
-from hud.runtime.hosted import HostedRuntime
-from hud.runtime.hud import HUDRuntime
-from hud.runtime.local import SubprocessRuntime
-from hud.runtime.modal import ModalRuntime
+from hud.runtimes.docker import DockerRuntime
+from hud.runtimes.hosted import HostedRuntime
+from hud.runtimes.hud import HUDRuntime
+from hud.runtimes.local import SubprocessRuntime
+from hud.runtimes.modal import ModalRuntime
 from hud.telemetry import trace_dir
 from hud.types.runtime import Runtime
 from hud.types.trace import TextContent

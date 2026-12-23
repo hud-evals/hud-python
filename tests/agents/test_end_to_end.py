@@ -6,7 +6,7 @@ import pytest
 
 from hud import Taskset
 from hud.agents import AgentType
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from tests.fixtures.envs import source
 from tests.fixtures.envs.workspace import env
 

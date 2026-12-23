@@ -17,7 +17,7 @@ from hud import Run, Taskset, Trace
 from hud.agents import Agent
 from hud.agents.types import AgentStep, Sample, Usage
 from hud.environment import load_environment
-from hud.runtime import HUDRuntime, LocalRuntime, Provider
+from hud.runtimes import HUDRuntime, LocalRuntime, Provider
 from hud.types import PromptMessage, TextContent
 from tinker_cookbook.renderers import get_renderer, get_text_content
 from tinker_cookbook.tokenizer_utils import get_tokenizer

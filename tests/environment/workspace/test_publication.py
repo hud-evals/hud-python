@@ -12,7 +12,7 @@ import pytest
 from hud import Environment
 from hud.environment import Workspace
 from hud.environment.client import connect
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from tests.fixtures.environments import scenario
 
 from .conftest import shell

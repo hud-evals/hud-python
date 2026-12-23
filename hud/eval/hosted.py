@@ -18,7 +18,7 @@ from .platform_row import PlatformRow
 if TYPE_CHECKING:
     from hud.agents.base import Agent
     from hud.environment.task import HudTask
-    from hud.runtime.hosted import HostedRuntime
+    from hud.runtimes.hosted import HostedRuntime
 
 logger = logging.getLogger("hud.eval")
 

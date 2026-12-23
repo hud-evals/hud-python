@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from hud import HudTask, Task, Taskset, rollout
 from hud.agents.base import Agent
 from hud.environment import load_environment
-from hud.runtime import (
+from hud.runtimes import (
     DockerEndpoint,
     DockerRuntime,
     HUDRuntime,
@@ -27,17 +27,17 @@ from hud.runtime import (
     SubprocessRuntime,
     Volume,
 )
-from hud.runtime.modal import ModalEndpoint
+from hud.runtimes.modal import ModalEndpoint
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.envs import source
-from tests.runtime.conftest import SESSION, SESSIONS, gone, host_on_runtime
+from tests.runtimes.conftest import SESSION, SESSIONS, gone, host_on_runtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from hud import Run
-    from hud.runtime import Provider
+    from hud.runtimes import Provider
     from tests.fixtures.services import FakeServices
 
 CONTAINER = pytest.param("DockerRuntime", marks=[pytest.mark.e2e, pytest.mark.docker])

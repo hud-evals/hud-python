@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from hud import HudTask, rollout
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from hud.telemetry import flush
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked

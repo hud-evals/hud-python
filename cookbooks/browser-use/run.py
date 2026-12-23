@@ -6,7 +6,7 @@ import sys
 from agent import BrowserUseAgent, BrowserUseConfig
 
 from hud import Taskset
-from hud.runtime import SubprocessRuntime
+from hud.runtimes import SubprocessRuntime
 
 
 async def main(source: str) -> None:

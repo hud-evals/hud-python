@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING
 from hud import Environment, HudTask, Taskset
 from hud.agents.base import Agent
 from hud.eval.run import rollout
-from hud.runtime import LocalRuntime, SubprocessRuntime
+from hud.runtimes import LocalRuntime, SubprocessRuntime
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
-from tests.runtime.conftest import gone
+from tests.runtimes.conftest import gone
 
 if TYPE_CHECKING:
     from pathlib import Path

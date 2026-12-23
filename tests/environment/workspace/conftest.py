@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from hud import Environment
 from hud.capabilities import SSHClient
 from hud.environment.client import connect
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from tests.fixtures.environments import scenario
 
 if TYPE_CHECKING:

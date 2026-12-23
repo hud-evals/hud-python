@@ -18,7 +18,7 @@ from hud.environment import Mount, Workspace
 from hud.environment.client import connect
 from hud.environment.egress import Peer
 from hud.environment.workspace import MountKind, usable_bwrap
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX, eventually
 

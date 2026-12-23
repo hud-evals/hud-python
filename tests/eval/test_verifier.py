@@ -10,14 +10,14 @@ from pydantic import ValidationError
 
 from hud import Environment, HudTask, Run, Task, rollout
 from hud.agents.base import Agent
-from hud.runtime import LocalRuntime, Runtime, RuntimeConfig
+from hud.runtimes import LocalRuntime, Runtime, RuntimeConfig
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.runtime import Provider
+    from hud.runtimes import Provider
 
 JUDGE_RUNTIME = RuntimeConfig(image="judge")
 

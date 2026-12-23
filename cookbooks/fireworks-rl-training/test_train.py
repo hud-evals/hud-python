@@ -15,7 +15,7 @@ import pytest
 from hud import Grade, Taskset, Trace
 from hud.agents.noop import NoopAgent
 from hud.agents.types import AgentStep, Sample
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast
 

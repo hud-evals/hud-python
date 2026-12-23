@@ -18,7 +18,7 @@ from hud.capabilities import Capability
 from hud.environment.egress import ANY_HOST
 from hud.environment.workspace import usable_bwrap
 from hud.eval.run import rollout
-from hud.runtime import LocalRuntime, Shared
+from hud.runtimes import LocalRuntime, Shared
 from hud.telemetry.context import get_mcp_trace_id
 from tests.conftest import SANDBOX
 from tests.fixtures import clis

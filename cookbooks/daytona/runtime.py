@@ -19,8 +19,8 @@ from daytona import (
     Resources,
     SessionExecuteRequest,
 )
-from hud.runtime import Runtime
-from hud.runtime.serve import CONTROL_PORT, serve_command
+from hud.runtimes import Runtime
+from hud.runtimes.serve import CONTROL_PORT, serve_command
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator

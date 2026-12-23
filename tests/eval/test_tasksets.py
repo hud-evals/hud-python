@@ -8,7 +8,7 @@ import pytest
 from hud import Environment, HudTask, Task, Taskset
 from hud.agents.base import Agent
 from hud.agents.types import AgentConfig
-from hud.runtime import ComposeProject, LocalRuntime, RuntimeConfig, Volume
+from hud.runtimes import ComposeProject, LocalRuntime, RuntimeConfig, Volume
 from tests.conftest import eventually
 
 if TYPE_CHECKING:

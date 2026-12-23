@@ -10,7 +10,7 @@ from hud import Environment, HudTask
 from hud.agents.base import Agent
 from hud.capabilities import Capability
 from hud.eval.run import rollout
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from tests.conftest import spans
 
 if TYPE_CHECKING:

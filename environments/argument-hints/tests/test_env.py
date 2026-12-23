@@ -9,7 +9,7 @@ import pytest
 from hud import HudTask, Trace
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
-from hud.runtime import SubprocessRuntime
+from hud.runtimes import SubprocessRuntime
 
 from env import review_files
 
