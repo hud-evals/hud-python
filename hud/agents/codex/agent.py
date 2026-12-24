@@ -241,6 +241,12 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             args.extend(
                 ["-c", f"model_reasoning_effort={json.dumps(self.config.reasoning_effort)}"]
             )
+        if system := self.config.system_prompt:
+            key, value = "developer_instructions", system.text
+            if system.replace:
+                key, value = "model_instructions_file", f"{run_dir}/system.md"
+                await ssh.write_text(value, system.text)
+            args.extend(["-c", f"{key}={json.dumps(value, ensure_ascii=False)}"])
         for index, capability in enumerate(tools):
             if capability.params["transport"] != "streamable-http":
                 raise ValueError(

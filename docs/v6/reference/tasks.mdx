@@ -111,7 +111,7 @@ Every row has these fields:
 |-------|------|-------------|
 | `slug` | `str` | Stable id for sync, filtering, and lookup, unique within a taskset. |
 | `timeout` | `float \| None` | Seconds the agent gets on this task, over the run's `agent_timeout`. Grading is not counted. |
-| `agent_config` | `AgentConfig \| None` | Settings for whichever agent runs this task, over the agent's own: `LLMConfig(model=...)`, or a plain object in a task file. An agent that lacks one of them [refuses the task](/v6/reference/agents#agent) before anything runs. |
+| `agent_config` | `AgentConfig \| None` | Settings for whichever agent runs this task, over the agent's own: `LLMConfig(system_prompt=...)`, or a plain object in a task file. An agent that lacks one of them [refuses the task](/v6/reference/agents#agent) before anything runs. |
 | `metadata` | `dict` | Metadata surfaced as filter/leaderboard facets. |
 | `runtime_config` | `RuntimeConfig \| None` | Per-row launch requirements; the [runtime](/v6/reference/runtime) applies what it supports. |
 | `solution` | `Solution \| None` | The task's reference solution: steps that solve it, the answer to submit, or both. |

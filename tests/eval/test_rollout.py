@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -7,10 +8,11 @@ from pathlib import Path
 from typing import Any, ClassVar, Self
 
 import pytest
+from pydantic import JsonValue
 
 from hud import Agent, Environment, HudTask, Run, Setup, Task, Taskset, rollout
 from hud.agents.noop import NoopAgent
-from hud.agents.types import LLMConfig
+from hud.agents.types import LLMConfig, SystemPrompt
 from hud.capabilities import CapabilityClient
 from hud.runtimes import LocalRuntime
 from hud.types import (
@@ -396,7 +398,40 @@ async def test_a_saved_rows_settings_go_over_the_agents_for_that_row_only(tmp_pa
     }
 
 
-async def test_a_row_setting_the_agent_does_not_have_is_refused_before_anything_runs() -> None:
+@pytest.mark.parametrize(
+    ("row_prompt", "used"),
+    [
+        ("Be brief.", SystemPrompt(text="Cite files.\n\nBe brief.", replace=True)),
+        ({"text": "Be brief.", "replace": True}, SystemPrompt(text="Be brief.", replace=True)),
+        ("", SystemPrompt(text="Cite files.", replace=True)),
+        (None, SystemPrompt(text="Cite files.", replace=True)),
+    ],
+    ids=["text-adds", "replace-takes-over", "empty-adds-nothing", "null-adds-nothing"],
+)
+async def test_a_rows_system_prompt_adds_to_the_agents_unless_it_replaces(
+    row_prompt: JsonValue, used: SystemPrompt, tmp_path: Path
+) -> None:
+    seen: list[SystemPrompt | None] = []
+
+    class Records(Agent[LLMConfig]):
+        async def __call__(self, run: Run) -> None:
+            seen.append(self.config.system_prompt)
+
+    source = tmp_path / "rows.json"
+    row = {"env": "checked", "id": "check", "agent_config": {"system_prompt": row_prompt}}
+    source.write_text(json.dumps([row]))
+    saved = Taskset.from_file(Taskset.from_file(source).to_file(tmp_path / "saved.json"))
+    agent = Records(LLMConfig(system_prompt=SystemPrompt(text="Cite files.", replace=True)))
+
+    await saved.run(agent, runtime=LocalRuntime(checked()))
+
+    assert seen == [used]
+
+
+@pytest.mark.parametrize("named", ["model", "system_prompt"])
+async def test_a_row_setting_the_agent_does_not_have_is_refused_before_anything_runs(
+    named: str,
+) -> None:
     ran: list[str | None] = []
 
     class Scripted(Agent):
@@ -404,12 +439,12 @@ async def test_a_row_setting_the_agent_does_not_have_is_refused_before_anything_
             ran.append(run.trace.slug)
 
     plain = HudTask(env="checked", id="check", slug="plain")
-    config = LLMConfig(model="small")
+    config = LLMConfig.model_validate({named: "text"})
     rows = Taskset(
         "rows", [plain, plain.model_copy(update={"slug": "led", "agent_config": config})]
     )
 
-    with pytest.raises(ValueError, match=r"'led'.*model"):
+    with pytest.raises(ValueError, match=f"'led'.*{named}"):
         await rows.run(Scripted(), runtime=LocalRuntime(checked()))
 
     assert ran == []

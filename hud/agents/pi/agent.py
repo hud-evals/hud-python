@@ -220,10 +220,11 @@ class PiAgent(CLIAgent[PiConfig]):
             "--model",
             self.config.model,
         ]
-        if self.config.system_prompt is not None:
+        if system := self.config.system_prompt:
             # Passed as a file: Pi reads a value that names an existing file as that file.
-            files["system.md"] = self.config.system_prompt
-            args.extend(["--append-system-prompt", f"{run_dir}/system.md"])
+            files["hud-system-prompt.md"] = system.text
+            flag = "--system-prompt" if system.replace else "--append-system-prompt"
+            args.extend([flag, f"{run_dir}/hud-system-prompt.md"])
         files.update(
             {f"extensions/{name}": source for name, source in self.config.extensions.items()}
         )

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, with_config
 from typing_extensions import TypedDict
 
+from hud.cli import CliError
 from hud.eval.platform_row import PlatformRow
 from hud.eval.taskset import hud_rows, taskset_id_for
 from hud.utils.exceptions import HudRequestError
@@ -92,12 +93,21 @@ def upload_taskset(
 
 
 def task_upload_payload(task: HudTask) -> dict[str, Any]:
-    row = PlatformRow.of(task).model_dump(mode="json", exclude_none=True)
+    row = PlatformRow.of(task)
+    if isinstance((row.agent_config or {}).get("system_prompt"), dict):
+        raise CliError(
+            "usage",
+            f"task {task.slug!r} replaces the agent's system prompt, which the platform "
+            "cannot store.",
+            suggestion="Drop replace from the row's system_prompt to add to the agent's own, or "
+            "set the replacement on the agent with hud eval --config.",
+        )
+    fields = row.model_dump(mode="json", exclude_none=True)
     return {
-        "name": row.pop("slug"),
-        "env": {"name": row.pop("env")},
-        "task_id": row.pop("id"),
-        **row,
+        "name": fields.pop("slug"),
+        "env": {"name": fields.pop("env")},
+        "task_id": fields.pop("id"),
+        **fields,
     }
 
 

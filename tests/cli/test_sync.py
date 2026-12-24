@@ -137,6 +137,22 @@ def test_a_task_whose_argument_changes_type_uploads_again(platform: FakeServices
     assert [[t["name"] for t in u["tasks"]] for u in uploads(platform)] == [[ONE]]
 
 
+def test_a_task_that_replaces_the_system_prompt_is_refused_before_anything_uploads(
+    platform: FakeServices, hud: Hud
+) -> None:
+    prompt = {"text": "You are a grader.", "replace": True}
+    row = {"env": "example", "id": "solve", "slug": "strict"}
+    (hud.cwd / "rows.json").write_text(
+        json.dumps([{**row, "agent_config": {"system_prompt": prompt}}])
+    )
+
+    result = hud("sync", "tasks", "demo", "rows.json", "--yes", "--json")
+
+    assert result.exit_code == 2, result
+    assert "'strict'" in result.stderr + result.stdout
+    assert uploads(platform) == []
+
+
 def test_a_task_moved_to_another_env_uploads_again(platform: FakeServices, hud: Hud) -> None:
     holding(platform, TASKSET_ID, "demo", exported(1, 2, env="other"))
 

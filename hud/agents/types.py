@@ -3,8 +3,12 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
+    BaseModel,
+    ConfigDict,
     Field,
     StringConstraints,
+    field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -17,18 +21,52 @@ CodexReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhig
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
 
 
+class SystemPrompt(BaseModel):
+    """Text added to the agent's own system prompt, or used in its place with ``replace``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    text: str = Field(min_length=1)
+    replace: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_text(cls, value: object) -> object:
+        return {"text": value} if isinstance(value, str) else value
+
+    @model_serializer
+    def _as_written(self) -> str | dict[str, str | bool]:
+        return {"text": self.text, "replace": True} if self.replace else self.text
+
+
 class LLMConfig(AgentConfig):
     """The settings every agent that calls a language model has."""
 
     model_name: str | None = None
     model: str | None = None
     gateway: bool = False
+    system_prompt: SystemPrompt | None = None
+
+    @field_validator("system_prompt", mode="before")
+    @classmethod
+    def _empty_text_is_no_prompt(cls, value: object) -> object:
+        return None if value == "" else value
+
+    def with_overrides(self, override: AgentConfig) -> Self:
+        """These settings with ``override``'s on top; a prompt that adds goes after this one."""
+        config = super().with_overrides(override)
+        own = self.system_prompt
+        added = config.system_prompt if "system_prompt" in override.model_fields_set else None
+        if own is None or (added is not None and added.replace):
+            return config
+        if added is not None:
+            own = own.model_copy(update={"text": f"{own.text}\n\n{added.text}"})
+        return config.model_copy(update={"system_prompt": own})
 
 
 class ClaudeCLIConfig(LLMConfig):
     """Claude Code settings; ``env`` adds variables, such as model tiers, to the CLI."""
 
-    system_prompt: str | None = None
     model_name: str = "Claude CLI"
     model: str = "claude-haiku-5-5"
     permission_mode: str = "bypassPermissions"
@@ -64,7 +102,6 @@ class PiConfig(LLMConfig):
 
     model_name: str = "Pi"
     model: str = "deepseek/deepseek-v4.1-flash"
-    system_prompt: str | None = None
     completion_kwargs: dict[str, Any] = Field(default_factory=dict)
     checkpoint: str | None = None
     model_info: dict[str, Any] = Field(default_factory=dict)

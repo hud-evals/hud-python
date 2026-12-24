@@ -15,7 +15,11 @@ from typing import (
     get_type_hints,
 )
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    model_validator,
+)
 from typing_extensions import TypeVar
 
 from .capability import Capability

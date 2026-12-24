@@ -98,8 +98,9 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
             ]
             if self.config.reasoning_effort is not None:
                 args.extend(["--effort", self.config.reasoning_effort])
-            if self.config.system_prompt:
-                args.extend(["--system-prompt", self.config.system_prompt])
+            if system := self.config.system_prompt:
+                flag = "--system-prompt" if system.replace else "--append-system-prompt"
+                args.extend([flag, system.text])
             for allowed in self.config.allowed_tools:
                 args.extend(["--allowedTools", allowed])
             for disallowed in self.config.disallowed_tools:

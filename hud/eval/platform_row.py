@@ -5,6 +5,7 @@ from typing import Any, cast
 
 from pydantic import AliasChoices, BaseModel, Field, JsonValue
 
+from hud.agents.types import SystemPrompt
 from hud.environment.task import HudTask
 from hud.runtimes.compose import inline_compose
 from hud.types.agent import AgentConfig
@@ -33,6 +34,8 @@ class PlatformRow(BaseModel):
         settings: dict[str, JsonValue] = {}
         if task.agent_config is not None:
             settings = task.agent_config.model_dump(mode="json", exclude_unset=True)
+        if prompt := settings.get("system_prompt"):
+            settings["system_prompt"] = SystemPrompt.model_validate(prompt).model_dump()
         if task.timeout is not None:
             settings["timeout_seconds"] = task.timeout
         return cls(
@@ -63,6 +66,8 @@ class PlatformRow(BaseModel):
             )
         settings = {**(self.agent_config or {})}
         timeout = settings.pop("timeout_seconds", None)
+        if settings.get("system_prompt") == "":
+            del settings["system_prompt"]
         return HudTask(
             env=self.env,
             id=self.id,

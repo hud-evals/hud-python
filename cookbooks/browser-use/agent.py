@@ -39,13 +39,20 @@ class BrowserUseAgent(Agent[BrowserUseConfig]):
     config_cls = BrowserUseConfig
 
     async def __call__(self, run: Run, task: str, browser: Capability[BrowserCDP]) -> None:
+        system = self.config.system_prompt
+        if system and system.replace:
+            raise ValueError("browser-use can only add to its system prompt; drop replace")
         if self.config.gateway:
             raise ValueError("this agent calls Anthropic with ANTHROPIC_API_KEY; drop gateway")
         llm = ChatAnthropic(model=self.config.model, api_key=os.environ["ANTHROPIC_API_KEY"])
         async with BrowserCDP.open(browser) as cdp:
-            history = await BrowserUse(task=task, llm=llm, browser=cdp.browser).run(
-                max_steps=self.config.max_steps
+            agent = BrowserUse(
+                task=task,
+                llm=llm,
+                browser=cdp.browser,
+                extend_system_message=system.text if system else None,
             )
+            history = await agent.run(max_steps=self.config.max_steps)
 
         run.trace.content = history.final_result() or ""
         run.trace.extra.update(
