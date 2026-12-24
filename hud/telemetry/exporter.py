@@ -47,26 +47,6 @@ class _Upload(NamedTuple):
     api_key: str
 
 
-def export(trace_id: str, observation: Observation) -> None:
-    """Export ``observation`` as a span of the trace ``trace_id``; one with no end ends now."""
-    export_span(
-        Span(
-            name=observation.name,
-            trace_id=normalize_trace_id(trace_id),
-            span_id=new_span_id(),
-            start_time=observation.started_at,
-            end_time=observation.ended_at or datetime.now(UTC),
-            status_code="ERROR" if observation.error else "OK",
-            status_message=observation.error,
-            attributes={
-                SCHEMA_ATTRIBUTE: observation.schema,
-                TASK_RUN_ID_ATTRIBUTE: trace_id,
-                PAYLOAD_ATTRIBUTE: observation.payload,
-            },
-        )
-    )
-
-
 @final
 class _TelemetrySettings(HudSettings):
     telemetry_enabled: bool = Field(
@@ -85,14 +65,11 @@ class _TelemetrySettings(HudSettings):
     def _empty_is_off(cls, value: object) -> object:
         return None if value == "" else value
 
-    @property
-    def is_reporting(self) -> bool:
-        return self.telemetry_enabled and PlatformClient.from_settings().api_key is not None
-
 
 def is_reporting() -> bool:
     """Whether runs and spans reach the HUD platform: telemetry is on and an API key is set."""
-    return _TelemetrySettings().is_reporting
+    enabled = _TelemetrySettings().telemetry_enabled
+    return enabled and PlatformClient.from_settings().api_key is not None
 
 
 def trace_dir() -> Path | None:
@@ -100,9 +77,23 @@ def trace_dir() -> Path | None:
     return _TelemetrySettings().trace_dir
 
 
-def export_span(span: Span) -> None:
-    telemetry = _TelemetrySettings()
-    if (directory := telemetry.trace_dir) is not None:
+def export(trace_id: str, observation: Observation) -> None:
+    """Export ``observation`` as a span of the trace ``trace_id``; one with no end ends now."""
+    span = Span(
+        name=observation.name,
+        trace_id=normalize_trace_id(trace_id),
+        span_id=new_span_id(),
+        start_time=observation.started_at,
+        end_time=observation.ended_at or datetime.now(UTC),
+        status_code="ERROR" if observation.error else "OK",
+        status_message=observation.error,
+        attributes={
+            SCHEMA_ATTRIBUTE: observation.schema,
+            TASK_RUN_ID_ATTRIBUTE: trace_id,
+            PAYLOAD_ATTRIBUTE: observation.payload,
+        },
+    )
+    if (directory := trace_dir()) is not None:
         try:
             directory.mkdir(parents=True, exist_ok=True)
             line = span.model_dump_json()
@@ -115,7 +106,7 @@ def export_span(span: Span) -> None:
                 _warned_unwritable.add(directory)
             if first:
                 logger.warning("local trace files can't be written to %s: %s", directory, exc)
-    if telemetry.is_reporting:
+    if is_reporting():
         _UPLOADER.put(span.model_dump(mode="json"))
 
 
