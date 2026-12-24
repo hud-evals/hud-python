@@ -48,12 +48,6 @@ class RuntimeGPU(BaseModel):
     type: str | list[str] | None = Field(default=None, min_length=1)
     count: int = Field(default=1, ge=1)
 
-    @property
-    def acceptable_types(self) -> list[str]:
-        if self.type is None:
-            return []
-        return [self.type] if isinstance(self.type, str) else self.type
-
 
 class RuntimeTPU(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -137,6 +131,11 @@ class ComposeHealthcheck(BaseModel):
     retries: int | None = None
 
 
+_COMPOSE_PORT = re.compile(
+    r"(?:(?:(?P<host_ip>.*):)?(?P<published>[0-9]*):)?(?P<target>[0-9]+)(?:/(?P<protocol>tcp|udp))?"
+)
+
+
 class ComposePort(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -160,75 +159,40 @@ class ComposeService(BaseModel):
     ports: list[ComposePort] = Field(default_factory=list)
     volumes: list[str | dict[str, Any]] = Field(default_factory=list)
 
-    @field_validator("environment", mode="before")
+    @field_validator("environment", "entrypoint", "command", "expose", "ports", mode="before")
     @classmethod
-    def normalize_environment(cls, value: Any) -> Any:
-        if isinstance(value, list):
-            environment: dict[str, str] = {}
-            for item in value:
-                if not isinstance(item, str) or "=" not in item:
+    def _expand_short_syntax(cls, value: Any, info: ValidationInfo) -> Any:
+        match info.field_name, value:
+            case "environment", list():
+                if not all(isinstance(item, str) and "=" in item for item in value):
                     raise ValueError("Compose environment entries must use KEY=VALUE")
-                key, _, item_value = item.partition("=")
-                environment[key] = item_value
-            return environment
-        if isinstance(value, dict):
-            if any(item is None for item in value.values()):
-                raise ValueError("Compose environment values cannot come from the host")
-            return {
-                key: str(item).lower() if isinstance(item, bool) else str(item)
-                for key, item in value.items()
-            }
+                return dict(item.split("=", 1) for item in value)
+            case "environment", dict():
+                if None in value.values():
+                    raise ValueError("Compose environment values cannot come from the host")
+                return {
+                    key: str(item).lower() if isinstance(item, bool) else str(item)
+                    for key, item in value.items()
+                }
+            case "entrypoint" | "command", str():
+                return shlex.split(value)
+            case "expose", list():
+                return [str(port) for port in value]
+            case "ports", list():
+                ports: list[Any] = []
+                for item in value:
+                    if not isinstance(item, int | str):
+                        ports.append(item)
+                        continue
+                    port = _COMPOSE_PORT.fullmatch(str(item))
+                    if port is None:
+                        raise ValueError(f"unsupported Compose port syntax {item!r}")
+                    parts = {key: part for key, part in port.groupdict().items() if part}
+                    if "published" in parts:
+                        parts["published"] = int(parts["published"])
+                    ports.append(parts)
+                return ports
         return value
-
-    @field_validator("entrypoint", "command", mode="before")
-    @classmethod
-    def normalize_command(cls, value: Any) -> Any:
-        return shlex.split(value) if isinstance(value, str) else value
-
-    @field_validator("expose", mode="before")
-    @classmethod
-    def normalize_expose(cls, value: Any) -> Any:
-        return [str(port) for port in value] if isinstance(value, list) else value
-
-    @field_validator("ports", mode="before")
-    @classmethod
-    def normalize_ports(cls, value: Any) -> Any:
-        if not isinstance(value, list):
-            return value
-        ports: list[Any] = []
-        for item in value:
-            if isinstance(item, int):
-                ports.append({"target": item})
-                continue
-            if not isinstance(item, str):
-                ports.append(item)
-                continue
-            address, separator, protocol = item.partition("/")
-            if separator and protocol not in {"tcp", "udp"}:
-                raise ValueError(f"unsupported Compose port protocol {protocol!r}")
-            parts = address.rsplit(":", 2)
-            target = parts[-1]
-            if "-" in target or not target.isdigit():
-                raise ValueError(f"unsupported Compose port syntax {item!r}")
-            port: dict[str, Any] = {"target": int(target)}
-            if separator:
-                port["protocol"] = protocol
-            if len(parts) >= 2:
-                published = parts[-2]
-                if published and ("-" in published or not published.isdigit()):
-                    raise ValueError(f"unsupported Compose port syntax {item!r}")
-                if published:
-                    port["published"] = int(published)
-            if len(parts) == 3:
-                port["host_ip"] = parts[0]
-            ports.append(port)
-        return ports
-
-    @property
-    def argv(self) -> list[str]:
-        if self.entrypoint is None or self.command is None:
-            raise RuntimeError(f"image defaults were not resolved for {self.image!r}")
-        return [*self.entrypoint, *self.command]
 
     @property
     def tcp_ports(self) -> set[int]:
@@ -240,19 +204,12 @@ class ComposeService(BaseModel):
         ports.update(port.target for port in self.ports if port.protocol == "tcp")
         return ports
 
-    def shell_command(self) -> str:
-        command = shlex.join(self.argv)
-        if self.working_dir:
-            return f"cd {shlex.quote(self.working_dir)} && {command}"
-        return command
-
 
 class ComposeConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     name: str | None = None
     services: dict[str, ComposeService]
-    networks: dict[str, dict[str, Any] | None] = Field(default_factory=dict)
 
     def network_owner(self, service: str) -> str:
         """Service whose network namespace and published ports ``service`` uses."""
@@ -389,14 +346,14 @@ class ComposeProject(BaseModel):
 
     @field_validator("document", "root", mode="before")
     @classmethod
-    def resolve_local_path(cls, value: Any, info: ValidationInfo) -> Any:
+    def _resolve_local_path(cls, value: Any, info: ValidationInfo) -> Any:
         base = (info.context or {}).get("base_path")
         if isinstance(value, str) and isinstance(base, Path):
             return (base / value).resolve()
         return value
 
     @model_validator(mode="after")
-    def validate_source(self) -> ComposeProject:
+    def _root_holds_document(self) -> ComposeProject:
         if self.root is None:
             return self
         if isinstance(self.root, Path) != isinstance(self.document, Path):
@@ -463,7 +420,7 @@ class RuntimeConfig(BaseModel):
         )
 
     @model_validator(mode="after")
-    def validate_source(self) -> Self:
+    def _image_or_compose(self) -> Self:
         if self.image is not None and self.compose is not None:
             raise ValueError("runtime_config accepts either image or compose, not both")
         return self

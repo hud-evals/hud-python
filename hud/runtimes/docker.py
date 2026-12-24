@@ -18,6 +18,8 @@ from hud.types.runtime import (
     SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
+    RuntimeLimits,
+    RuntimeResources,
     session_dir,
 )
 from hud.utils.docker import docker as _docker
@@ -172,12 +174,11 @@ class DockerRuntime:
     @asynccontextmanager
     async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
         config = (self.runtime_config or RuntimeConfig()).with_overrides(task.runtime_config)
-        startup_timeout = config.limits.startup_timeout_s if config.limits is not None else None
-        run_timeout = config.limits.run_timeout_s if config.limits is not None else None
+        resources = config.resources or RuntimeResources()
+        limits = config.limits or RuntimeLimits()
+        startup_timeout, run_timeout = limits.startup_timeout_s, limits.run_timeout_s
         ready_timeout = startup_timeout or READY_TIMEOUT_SECONDS
-        resources = config.resources
-        if resources is not None:
-            resources.require_support("DockerRuntime", {"cpu", "memory_mb", "storage_mb", "gpu"})
+        resources.require_support("DockerRuntime", {"cpu", "memory_mb", "storage_mb", "gpu"})
         compose_project = config.compose
         if compose_project is not None:
             compose = compose_project.document
@@ -188,11 +189,7 @@ class DockerRuntime:
                 raise ValueError("DockerRuntime run_args apply only to image environments")
             compose_config = load_compose(compose)
             port_service = compose_config.network_owner("main")
-            if (
-                resources is not None
-                and resources.gpu is not None
-                and resources.gpu.type is not None
-            ):
+            if resources.gpu is not None and resources.gpu.type is not None:
                 raise ValueError("DockerRuntime cannot select Compose GPUs by type")
             service_socket = None
             if compose_project.service_access:
@@ -211,34 +208,25 @@ class DockerRuntime:
                     service_socket = parsed.path
             project = f"hud-{uuid.uuid4().hex[:12]}"
             with stage(
-                compose_project,
+                config,
                 f"127.0.0.1::{self.port}",
-                port_service=port_service,
                 seccomp=SECCOMP_PROFILE,
                 service_socket=service_socket,
                 bind_mounts=self.bind_mounts,
-                volumes=config.volumes or (),
                 env_vars=self.env_vars,
-                cpu=resources.cpu if resources is not None else None,
-                memory_mb=resources.memory_mb if resources is not None else None,
-                gpu_count=(
-                    resources.gpu.count
-                    if resources is not None and resources.gpu is not None
-                    else None
-                ),
             ) as files:
                 command = (
                     "compose",
                     "--project-name",
                     project,
                     "--project-directory",
-                    str(files.project_directory),
+                    str(compose.parent),
                     "--file",
-                    str(files.compose),
+                    str(files / "compose.json"),
                     "--file",
-                    str(files.override),
+                    str(files / "override.json"),
                     "--file",
-                    str(files.ports),
+                    str(files / "ports.yaml"),
                 )
                 teardown = (*command, "down", "--volumes", "--remove-orphans")
                 loop = asyncio.get_running_loop()
@@ -277,7 +265,7 @@ class DockerRuntime:
                             if startup_deadline is None
                             else startup_deadline - loop.time(),
                         )
-                        if resources is not None and resources.storage_mb is not None:
+                        if resources.storage_mb is not None:
                             await _require_free_disk(
                                 (*command, "exec", "-T", "main"), resources.storage_mb
                             )
@@ -300,20 +288,14 @@ class DockerRuntime:
             )
 
         resource_args: list[str] = []
-        if resources is not None:
-            if resources.cpu is not None:
-                cpu = (
-                    str(int(resources.cpu))
-                    if isinstance(resources.cpu, float) and resources.cpu.is_integer()
-                    else str(resources.cpu)
-                )
-                resource_args.extend(("--cpus", cpu))
-            if resources.memory_mb is not None:
-                resource_args.extend(("--memory", f"{resources.memory_mb}m"))
-            if resources.gpu is not None:
-                if resources.gpu.type is not None:
-                    raise ValueError("DockerRuntime cannot select GPUs by type")
-                resource_args.extend(("--gpus", str(resources.gpu.count)))
+        if resources.cpu is not None:
+            resource_args.extend(("--cpus", str(resources.cpu)))
+        if resources.memory_mb is not None:
+            resource_args.extend(("--memory", f"{resources.memory_mb}m"))
+        if resources.gpu is not None:
+            if resources.gpu.type is not None:
+                raise ValueError("DockerRuntime cannot select GPUs by type")
+            resource_args.extend(("--gpus", str(resources.gpu.count)))
 
         env_args: list[str] = []
         for key, value in self.env_vars.items():
@@ -362,7 +344,7 @@ class DockerRuntime:
                     f"container for image {config.image!r}",
                     ready_timeout,
                 )
-                if resources is not None and resources.storage_mb is not None:
+                if resources.storage_mb is not None:
                     await _require_free_disk(("exec", container), resources.storage_mb)
                 host_port = await _published_port(
                     (), container, self.port, f"container for image {config.image!r}"
@@ -444,7 +426,10 @@ with tarfile.open(sys.argv[2], "w:gz") as output:
         target = str(session_dir(session_id))
         with tempfile.TemporaryDirectory(prefix="hud-session-import-") as directory:
             root = Path(directory)
-            _extract_session_archive(source, root)
+            with tarfile.open(source, "r:gz") as archive:
+                if any(not (member.isfile() or member.isdir()) for member in archive.getmembers()):
+                    raise ValueError("runtime session archive contains an unsupported entry")
+                archive.extractall(root, filter="data")
             await _docker("exec", "--user", "0", self.container, "rm", "-rf", target)
             await _docker("exec", "--user", "0", self.container, "mkdir", "-p", target)
             await _docker(
@@ -452,10 +437,3 @@ with tarfile.open(sys.argv[2], "w:gz") as output:
                 f"{root}/.",
                 f"{self.container}:{target}",
             )
-
-
-def _extract_session_archive(source: Path, destination: Path) -> None:
-    with tarfile.open(source, "r:gz") as archive:
-        if any(not (member.isfile() or member.isdir()) for member in archive.getmembers()):
-            raise ValueError("runtime session archive contains an unsupported entry")
-        archive.extractall(destination, filter="data")

@@ -18,7 +18,7 @@ from hud.types.runtime import SESSION_STATE_ROOT, ComposeConfig, ComposeProjectR
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
 
-    from hud.types.runtime import ComposeProject, RuntimeConfig, Volume
+    from hud.types.runtime import RuntimeConfig
 
 # Applied to every HUD environment, and default-allow on purpose: Workspace's bwrap
 # sessions need the namespace and mount syscalls; unrelated kernel interfaces stay denied.
@@ -198,15 +198,6 @@ def inline_compose(config: RuntimeConfig) -> RuntimeConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class ComposeLaunchFiles:
-    compose: Path
-    project_directory: Path
-    override: Path
-    ports: Path
-    archive: Path | None
-
-
-@dataclass(frozen=True, slots=True)
 class DockerBindMount:
     source: Path
     target: PurePosixPath
@@ -234,42 +225,39 @@ class DockerBindMount:
         argument = f"type=bind,source={self.source},target={self.target}"
         return f"{argument},readonly" if self.read_only else argument
 
-    def compose_volume(self) -> dict[str, str | bool]:
-        volume: dict[str, str | bool] = {
-            "type": "bind",
-            "source": str(self.source),
-            "target": str(self.target),
-        }
-        if self.read_only:
-            volume["read_only"] = True
-        return volume
-
 
 @contextlib.contextmanager
 def stage(
-    project: ComposeProject,
+    config: RuntimeConfig,
     published_port: str,
     *,
-    port_service: str = "main",
     seccomp: str | Path,
     service_socket: str | None = None,
     bind_mounts: Sequence[DockerBindMount] = (),
-    volumes: Sequence[Volume] = (),
-    env_vars: Mapping[str, str] | None = None,
-    cpu: float | None = None,
-    memory_mb: int | None = None,
-    gpu_count: int | None = None,
+    env_vars: Mapping[str, str],
     archive: bool = False,
-) -> Generator[ComposeLaunchFiles]:
-    if not isinstance(project.document, Path):
+) -> Generator[Path]:
+    """The files that launch ``config``'s project; ``archive`` adds it as ``project.tar.gz``."""
+    project = config.compose
+    if project is None or not isinstance(project.document, Path):
         raise ValueError("Compose project is not available on the local filesystem")
     compose = project.document.resolve()
+    document = load_compose(compose)
+    port_service = document.network_owner("main")
     mounts: list[dict[str, Any]] = [
         {"type": "volume", "source": "hud-runtime-sessions", "target": str(SESSION_STATE_ROOT)}
     ]
-    mounts.extend(mount.compose_volume() for mount in bind_mounts)
+    mounts.extend(
+        {
+            "type": "bind",
+            "source": str(mount.source),
+            "target": str(mount.target),
+            "read_only": mount.read_only,
+        }
+        for mount in bind_mounts
+    )
     external: dict[str, dict[str, Any]] = {}
-    for index, volume in enumerate(volumes):
+    for index, volume in enumerate(config.volumes or ()):
         source = f"hud-volume-{index}"
         external[source] = {"external": True, "name": volume.name}
         options: dict[str, Any] = {"nocopy": True}
@@ -303,22 +291,22 @@ def stage(
     }
     if env_vars:
         main["environment"] = dict(env_vars)
-    if cpu is not None:
-        main["cpus"] = cpu
-    if memory_mb is not None:
-        main["mem_limit"] = f"{memory_mb}m"
-    if gpu_count is not None:
-        main["gpus"] = gpu_count
+    if (resources := config.resources) is not None:
+        if resources.cpu is not None:
+            main["cpus"] = resources.cpu
+        if resources.memory_mb is not None:
+            main["mem_limit"] = f"{resources.memory_mb}m"
+        if resources.gpu is not None:
+            main["gpus"] = resources.gpu.count
 
     with tempfile.TemporaryDirectory(prefix="hud-compose-") as directory:
         root = Path(directory)
         normalized = root / "compose.json"
         normalized.write_text(
-            json.dumps(load_compose(compose).model_dump(mode="json", exclude_none=True)),
+            json.dumps(document.model_dump(mode="json", exclude_none=True)),
             encoding="utf-8",
         )
-        override = root / "override.json"
-        override.write_text(
+        (root / "override.json").write_text(
             json.dumps(
                 {
                     "services": {"main": main},
@@ -327,14 +315,11 @@ def stage(
             ),
             encoding="utf-8",
         )
-        ports = root / "ports.yaml"
-        ports.write_text(
+        (root / "ports.yaml").write_text(
             f'services:\n  {port_service}:\n    ports: !override ["{published_port}"]\n',
             encoding="utf-8",
         )
-        archive_path = None
         if archive:
-            archive_path = root / "project.tar.gz"
             project_root = (
                 project.root.resolve() if isinstance(project.root, Path) else compose.parent
             )
@@ -343,14 +328,8 @@ def stage(
             def omit_authored_compose(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
                 return None if info.name == compose_path else info
 
-            with tarfile.open(archive_path, "w:gz") as tar:
+            with tarfile.open(root / "project.tar.gz", "w:gz") as tar:
                 for entry in project_root.iterdir():
                     tar.add(entry, arcname=entry.name, filter=omit_authored_compose)
                 tar.add(normalized, arcname=compose_path)
-        yield ComposeLaunchFiles(
-            compose=normalized,
-            project_directory=compose.parent,
-            override=override,
-            ports=ports,
-            archive=archive_path,
-        )
+        yield root

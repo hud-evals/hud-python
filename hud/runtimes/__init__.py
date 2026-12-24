@@ -11,12 +11,12 @@ from hud.types.runtime import (
 )
 
 from .compose import DockerBindMount
-from .core import Shared
 from .docker import DockerEndpoint, DockerRuntime
 from .hosted import HostedRuntime
 from .hud import HUDRuntime
 from .local import LocalRuntime, SubprocessRuntime
 from .modal import ModalEndpoint, ModalRuntime
+from .shared import Shared
 
 __all__ = [
     "ComposeProject",

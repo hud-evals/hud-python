@@ -2,16 +2,16 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import uuid
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit, urlunsplit
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 import httpx2
 
 from hud.telemetry import is_reporting
 from hud.telemetry.context import get_current_trace_id
-from hud.types.runtime import READY_TIMEOUT_SECONDS, Runtime
+from hud.types.runtime import Runtime
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
@@ -29,11 +29,8 @@ class HUDRuntime:
         self.env = env
         self._warned_unsupported_config = False
 
-    def __call__(self, task: Task) -> AbstractAsyncContextManager[Runtime]:
-        return self._runtime_session(task)
-
     @asynccontextmanager
-    async def _runtime_session(self, task: Task) -> AsyncGenerator[Runtime]:
+    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
         if task.runtime_config is not None:
             resources = task.runtime_config.resources
             if (
@@ -69,29 +66,15 @@ class HUDRuntime:
                     softly_ignored,
                 )
         platform = PlatformClient.from_settings()
-        api_key, runtime_url = platform.require_key(), platform.runtime_url
-        session_id = await self._create_runtime_session(runtime_url, api_key)
-        try:
-            yield Runtime(
-                _runtime_tunnel_ws_url(runtime_url, session_id),
-                ready_timeout=READY_TIMEOUT_SECONDS,
-                headers={"Authorization": f"Bearer {api_key}"},
-            )
-        finally:
-            await self._delete_runtime_session(runtime_url, api_key, session_id)
-
-    async def _create_runtime_session(self, runtime_url: str, api_key: str) -> str:
-        payload: dict[str, Any] = {"environment": self.env}
+        headers = {"Authorization": f"Bearer {platform.require_key()}"}
+        runtime_url = platform.runtime_url
+        payload = {"environment": self.env}
         trace_id = get_current_trace_id()
         if trace_id is not None and is_reporting():
             with contextlib.suppress(ValueError):
                 payload["trace_id"] = str(uuid.UUID(trace_id))
-        async with httpx2.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                f"{runtime_url}/runtime/sessions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json=payload,
-            )
+        async with httpx2.AsyncClient(headers=headers, timeout=30.0) as client:
+            resp = await client.post(f"{runtime_url}/runtime/sessions", json=payload)
         if resp.is_error:
             try:
                 error = resp.json()
@@ -104,25 +87,13 @@ class HUDRuntime:
                 request=resp.request,
                 response=resp,
             )
-        body = resp.json()
-        session_id = body.get("id")
+        session_id = resp.json().get("id")
         if not isinstance(session_id, str):
             raise RuntimeError("Runtime gateway did not return a session id")
-        return session_id
-
-    async def _delete_runtime_session(
-        self, runtime_url: str, api_key: str, session_id: str
-    ) -> None:
-        async with httpx2.AsyncClient(timeout=15.0) as client:
-            with contextlib.suppress(Exception):
-                await client.delete(
-                    f"{runtime_url}/runtime/sessions/{session_id}",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                )
-
-
-def _runtime_tunnel_ws_url(runtime_url: str, session_id: str) -> str:
-    parts = urlsplit(runtime_url.rstrip("/"))
-    scheme = "wss" if parts.scheme == "https" else "ws"
-    path = f"{parts.path.rstrip('/')}/runtime/tunnels/{session_id}"
-    return urlunsplit((scheme, parts.netloc, path, "", ""))
+        try:
+            tunnel_url = re.sub(r"^http", "ws", runtime_url)
+            yield Runtime(f"{tunnel_url}/runtime/tunnels/{session_id}", headers=headers)
+        finally:
+            async with httpx2.AsyncClient(headers=headers, timeout=15.0) as client:
+                with contextlib.suppress(Exception):
+                    await client.delete(f"{runtime_url}/runtime/sessions/{session_id}")
