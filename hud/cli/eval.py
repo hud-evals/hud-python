@@ -23,8 +23,8 @@ from hud.runtimes.hud import HUDRuntime
 from hud.runtimes.local import SubprocessRuntime
 from hud.runtimes.modal import ModalRuntime
 from hud.telemetry import trace_dir
+from hud.types.content import TextContent
 from hud.types.runtime import Runtime
-from hud.types.trace import TextContent
 from hud.utils.gateway import list_gateway_models, resolve_gateway_model
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient

@@ -1,6 +1,6 @@
 ---
 title: "Types"
-description: "Reference for HUD serializable types: Run, Trace, Grade, Step, AgentStep, ToolStep, Citation, Answer, and the typed task input and output shapes."
+description: "Reference for HUD serializable types: Run, Trace, Grade, Step, AgentStep, ToolStep, Answer, and the typed task input and output shapes."
 icon: "code"
 ---
 
@@ -9,7 +9,7 @@ The serializable shapes agents, tasks, and graders exchange.
 ```python
 from hud import Grade, Job, Run, Trace
 from hud.types import Step
-from hud.agents.types import AgentStep, Citation, SubagentStep, ToolStep
+from hud.agents.types import AgentStep, ToolStep
 from hud.environment import Answer
 ```
 
@@ -114,7 +114,6 @@ wire schema also sets its own `schema_tag`. The tool-agent family subclasses it 
   is a dict, or a string of the provider's raw arguments when they are not a complete JSON object,
   such as a call cut off at the output token limit. A failed tool call sets `result.isError`; the
   step's `error` is for a fault in the harness.
-- **`SubagentStep`** - a nested rollout's `Trace`, embedded whole.
 
 Derived reads go through the trace's two query shapes - `trace.final(get)` (newest non-`None` answer
 wins; `trace.error` is a view on it) and `trace.collect(get)` (every answer, in step order). Family
@@ -122,7 +121,6 @@ vocabulary stays at the call site:
 
 ```python
 samples = trace.collect(lambda s: s.sample if isinstance(s, AgentStep) else None)
-citations = trace.final(lambda s: s.citations if isinstance(s, AgentStep) else None)
 ```
 
 ## Answer & result types
@@ -139,14 +137,6 @@ async def count(word: str = "strawberry"):
     answer = yield f"How many letters in '{word}'?"
     yield 1.0 if answer.content == len(word) else 0.0
 ```
-
-### `Citation`
-
-A normalized citation across providers (`hud.agents.types.Citation`): `type`, `text`, `source`,
-`title`, `start_index`, `end_index`. A reply annotation, not a grading input - an agent attaches
-them to `AgentStep.citations`, and chat surfaces read the final reply's via the `trace.final(...)`
-query above. A task that wants to grade sources should declare them in its `returns=` schema so the
-agent submits them as part of the answer.
 
 ### Grading shapes
 

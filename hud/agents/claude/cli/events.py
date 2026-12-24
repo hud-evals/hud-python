@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from hud.agents.types import AgentStep, FinishReason, ToolStep, Usage
-from hud.types.trace import (
+from hud.types.content import (
     BlobResourceContents,
     ContentBlock,
     EmbeddedResource,
@@ -35,18 +35,12 @@ _FINISH_REASONS: dict[str, FinishReason] = {
 }
 
 
-def _finish_reason(stop_reason: str | None) -> FinishReason | None:
-    if stop_reason is None:
-        return None
-    if stop_reason not in _FINISH_REASONS:
-        raise ValueError(f"Claude Code reported an unknown stop_reason {stop_reason!r}")
-    return _FINISH_REASONS[stop_reason]
-
-
 def agent_step(message: dict[str, Any]) -> AgentStep:
     """The step for one assistant message in Claude Code's stream (an Anthropic message)."""
     blocks = message["content"]
     stop_reason = message["stop_reason"]
+    if stop_reason is not None and stop_reason not in _FINISH_REASONS:
+        raise ValueError(f"Claude Code reported an unknown stop_reason {stop_reason!r}")
     calls: list[ToolCall] = []
     for block in blocks:
         if block["type"] == "tool_use":
@@ -71,7 +65,7 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
         or None,
         tool_calls=calls,
         model=message["model"],
-        finish_reason=_finish_reason(stop_reason),
+        finish_reason=None if stop_reason is None else _FINISH_REASONS[stop_reason],
         refusal=refusal,
         usage=Usage(
             prompt_tokens=usage["input_tokens"]

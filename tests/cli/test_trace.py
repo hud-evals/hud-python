@@ -11,7 +11,7 @@ from hud.agents import PiAgent
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime
 from hud.telemetry.span import PAYLOAD_ATTRIBUTE, SCHEMA_ATTRIBUTE, TRACE_ROOT_SCHEMA
-from hud.types import STEP_SCHEMA
+from hud.types import Step
 from tests.fixtures import clis
 
 if TYPE_CHECKING:
@@ -131,7 +131,7 @@ def written_by_0_6(spans: Path) -> None:
         if attributes.get(SCHEMA_ATTRIBUTE) == TRACE_ROOT_SCHEMA:
             attributes[SCHEMA_ATTRIBUTE] = "hud.trace.v1"
             payload.update(status="error", stop_reason="timeout")
-        if attributes.get(SCHEMA_ATTRIBUTE) == STEP_SCHEMA:
+        if attributes.get(SCHEMA_ATTRIBUTE) == Step.schema_tag:
             attributes[SCHEMA_ATTRIBUTE] = "hud.step.v1"
             if payload.get("source") == "agent":
                 payload.update(done=False, stop_reason=None)

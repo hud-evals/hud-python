@@ -1,30 +1,24 @@
 from __future__ import annotations
 
-from .environment import EnvironmentSession
-from .solution import MCPStep, Solution, SolutionFile, SSHStep
-from .trace import (
-    STEP_SCHEMA,
+from .content import (
     AudioContent,
     BlobResourceContents,
     ContentBlock,
     EmbeddedResource,
     ImageContent,
-    Observation,
     PromptMessage,
     ResourceLink,
-    Step,
-    StepSource,
-    TaskCall,
     TextContent,
     TextResourceContents,
     Tool,
     ToolCall,
     ToolResult,
-    TraceStatus,
 )
+from .environment import EnvironmentSession
+from .solution import MCPStep, Solution, SolutionFile, SSHStep
+from .trace import Observation, Step, StepSource, TaskCall, TraceStatus
 
 __all__ = [
-    "STEP_SCHEMA",
     "AudioContent",
     "BlobResourceContents",
     "ContentBlock",

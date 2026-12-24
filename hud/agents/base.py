@@ -20,7 +20,8 @@ from typing_extensions import TypeVar
 
 from hud.agents.types import AgentConfig
 from hud.types.capability import Capability
-from hud.types.trace import PromptMessage, Run, TextContent
+from hud.types.content import PromptMessage, TextContent
+from hud.types.trace import Run
 
 if TYPE_CHECKING:
     from pydantic import JsonValue

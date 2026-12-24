@@ -9,7 +9,7 @@ from fastmcp.client.auth import BearerAuth
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 
 from hud.telemetry.context import TRACE_ID_META_KEY, get_current_trace_id
-from hud.types.trace import Tool, ToolResult
+from hud.types.content import Tool, ToolResult
 
 from .base import CapabilityClient
 

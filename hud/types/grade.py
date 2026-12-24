@@ -1,19 +1,14 @@
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 from pydantic import (
     AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
-    SerializationInfo,
-    SerializerFunctionWrapHandler,
-    model_serializer,
     model_validator,
 )
-
-_SUMMARY_SERIALIZATION_CONTEXT = "hud_summary"
 
 
 class SubScore(BaseModel):
@@ -35,24 +30,6 @@ class SubScore(BaseModel):
         validation_alias=AliasChoices("info", "metadata"),
         description="Grader-specific details recorded on the evaluation span",
     )
-
-    @model_serializer(mode="wrap")
-    def _serialize(
-        self,
-        handler: SerializerFunctionWrapHandler,
-        serialization_info: SerializationInfo,
-    ) -> dict[str, Any]:
-        data = cast("dict[str, Any]", handler(self))
-        if (serialization_info.context or {}).get(_SUMMARY_SERIALIZATION_CONTEXT):
-            data.pop("info", None)
-        return data
-
-    def to_summary(self) -> dict[str, Any]:
-        """Serialize the score breakdown without span-only info."""
-        return self.model_dump(
-            mode="json",
-            context={_SUMMARY_SERIALIZATION_CONTEXT: True},
-        )
 
 
 class Grade(BaseModel):
@@ -98,8 +75,11 @@ class Grade(BaseModel):
     def to_summary(self) -> dict[str, Any]:
         """The frame the platform records, without ``info`` at any level."""
         frame = self.model_dump(mode="json", exclude={"info"})
-        if self.subscores is not None:
-            frame["subscores"] = [subscore.to_summary() for subscore in self.subscores]
+        subscores = list(frame["subscores"] or ())
+        while subscores:
+            subscore = subscores.pop()
+            del subscore["info"]
+            subscores.extend(subscore["children"] or ())
         return frame
 
     @classmethod

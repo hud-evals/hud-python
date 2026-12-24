@@ -83,8 +83,8 @@ When `__call__` returns, your access ends: the routes to the environment are cut
 | `run.record(step)` | Append a step and stream it to the platform live (step types in [Types](/v6/reference/types)). |
 | `run.trace.content = ...` | Set the final answer, graded when the run ends. |
 
-Record the step family that matches what happened - `AgentStep` (a model turn), `ToolStep` (a tool
-round-trip), or `SubagentStep` (a nested rollout); see [Types](/v6/reference/types).
+Record the step family that matches what happened - `AgentStep` (a model turn) or `ToolStep` (a tool
+round-trip); see [Types](/v6/reference/types).
 
 ### A client for your own protocol
 

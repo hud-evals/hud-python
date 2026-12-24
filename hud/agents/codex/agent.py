@@ -20,7 +20,8 @@ from hud.agents.cli import (
 )
 from hud.agents.types import AgentStep, CodexCLIConfig, ToolStep
 from hud.telemetry.context import get_trace_headers
-from hud.types.trace import Step, TextContent, ToolCall, ToolResult
+from hud.types.content import TextContent, ToolCall, ToolResult
+from hud.types.trace import Step
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -165,7 +166,6 @@ class CodexEvents:
                 call = ToolCall(
                     id=call_id,
                     name=item["tool"],
-                    provider_name=f"{item['server']}.{item['tool']}",
                     arguments=item["arguments"],
                 )
                 raw_result = item.get("result") or {}

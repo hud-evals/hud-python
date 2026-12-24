@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeAlias, get_args
 from pydantic import BaseModel, BeforeValidator, Field, TypeAdapter, ValidationError
 
 from hud.agents.computer.screen import Point, keysym
-from hud.types.trace import TextContent, ToolResult
+from hud.types.content import TextContent, ToolResult
 
 if TYPE_CHECKING:
     from hud.agents.computer.screen import Button, Screen

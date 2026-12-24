@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import json
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeAlias, final
+from typing import TYPE_CHECKING, ClassVar, Generic, Literal, TypeAlias, final
 
 from pydantic import (
-    AnyUrl,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -18,6 +15,7 @@ from pydantic import (
 )
 from typing_extensions import TypeVar
 
+from .content import PromptMessage
 from .grade import Grade
 
 if TYPE_CHECKING:
@@ -26,128 +24,7 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
-class TextContent(BaseModel):
-    type: Literal["text"]
-    text: str
-
-
-class ImageContent(BaseModel):
-    type: Literal["image"]
-    data: str
-    mimeType: str
-
-
-class AudioContent(BaseModel):
-    type: Literal["audio"]
-    data: str
-    mimeType: str
-
-
-class ResourceLink(BaseModel):
-    type: Literal["resource_link"]
-    name: str
-    title: str | None = None
-    uri: AnyUrl
-    description: str | None = None
-    mimeType: str | None = None
-    size: int | None = None
-
-
-class TextResourceContents(BaseModel):
-    uri: AnyUrl
-    mimeType: str | None = None
-    text: str
-
-
-class BlobResourceContents(BaseModel):
-    uri: AnyUrl
-    mimeType: str | None = None
-    blob: str
-
-
-class EmbeddedResource(BaseModel):
-    type: Literal["resource"]
-    resource: TextResourceContents | BlobResourceContents
-
-
-ContentBlock: TypeAlias = (
-    TextContent | ImageContent | AudioContent | ResourceLink | EmbeddedResource
-)
-
-
-class PromptMessage(BaseModel):
-    role: Literal["user", "assistant"]
-    content: ContentBlock
-
-
-class Tool(BaseModel):
-    name: str
-    description: str | None = None
-    inputSchema: dict[str, Any]
-
-
-class ToolCall(BaseModel):
-    name: str
-    arguments: dict[str, Any] | str | None = None
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    annotation: str | None = None
-    provider_name: str | None = None
-
-    def __str__(self) -> str:
-        args_str = ""
-        if self.arguments:
-            try:
-                args_str = json.dumps(self.arguments, separators=(",", ":"))
-                if len(args_str) > 60:
-                    args_str = args_str[:57] + "..."
-            except (TypeError, ValueError):
-                args_str = str(self.arguments)[:60]
-
-        s = f"→ {self.name}({args_str})"
-        if self.annotation:
-            s += f"  # {self.annotation}"
-        return s
-
-
-class ToolResult(BaseModel):
-    content: list[ContentBlock]
-    structuredContent: dict[str, Any] | None = None
-    isError: bool = False
-    call_id: str | None = None
-
-    def _get_content_summary(self) -> str:
-        content_summary = ""
-        if self.content:
-            for block in self.content:
-                if isinstance(block, TextContent):
-                    text = block.text.strip()
-                    first_line = text.split("\n")[0] if "\n" in text else text
-                    content_summary = first_line
-                    break
-                elif isinstance(block, ImageContent):
-                    content_summary = "📷 Image"
-                    break
-
-        if not content_summary and self.structuredContent:
-            try:
-                content_summary = json.dumps(self.structuredContent, separators=(",", ":"))
-            except (TypeError, ValueError):
-                content_summary = str(self.structuredContent)
-
-        return content_summary
-
-    def __str__(self) -> str:
-        content_summary = self._get_content_summary()
-
-        if self.isError:
-            return f"✗ {content_summary}"
-        else:
-            return f"✓ {content_summary}"
-
-
-STEP_SCHEMA = "hud.step.v2"
-
-StepSource: TypeAlias = Literal["user", "agent", "tool", "task", "subagent", "system"]
+StepSource: TypeAlias = Literal["user", "agent", "tool", "task", "system"]
 SourceT_co = TypeVar("SourceT_co", covariant=True, default=StepSource)
 
 
@@ -164,7 +41,7 @@ class Step(BaseModel, Generic[SourceT_co]):
     """One ordered interaction unit in a task run — the shared skeleton."""
 
     # The platform's serializer registry dispatches on this tag.
-    schema_tag: ClassVar[str] = STEP_SCHEMA
+    schema_tag: ClassVar[str] = "hud.step.v2"
 
     step_id: int | None = None
     source: SourceT_co

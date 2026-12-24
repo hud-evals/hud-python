@@ -16,8 +16,9 @@ from hud.capabilities.rfb import (
     ScreenshotEncoding,
     WebPScreenshotEncoding,
 )
+from hud.types.content import ToolCall, ToolResult
 from hud.types.solution import ShellVariableName
-from hud.types.trace import Step, StepSource, ToolCall, ToolResult, Trace
+from hud.types.trace import Step, StepSource
 from hud.utils.serialization import json_safe_value
 
 FinishReason = Literal["stop", "length", "tool_calls", "refusal", "error"]
@@ -101,29 +102,6 @@ class NoopConfig(AgentConfig):
     """Calls no model, so ``model`` and ``model_name`` stay unset."""
 
 
-class Citation(BaseModel):
-    """A span of agent output linked to its source, normalized across providers."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    type: str = Field(
-        default="citation",
-        description="Citation kind: 'url_citation', 'file_citation', "
-        "'document_citation', 'grounding', or generic 'citation'",
-    )
-    text: str = Field(default="", description="The cited passage or annotated text span")
-    source: str = Field(default="", description="URL, file ID, or document identifier")
-    title: str | None = Field(default=None, description="Title of the source")
-    start_index: int | None = Field(
-        default=None,
-        description="Start character index in the agent's output text",
-    )
-    end_index: int | None = Field(
-        default=None,
-        description="End character index in the agent's output text",
-    )
-
-
 class Sample(BaseModel):
     """One generation's prompt and output tokens, recorded only by trainable backends."""
 
@@ -149,7 +127,6 @@ class AgentStep(Step[StepSource]):
     tool_calls: list[ToolCall] = Field(default_factory=list[ToolCall])
     finish_reason: FinishReason | None = None
     refusal: str | None = None
-    citations: list[Citation] = Field(default_factory=list[Citation])
     raw: Any | None = None
 
     model: str | None = None
@@ -167,10 +144,3 @@ class ToolStep(Step[StepSource]):
     source: StepSource = "tool"
     call: ToolCall | None = None
     result: ToolResult | None = None
-
-
-class SubagentStep(Step[StepSource]):
-    """A nested rollout's trace, embedded whole; its steps stream under their own trace id."""
-
-    source: StepSource = "subagent"
-    subagent: Trace

@@ -5,8 +5,8 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, final
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .capability import Capability
+from .content import PromptMessage, TextContent
 from .task import Task
-from .trace import PromptMessage, TextContent
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
