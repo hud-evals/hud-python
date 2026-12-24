@@ -1,11 +1,11 @@
 import asyncio
-import base64
 import contextlib
 import logging
+import re
 import secrets
 import shlex
 from abc import abstractmethod
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar, Literal, cast, final
 
@@ -15,6 +15,7 @@ from pydantic_core import PydanticUseDefault
 
 from hud.agents.base import Agent, ConfigT_co
 from hud.capabilities import Connection, MCPClient, RFBClient, SSHClient
+from hud.capabilities.ssh import powershell, powershell_quote
 from hud.settings import HudSettings
 from hud.telemetry.context import get_trace_headers
 from hud.types.capability import Capability
@@ -23,8 +24,8 @@ from hud.utils.platform import PlatformClient
 
 logger = logging.getLogger(__name__)
 
-WINDOWS_SHELLS = ("cmd", "powershell")
 PROCESS_CLOSE_TIMEOUT_S = 5.0
+MCP_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 @final
@@ -98,10 +99,9 @@ class CLIAgent(Agent[ConfigT_co]):
     ) -> None:
         endpoint = resolve_model_endpoint(shell, self.provider, gateway=self.config.gateway)
         connection = endpoint.connection if endpoint is not None else None
-        kind = shell.params.get("shell", "bash")
         async with SSHClient.open(shell) as ssh, contextlib.AsyncExitStack() as cleanup:
             executable = await resolve_executable(ssh, self.executable, self.managed_paths)
-            if connection is not None and kind not in WINDOWS_SHELLS:
+            if connection is not None and not ssh.is_windows:
                 head = await ssh.run(
                     f"head -c 2 -- {shlex.quote(executable)}", check=True, encoding=None
                 )
@@ -111,21 +111,20 @@ class CLIAgent(Agent[ConfigT_co]):
                         f"connection only reaches the launched process; put the native "
                         f"{self.executable} binary on PATH or provide the managed runtime bundle"
                     )
-            windows = kind in WINDOWS_SHELLS
             make = (
                 powershell(
                     "(New-Item -ItemType Directory -Path (Join-Path "
                     "([System.IO.Path]::GetTempPath()) "
                     "([System.IO.Path]::GetRandomFileName()))).FullName"
                 )
-                if windows
+                if ssh.is_windows
                 else "mktemp -d"
             )
             made = await ssh.run(make, check=True, encoding=None)
             run_dir = cast("bytes", made.stdout).decode().strip()
             remove = (
                 powershell(f"Remove-Item -Recurse -Force -LiteralPath {powershell_quote(run_dir)}")
-                if windows
+                if ssh.is_windows
                 else f"rm -rf -- {shlex.quote(run_dir)}"
             )
             cleanup.push_async_callback(ssh.run, remove, check=True)
@@ -216,7 +215,7 @@ async def resolve_executable(
     managed_paths: dict[str, str],
 ) -> str:
     """Resolve a CLI against the live SSH target: its runtime-bundle path, else its PATH."""
-    if ssh.capability.params.get("shell", "bash") in WINDOWS_SHELLS:
+    if ssh.is_windows:
         result = await ssh.run(
             powershell("[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture"),
             check=True,
@@ -272,13 +271,25 @@ def _normalize_arch(value: str) -> str:
     return normalized
 
 
-def powershell_quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
-def powershell(script: str) -> str:
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    return f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"
+def cli_command(
+    ssh: SSHClient, argv: Sequence[str], env: Mapping[str, str], *, stdin_path: str | None = None
+) -> str:
+    """The line that runs ``argv`` with ``env`` in the workspace's shell, for its exit status."""
+    if ssh.is_windows:
+        feed = (
+            f"Get-Content -Raw -Encoding UTF8 {powershell_quote(stdin_path)} | "
+            if stdin_path
+            else ""
+        )
+        statements = [
+            *(f"$env:{name}={powershell_quote(value)}" for name, value in env.items()),
+            f"{feed}& {' '.join(powershell_quote(arg) for arg in argv)}",
+            "exit $LASTEXITCODE",
+        ]
+        return powershell(";".join(statements))
+    assignments = " ".join(f"{name}={shlex.quote(value)}" for name, value in env.items())
+    feed = f" < {shlex.quote(stdin_path)}" if stdin_path else ""
+    return f'export PATH="$HOME/.local/bin:$PATH"; exec env {assignments} {shlex.join(argv)}{feed}'
 
 
 async def run_jsonl(

@@ -2,22 +2,13 @@ from __future__ import annotations
 
 import json
 import logging
-import re
-import shlex
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
 
-from hud.agents.cli import (
-    WINDOWS_SHELLS,
-    CLIAgent,
-    CLILaunch,
-    ModelEndpoint,
-    powershell,
-    powershell_quote,
-)
+from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint, cli_command
 from hud.agents.types import AgentStep, CodexCLIConfig, ToolStep
 from hud.telemetry.context import get_trace_headers
 from hud.types.content import TextContent, ToolCall, ToolResult
@@ -33,8 +24,6 @@ if TYPE_CHECKING:
     from hud.types.trace import Run
 
 logger = logging.getLogger(__name__)
-
-_CODEX_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _toml_table(values: dict[str, str]) -> str:
@@ -259,7 +248,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                     f"{capability.params['transport']!r}; "
                     "codex exec reaches only streamable-HTTP MCP servers"
                 )
-            if not _CODEX_SERVER_NAME.fullmatch(capability.name):
+            if not MCP_SERVER_NAME.fullmatch(capability.name):
                 raise ValueError(
                     f"MCP server name {capability.name!r} cannot be a codex config key; "
                     "use letters, digits, '_' and '-'"
@@ -300,21 +289,6 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                 args.extend(["-c", f"model_providers.inference.http_headers={headers}"])
 
         args.append("-")
-        if ssh.capability.params.get("shell", "bash") in WINDOWS_SHELLS:
-            invocation = (
-                f"& {powershell_quote(executable)} "
-                f"{' '.join(powershell_quote(arg) for arg in args[1:])}; "
-                "$exitCode=$LASTEXITCODE"
-            )
-            statements = [
-                *(f"$env:{key}={powershell_quote(value)}" for key, value in env.items()),
-                invocation,
-            ]
-            command = powershell(";".join([*statements, "exit $exitCode"]))
-        else:
-            env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
-            cli = " ".join(shlex.quote(arg) for arg in args)
-            command = f'export PATH="$HOME/.local/bin:$PATH"; exec env {env_prefix} {cli}'
-
         events = CodexEvents(run, model=self.config.model, started_at=datetime.now(UTC))
+        command = cli_command(ssh, args, env)
         yield CLILaunch(command, prompt, events.consume, events.finish)

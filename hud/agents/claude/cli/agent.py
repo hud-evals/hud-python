@@ -1,22 +1,14 @@
 from __future__ import annotations
 
 import json
-import shlex
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
 
-from hud.agents.cli import (
-    WINDOWS_SHELLS,
-    CLIAgent,
-    CLILaunch,
-    ModelEndpoint,
-    powershell,
-    powershell_quote,
-)
-from hud.agents.computer import mcp as computer_mcp
+from hud.agents.cli import CLIAgent, CLILaunch, ModelEndpoint, cli_command
+from hud.agents.computer import bridge_computer_mcp
 from hud.agents.types import ClaudeCLIConfig
 from hud.telemetry.context import get_trace_headers
 
@@ -56,38 +48,26 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
     ) -> AsyncGenerator[CLILaunch]:
-        shell = ssh.capability.params.get("shell", "bash")
-        windows = shell in WINDOWS_SHELLS
-        separator = "\\" if windows else "/"
+        separator = "\\" if ssh.is_windows else "/"
         mcp_config_path, input_path = (
             f"{run_dir}{separator}{name}" for name in ("mcp.json", "input.jsonl")
         )
         async with AsyncExitStack() as resources:
             mcp_servers: dict[str, dict[str, Any]] = {}
-            for capability in (*tools, *screens):
-                if capability.protocol == "mcp":
-                    name = capability.name
-                    headers = get_trace_headers()
-                    if token := capability.params.get("auth_token"):
-                        headers["Authorization"] = f"Bearer {token}"
-                    server: dict[str, Any] = {
-                        "type": _MCP_SERVER_TYPES[capability.params["transport"]],
-                        "url": capability.env_url,
-                        "headers": headers,
-                    }
-                else:
-                    name = (
-                        "computer-use" if len(screens) == 1 else f"computer-use-{capability.name}"
-                    )
-                    server = await resources.enter_async_context(
-                        computer_mcp.bridge_computer_mcp(
-                            ssh,
-                            capability,
-                            self.config.screenshot_encoding,
-                            shell=shell,
-                        )
-                    )
-                mcp_servers[name] = server
+            for tool in tools:
+                headers = get_trace_headers()
+                if token := tool.params.get("auth_token"):
+                    headers["Authorization"] = f"Bearer {token}"
+                mcp_servers[tool.name] = {
+                    "type": _MCP_SERVER_TYPES[tool.params["transport"]],
+                    "url": tool.env_url,
+                    "headers": headers,
+                }
+            for screen in screens:
+                name = "computer-use" if len(screens) == 1 else f"computer-use-{screen.name}"
+                mcp_servers[name] = await resources.enter_async_context(
+                    bridge_computer_mcp(ssh, screen, self.config.screenshot_encoding)
+                )
 
             env: dict[str, str] = {
                 "ANTHROPIC_MODEL": self.config.model,
@@ -111,6 +91,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
             env.update(self.config.env)
 
             args = [
+                executable,
                 "--verbose",
                 "--input-format=stream-json",
                 "--output-format=stream-json",
@@ -122,30 +103,12 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 args.extend(["--effort", self.config.reasoning_effort])
             if self.config.system_prompt:
                 args.extend(["--system-prompt", self.config.system_prompt])
-            for tool in self.config.allowed_tools:
-                args.extend(["--allowedTools", tool])
-            for tool in self.config.disallowed_tools:
-                args.extend(["--disallowedTools", tool])
+            for allowed in self.config.allowed_tools:
+                args.extend(["--allowedTools", allowed])
+            for disallowed in self.config.disallowed_tools:
+                args.extend(["--disallowedTools", disallowed])
             if mcp_servers:
                 args.extend(["--mcp-config", mcp_config_path])
-
-            if windows:
-                invocation = (
-                    f"Get-Content -Raw -Encoding UTF8 {powershell_quote(input_path)}"
-                    f" | & {powershell_quote(executable)} "
-                    f"{' '.join(powershell_quote(arg) for arg in args)}"
-                )
-                statements = [
-                    *(f"$env:{key}={powershell_quote(value)}" for key, value in env.items()),
-                    f"{invocation}; $exitCode=$LASTEXITCODE",
-                ]
-                command = powershell(";".join([*statements, "exit $exitCode"]))
-            else:
-                env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
-                cli = " ".join(shlex.quote(arg) for arg in [executable, *args])
-                statements = ['export PATH="$HOME/.local/bin:$PATH"']
-                statements.append(f"exec env {env_prefix} {cli}")
-                command = "; ".join(statements)
 
             input_text = (
                 json.dumps(
@@ -163,8 +126,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 await ssh.write_text(
                     mcp_config_path, json.dumps({"mcpServers": mcp_servers}, indent=2)
                 )
-            if windows:
-                await ssh.write_text(input_path, input_text)
-
+            await ssh.write_text(input_path, input_text)
+            command = cli_command(ssh, args, env, stdin_path=input_path)
             events = ClaudeEvents(run, started_at=datetime.now(UTC))
-            yield CLILaunch(command, None if windows else input_text, events.consume, events.finish)
+            yield CLILaunch(command, None, events.consume, events.finish)

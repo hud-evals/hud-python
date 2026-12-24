@@ -10,13 +10,9 @@ from hud.utils.gateway import resolve_gateway_model
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
-    from typing import TypeAlias
-
     from hud.agents.claude.cli.agent import ClaudeCLIAgent
     from hud.agents.codex.agent import CodexCLIAgent
     from hud.agents.pi.agent import PiAgent
-
-    GatewayAgent: TypeAlias = ClaudeCLIAgent | CodexCLIAgent | PiAgent
 
 
 class AgentType(StrEnum):
@@ -79,7 +75,7 @@ _NO_GEMINI_AGENT = (
 )
 
 
-def create_agent(model: str, **kwargs: Any) -> GatewayAgent:
+def create_agent(model: str, **kwargs: Any) -> ClaudeCLIAgent | CodexCLIAgent | PiAgent:
     """Create an agent routed through the HUD gateway; requires ``HUD_API_KEY``."""
     PlatformClient.from_settings().require_key()
 
@@ -95,7 +91,7 @@ def create_agent(model: str, **kwargs: Any) -> GatewayAgent:
         agent_type = AgentType(entry.sdk_agent_type)
         kwargs.setdefault("model", entry.model_name)
     kwargs["gateway"] = True
-    return cast("GatewayAgent", agent_type.cls.load(kwargs))
+    return cast("ClaudeCLIAgent | CodexCLIAgent | PiAgent", agent_type.cls.load(kwargs))
 
 
 _LAZY_EXPORTS = {

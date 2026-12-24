@@ -7,7 +7,6 @@ from typing import (
     Any,
     ClassVar,
     Generic,
-    NamedTuple,
     Self,
     TypeAlias,
     cast,
@@ -60,15 +59,9 @@ class Agent(ABC, Generic[ConfigT_co]):
         return cls(cast("ConfigT_co", cls.config_cls.model_validate(data)))
 
 
-class _Parameter(NamedTuple):
-    name: str
-    hint: object
-    kind: type[Capability] | None
-
-
-def _parameters(agent: type[Agent]) -> list[_Parameter]:
+def _parameters(agent: type[Agent]) -> list[tuple[str, object, type[Capability] | None]]:
     hints = get_type_hints(agent.__call__, localns={"Run": Run})
-    parameters: list[_Parameter] = []
+    parameters: list[tuple[str, object, type[Capability] | None]] = []
     for name, parameter in list(inspect.signature(agent.__call__).parameters.items())[2:]:
         if parameter.kind not in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY):
             raise TypeError(
@@ -84,7 +77,7 @@ def _parameters(agent: type[Agent]) -> list[_Parameter]:
                 "list[PromptMessage], Capability[Client], Capability[Client] | None "
                 "or list[Capability[Client]]"
             )
-        parameters.append(_Parameter(name, hint, kind))
+        parameters.append((name, hint, kind))
     return parameters
 
 

@@ -11,11 +11,7 @@ from pydantic import (
     model_validator,
 )
 
-from hud.capabilities.rfb import (
-    PngScreenshotEncoding,
-    ScreenshotEncoding,
-    WebPScreenshotEncoding,
-)
+from hud.capabilities.rfb import ScreenshotEncoding
 from hud.types.content import ToolCall, ToolResult
 from hud.types.solution import ShellVariableName
 from hud.types.trace import Step, StepSource
@@ -46,7 +42,7 @@ class ClaudeCLIConfig(AgentConfig):
     permission_mode: str = "bypassPermissions"
     reasoning_effort: ClaudeEffort | None = None
     env: dict[ShellVariableName, str] = Field(default_factory=dict)
-    screenshot_encoding: ScreenshotEncoding = Field(default_factory=WebPScreenshotEncoding)
+    screenshot_encoding: ScreenshotEncoding = ScreenshotEncoding()
     allowed_tools: list[str] = Field(
         default_factory=lambda: [
             "Read",
@@ -81,7 +77,7 @@ class PiConfig(AgentConfig):
     checkpoint: str | None = None
     model_info: dict[str, Any] = Field(default_factory=dict)
     extensions: dict[PiExtensionFile, str] = Field(default_factory=dict)
-    screenshot_encoding: ScreenshotEncoding = Field(default_factory=PngScreenshotEncoding)
+    screenshot_encoding: ScreenshotEncoding = ScreenshotEncoding(mime_type="image/png")
 
     @model_validator(mode="after")
     def _check_token_ids(self) -> Self:

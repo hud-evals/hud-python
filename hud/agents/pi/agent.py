@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import shlex
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
@@ -10,13 +9,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
 
-from hud.agents.cli import (
-    WINDOWS_SHELLS,
-    CLIAgent,
-    CLILaunch,
-    ModelEndpoint,
-)
-from hud.agents.computer import mcp as computer_mcp
+from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint, cli_command
+from hud.agents.computer import bridge_computer_mcp
 from hud.agents.types import AgentStep, FinishReason, PiConfig, ToolStep, Usage
 from hud.telemetry.context import get_trace_headers
 from hud.types.content import ContentBlock, ImageContent, TextContent, ToolCall, ToolResult
@@ -33,9 +27,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_PI_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
-
-
 _FINISH_REASONS: dict[str, FinishReason] = {
     "stop": "stop",
     "length": "length",
@@ -43,12 +34,6 @@ _FINISH_REASONS: dict[str, FinishReason] = {
     "error": "error",
     "aborted": "error",
 }
-
-
-def _finish_reason(stop_reason: str) -> FinishReason:
-    if stop_reason not in _FINISH_REASONS:
-        raise ValueError(f"pi reported an unknown stopReason {stop_reason!r}")
-    return _FINISH_REASONS[stop_reason]
 
 
 class PiEvents:
@@ -127,13 +112,15 @@ class PiEvents:
                     )
         usage = message["usage"]
         stop_reason = message["stopReason"]
+        if stop_reason not in _FINISH_REASONS:
+            raise ValueError(f"pi reported an unknown stopReason {stop_reason!r}")
         content = "".join(texts) or None
         self.run.record(
             AgentStep(
                 content=content,
                 reasoning="\n".join(thoughts) or None,
                 tool_calls=calls,
-                finish_reason=_finish_reason(stop_reason),
+                finish_reason=_FINISH_REASONS[stop_reason],
                 model=message.get("responseModel") or message["model"],
                 usage=Usage(
                     prompt_tokens=usage["input"] + usage["cacheRead"] + usage["cacheWrite"],
@@ -199,9 +186,9 @@ class PiAgent(CLIAgent[PiConfig]):
                 "pi needs a model endpoint: set HUD_API_KEY to use the HUD gateway, or "
                 "OPENAI_API_KEY (with OPENAI_BASE_URL) for an OpenAI-compatible endpoint"
             )
-        if (shell := ssh.capability.params.get("shell", "bash")) in WINDOWS_SHELLS:
-            raise RuntimeError(f"pi runs only in POSIX workspaces, not a {shell} shell")
-        env = {"INFERENCE_API_KEY": endpoint.key}
+        if ssh.is_windows:
+            raise RuntimeError("pi runs only in POSIX workspaces, not a Windows shell")
+        env = {"PI_CODING_AGENT_DIR": run_dir, "INFERENCE_API_KEY": endpoint.key}
         model: dict[str, Any] = {**self.config.model_info, "id": self.config.model}
         if body := self.config.request_body:
             model["samplingParams"] = body
@@ -233,65 +220,49 @@ class PiAgent(CLIAgent[PiConfig]):
             "--model",
             self.config.model,
         ]
-        cli = " ".join(shlex.quote(arg) for arg in args)
         if self.config.system_prompt is not None:
             # Passed as a file: Pi reads a value that names an existing file as that file.
             files["system.md"] = self.config.system_prompt
-            cli += ' --append-system-prompt "$pi_home/system.md"'
+            args.extend(["--append-system-prompt", f"{run_dir}/system.md"])
         files.update(
             {f"extensions/{name}": source for name, source in self.config.extensions.items()}
         )
 
         async with AsyncExitStack() as bridges:
             mcp_servers: dict[str, dict[str, Any]] = {}
-            for capability in (*tools, *screens):
-                if capability.protocol == "mcp":
-                    name = capability.name
-                    if capability.params.get("transport") != "streamable-http":
-                        raise ValueError(
-                            f"MCP server {name!r} uses transport "
-                            f"{capability.params.get('transport')!r}; "
-                            "pi reaches only streamable-HTTP MCP servers"
-                        )
-                    headers = get_trace_headers()
-                    if token := capability.params.get("auth_token"):
-                        variable = f"MCP_TOKEN_{len(mcp_servers)}"
-                        env[variable] = token
-                        headers["Authorization"] = f"Bearer ${{{variable}}}"
-                    server: dict[str, Any] = {"url": capability.env_url, "headers": headers}
-                else:
-                    name = (
-                        "computer-use" if len(screens) == 1 else f"computer-use-{capability.name}"
+            for tool in tools:
+                if (transport := tool.params["transport"]) != "streamable-http":
+                    raise ValueError(
+                        f"MCP server {tool.name!r} uses transport {transport!r}; "
+                        "pi reaches only streamable-HTTP MCP servers"
                     )
-                    server = await bridges.enter_async_context(
-                        computer_mcp.bridge_computer_mcp(
-                            ssh,
-                            capability,
-                            self.config.screenshot_encoding,
-                            shell=shell,
-                        )
-                    )
-                if not _PI_SERVER_NAME.fullmatch(name):
+                headers = get_trace_headers()
+                if token := tool.params.get("auth_token"):
+                    variable = f"MCP_TOKEN_{len(mcp_servers)}"
+                    env[variable] = token
+                    headers["Authorization"] = f"Bearer ${{{variable}}}"
+                mcp_servers[tool.name] = {"url": tool.env_url, "headers": headers}
+            for screen in screens:
+                name = "computer-use" if len(screens) == 1 else f"computer-use-{screen.name}"
+                mcp_servers[name] = await bridges.enter_async_context(
+                    bridge_computer_mcp(ssh, screen, self.config.screenshot_encoding)
+                )
+            for name, server in mcp_servers.items():
+                if not MCP_SERVER_NAME.fullmatch(name):
                     raise ValueError(
                         f"MCP server name {name!r} is not a pi server name; "
                         "use letters, digits, '_' and '-'"
                     )
-                mcp_servers[name] = {**server, "exposure": "direct"}
+                server["exposure"] = "direct"
             if mcp_servers:
                 files["mcp.json"] = json.dumps({"mcpServers": mcp_servers})
 
-            statements = [
-                f"pi_home={shlex.quote(run_dir)}",
-                'export PI_CODING_AGENT_DIR="$pi_home"',
-            ]
-            statements.append('mkdir "$pi_home/extensions"')
-            statements.extend(
-                f'printf %s {shlex.quote(body)} > "$pi_home/{name}"' for name, body in files.items()
+            writes = [f"mkdir {shlex.quote(f'{run_dir}/extensions')}"]
+            writes.extend(
+                f"printf %s {shlex.quote(body)} > {shlex.quote(f'{run_dir}/{name}')}"
+                for name, body in files.items()
             )
-            statements.append('export PATH="$HOME/.local/bin:$PATH"')
-            env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
-            statements.append(f"exec env {env_prefix} {cli}")
-            command = "; ".join(statements)
+            command = "; ".join([*writes, cli_command(ssh, args, env)])
 
             events = PiEvents(run, started_at=datetime.now(UTC))
             yield CLILaunch(command, prompt, events.consume, events.finish)

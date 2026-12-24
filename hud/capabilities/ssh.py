@@ -109,7 +109,7 @@ class SSHClient(CapabilityClient):
         except SSHConnectionError:
             raise
         except (OSError, asyncssh.Error) as exc:
-            if _is_closed(self._conn):
+            if self._conn.is_closed():
                 raise SSHConnectionError("SSH connection lost while opening the session") from exc
             raise
 
@@ -151,20 +151,20 @@ class SSHClient(CapabilityClient):
         except SSHConnectionError:
             raise
         except (OSError, asyncssh.Error) as exc:
-            if conn is not None and _is_closed(conn):
+            if conn is not None and conn.is_closed():
                 raise SSHConnectionError("SSH connection lost during operation") from exc
             raise
 
     async def _connection(self) -> asyncssh.SSHClientConnection:
         if self._closing:
             raise SSHConnectionError("SSH client is closed")
-        if not _is_closed(self._conn):
+        if not self._conn.is_closed():
             return self._conn
 
         async with self._reconnect_lock:
             if self._closing:
                 raise SSHConnectionError("SSH client is closed")
-            if not _is_closed(self._conn):
+            if not self._conn.is_closed():
                 return self._conn
 
             last_error: Exception | None = None
@@ -191,14 +191,14 @@ class SSHClient(CapabilityClient):
             ) from last_error
 
     async def read_text(self, path: str, *, timeout_s: float | None = None) -> str:
-        return _decode(await self.read_bytes(path, timeout_s=timeout_s))
+        return (await self.read_bytes(path, timeout_s=timeout_s)).decode("utf-8", errors="replace")
 
     async def read_bytes(self, path: str, *, timeout_s: float | None = None) -> bytes:
-        if self._is_windows:
-            quoted = _powershell_quote(path)
+        if self.is_windows:
+            quoted = powershell_quote(path)
             script = f"[Convert]::ToBase64String([IO.File]::ReadAllBytes({quoted}))"
-            result = await self.run(_powershell(script), check=True, timeout=timeout_s)
-            return base64.b64decode(_stdout(result))
+            result = await self.run(powershell(script), check=True, timeout=timeout_s)
+            return base64.b64decode(cast("str", result.stdout))
         result = await self.run(
             f"cat -- {shlex.quote(path)}",
             check=True,
@@ -215,16 +215,16 @@ class SSHClient(CapabilityClient):
         timeout_s: float | None = None,
     ) -> None:
         """Write UTF-8 text through the exec channel without command interpolation."""
-        if self._is_windows:
+        if self.is_windows:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + timeout_s if timeout_s is not None else None
 
             def remaining_timeout() -> float | None:
                 return None if deadline is None else max(0.0, deadline - loop.time())
 
-            quoted = _powershell_quote(path)
+            quoted = powershell_quote(path)
             truncate = f"[IO.File]::WriteAllBytes({quoted},[byte[]]@())"
-            await self.run(_powershell(truncate), check=True, timeout=remaining_timeout())
+            await self.run(powershell(truncate), check=True, timeout=remaining_timeout())
             raw = content.encode("utf-8")
             for offset in range(0, len(raw), 6144):
                 payload = base64.b64encode(raw[offset : offset + 6144]).decode("ascii")
@@ -234,7 +234,7 @@ class SSHClient(CapabilityClient):
                     "[IO.FileAccess]::Write,[IO.FileShare]::Read);"
                     "try{$f.Write($b,0,$b.Length)}finally{$f.Dispose()}"
                 )
-                await self.run(_powershell(script), check=True, timeout=remaining_timeout())
+                await self.run(powershell(script), check=True, timeout=remaining_timeout())
             return
         run_kwargs: dict[str, Any] = {"input": content}
         if not content:
@@ -243,18 +243,16 @@ class SSHClient(CapabilityClient):
         await self.run(f"cat > {shlex.quote(path)}", check=True, timeout=timeout_s, **run_kwargs)
 
     async def listdir(self, path: str, *, timeout_s: float | None = None) -> list[str]:
-        if self._is_windows:
-            script = f"Get-ChildItem -Force -Name -LiteralPath {_powershell_quote(path)}"
-            result = await self.run(_powershell(script), check=True, timeout=timeout_s)
-            listing = _stdout(result)
+        if self.is_windows:
+            script = f"Get-ChildItem -Force -Name -LiteralPath {powershell_quote(path)}"
+            command = powershell(script)
         else:
             command = f"ls -1A -- {shlex.quote(path)}"
-            result = await self.run(command, check=True, encoding=None, timeout=timeout_s)
-            listing = _decode(result.stdout)
-        return sorted(line for line in listing.splitlines() if line not in (".", ".."))
+        result = await self.run(command, check=True, encoding="utf-8", timeout=timeout_s)
+        return sorted(cast("str", result.stdout).splitlines())
 
     @property
-    def _is_windows(self) -> bool:
+    def is_windows(self) -> bool:
         return self.capability.params.get("shell") in ("cmd", "powershell")
 
     async def close(self) -> None:
@@ -264,24 +262,10 @@ class SSHClient(CapabilityClient):
             await self._conn.wait_closed()
 
 
-def _is_closed(conn: asyncssh.SSHClientConnection) -> bool:
-    return conn.is_closed()
-
-
-def _powershell(script: str) -> str:
+def powershell(script: str) -> str:
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     return f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"
 
 
-def _stdout(result: asyncssh.SSHCompletedProcess) -> str:
-    return result.stdout if isinstance(result.stdout, str) else ""
-
-
-def _decode(raw: object) -> str:
-    if isinstance(raw, bytes):
-        return raw.decode("utf-8", errors="replace")
-    return raw if isinstance(raw, str) else ""
-
-
-def _powershell_quote(value: str) -> str:
+def powershell_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"

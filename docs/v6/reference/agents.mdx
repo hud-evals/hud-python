@@ -108,7 +108,7 @@ workspace, CLI or key, so `hud eval tasks.py noop` runs signed out.
 ## Create agent
 
 ```python
-create_agent(model: str, **kwargs) -> GatewayAgent
+create_agent(model: str, **kwargs) -> ClaudeCLIAgent | CodexCLIAgent | PiAgent
 ```
 
 `create_agent` resolves `model` to an agent type and returns that agent routed through the **HUD

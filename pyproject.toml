@@ -136,8 +136,7 @@ lint.ignore = [
 [tool.ruff.lint.extend-per-file-ignores]
 "**/tests/**/*.py" = ["PYI", "B", "S", "ANN"]
 "hud/cli/*.py" = ["TC003"]
-# Imports inside functions: optional extras and provider SDKs load where they are used, and
-# imports that would close a cycle (hud.types with hud.agents, hud.environment with hud.eval).
+# Imports inside functions: optional extras and provider SDKs load where they are used.
 "hud/runtimes/modal.py" = ["PLC0415"]
 "tests/conftest.py" = ["PLC0415"]
 "tests/runtimes/test_runtimes.py" = ["PLC0415"]
@@ -159,7 +158,7 @@ docstring-code-format = true
 extend-immutable-calls = ["typer.Argument", "typer.Option"]
 
 [tool.ruff.lint.flake8-type-checking]
-runtime-evaluated-base-classes = ["pydantic.BaseModel", "fastmcp.tools.Tool"]
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "hud.settings.HudSettings", "fastmcp.tools.Tool"]
 runtime-evaluated-decorators = ["pydantic.dataclasses.dataclass"]
 
 [tool.ty.src]
