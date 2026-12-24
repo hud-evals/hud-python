@@ -24,7 +24,7 @@ from hud.utils.platform import PlatformClient
 from .hosted import hosted_rollout
 from .job import Job, job_enter
 from .platform_row import PlatformRow
-from .run import rollout, timed
+from .run import configured, rollout, timed
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable, Iterator
@@ -184,6 +184,8 @@ class Taskset:
             raise ValueError("group must be >= 1")
 
         rows = Taskset(self.name, [timed(task, agent_timeout, rollout_timeout) for task in self])
+        for row in rows:
+            configured(agent, row)
         if isinstance(runtime, HostedRuntime):
             starts = [
                 functools.partial(hosted_rollout, runtime, row, agent) for row in hud_rows(rows)

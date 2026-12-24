@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 from pydantic import AliasChoices, BaseModel, Field, JsonValue
 
 from hud.environment.task import HudTask
 from hud.runtimes.compose import inline_compose
+from hud.types.agent import AgentConfig
 from hud.types.runtime import RuntimeConfig
 from hud.types.solution import Solution
 
@@ -20,7 +21,7 @@ class PlatformRow(BaseModel):
     id: str = Field(validation_alias=AliasChoices("id", "scenario"))
     slug: str = Field(validation_alias=AliasChoices("slug", "name"))
     args: dict[str, Any] = {}
-    agent_config: dict[str, Any] | None = None
+    agent_config: dict[str, JsonValue] | None = None
     columns: dict[str, JsonValue] | None = None
     runtime_config: dict[str, Any] | None = None
     validation: list[dict[str, JsonValue]] | None = None
@@ -29,7 +30,9 @@ class PlatformRow(BaseModel):
     @classmethod
     def of(cls, task: HudTask) -> PlatformRow:
         """``task`` in the platform's fields; its solution is its one ``validation`` entry."""
-        settings = {**(task.agent_config or {})}
+        settings: dict[str, JsonValue] = {}
+        if task.agent_config is not None:
+            settings = task.agent_config.model_dump(mode="json", exclude_unset=True)
         if task.timeout is not None:
             settings["timeout_seconds"] = task.timeout
         return cls(
@@ -65,8 +68,8 @@ class PlatformRow(BaseModel):
             id=self.id,
             slug=self.slug,
             args=self.args,
-            timeout=timeout,
-            agent_config=settings or None,
+            timeout=cast("float | None", timeout),
+            agent_config=AgentConfig.model_validate(settings) if settings else None,
             metadata=self.columns or {},
             runtime_config=None
             if self.runtime_config is None

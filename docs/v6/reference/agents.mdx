@@ -160,8 +160,17 @@ filling `run.trace` in place; the graded answer is `run.trace.content`. An agent
 everything comes from `run` - so one instance drives many concurrent rollouts.
 
 Every agent also carries a config as `agent.config`, typed by its parameter: `Agent[CodexCLIConfig]`.
-`model` and `model_name` default to `None`, and the configs of
-agents that call a model set both; with no `model`, the trace records none. `agent.dump()` serializes that config to JSON and
+Each config extends the one above it:
+
+| Config | Adds | For |
+|--------|------|-----|
+| `AgentConfig` (`hud.types`) | nothing; subclass it for your own | any agent, such as a script or a trained policy |
+| `LLMConfig` (`hud.agents.types`) | `model`, `gateway` | an agent that calls a language model |
+
+A task can carry settings too, in its [`agent_config`](/v6/reference/tasks). The agent that runs it
+puts them over its own with `with_overrides`, and refuses one it does not have before anything runs.
+
+An `LLMConfig` agent's `model` is recorded on its traces. `agent.dump()` serializes that config to JSON and
 `AgentClass.load(data)` rebuilds the agent from it; [`HostedRuntime`](/v6/reference/runtime#hostedruntime)
 sends the registered agent type plus `dump()`. A subclass that overrides `__init__` calls
 `super().__init__(config)`.

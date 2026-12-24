@@ -13,15 +13,19 @@ from typing import ClassVar, Literal, cast, final
 import asyncssh
 from pydantic import Field, field_validator
 from pydantic_core import PydanticUseDefault
+from typing_extensions import TypeVar
 
+from hud.agents.types import LLMConfig
 from hud.capabilities import Connection, MCPClient, RFBClient, SSHClient
 from hud.capabilities.ssh import powershell, powershell_quote
 from hud.settings import HudSettings
 from hud.telemetry.context import get_trace_headers
-from hud.types.agent import Agent, ConfigT_co
+from hud.types.agent import Agent
 from hud.types.capability import Capability
 from hud.types.trace import Run
 from hud.utils.platform import PlatformClient
+
+LLMConfigT_co = TypeVar("LLMConfigT_co", bound=LLMConfig, covariant=True, default=LLMConfig)
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +88,7 @@ class CLILaunch:
     finish: Callable[[int, str], None]
 
 
-class CLIAgent(Agent[ConfigT_co]):
+class CLIAgent(Agent[LLMConfigT_co]):
     """Runs a coding CLI in the environment's workspace; each CLI supplies its ``launch``."""
 
     provider: ClassVar[Literal["anthropic", "openai"]]

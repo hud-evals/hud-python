@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Self
 
-from pydantic import BaseModel, Field, JsonValue, model_validator
+from pydantic import BaseModel, Field, JsonValue, field_serializer, model_validator
 
+from .agent import AgentConfig
 from .runtime import RuntimeConfig
 from .solution import Solution
 
@@ -20,11 +21,15 @@ class Task(BaseModel, ABC, frozen=True, extra="forbid"):
 
     slug: str
     timeout: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    agent_config: dict[str, Any] | None = None
+    agent_config: AgentConfig | None = None
     metadata: dict[str, JsonValue] = {}
     runtime_config: RuntimeConfig | None = None
     solution: Solution | None = None
     verifier: Task | None = None
+
+    @field_serializer("agent_config")
+    def _only_overrides(self, value: AgentConfig | None) -> dict[str, JsonValue] | None:
+        return None if value is None else value.model_dump(mode="json", exclude_unset=True)
 
     @classmethod
     @abstractmethod

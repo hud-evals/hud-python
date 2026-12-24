@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import functools
 import logging
 import math
@@ -10,6 +11,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from hud.agents.types import LLMConfig
 from hud.telemetry.exporter import export
 from hud.types.agent import call_arguments
 from hud.types.grade import Grade
@@ -85,6 +87,19 @@ async def _placed(runtime: Provider, task: Task) -> AsyncGenerator[Runtime]:
             raise
 
 
+def configured(agent: Agent, task: Task) -> Agent:
+    """``agent`` with the settings ``task``'s row carries on top of its own."""
+    if task.agent_config is None:
+        return agent
+    try:
+        config = agent.config.with_overrides(task.agent_config)
+    except ValueError as exc:
+        raise ValueError(f"task {task.slug!r} sets agent_config: {exc}") from exc
+    agent = copy.copy(agent)
+    agent.config = config
+    return agent
+
+
 async def rollout(
     task: Task,
     agent: Agent,
@@ -97,6 +112,7 @@ async def rollout(
     rollout_timeout: float | None = None,
 ) -> Trace:
     """Run ``task`` once with ``agent`` on the runtime ``runtime`` provides; return its trace."""
+    agent = configured(agent, task)
     task = timed(task, agent_timeout, rollout_timeout)
     if job_id is None:
         job_id = uuid.uuid4().hex
@@ -186,7 +202,8 @@ async def rollout(
                         await _grade(run, session, separate, phase)
                     phase = "cleanup"
 
-    async with reporting(trace, model=agent.config.model):
+    model = agent.config.model if isinstance(agent.config, LLMConfig) else None
+    async with reporting(trace, model=model):
         driver = asyncio.create_task(run_task())
         try:
             # Unlike awaiting it, asyncio.wait leaves the driver running if this is cancelled.

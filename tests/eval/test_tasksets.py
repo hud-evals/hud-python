@@ -172,7 +172,9 @@ def test_a_platform_taskset_loads_by_name_or_id(
         ("sum-a", "sheets", "sum", {"cell": "A1"}),
         ("sum-b", "sheets", "sum", {}),
     ]
-    assert loaded["sum-b"].agent_config == {"system_prompt": "Be brief.", "max_steps": 5}
+    config = loaded["sum-b"].agent_config
+    assert config is not None
+    assert config.model_dump() == {"system_prompt": "Be brief.", "max_steps": 5}
     assert (loaded["sum-a"].timeout, loaded["sum-b"].timeout) == (None, 45)
 
 

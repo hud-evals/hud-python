@@ -4,7 +4,13 @@ from enum import StrEnum
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
-from hud.agents.types import ClaudeCLIConfig, CodexCLIConfig, NoopConfig, PiConfig
+from hud.agents.types import (
+    ClaudeCLIConfig,
+    CodexCLIConfig,
+    LLMConfig,
+    NoopConfig,
+    PiConfig,
+)
 from hud.utils.gateway import resolve_gateway_model
 from hud.utils.platform import PlatformClient
 
@@ -12,7 +18,7 @@ if TYPE_CHECKING:
     from hud.agents.claude.cli.agent import ClaudeCLIAgent
     from hud.agents.codex.agent import CodexCLIAgent
     from hud.agents.pi.agent import PiAgent
-    from hud.types.agent import Agent, AgentConfig
+    from hud.types.agent import Agent
 
 
 class AgentType(StrEnum):
@@ -46,7 +52,7 @@ class AgentType(StrEnum):
         return cast("type[Agent]", __getattr__(name))
 
     @property
-    def config_cls(self) -> type[AgentConfig]:
+    def config_cls(self) -> type[LLMConfig]:
         """The agent's config class, without importing the agent."""
         match self:
             case AgentType.CLAUDE | AgentType.CLAUDE_CLI:

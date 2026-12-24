@@ -7,7 +7,8 @@ from browser_use import Browser, ChatAnthropic
 
 from hud import Agent, Run
 from hud.capabilities import CapabilityClient
-from hud.types import AgentConfig, AgentStep, Capability
+from hud.agents.types import LLMConfig
+from hud.types import AgentStep, Capability
 
 
 class BrowserCDP(CapabilityClient):
@@ -29,7 +30,7 @@ class BrowserCDP(CapabilityClient):
         await self.browser.stop()
 
 
-class BrowserUseConfig(AgentConfig):
+class BrowserUseConfig(LLMConfig):
     model: str = "claude-sonnet-4-5"
     max_steps: int = 25
 
@@ -38,6 +39,8 @@ class BrowserUseAgent(Agent[BrowserUseConfig]):
     config_cls = BrowserUseConfig
 
     async def __call__(self, run: Run, task: str, browser: Capability[BrowserCDP]) -> None:
+        if self.config.gateway:
+            raise ValueError("this agent calls Anthropic with ANTHROPIC_API_KEY; drop gateway")
         llm = ChatAnthropic(model=self.config.model, api_key=os.environ["ANTHROPIC_API_KEY"])
         async with BrowserCDP.open(browser) as cdp:
             history = await BrowserUse(task=task, llm=llm, browser=cdp.browser).run(

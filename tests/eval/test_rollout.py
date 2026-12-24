@@ -3,14 +3,18 @@ import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, ClassVar, Self
 
 import pytest
 
-from hud import Agent, Environment, HudTask, Run, Setup, Task, rollout
+from hud import Agent, Environment, HudTask, Run, Setup, Task, Taskset, rollout
+from hud.agents.noop import NoopAgent
+from hud.agents.types import LLMConfig
 from hud.capabilities import CapabilityClient
 from hud.runtimes import LocalRuntime
 from hud.types import (
+    AgentConfig,
     Capability,
     ImageContent,
     PromptMessage,
@@ -361,6 +365,56 @@ async def test_the_agent_timeout_stops_the_agent_and_still_grades(
     assert trace.error is not None
     assert "agent timed out" in trace.error
     assert given == [0.3]
+
+
+async def test_a_saved_rows_settings_go_over_the_agents_for_that_row_only(tmp_path: Path) -> None:
+    class PolicyConfig(AgentConfig):
+        checkpoint: str
+        temperature: float = 0.0
+
+    seen: dict[str, PolicyConfig] = {}
+
+    class Policy(Agent[PolicyConfig]):
+        config_cls = PolicyConfig
+
+        async def __call__(self, run: Run) -> None:
+            seen[run.trace.slug or ""] = self.config
+
+    warm = PolicyConfig.model_validate({"checkpoint": "step-9"})
+    rows = [
+        HudTask(env="checked", id="check", slug="plain"),
+        HudTask(env="checked", id="check", slug="warm", agent_config=warm),
+    ]
+    saved = Taskset.from_file(Taskset("rows", rows).to_file(tmp_path / "rows.json"))
+    agent = Policy(PolicyConfig(checkpoint="step-1", temperature=0.5))
+
+    await saved.run(agent, runtime=LocalRuntime(checked()))
+
+    assert seen == {
+        "plain": PolicyConfig(checkpoint="step-1", temperature=0.5),
+        "warm": PolicyConfig(checkpoint="step-9", temperature=0.5),
+    }
+
+
+async def test_a_row_setting_the_agent_does_not_have_is_refused_before_anything_runs() -> None:
+    ran: list[str | None] = []
+
+    class Scripted(Agent):
+        async def __call__(self, run: Run) -> None:
+            ran.append(run.trace.slug)
+
+    plain = HudTask(env="checked", id="check", slug="plain")
+    config = LLMConfig(model="small")
+    rows = Taskset(
+        "rows", [plain, plain.model_copy(update={"slug": "led", "agent_config": config})]
+    )
+
+    with pytest.raises(ValueError, match=r"'led'.*model"):
+        await rows.run(Scripted(), runtime=LocalRuntime(checked()))
+
+    assert ran == []
+    job = await rows.run(NoopAgent(), runtime=LocalRuntime(checked()))
+    assert job.errors == []
 
 
 async def test_a_timed_out_run_whose_grading_then_fails_stays_timed_out() -> None:

@@ -15,7 +15,7 @@ from typing import (
     get_type_hints,
 )
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 from typing_extensions import TypeVar
 
 from .capability import Capability
@@ -23,17 +23,33 @@ from .content import PromptMessage, TextContent
 from .trace import Run
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from pydantic import JsonValue
 
     from .environment import Setup
 
 
 class AgentConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    """Settings for an agent; each kind of agent names the ones it has by subclassing."""
 
-    model_name: str | None = None
-    model: str | None = None
-    gateway: bool = False
+    model_config = ConfigDict(extra="allow")
+
+    @model_validator(mode="after")
+    def _only_named_settings(self) -> Self:
+        if type(self) is not AgentConfig:
+            self._require(self.model_extra or ())
+        return self
+
+    def _require(self, names: Iterable[str]) -> None:
+        if lacking := sorted(set(names) - type(self).model_fields.keys()):
+            raise ValueError(f"{type(self).__name__} has no {', '.join(lacking)}")
+
+    def with_overrides(self, override: AgentConfig) -> Self:
+        """These settings with the ones ``override`` sets on top."""
+        changes = override.model_dump(exclude_unset=True)
+        self._require(changes)
+        return type(self).model_validate({**self.model_dump(), **changes})
 
 
 ConfigT_co = TypeVar("ConfigT_co", bound=AgentConfig, covariant=True, default=AgentConfig)

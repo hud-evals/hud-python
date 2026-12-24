@@ -11,12 +11,13 @@ from fastmcp import FastMCP
 
 from hud import Agent, Environment, HudTask, Job, Task, Taskset
 from hud.agents.noop import NoopAgent
+from hud.agents.types import LLMConfig
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime
 from hud.telemetry import flush
 from hud.telemetry.context import set_trace_context
-from hud.types import AgentConfig, Runtime
+from hud.types import Runtime
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import checked
@@ -43,7 +44,7 @@ async def test_a_taskset_reports_one_job_and_enters_each_rollout_under_it(
         async def __call__(self, run: Run) -> None:
             run.trace.content = "yes"
 
-    agent = Sampling(AgentConfig(model="claude-test"))
+    agent = Sampling(LLMConfig(model="claude-test"))
     job = await Taskset("pair", rows, taskset_id="ts-1").run(
         agent, runtime=LocalRuntime(checked()), group=2
     )

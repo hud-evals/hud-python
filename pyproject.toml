@@ -159,7 +159,7 @@ extend-immutable-calls = ["typer.Argument", "typer.Option"]
 
 [tool.ruff.lint.flake8-type-checking]
 exempt-modules = ["typing", "hud.types"]
-runtime-evaluated-base-classes = ["pydantic.BaseModel", "hud.settings.HudSettings", "hud.types.agent.AgentConfig", "fastmcp.tools.Tool"]
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "hud.settings.HudSettings", "hud.types.agent.AgentConfig", "hud.agents.types.LLMConfig", "fastmcp.tools.Tool"]
 runtime-evaluated-decorators = ["pydantic.dataclasses.dataclass"]
 
 [tool.ty.src]

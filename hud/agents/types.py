@@ -17,7 +17,15 @@ CodexReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhig
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
 
 
-class ClaudeCLIConfig(AgentConfig):
+class LLMConfig(AgentConfig):
+    """The settings every agent that calls a language model has."""
+
+    model_name: str | None = None
+    model: str | None = None
+    gateway: bool = False
+
+
+class ClaudeCLIConfig(LLMConfig):
     """Claude Code settings; ``env`` adds variables, such as model tiers, to the CLI."""
 
     system_prompt: str | None = None
@@ -42,7 +50,7 @@ class ClaudeCLIConfig(AgentConfig):
     disallowed_tools: list[str] = Field(default_factory=list)
 
 
-class CodexCLIConfig(AgentConfig):
+class CodexCLIConfig(LLMConfig):
     """Codex CLI settings; ``sandbox`` does not apply under an inference connection."""
 
     model_name: str = "Codex CLI"
@@ -51,7 +59,7 @@ class CodexCLIConfig(AgentConfig):
     reasoning_effort: CodexReasoningEffort | None = None
 
 
-class PiConfig(AgentConfig):
+class PiConfig(LLMConfig):
     """Pi's config: ``model`` over Chat Completions, via the HUD gateway or ``OPENAI_BASE_URL``."""
 
     model_name: str = "Pi"
@@ -78,5 +86,9 @@ class PiConfig(AgentConfig):
         return body
 
 
-class NoopConfig(AgentConfig):
-    """Calls no model, so ``model`` and ``model_name`` stay unset."""
+class NoopConfig(LLMConfig):
+    """Settings of the agent that does nothing; it takes any task's and uses none."""
+
+    def with_overrides(self, override: AgentConfig) -> Self:
+        """These settings unchanged, whatever ``override`` sets."""
+        return self
