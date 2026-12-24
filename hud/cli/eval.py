@@ -15,8 +15,7 @@ from rich.table import Table
 
 from hud.agents import AgentType
 from hud.cli import CLI, CliError, Result, parse_key_value
-from hud.cli.tasksets import hud_rows
-from hud.eval.taskset import Taskset
+from hud.eval.taskset import Taskset, hud_rows
 from hud.runtimes.docker import DockerRuntime
 from hud.runtimes.hosted import HostedRuntime
 from hud.runtimes.hud import HUDRuntime

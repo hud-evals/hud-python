@@ -8,14 +8,14 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, with_config
 from typing_extensions import TypedDict
 
-from hud.environment.task import HudTask
 from hud.eval.platform_row import PlatformRow
-from hud.eval.taskset import taskset_id_for
+from hud.eval.taskset import hud_rows, taskset_id_for
 from hud.utils.exceptions import HudRequestError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from hud.environment.task import HudTask
     from hud.eval.taskset import Taskset
     from hud.utils.platform import PlatformClient
 
@@ -40,14 +40,6 @@ class SyncPlan:
     @property
     def to_apply(self) -> list[HudTask]:
         return [*self.to_create, *self.to_update]
-
-    def summary(self) -> str:
-        lines = [f"Sync plan for '{self.taskset_name or 'taskset'}'"]
-        lines.append(f"  Create: {len(self.to_create)}")
-        lines.append(f"  Update: {len(self.to_update)}")
-        lines.append(f"  Unchanged: {len(self.unchanged)}")
-        lines.append(f"  Remote-only: {len(self.remote_only)}")
-        return "\n".join(lines)
 
 
 def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
@@ -97,19 +89,6 @@ def upload_taskset(
     if taskset_id:
         payload["taskset_id"] = taskset_id
     return platform.post("/tasks/upload", TaskUploadResult, json=payload)
-
-
-def hud_rows(taskset: Taskset) -> list[HudTask]:
-    """The taskset's rows, all of them HUD environment rows, which the CLI and the platform take."""
-    rows = [task for task in taskset if isinstance(task, HudTask)]
-    if len(rows) < len(taskset):
-        other = next(task for task in taskset if not isinstance(task, HudTask))
-        raise ValueError(
-            f"task {other.slug!r} is a {type(other).__name__}, not a HUD environment row; the "
-            "CLI and the platform take HUD rows, so run it from Python with hud.rollout or "
-            "Taskset.run"
-        )
-    return rows
 
 
 def task_upload_payload(task: HudTask) -> dict[str, Any]:

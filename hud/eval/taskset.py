@@ -183,14 +183,9 @@ class Taskset:
             raise ValueError("group must be >= 1")
 
         if isinstance(runtime, HostedRuntime):
-            rows = [task for task in self if isinstance(task, HudTask)]
-            if len(rows) < len(self):
-                other = next(task for task in self if not isinstance(task, HudTask))
-                raise ValueError(
-                    f"hosted execution runs HUD environment rows; {other.slug!r} is a "
-                    f"{type(other).__name__}"
-                )
-            starts = [functools.partial(hosted_rollout, runtime, row, agent) for row in rows]
+            starts = [
+                functools.partial(hosted_rollout, runtime, row, agent) for row in hud_rows(self)
+            ]
         else:
             starts = [functools.partial(rollout, row, agent, runtime=runtime) for row in self]
         for task in self:
@@ -232,3 +227,16 @@ class Taskset:
         if not await asyncio.to_thread(flush, timeout=120.0):
             logger.warning("telemetry flush did not fully drain within 120s; some spans may lag")
         return job
+
+
+def hud_rows(taskset: Taskset) -> list[HudTask]:
+    """The taskset's rows, all of them HUD environment rows, which the platform takes."""
+    rows = [task for task in taskset if isinstance(task, HudTask)]
+    if len(rows) < len(taskset):
+        other = next(task for task in taskset if not isinstance(task, HudTask))
+        raise ValueError(
+            f"task {other.slug!r} is a {type(other).__name__}, not a HUD environment row; the "
+            "CLI and the platform take HUD rows, so run it from Python with hud.rollout or "
+            "Taskset.run on another runtime"
+        )
+    return rows

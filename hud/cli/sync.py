@@ -19,8 +19,8 @@ from hud.cli import (
 )
 from hud.cli.deploy import RegistryEnvironment
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
-from hud.cli.tasksets import diff, find_taskset, hud_rows, upload_taskset
-from hud.eval.taskset import Taskset
+from hud.cli.tasksets import diff, find_taskset, upload_taskset
+from hud.eval.taskset import Taskset, hud_rows
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import Page, PlatformClient
@@ -187,7 +187,11 @@ def sync_tasks_command(
     if force:
         hud_console.info(f"\n  --force: uploading all {len(plan.to_apply)} task(s)")
     else:
-        hud_console.info("\n" + plan.summary())
+        hud_console.info(f"\nSync plan for '{plan.taskset_name}'")
+        hud_console.info(f"  Create: {len(plan.to_create)}")
+        hud_console.info(f"  Update: {len(plan.to_update)}")
+        hud_console.info(f"  Unchanged: {len(plan.unchanged)}")
+        hud_console.info(f"  Remote-only: {len(plan.remote_only)}")
 
     if not plan.to_apply:
         if link_target and not dry_run:
