@@ -134,25 +134,26 @@ def _provider(runtime: str, source: str, rows: list[HudTask]) -> Provider | Host
     path = Path(source).resolve()
     directory = path if path.is_dir() else path.parent
     deployed: dict[str, HUDRuntime] = {}
-    providers: dict[int, Provider] = {}
-    verifiers = [row.verifier for row in rows if row.verifier is not None]
-    for row in (*rows, *(judge for judge in verifiers if judge.runtime_config is not None)):
+
+    def provider(row: HudTask) -> Provider:
         config = row.runtime_config
         if runtime == Placement.HUD:
-            provider = deployed.setdefault(row.env, HUDRuntime(row.env))
-        elif config is not None and (config.image is not None or config.compose is not None):
-            provider = DockerRuntime()
-        elif path.exists():
+            return deployed.setdefault(row.env, HUDRuntime(row.env))
+        if config is not None and (config.image is not None or config.compose is not None):
+            return DockerRuntime()
+        if path.exists():
             live = row.environment is not None
-            provider = SubprocessRuntime(path if live else directory, row.env)
-        else:
-            raise ValueError(
-                f"{source} is a platform taskset, so there is no env source to spawn "
-                "locally. Run it with --runtime hosted, --runtime hud, or "
-                "--runtime tcp://host:port."
-            )
-        providers[id(row)] = provider
-    return lambda task: providers[id(task)](task)
+            return SubprocessRuntime(path if live else directory, row.env)
+        raise ValueError(
+            f"{source} is a platform taskset, so there is no env source to spawn "
+            "locally. Run it with --runtime hosted, --runtime hud, or "
+            "--runtime tcp://host:port."
+        )
+
+    verifiers = [row.verifier for row in rows if row.verifier is not None]
+    for row in (*rows, *(judge for judge in verifiers if judge.runtime_config is not None)):
+        provider(row)
+    return lambda task: provider(cast("HudTask", task))(task)
 
 
 def _print_results(source: str, job: Job, elapsed: float, *, hosted: bool) -> None:
@@ -227,6 +228,9 @@ def eval_command(
         help="Agent config: key=value for the selected agent, or <agent>.key=value for one agent "
         "(claude.max_tokens=32768); the value read as JSON when it parses (5, true, {...}), "
         "else as text",
+    ),
+    agent_timeout: float | None = typer.Option(
+        None, "--agent-timeout", help="Seconds the agent gets on a task that sets no timeout"
     ),
     max_concurrent: int = typer.Option(30, "--max-concurrent", help="Max concurrent tasks"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
@@ -341,6 +345,8 @@ def eval_command(
     if selected:
         shown["task_ids"] = ", ".join(selected[:5]) + ("..." if len(selected) > 5 else "")
     shown |= {"all": all, "max_concurrent": max_concurrent}
+    if agent_timeout is not None:
+        shown["agent_timeout"] = f"{agent_timeout:g}s"
     if group_size > 1:
         shown["group_size"] = group_size
     flags = {"very_verbose": very_verbose, "verbose": verbose, "gateway": gateway}
@@ -378,7 +384,11 @@ def eval_command(
     started = time.monotonic()
     job = run_until_terminated(
         taskset.run(
-            agent_instance, runtime=provider, group=group_size, max_concurrent=max_concurrent
+            agent_instance,
+            runtime=provider,
+            group=group_size,
+            max_concurrent=max_concurrent,
+            agent_timeout=agent_timeout,
         )
     )
     elapsed = time.monotonic() - started

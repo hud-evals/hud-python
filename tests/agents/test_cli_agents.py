@@ -103,8 +103,9 @@ async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_li
     async with Shared(LocalRuntime(task.env), width=1) as pool:
         trace = await rollout(
             task(),
-            kind(kind.config_cls(timeout_seconds=timeout)),
+            kind(),
             runtime=pool,
+            agent_timeout=timeout,
         )
         (capture,) = hung.captures()
         exited = clis.process_exited(capture["pid"])
@@ -909,9 +910,8 @@ async def test_a_configured_pi_extension_adds_its_tool_and_hooks_its_calls(
         PiConfig(
             model="deepseek/deepseek-v4.1-flash",
             extensions={"echo.ts": ECHO_EXTENSION},
-            timeout_seconds=120,
         )
     )
-    trace = await rollout(echo(), agent, runtime=LocalRuntime(env))
+    trace = await rollout(echo(), agent, runtime=LocalRuntime(env), agent_timeout=120)
 
     assert (trace.reward, trace.error) == (1.0, None), f"answered {trace.content!r}"

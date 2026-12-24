@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import functools
 import logging
+import math
 import traceback
 import uuid
 from datetime import UTC, datetime
@@ -28,23 +29,19 @@ if TYPE_CHECKING:
 logger = logging.getLogger("hud.eval.run")
 
 
-def validate_rollout_timeouts(
-    task: Task, agent: Agent, rollout_timeout: float | None
-) -> float | None:
-    """Return the agent's timeout; ``ValueError`` when it does not fit ``rollout_timeout``."""
-    agent_timeout = agent.config.timeout_seconds
-    if task.agent_config is not None:
-        agent_timeout = task.agent_config.get("timeout_seconds", agent_timeout)
-    if rollout_timeout is None:
-        return agent_timeout
-    if rollout_timeout <= 0:
-        raise ValueError("rollout_timeout must be greater than 0")
-    if agent_timeout is not None and agent_timeout >= rollout_timeout:
+def timed(task: Task, agent_timeout: float | None, rollout_timeout: float | None) -> Task:
+    """``task`` with ``agent_timeout`` when it has none; it must fit ``rollout_timeout``."""
+    for name, value in (("agent_timeout", agent_timeout), ("rollout_timeout", rollout_timeout)):
+        if value is not None and not 0 < value < math.inf:
+            raise ValueError(f"{name} must be a finite number greater than 0, got {value:g}")
+    if task.timeout is None and agent_timeout is not None:
+        task = task.model_copy(update={"timeout": agent_timeout})
+    if task.timeout and rollout_timeout and task.timeout >= rollout_timeout:
         raise ValueError(
-            f"agent timeout ({agent_timeout:g}s) must be less than "
+            f"task {task.slug!r}: agent timeout ({task.timeout:g}s) must be less than "
             f"rollout_timeout ({rollout_timeout:g}s)"
         )
-    return agent_timeout
+    return task
 
 
 def _check_limits(
@@ -96,10 +93,11 @@ async def rollout(
     job_id: str | None = None,
     group_id: str | None = None,
     trace_id: str | None = None,
+    agent_timeout: float | None = None,
     rollout_timeout: float | None = None,
 ) -> Trace:
     """Run ``task`` once with ``agent`` on the runtime ``runtime`` provides; return its trace."""
-    agent_timeout = validate_rollout_timeouts(task, agent, rollout_timeout)
+    task = timed(task, agent_timeout, rollout_timeout)
     if job_id is None:
         job_id = uuid.uuid4().hex
         await job_enter(job_id, name=task.slug, group=1)
@@ -119,7 +117,7 @@ async def rollout(
                 _check_limits(
                     "actor",
                     actor.config,
-                    agent_timeout=agent_timeout,
+                    agent_timeout=task.timeout,
                     rollout_timeout=rollout_timeout,
                 )
                 if separate is not None and not actor.transports_sessions:
@@ -148,13 +146,13 @@ async def rollout(
                         run.record(Step(source="user", messages=setup.prompt))
                         arguments = call_arguments(agent, setup)
                         phase = "agent loop"
-                        deadline = asyncio.timeout(agent_timeout)
+                        deadline = asyncio.timeout(task.timeout)
                         try:
                             async with deadline:
                                 await agent(run, **arguments)
                         except Exception as exc:
                             if isinstance(exc, TimeoutError) and deadline.expired():
-                                detail = f"agent timed out after {agent_timeout:g}s"
+                                detail = f"agent timed out after {task.timeout:g}s"
                                 logger.warning(detail)
                                 trace.status = "timeout"
                                 run.record(Step(source="system", error=detail))

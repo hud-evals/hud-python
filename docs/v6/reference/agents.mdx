@@ -32,9 +32,9 @@ from hud.agents import create_agent
 agent = create_agent("claude_cli")
 ```
 
-Each config lives in `hud.agents.types`, and every setting (`model`, `timeout_seconds`,
-`reasoning_effort`, ...) lives on it; `__call__(run)` takes only the run. `timeout_seconds` bounds the
-whole run.
+Each config lives in `hud.agents.types`, and every setting (`model`,
+`reasoning_effort`, ...) lives on it; `__call__(run)` takes only the run. How long an agent
+may take belongs to the [task or the run](/v6/reference/tasks#running), not to the agent.
 
 `ClaudeCLIConfig.env` adds variables, such as model tier settings, to Claude Code's environment in the
 workspace. It is part of the config, so it travels with `agent.dump()`. A variable the agent sets
@@ -130,7 +130,7 @@ To call a provider with your own key, construct the agent directly:
 from hud.agents import ClaudeCLIAgent
 from hud.agents.types import ClaudeCLIConfig
 
-agent = ClaudeCLIAgent(ClaudeCLIConfig(model="claude-sonnet-5-5", timeout_seconds=1800))
+agent = ClaudeCLIAgent(ClaudeCLIConfig(model="claude-sonnet-5-5"))
 ```
 
 Constructed directly, an agent uses the provider key when one is set and the gateway when
@@ -159,8 +159,8 @@ Every agent implements the `Agent` base class (`hud.Agent`): one abstract method
 filling `run.trace` in place; the graded answer is `run.trace.content`. An agent is stateless per run -
 everything comes from `run` - so one instance drives many concurrent rollouts.
 
-Every agent also carries an `AgentConfig` as `agent.config` (`timeout_seconds`, `model`, ...), typed by
-its parameter: `Agent[CodexCLIConfig]`. `model` and `model_name` default to `None`, and the configs of
+Every agent also carries a config as `agent.config`, typed by its parameter: `Agent[CodexCLIConfig]`.
+`model` and `model_name` default to `None`, and the configs of
 agents that call a model set both; with no `model`, the trace records none. `agent.dump()` serializes that config to JSON and
 `AgentClass.load(data)` rebuilds the agent from it; [`HostedRuntime`](/v6/reference/runtime#hostedruntime)
 sends the registered agent type plus `dump()`. A subclass that overrides `__init__` calls

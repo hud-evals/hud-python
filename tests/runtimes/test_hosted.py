@@ -51,7 +51,7 @@ async def test_a_hosted_rollout_submits_the_row_and_its_agent_then_polls_to_its_
             "env": "sums",
             "id": "add",
             "args": {"a": 1, "b": 2},
-            "agent_config": {"timeout_seconds": 45.0},
+            "timeout": 45.0,
             "runtime_config": {"compose": {"document": "compose.yaml"}},
             "verifier": {"env": "judge", "id": "verify", "runtime_config": {"image": "judge:1"}},
         },
@@ -247,7 +247,7 @@ async def test_cancelling_a_hosted_rollout_cancels_it_on_the_platform(
         ("claude", "claude_cli", {"model": "claude-sonnet-4-6"}),
         ("openai", "codex_cli", {"model": "gpt-5.6"}),
         ("openai_compatible", "pi", {"model": "m"}),
-        ("noop", "noop", {"timeout_seconds": 60.0}),
+        ("noop", "noop", {}),
     ],
 )
 async def test_the_submission_carries_the_agents_type_and_the_users_config(

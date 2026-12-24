@@ -472,6 +472,18 @@ def test_eval_prints_its_job_link_once_before_hosted_execution_finishes(
         assert "https://hud.test/jobs/" not in "".join(stderr)
 
 
+def test_eval_stops_an_agent_at_the_timeout_it_is_given_and_grades_the_task(
+    hud: Hud, pi: clis.Stub, tasks: Path
+) -> None:
+    pi.hang = True
+    pi.install()
+
+    document = run(hud, "tasks.py", "pi", "--agent-timeout", "1")
+
+    (ran,) = document["runs"]
+    assert (ran["is_error"], ran["trace_error"]) == (False, "agent timed out after 1s")
+
+
 def test_the_noop_agent_runs_signed_out_and_its_task_is_graded_on_no_answer(
     hud: Hud, hud_env: HudEnv
 ) -> None:

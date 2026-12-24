@@ -11,7 +11,6 @@ from hud import Agent, Environment, HudTask, Run, Setup, Task, rollout
 from hud.capabilities import CapabilityClient
 from hud.runtimes import LocalRuntime
 from hud.types import (
-    AgentConfig,
     Capability,
     ImageContent,
     PromptMessage,
@@ -337,7 +336,7 @@ async def test_a_step_error_the_agent_recovered_from_is_not_the_runs_error(
 @pytest.mark.parametrize(
     ("agent_timeout", "task_timeout"),
     [(0.3, None), (30, 0.3)],
-    ids=["the-agents-own", "the-tasks-over-the-agents"],
+    ids=["the-runs", "the-tasks-over-the-runs"],
 )
 async def test_the_agent_timeout_stops_the_agent_and_still_grades(
     agent_timeout: float, task_timeout: float | None
@@ -347,17 +346,21 @@ async def test_the_agent_timeout_stops_the_agent_and_still_grades(
             run.trace.content = "yes"
             await asyncio.sleep(30)
 
-    task = HudTask(
-        env="checked",
-        id="check",
-        agent_config=None if task_timeout is None else {"timeout_seconds": task_timeout},
-    )
-    agent = AnswersThenWaits(AgentConfig(timeout_seconds=agent_timeout))
-    trace = await rollout(task, agent, runtime=LocalRuntime(checked()))
+    given: list[float | None] = []
+
+    @contextlib.asynccontextmanager
+    async def placed(task: Task) -> AsyncGenerator[Runtime]:
+        given.append(task.timeout)
+        async with LocalRuntime(checked())(task) as runtime:
+            yield runtime
+
+    task = HudTask(env="checked", id="check", timeout=task_timeout)
+    trace = await rollout(task, AnswersThenWaits(), runtime=placed, agent_timeout=agent_timeout)
 
     assert (trace.reward, trace.status) == (1.0, "timeout")
     assert trace.error is not None
     assert "agent timed out" in trace.error
+    assert given == [0.3]
 
 
 async def test_a_timed_out_run_whose_grading_then_fails_stays_timed_out() -> None:
@@ -374,8 +377,9 @@ async def test_a_timed_out_run_whose_grading_then_fails_stays_timed_out() -> Non
 
     trace = await rollout(
         HudTask(env="late", id="fails_to_grade"),
-        Waits(AgentConfig(timeout_seconds=0.3)),
+        Waits(),
         runtime=LocalRuntime(env),
+        agent_timeout=0.3,
     )
 
     assert trace.status == "timeout"

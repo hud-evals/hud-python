@@ -15,7 +15,7 @@ from typing import (
     get_type_hints,
 )
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 from typing_extensions import TypeVar
 
 from .capability import Capability
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 class AgentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    timeout_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     model_name: str | None = None
     model: str | None = None
     gateway: bool = False

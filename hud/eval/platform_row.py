@@ -29,12 +29,15 @@ class PlatformRow(BaseModel):
     @classmethod
     def of(cls, task: HudTask) -> PlatformRow:
         """``task`` in the platform's fields; its solution is its one ``validation`` entry."""
+        settings = {**(task.agent_config or {})}
+        if task.timeout is not None:
+            settings["timeout_seconds"] = task.timeout
         return cls(
             env=task.env,
             id=task.id,
             slug=task.slug,
             args=task.args,
-            agent_config=task.agent_config,
+            agent_config=settings or None,
             columns=task.metadata or None,
             runtime_config=None
             if task.runtime_config is None
@@ -44,7 +47,7 @@ class PlatformRow(BaseModel):
         )
 
     def task(self) -> HudTask:
-        """The row as a ``HudTask``; ``validation`` entries other than the solution are dropped."""
+        """The row as a ``HudTask``, without what a task has no field for."""
         validation = self.validation or []
         solutions = [entry for entry in validation if entry.get("kind") == "solution"]
         if dropped := len(validation) - len(solutions):
@@ -55,12 +58,15 @@ class PlatformRow(BaseModel):
             raise ValueError(
                 f"task {self.slug!r} has {len(solutions)} solution rows; a task has one"
             )
+        settings = {**(self.agent_config or {})}
+        timeout = settings.pop("timeout_seconds", None)
         return HudTask(
             env=self.env,
             id=self.id,
             slug=self.slug,
             args=self.args,
-            agent_config=self.agent_config,
+            timeout=timeout,
+            agent_config=settings or None,
             metadata=self.columns or {},
             runtime_config=None
             if self.runtime_config is None

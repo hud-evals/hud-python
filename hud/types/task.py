@@ -3,7 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Self
 
-from pydantic import BaseModel, JsonValue, model_validator
+from pydantic import BaseModel, Field, JsonValue, model_validator
 
 from .runtime import RuntimeConfig
 from .solution import Solution
@@ -19,6 +19,7 @@ class Task(BaseModel, ABC, frozen=True, extra="forbid"):
     """A row of a taskset; its class is its format and opens its sessions."""
 
     slug: str
+    timeout: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     agent_config: dict[str, Any] | None = None
     metadata: dict[str, JsonValue] = {}
     runtime_config: RuntimeConfig | None = None

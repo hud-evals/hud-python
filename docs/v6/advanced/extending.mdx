@@ -49,7 +49,7 @@ The rollout supplies those arguments before `__call__`. A task that cannot - no 
 capability, two of them, or a prompt the agent cannot take - ends as an error naming the agent and
 what it was missing, and the agent never runs. An agent keeps no per-run
 state - everything comes from its arguments - so one instance drives many concurrent rollouts.
-Every agent carries an `AgentConfig` (`agent.config`, e.g. `timeout_seconds`); if you override
+Every agent carries an `AgentConfig` (`agent.config`, e.g. `model`); if you override
 `__init__`, call `super().__init__()` (or pass your own config).
 
 ### The Run you drive

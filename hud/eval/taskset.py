@@ -24,7 +24,7 @@ from hud.utils.platform import PlatformClient
 from .hosted import hosted_rollout
 from .job import Job, job_enter
 from .platform_row import PlatformRow
-from .run import rollout, validate_rollout_timeouts
+from .run import rollout, timed
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable, Iterator
@@ -174,6 +174,7 @@ class Taskset:
         group: int | None = None,
         max_concurrent: int | None = None,
         job: Job | None = None,
+        agent_timeout: float | None = None,
         rollout_timeout: float | None = None,
     ) -> Job:
         if max_concurrent is not None and max_concurrent < 1:
@@ -182,14 +183,13 @@ class Taskset:
         if group < 1:
             raise ValueError("group must be >= 1")
 
+        rows = Taskset(self.name, [timed(task, agent_timeout, rollout_timeout) for task in self])
         if isinstance(runtime, HostedRuntime):
             starts = [
-                functools.partial(hosted_rollout, runtime, row, agent) for row in hud_rows(self)
+                functools.partial(hosted_rollout, runtime, row, agent) for row in hud_rows(rows)
             ]
         else:
-            starts = [functools.partial(rollout, row, agent, runtime=runtime) for row in self]
-        for task in self:
-            validate_rollout_timeouts(task, agent, rollout_timeout)
+            starts = [functools.partial(rollout, row, agent, runtime=runtime) for row in rows]
 
         if job is None:
             name = next(iter(self.tasks)) if len(self) == 1 else f"{self.name} ({len(self)} tasks)"

@@ -110,7 +110,8 @@ Every row has these fields:
 | Field | Type | Description |
 |-------|------|-------------|
 | `slug` | `str` | Stable id for sync, filtering, and lookup, unique within a taskset. |
-| `agent_config` | `dict \| None` | Per-task agent overrides (e.g. `{"timeout_seconds": 900}`). |
+| `timeout` | `float \| None` | Seconds the agent gets on this task, over the run's `agent_timeout`. Grading is not counted. |
+| `agent_config` | `dict \| None` | Per-task agent overrides for hosted runs (e.g. `{"model": "..."}`). |
 | `metadata` | `dict` | Metadata surfaced as filter/leaderboard facets. |
 | `runtime_config` | `RuntimeConfig \| None` | Per-row launch requirements; the [runtime](/v6/reference/runtime) applies what it supports. |
 | `solution` | `Solution \| None` | The task's reference solution: steps that solve it, the answer to submit, or both. |
@@ -202,9 +203,10 @@ job = await ts.run(agent, runtime=LocalRuntime(env), group=8, max_concurrent=10)
 | `group` | `int \| None` | Repeats each task N times for GRPO. |
 | `max_concurrent` | `int \| None` | Caps how many rollouts run in parallel. |
 | `job` | `Job \| None` | An open [`Job`](/v6/reference/types#job) to accumulate into; defaults to a fresh job per call. |
+| `agent_timeout` | `float \| None` | Seconds the agent gets on each task that sets no `timeout` of its own; omitted means no limit. |
 | `rollout_timeout` | `float \| None` | Optional execution deadline (seconds) through grading in every placement; omitted means no SDK-wide deadline. |
 
-`agent_config.timeout_seconds` bounds only the agent phase. If it expires, the
+A task's `timeout`, or else the run's `agent_timeout`, bounds only the agent phase. If it expires, the
 run is marked as timed out but grading still runs against any completed work.
 `rollout_timeout` instead bounds submission, queueing, startup, the agent, and grading together.
 It is not a wall-clock bound on `rollout` or `Taskset.run` returning: after expiry, local execution

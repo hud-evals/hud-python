@@ -819,11 +819,7 @@ def adapt(
                     "task": task_config,
                 },
                 slug=task.path.name,
-                agent_config=(
-                    {"timeout_seconds": config.agent.timeout_sec}
-                    if config.agent.timeout_sec is not None
-                    else None
-                ),
+                timeout=config.agent.timeout_sec,
                 metadata=metadata,
                 runtime_config=RuntimeConfig(
                     compose=ComposeProject(

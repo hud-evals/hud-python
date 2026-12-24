@@ -7,7 +7,7 @@ import pytest
 
 from hud import Agent, Environment, HudTask, Task, Taskset
 from hud.runtimes import LocalRuntime
-from hud.types import AgentConfig, ComposeProject, RuntimeConfig, Volume
+from hud.types import ComposeProject, RuntimeConfig, Volume
 from tests.conftest import eventually
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
                 "args": {"a": 1, "b": 1},
                 "slug": "one-plus-one",
                 "solution": {"answer": "2"},
-                "agent_config": {"timeout_seconds": 30.0},
+                "timeout": 30.0,
                 "metadata": {"difficulty": "easy"},
                 "runtime_config": {
                     "image": "registry.test/trainer:1",
@@ -146,7 +146,17 @@ def test_a_platform_taskset_loads_by_name_or_id(
             "name": "SheetBench-50",
             "tasks": [
                 {"name": "sum-a", "env": "sheets", "scenario": "sum", "args": {"cell": "A1"}},
-                {"name": "sum-b", "env": "sheets", "scenario": "sum", "columns": {"hard": True}},
+                {
+                    "name": "sum-b",
+                    "env": "sheets",
+                    "scenario": "sum",
+                    "columns": {"hard": True},
+                    "agent_config": {
+                        "system_prompt": "Be brief.",
+                        "timeout_seconds": 45,
+                        "max_steps": 5,
+                    },
+                },
             ],
         },
     )
@@ -162,6 +172,8 @@ def test_a_platform_taskset_loads_by_name_or_id(
         ("sum-a", "sheets", "sum", {"cell": "A1"}),
         ("sum-b", "sheets", "sum", {}),
     ]
+    assert loaded["sum-b"].agent_config == {"system_prompt": "Be brief.", "max_steps": 5}
+    assert (loaded["sum-a"].timeout, loaded["sum-b"].timeout) == (None, 45)
 
 
 @pytest.mark.parametrize(
@@ -311,8 +323,9 @@ async def test_a_jobs_reward_averages_its_graded_runs_and_its_errors_are_the_res
         HudTask(env="mixed", id="check", slug="timed-out-after-answering"),
         HudTask(env="mixed", id="grade_raises", slug="grader-raised"),
     ]
-    agent = AnswersThenWaits(AgentConfig(timeout_seconds=0.3))
-    job = await Taskset("mixed", rows).run(agent, runtime=LocalRuntime(env))
+    job = await Taskset("mixed", rows).run(
+        AnswersThenWaits(), runtime=LocalRuntime(env), agent_timeout=0.3
+    )
 
     assert {trace.slug: trace.reward for trace in job.traces} == {
         "timed-out-after-answering": 1.0,

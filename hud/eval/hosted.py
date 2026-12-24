@@ -94,7 +94,11 @@ def _submission(task: HudTask, agent: Agent, trace: Trace) -> dict[str, Any]:
         "verifier": row.verifier and row.verifier.model_dump(mode="json", exclude_none=True),
         "agent": {
             "type": agent_type.value,
-            "config": {**agent.dump(), **(task.agent_config or {})},
+            "config": {
+                **agent.dump(),
+                **(task.agent_config or {}),
+                "timeout_seconds": task.timeout,
+            },
         },
     }
     return {key: value for key, value in submission.items() if value is not None}

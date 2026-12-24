@@ -172,6 +172,7 @@ timeout, is still graded when it can be; its `trace_error` says what failed.
 | `--model`, `-m` | Model id. |
 | `--gateway`, `-g` | Force LLM calls through the HUD gateway. Agents use a provider key when one is set and the gateway otherwise; pass this to use the gateway even when a provider key is present. |
 | `--group` | Runs per task - a group of repeats whose reward spread you can inspect. |
+| `--agent-timeout` | Seconds the agent gets on each task that sets no `timeout` of its own. |
 | `--max-concurrent` | Cap parallel rollouts. |
 | `--task-ids` | Comma-separated slugs or 0-based indices. |
 | `--config`, `-c` | Agent config `key=value` (repeatable). The value is read as JSON when it parses (`5`, `true`, `{"temperature": 0.2}`) and as text otherwise; quote a string that is valid JSON (`system_prompt='"null"'`). `claude.max_tokens=1` targets one agent. |

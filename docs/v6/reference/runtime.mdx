@@ -105,7 +105,7 @@ Docker and Modal tear the environment down after `run_timeout_s`. `LocalRuntime`
 
 `run_timeout_s` bounds the lifetime of the provisioned environment, not the complete rollout.
 Without one, `DockerRuntime` sets no lifetime bound, while `ModalRuntime` and HUD-hosted Modal
-rollouts allow the task's agent timeout (`agent_config.timeout_seconds`) plus 3600 seconds for
+rollouts allow the agent's timeout (the task's `timeout`, or else the run's `agent_timeout`) plus 3600 seconds for
 startup, grading, and teardown.
 The optional `rollout_timeout` passed to `rollout` or `Taskset.run` is the execution deadline
 through grading, including submission, queueing, and provisioning. It is not an upper bound on

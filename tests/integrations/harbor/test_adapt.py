@@ -55,7 +55,7 @@ def observed(row: Task) -> dict[str, Any]:
     verifier = row.verifier
     return {
         "placement": placement(config),
-        "agent_config": row.agent_config,
+        "timeout": row.timeout,
         "task": row.args["task"],
         "service_access": config.compose.service_access,
         "services": sorted(services),

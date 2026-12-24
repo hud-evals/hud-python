@@ -220,8 +220,7 @@ class ModalRuntime:
             gpu_type = gpu_type or "any"
             sandbox_kwargs["gpu"] = gpu_type if gpu.count == 1 else f"{gpu_type}:{gpu.count}"
 
-        agent_timeout = (task.agent_config or {}).get("timeout_seconds")
-        run_timeout = 3600 + (math.ceil(agent_timeout) if agent_timeout is not None else 0)
+        run_timeout = 3600 + math.ceil(task.timeout or 0)
         ready_timeout = READY_TIMEOUT_SECONDS
         if config.limits is not None:
             run_timeout = config.limits.run_timeout_s or run_timeout
