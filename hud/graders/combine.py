@@ -13,9 +13,8 @@ async def combine(*items: SubScore | Awaitable[SubScore]) -> Grade:
         if not isinstance(item, SubScore | Awaitable):
             raise TypeError(f"Expected SubScore or Awaitable[SubScore], got {type(item).__name__}")
     # gather awaits a coroutine passed more than once a single time and reuses its result.
-    subscores = await asyncio.gather(
-        *(_ready(item) if isinstance(item, SubScore) else item for item in items)
-    )
+    graded = iter(await asyncio.gather(*(item for item in items if not isinstance(item, SubScore))))
+    subscores = [item if isinstance(item, SubScore) else next(graded) for item in items]
     if not subscores:
         raise ValueError("subscores must not be empty")
 
@@ -43,10 +42,6 @@ async def combine(*items: SubScore | Awaitable[SubScore]) -> Grade:
         done=True,
         subscores=normalized,
     )
-
-
-async def _ready(subscore: SubScore) -> SubScore:
-    return subscore
 
 
 def _unique_names(names: list[str]) -> list[str]:

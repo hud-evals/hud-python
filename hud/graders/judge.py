@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import re
-from dataclasses import dataclass
 from typing import Any
 
 from hud.types.grade import SubScore
@@ -39,12 +38,6 @@ Return ONLY raw JSON, no code fences, in exactly this form:
 {"criterion_status": "MET", "explanation": "Brief reason."}"""
 
 
-@dataclass(slots=True)
-class _Criterion:
-    requirement: str
-    weight: float
-
-
 class LLMJudgeGrader(Grader):
     name = "LLMJudgeGrader"
 
@@ -61,10 +54,13 @@ class LLMJudgeGrader(Grader):
             raise TypeError(
                 f"LLMJudgeGrader got unexpected arguments: {', '.join(sorted(unexpected))}"
             )
-        parsed = _parse_criteria(criteria)
-        if not parsed:
+        weighted = [
+            (str(item[0]), float(item[1])) if isinstance(item, tuple) else (str(item), 1.0)
+            for item in criteria or []
+        ]
+        if not weighted:
             raise ValueError("LLMJudgeGrader needs at least one criterion; got none")
-        if penalties := [c.requirement for c in parsed if c.weight < 0]:
+        if penalties := [requirement for requirement, weight in weighted if weight < 0]:
             raise ValueError(
                 f"LLMJudgeGrader criteria need weights of 0 or more, got negative weights for "
                 f"{penalties!r}; grade each penalty as its own negative-weight subscore in "
@@ -72,53 +68,40 @@ class LLMJudgeGrader(Grader):
             )
 
         client = build_gateway_client()
-        answer_text = str(answer)
+        query = f"<query>\n{question}\n</query>\n\n" if question else ""
 
-        async def _judge(criterion: _Criterion) -> SubScore:
+        async def judge(requirement: str, weight: float) -> SubScore:
+            prompt = (
+                "<criterion_type>\npositive\n</criterion_type>\n\n"
+                f"<criterion>\n{requirement}\n</criterion>\n\n"
+                f"{query}"
+                f"<response>\n{answer}\n</response>"
+            )
             response = await client.chat.completions.create(
                 model=model,
                 max_tokens=1024,
                 messages=[
                     {"role": "system", "content": _SYSTEM_PROMPT},
-                    {"role": "user", "content": _user_prompt(criterion, answer_text, question)},
+                    {"role": "user", "content": prompt},
                 ],
             )
             met, reason = _parse_verdict(response.choices[0].message.content or "")
             return SubScore(
-                name=criterion.requirement,
+                name=requirement,
                 value=1.0 if met else 0.0,
-                weight=criterion.weight,
+                weight=weight,
                 info={"reason": reason},
             )
 
-        verdicts = list(await asyncio.gather(*(_judge(c) for c in parsed)))
+        verdicts = await asyncio.gather(*(judge(*criterion) for criterion in weighted))
+        total = sum(verdict.weight for verdict in verdicts)
+        earned = sum(verdict.value * verdict.weight for verdict in verdicts)
         return SubScore(
             name=cls.name,
-            value=_rubric_value(verdicts),
+            value=earned / total if total else 0.0,
             children=verdicts,
             info={"model": model},
         )
-
-
-def _parse_criteria(criteria: list[str | tuple[str, float]] | None) -> list[_Criterion]:
-    parsed: list[_Criterion] = []
-    for item in criteria or []:
-        if isinstance(item, tuple):
-            requirement, weight = item
-            parsed.append(_Criterion(str(requirement), float(weight)))
-        else:
-            parsed.append(_Criterion(str(item), 1.0))
-    return parsed
-
-
-def _user_prompt(criterion: _Criterion, answer: str, question: str) -> str:
-    query = f"<query>\n{question}\n</query>\n\n" if question else ""
-    return (
-        "<criterion_type>\npositive\n</criterion_type>\n\n"
-        f"<criterion>\n{criterion.requirement}\n</criterion>\n\n"
-        f"{query}"
-        f"<response>\n{answer}\n</response>"
-    )
 
 
 def _parse_verdict(content: str) -> tuple[bool, str]:
@@ -140,10 +123,3 @@ def _parse_verdict(content: str) -> tuple[bool, str]:
     if not negations:
         raise ValueError(f"LLMJudgeGrader: judge reply has no MET/UNMET verdict: {text[:200]!r}")
     return not any(negations), text[:200]
-
-
-def _rubric_value(subscores: list[SubScore]) -> float:
-    total = sum(subscore.weight for subscore in subscores)
-    if total <= 0:
-        return 0.0
-    return sum(subscore.value * subscore.weight for subscore in subscores) / total
