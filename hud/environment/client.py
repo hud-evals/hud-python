@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any, final
 from urllib.parse import urlsplit, urlunsplit
 
 from hud.runtimes.dial import dialer
-from hud.types.capability import Setup
-from hud.types.trace import Grade
+from hud.types.environment import Setup
+from hud.types.grade import Grade
 from hud.utils.futures import settle
 
 from .streams import splice

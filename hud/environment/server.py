@@ -39,8 +39,8 @@ from .wire import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Coroutine
 
-    from hud.types.capability import Setup
-    from hud.types.trace import Grade
+    from hud.types.environment import Setup
+    from hud.types.grade import Grade
 
     from .env import Environment, TaskTemplate
 

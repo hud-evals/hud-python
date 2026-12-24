@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from .environment import EnvironmentSession
 from .solution import MCPStep, Solution, SolutionFile, SSHStep
-from .task import EnvironmentSession
 from .trace import (
     STEP_SCHEMA,
     AudioContent,

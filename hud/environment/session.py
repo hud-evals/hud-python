@@ -11,9 +11,10 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar, final
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from hud.types.capability import Setup
+from hud.types.environment import Setup
+from hud.types.grade import Grade
 from hud.types.runtime import session_dir
-from hud.types.trace import Grade, Observation
+from hud.types.trace import Observation
 
 from .wire import HudProtocolError, validation_problems
 

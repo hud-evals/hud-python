@@ -3,17 +3,12 @@ from __future__ import annotations
 import os
 import re
 import sys
-from typing import TYPE_CHECKING, Any, Generic, Literal, final
+from typing import Any, Generic, Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
+from pydantic import Field, model_serializer
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 from typing_extensions import TypeVar
-
-from .trace import PromptMessage, TextContent
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 ClientT_co = TypeVar("ClientT_co", covariant=True, default=Any)
 
@@ -152,28 +147,3 @@ class Capability(Generic[ClientT_co]):
         if auth_token is not None:
             params["auth_token"] = auth_token
         return Capability(name=name, protocol="mcp", url=normalized, params=params)
-
-
-@final
-class Setup(BaseModel):
-    """What a run's setup hands it: the prompt and the run's capabilities."""
-
-    model_config = ConfigDict(frozen=True)
-
-    prompt: list[PromptMessage]
-    capabilities: list[Capability] = Field(default_factory=list)
-
-    def __init__(
-        self,
-        prompt: str | Sequence[PromptMessage],
-        *,
-        capabilities: Sequence[Capability] = (),
-    ) -> None:
-        super().__init__(prompt=prompt, capabilities=list(capabilities))
-
-    @field_validator("prompt", mode="before")
-    @classmethod
-    def _text_prompt(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            return [PromptMessage(role="user", content=TextContent(type="text", text=value))]
-        return value

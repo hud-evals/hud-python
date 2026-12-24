@@ -9,7 +9,8 @@ from typing_extensions import TypedDict
 
 from hud.agents import AgentType
 from hud.telemetry.context import parent_trace
-from hud.types.trace import Grade, Step, Trace, TraceStatus
+from hud.types.grade import Grade
+from hud.types.trace import Step, Trace, TraceStatus
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 

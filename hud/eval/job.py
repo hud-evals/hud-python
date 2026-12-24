@@ -12,7 +12,8 @@ from hud.telemetry import is_reporting
 from hud.telemetry.context import parent_trace, set_trace_context
 from hud.telemetry.exporter import export
 from hud.telemetry.span import TRACE_ROOT_SCHEMA
-from hud.types.trace import Grade, Observation
+from hud.types.grade import Grade
+from hud.types.trace import Observation
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 

@@ -25,7 +25,7 @@ from hud.types.trace import PromptMessage, Run, TextContent
 if TYPE_CHECKING:
     from pydantic import JsonValue
 
-    from hud.types.capability import Setup
+    from hud.types.environment import Setup
 
 ConfigT_co = TypeVar("ConfigT_co", bound=AgentConfig, covariant=True, default=AgentConfig)
 
