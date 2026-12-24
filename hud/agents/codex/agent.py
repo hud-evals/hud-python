@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
 
-from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint, cli_command
+from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint
 from hud.agents.types import AgentStep, CodexCLIConfig, ToolStep
 from hud.telemetry.context import get_trace_headers
 from hud.types.content import TextContent, ToolCall, ToolResult
@@ -290,5 +290,4 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
 
         args.append("-")
         events = CodexEvents(run, model=self.config.model, started_at=datetime.now(UTC))
-        command = cli_command(ssh, args, env)
-        yield CLILaunch(command, prompt, events.consume, events.finish)
+        yield CLILaunch(args, env, prompt, events.consume, events.finish)

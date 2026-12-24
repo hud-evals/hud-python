@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
 
-from hud.agents.cli import CLIAgent, CLILaunch, ModelEndpoint, cli_command
+from hud.agents.cli import CLIAgent, CLILaunch, ModelEndpoint
 from hud.agents.computer import bridge_computer_mcp
 from hud.agents.types import ClaudeCLIConfig
 from hud.telemetry.context import get_trace_headers
@@ -48,10 +48,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
         tools: list[Capability[MCPClient]],
         screens: list[Capability[RFBClient]],
     ) -> AsyncGenerator[CLILaunch]:
-        separator = "\\" if ssh.is_windows else "/"
-        mcp_config_path, input_path = (
-            f"{run_dir}{separator}{name}" for name in ("mcp.json", "input.jsonl")
-        )
+        mcp_config_path = f"{run_dir}/mcp.json"
         async with AsyncExitStack() as resources:
             mcp_servers: dict[str, dict[str, Any]] = {}
             for tool in tools:
@@ -126,7 +123,5 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 await ssh.write_text(
                     mcp_config_path, json.dumps({"mcpServers": mcp_servers}, indent=2)
                 )
-            await ssh.write_text(input_path, input_text)
-            command = cli_command(ssh, args, env, stdin_path=input_path)
             events = ClaudeEvents(run, started_at=datetime.now(UTC))
-            yield CLILaunch(command, None, events.consume, events.finish)
+            yield CLILaunch(args, env, input_text, events.consume, events.finish)

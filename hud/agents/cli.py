@@ -4,6 +4,7 @@ import logging
 import re
 import secrets
 import shlex
+import subprocess
 from abc import abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -74,10 +75,11 @@ class ModelEndpoint:
 @final
 @dataclass(frozen=True, slots=True)
 class CLILaunch:
-    """One CLI run: its command, its stdin, and how its JSON-lines output becomes trace steps."""
+    """One CLI run: what it runs, its stdin, and how its JSON-lines output becomes trace steps."""
 
-    command: str
-    stdin: str | None
+    argv: list[str]
+    env: dict[str, str]
+    stdin: str
     consume: Callable[[str], None]
     finish: Callable[[int, str], None]
 
@@ -138,12 +140,14 @@ class CLIAgent(Agent[ConfigT_co]):
                 tools=tools,
                 screens=screens,
             ) as cli:
-                logger.info("SSH exec %s CLI (%d chars)", self.executable, len(cli.command))
+                stdin_path = f"{run_dir}/stdin"
+                await ssh.write_text(stdin_path, cli.stdin)
+                command = cli_command(ssh, cli.argv, cli.env, stdin_path)
+                logger.info("SSH exec %s CLI (%d chars)", self.executable, len(command))
                 returncode, stderr = await run_jsonl(
                     ssh,
-                    cli.command,
+                    command,
                     cli.consume,
-                    input_text=cli.stdin,
                     connections=(connection,) if connection is not None else (),
                 )
         logger.info("exit=%s stderr=%d", returncode, len(stderr))
@@ -272,24 +276,24 @@ def _normalize_arch(value: str) -> str:
 
 
 def cli_command(
-    ssh: SSHClient, argv: Sequence[str], env: Mapping[str, str], *, stdin_path: str | None = None
+    ssh: SSHClient, argv: Sequence[str], env: Mapping[str, str], stdin_path: str
 ) -> str:
-    """The line that runs ``argv`` with ``env`` in the workspace's shell, for its exit status."""
+    """The line that runs ``argv`` on the file at ``stdin_path``, for its exit status."""
     if ssh.is_windows:
-        feed = (
-            f"Get-Content -Raw -Encoding UTF8 {powershell_quote(stdin_path)} | "
-            if stdin_path
-            else ""
-        )
+        executable, *args = argv
+        variables = {**env, "ARGV": subprocess.list2cmdline(args)}
         statements = [
-            *(f"$env:{name}={powershell_quote(value)}" for name, value in env.items()),
-            f"{feed}& {' '.join(powershell_quote(arg) for arg in argv)}",
+            *(f"$env:{name}={powershell_quote(value)}" for name, value in variables.items()),
+            f"Get-Content -Raw -Encoding UTF8 -LiteralPath {powershell_quote(stdin_path)} | "
+            f"& {powershell_quote(executable)} --% %ARGV%",
             "exit $LASTEXITCODE",
         ]
-        return powershell(";".join(statements))
+        return powershell("\n".join(statements))
     assignments = " ".join(f"{name}={shlex.quote(value)}" for name, value in env.items())
-    feed = f" < {shlex.quote(stdin_path)}" if stdin_path else ""
-    return f'export PATH="$HOME/.local/bin:$PATH"; exec env {assignments} {shlex.join(argv)}{feed}'
+    return (
+        f'export PATH="$HOME/.local/bin:$PATH"; '
+        f"exec env {assignments} {shlex.join(argv)} < {shlex.quote(stdin_path)}"
+    )
 
 
 async def run_jsonl(
@@ -297,16 +301,11 @@ async def run_jsonl(
     command: str,
     consume: Callable[[str], None],
     *,
-    input_text: str | None = None,
     connections: Sequence[Connection] = (),
 ) -> tuple[int, str]:
     process = await ssh.create_process(command, connections=connections)
     stderr_task = asyncio.create_task(process.stderr.read())
     try:
-        if input_text is not None:
-            process.stdin.write(input_text.encode())
-            await process.stdin.drain()
-            process.stdin.write_eof()
         while line := await process.stdout.readline():
             consume(line.decode(errors="replace"))
         await process.wait_closed()

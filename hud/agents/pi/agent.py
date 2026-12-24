@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
 
-from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint, cli_command
+from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint
 from hud.agents.computer import bridge_computer_mcp
 from hud.agents.types import AgentStep, FinishReason, PiConfig, ToolStep, Usage
 from hud.telemetry.context import get_trace_headers
@@ -257,12 +257,8 @@ class PiAgent(CLIAgent[PiConfig]):
             if mcp_servers:
                 files["mcp.json"] = json.dumps({"mcpServers": mcp_servers})
 
-            writes = [f"mkdir {shlex.quote(f'{run_dir}/extensions')}"]
-            writes.extend(
-                f"printf %s {shlex.quote(body)} > {shlex.quote(f'{run_dir}/{name}')}"
-                for name, body in files.items()
-            )
-            command = "; ".join([*writes, cli_command(ssh, args, env)])
-
+            await ssh.run(f"mkdir {shlex.quote(f'{run_dir}/extensions')}", check=True)
+            for name, body in files.items():
+                await ssh.write_text(f"{run_dir}/{name}", body)
             events = PiEvents(run, started_at=datetime.now(UTC))
-            yield CLILaunch(command, prompt, events.consume, events.finish)
+            yield CLILaunch(args, env, prompt, events.consume, events.finish)

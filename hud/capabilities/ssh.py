@@ -263,7 +263,11 @@ class SSHClient(CapabilityClient):
 
 
 def powershell(script: str) -> str:
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    setup = (
+        "$ProgressPreference='SilentlyContinue';$OutputEncoding=[Console]::InputEncoding="
+        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n"
+    )
+    encoded = base64.b64encode((setup + script).encode("utf-16-le")).decode("ascii")
     return f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"
 
 
