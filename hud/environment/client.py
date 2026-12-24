@@ -52,19 +52,14 @@ class HudClient:
     """A served environment's session over its control channel; open one with ``connect``."""
 
     def __init__(
-        self,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-        *,
-        dial: Callable[[], Awaitable[Streams]],
+        self, streams: Streams, session_id: str, *, dial: Callable[[], Awaitable[Streams]]
     ) -> None:
-        self._reader = reader
-        self._writer = writer
+        self._streams = streams
+        self._session_id = session_id
         self._dial = dial
-        self._ids = itertools.count(1)
+        self._ids = itertools.count(2)
         self._call_lock = asyncio.Lock()
         self._closed = False
-        self._session_id: str | None = None
         self._forwarders: list[asyncio.Server] = []
         self._tunnels: set[asyncio.Task[None]] = set()
         self._task: tuple[str, dict[str, Any]] | None = None
@@ -72,8 +67,6 @@ class HudClient:
     @property
     def id(self) -> str:
         """The control-channel session this connection opened."""
-        if self._session_id is None:
-            raise RuntimeError("call hello() before reading the session id")
         return self._session_id
 
     async def close(self) -> None:
@@ -81,16 +74,12 @@ class HudClient:
             return
         self._closed = True
         tunnels = list(self._tunnels)
-        self.abort()
-        await settle(tunnels)
-        self._writer.close()
-        with contextlib.suppress(OSError):
-            await self._writer.wait_closed()
-
-    def abort(self) -> None:
-        """Close the transport immediately without waiting for the peer."""
         self._cut_routes()
-        self._writer.close()
+        await settle(tunnels)
+        _, writer = self._streams
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
 
     def _cut_routes(self) -> None:
         for forwarder in self._forwarders:
@@ -98,11 +87,6 @@ class HudClient:
         self._forwarders.clear()
         for tunnel in list(self._tunnels):
             tunnel.cancel()
-
-    async def hello(self) -> None:
-        """Open this connection's session, which closes with the connection."""
-        hello = await self._call(Method.HELLO, None, HelloResult)
-        self._session_id = hello.session_id
 
     @asynccontextmanager
     async def setup(
@@ -182,7 +166,12 @@ class HudClient:
         self._tunnels.add(task)
         try:
             try:
-                upstream = await self._tunnel(TunnelOpen(capability=name))
+                upstream, _ = await _open(
+                    self._dial,
+                    Method.TUNNEL_OPEN,
+                    TunnelOpen(capability=name, session_id=self.id),
+                    TunnelOpened,
+                )
             except (OSError, EOFError, HudProtocolError) as exc:
                 LOGGER.warning("tunnel to capability %r failed: %s", name, exc)
                 writer.close()
@@ -190,22 +179,6 @@ class HudClient:
             await splice((reader, writer), upstream)
         finally:
             self._tunnels.discard(task)
-
-    async def _tunnel(self, tunnel: TunnelOpen) -> Streams:
-        reader, writer = await self._dial()
-        try:
-            await call(
-                (reader, writer),
-                Method.TUNNEL_OPEN,
-                tunnel.model_copy(update={"session_id": self.id}),
-                TunnelOpened,
-                msg_id=1,
-                max_bytes=CONTROL_FRAME_LIMIT_BYTES,
-            )
-        except BaseException:
-            writer.close()
-            raise
-        return reader, writer
 
     async def grade(self, task: HudTask, rollouts: Sequence[Trace]) -> list[Grade]:
         """Grade one rollout with the row, setting it up first unless this session holds it."""
@@ -232,7 +205,7 @@ class HudClient:
             try:
                 async with asyncio.timeout(reply_timeout):
                     return await call(
-                        (self._reader, self._writer),
+                        self._streams,
                         method,
                         params,
                         result,
@@ -242,8 +215,25 @@ class HudClient:
             except HudProtocolError:
                 raise
             except BaseException:
-                self.abort()
+                self._cut_routes()
+                self._streams[1].close()
                 raise
+
+
+async def _open(
+    dial: Callable[[], Awaitable[Streams]],
+    method: Method,
+    params: BaseModel | None,
+    result: type[Result],
+) -> tuple[Streams, Result]:
+    streams = await dial()
+    try:
+        return streams, await call(
+            streams, method, params, result, msg_id=1, max_bytes=CONTROL_FRAME_LIMIT_BYTES
+        )
+    except BaseException:
+        streams[1].close()
+        raise
 
 
 @asynccontextmanager
@@ -254,21 +244,13 @@ async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
     deadline = loop.time() + runtime.ready_timeout
     while True:
         try:
-            reader, writer = await dial()
-            client = HudClient(reader, writer, dial=dial)
-            try:
-                await client.hello()
-            except asyncio.CancelledError:
-                client.abort()
-                raise
-            except BaseException:
-                await client.close()
-                raise
+            streams, hello = await _open(dial, Method.HELLO, None, HelloResult)
             break
         except (EOFError, OSError):
             if loop.time() >= deadline:
                 raise
             await asyncio.sleep(0.5)
+    client = HudClient(streams, hello.session_id, dial=dial)
 
     owner = asyncio.current_task()
     assert owner is not None

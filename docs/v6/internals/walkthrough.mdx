@@ -430,25 +430,21 @@ channel.
 
 ## Connecting
 
-`connect` retries the connect-and-`hello` handshake until the env answers (a freshly bound
-port can accept before the env behind it is serving), for the runtime's `ready_timeout`. It then
-yields a `HudClient` that has said `hello` and heartbeats the connection until the session
-closes.
+`connect` retries dialing and saying `hello` until the env answers (a freshly bound port can
+accept before the env behind it is serving), for the runtime's `ready_timeout`. The reply carries
+the session's id, so the `HudClient` it yields already has its session open. `connect` heartbeats
+the connection until the session closes.
 
 ```python hud/environment/client.py · connect
 @asynccontextmanager
 async def connect(runtime):
     while True:                                     # until runtime.ready_timeout
         try:
-            reader, writer = await asyncio.open_connection(host, port)
-        except OSError:
-            ...; continue                           # not accepting yet, retry
-        client = HudClient(reader, writer, dial=dial)
-        try:
-            await client.hello()                    # handshake
+            streams, hello = await _open(dial, Method.HELLO, None, HelloResult)
             break
         except (EOFError, OSError):
-            await client.close(); ...               # accepted but no env behind it, retry
+            ...                                     # nothing serving yet, retry
+    client = HudClient(streams, hello.session_id, dial=dial)
     heartbeat_task = asyncio.create_task(heartbeat())   # a dead channel cancels the body
     try:
         yield client
@@ -457,15 +453,9 @@ async def connect(runtime):
         await client.close()
 ```
 
-`hello()` sends the frame and keeps the session id from the reply. Capabilities come with a run's
-setup, which is the only time an agent reaches them. The session lives as long as this connection; the [suspended task](/v6/internals/control-channel#the-suspended-task) section
-describes how it ends.
-
-```python hud/environment/client.py · HudClient.hello
-async def hello(self):
-    hello = await self._call(Method.HELLO, None, HelloResult)   # -> server session
-    self._session_id = hello.session_id
-```
+Capabilities come with a run's setup, which is the only time an agent reaches them. The session lives
+as long as this connection; the [suspended task](/v6/internals/control-channel#the-suspended-task)
+section describes how it ends.
 
 On the server, the connection matches the method, and `hello` answers with the session's id (a
 connection's first `hello` opens the session). Each method's result model is what the connection
@@ -655,7 +645,7 @@ Every hop above, in order:
 2. `rollout` - run the steps as one asyncio task under the deadline: provider, then connect, then setup, agent and grade.
 3. `runtime(task)` - bring the env up in its host: `SubprocessRuntime` spawns the serve entry point and reads its announced port; `LocalRuntime` starts the env in this process and serves it on a loopback port.
 4. `serve` (in the host) - `env.start()` (initialize hooks), `bind()` a TCP server, `serve_forever()`; the provider yields a `Runtime(url)`.
-5. `type(task).session(actor)`, for a `HudTask` `connect` - retry until ready, `HudClient.hello()` -> server opens the session and returns its id.
+5. `type(task).session(actor)`, for a `HudTask` `connect` - retry `hello` until ready -> server opens the session and returns its id.
 6. `session.setup` - `tasks.setup` -> `Session.setup` runs the generator to the first yield -> the run's `Setup` back, its capabilities routed for the block and resolved into the agent's arguments.
 7. **Checkpoint** - `run` holds the routed capabilities and the prompt; the client holds the session id and the server's `Session` the suspended task.
 8. `await agent(run)` - agent opens capabilities with their protocol's client, loops, fills `run.trace` (answer on `trace.content`); the session then cuts its routes.
