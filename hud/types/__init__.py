@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .agent import AgentConfig
+from .capability import Capability
 from .content import (
     AudioContent,
     BlobResourceContents,
@@ -15,30 +17,70 @@ from .content import (
     ToolResult,
 )
 from .environment import EnvironmentSession
+from .grade import SubScore
+from .runtime import (
+    ComposeProject,
+    Provider,
+    Runtime,
+    RuntimeConfig,
+    RuntimeGPU,
+    RuntimeLimits,
+    RuntimeResources,
+    RuntimeTPU,
+    Volume,
+)
 from .solution import MCPStep, Solution, SolutionFile, SSHStep
-from .trace import Observation, Step, StepSource, TaskCall, TraceStatus
+from .trace import (
+    AgentStep,
+    FinishReason,
+    Observation,
+    Sample,
+    Step,
+    StepSource,
+    TaskCall,
+    ToolStep,
+    TraceStatus,
+    Usage,
+)
 
 __all__ = [
+    "AgentConfig",
+    "AgentStep",
     "AudioContent",
     "BlobResourceContents",
+    "Capability",
+    "ComposeProject",
     "ContentBlock",
     "EmbeddedResource",
     "EnvironmentSession",
+    "FinishReason",
     "ImageContent",
     "MCPStep",
     "Observation",
     "PromptMessage",
+    "Provider",
     "ResourceLink",
+    "Runtime",
+    "RuntimeConfig",
+    "RuntimeGPU",
+    "RuntimeLimits",
+    "RuntimeResources",
+    "RuntimeTPU",
     "SSHStep",
+    "Sample",
     "Solution",
     "SolutionFile",
     "Step",
     "StepSource",
+    "SubScore",
     "TaskCall",
     "TextContent",
     "TextResourceContents",
     "Tool",
     "ToolCall",
     "ToolResult",
+    "ToolStep",
     "TraceStatus",
+    "Usage",
+    "Volume",
 ]

@@ -14,11 +14,11 @@ import asyncssh
 from pydantic import Field, field_validator
 from pydantic_core import PydanticUseDefault
 
-from hud.agents.base import Agent, ConfigT_co
 from hud.capabilities import Connection, MCPClient, RFBClient, SSHClient
 from hud.capabilities.ssh import powershell, powershell_quote
 from hud.settings import HudSettings
 from hud.telemetry.context import get_trace_headers
+from hud.types.agent import Agent, ConfigT_co
 from hud.types.capability import Capability
 from hud.types.trace import Run
 from hud.utils.platform import PlatformClient

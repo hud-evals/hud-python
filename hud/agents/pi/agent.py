@@ -11,10 +11,10 @@ from typing_extensions import override
 
 from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint
 from hud.agents.computer import bridge_computer_mcp
-from hud.agents.types import AgentStep, FinishReason, PiConfig, ToolStep, Usage
+from hud.agents.types import PiConfig
 from hud.telemetry.context import get_trace_headers
 from hud.types.content import ContentBlock, ImageContent, TextContent, ToolCall, ToolResult
-from hud.types.trace import Step
+from hud.types.trace import AgentStep, FinishReason, Step, ToolStep, Usage
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator

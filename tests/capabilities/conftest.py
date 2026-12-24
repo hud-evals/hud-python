@@ -10,7 +10,7 @@ from tests.fixtures.relay import relay
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.capabilities import Capability
+    from hud.types import Capability
     from tests.fixtures.relay import FlakyRelay
 
 

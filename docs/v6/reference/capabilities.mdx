@@ -16,7 +16,7 @@ A **capability** is a connection the environment exposes; a harness attaches its
 A protocol id is a bare name; each protocol settles its version in its own handshake.
 
 ```python
-from hud.capabilities import Capability
+from hud.types import Capability
 ```
 
 ## The `Capability` dataclass
@@ -87,7 +87,7 @@ import asyncio
 from fastmcp import FastMCP
 
 from hud import Environment
-from hud.capabilities import Capability
+from hud.types import Capability
 
 server = FastMCP(name="tools")
 
@@ -139,7 +139,7 @@ import tempfile
 from playwright.async_api import async_playwright
 
 from hud import Environment
-from hud.capabilities import Capability
+from hud.types import Capability
 
 env = Environment(name="browser")
 _proc: asyncio.subprocess.Process | None = None
@@ -191,7 +191,7 @@ On Linux, `Xvfb` paints the framebuffer and TigerVNC's scraping server serves it
 import asyncio
 
 from hud import Environment
-from hud.capabilities import Capability
+from hud.types import Capability
 
 env = Environment(name="desktop")
 _procs: tuple | None = None

@@ -23,9 +23,9 @@ the prompt and the capabilities it needs. Do your work and write the answer to `
 (graded on exit):
 
 ```python harness.py
-from hud import Run
-from hud.agents import Agent
-from hud.capabilities import Capability, MCPClient, SSHClient
+from hud import Agent, Run
+from hud.capabilities import MCPClient, SSHClient
+from hud.types import Capability
 
 class MyHarness(Agent):
     async def __call__(
@@ -96,7 +96,8 @@ an agent names it: subclass `CapabilityClient` with that `protocol`, then take
 ```python
 from typing import ClassVar, Self
 
-from hud.capabilities import Capability, CapabilityClient
+from hud.capabilities import CapabilityClient
+from hud.types import Capability
 
 class SimClient(CapabilityClient):
     protocol: ClassVar[str] = "sim"
@@ -142,7 +143,7 @@ a shell **and** a browser declares both:
 
 ```python env.py
 from hud import Environment
-from hud.capabilities import Capability
+from hud.types import Capability
 
 env = Environment(
     name="full-stack",
@@ -298,7 +299,7 @@ opens it sees `investigate_issue` as a callable tool:
 
 ```python env.py
 from hud import Environment
-from hud.capabilities import Capability
+from hud.types import Capability
 
 env = Environment(
     name="orchestrator",

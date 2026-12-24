@@ -7,7 +7,7 @@ from hud import Environment, HudTask
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from hud.capabilities import Capability
+    from hud.types import Capability
 
 
 def checked() -> Environment:

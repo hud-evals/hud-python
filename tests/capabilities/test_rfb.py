@@ -4,7 +4,8 @@ import io
 
 from PIL import Image
 
-from hud.capabilities import Capability, RFBClient
+from hud.capabilities import RFBClient
+from hud.types import Capability
 from tests.capabilities.conftest import relayed
 from tests.conftest import eventually
 from tests.fixtures.screen import fake_screen

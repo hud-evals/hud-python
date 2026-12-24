@@ -15,7 +15,7 @@ from pydantic import (
 )
 from typing_extensions import TypeVar
 
-from .content import PromptMessage
+from .content import PromptMessage, ToolCall, ToolResult
 from .grade import Grade
 
 if TYPE_CHECKING:
@@ -55,6 +55,49 @@ class Step(BaseModel, Generic[SourceT_co]):
     extra: dict[str, JsonValue] = Field(default_factory=dict)
 
     model_config = ConfigDict(extra="forbid")
+
+
+FinishReason: TypeAlias = Literal["stop", "length", "tool_calls", "refusal", "error"]
+
+
+class Sample(BaseModel):
+    """One generation's prompt and output tokens, recorded only by trainable backends."""
+
+    prompt_token_ids: list[int] = Field(default_factory=list[int])
+    output_token_ids: list[int] = Field(default_factory=list[int])
+    output_logprobs: list[float] = Field(default_factory=list[float])
+
+
+class Usage(BaseModel):
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cached_tokens: int | None = None
+    cost_usd: float | None = None
+
+
+class AgentStep(Step[StepSource]):
+    """One model output: one LLM call, or one streamed item from a CLI agent."""
+
+    source: StepSource = "agent"
+
+    content: str | None = None
+    reasoning: str | None = None
+    tool_calls: list[ToolCall] = Field(default_factory=list[ToolCall])
+    finish_reason: FinishReason | None = None
+    refusal: str | None = None
+    raw: JsonValue = None
+
+    model: str | None = None
+    usage: Usage | None = None
+    sample: Sample | None = None
+
+
+class ToolStep(Step[StepSource]):
+    """One tool call and its result."""
+
+    source: StepSource = "tool"
+    call: ToolCall | None = None
+    result: ToolResult | None = None
 
 
 TraceStatus: TypeAlias = Literal["completed", "error", "cancelled", "timeout"]

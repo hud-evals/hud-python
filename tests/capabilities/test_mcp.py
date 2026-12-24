@@ -9,9 +9,9 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 
-from hud.capabilities import Capability, MCPClient
+from hud.capabilities import MCPClient
 from hud.telemetry.context import get_mcp_trace_id, set_trace_context
-from hud.types import TextContent
+from hud.types import Capability, TextContent
 from tests.capabilities.conftest import relayed
 from tests.conftest import eventually
 from tests.fixtures.asgi import mcp_server, serve_asgi

@@ -4,8 +4,8 @@ from collections.abc import Awaitable
 from typing import Annotated, Any
 
 from hud import Environment
-from hud.capabilities import Capability
-from hud.graders import BashGrader, LLMJudgeGrader, SubScore, combine
+from hud.graders import BashGrader, LLMJudgeGrader, combine
+from hud.types import Capability, SubScore
 from hud.utils.platform import PlatformClient
 from pydantic import Field
 

@@ -4,9 +4,8 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
-from hud import Environment, HudTask, Task, Taskset, rollout
-from hud.agents.base import Agent
-from hud.runtimes import LocalRuntime, Runtime, Shared
+from hud import Agent, Environment, HudTask, Task, Taskset, rollout
+from hud.runtimes import LocalRuntime, Shared
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 
@@ -14,6 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from hud import Run
+    from hud.types import Runtime
 
 
 async def test_a_pool_boots_once_and_holds_at_most_width_rollouts_at_a_time() -> None:

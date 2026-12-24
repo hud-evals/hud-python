@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 import uvicorn
 from sse_starlette.sse import AppStatus
 
-from hud.capabilities import Capability
+from hud.types import Capability
 from tests.conftest import eventually
 
 if TYPE_CHECKING:

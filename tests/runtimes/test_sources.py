@@ -6,8 +6,7 @@ import signal
 import textwrap
 from typing import TYPE_CHECKING
 
-from hud import Environment, HudTask, Taskset
-from hud.agents.base import Agent
+from hud import Agent, Environment, HudTask, Taskset
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime, SubprocessRuntime
 from tests.conftest import eventually

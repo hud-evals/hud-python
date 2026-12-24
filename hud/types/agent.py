@@ -15,21 +15,29 @@ from typing import (
     get_type_hints,
 )
 
+from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import TypeVar
 
-from hud.agents.types import AgentConfig
-from hud.types.capability import Capability
-from hud.types.content import PromptMessage, TextContent
-from hud.types.trace import Run
+from .capability import Capability
+from .content import PromptMessage, TextContent
+from .trace import Run
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
 
-    from hud.types.environment import Setup
+    from .environment import Setup
+
+
+class AgentConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    timeout_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    model_name: str | None = None
+    model: str | None = None
+    gateway: bool = False
+
 
 ConfigT_co = TypeVar("ConfigT_co", bound=AgentConfig, covariant=True, default=AgentConfig)
-
-
 Argument: TypeAlias = str | list[PromptMessage] | Capability | list[Capability] | None
 
 

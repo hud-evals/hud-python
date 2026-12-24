@@ -11,15 +11,15 @@ import pytest
 from fastmcp import FastMCP
 from pydantic import ValidationError
 
-from hud import Environment
-from hud.agents import Agent, AgentType, ClaudeCLIAgent, CodexCLIAgent, PiAgent
-from hud.agents.types import AgentStep, ClaudeCLIConfig, PiConfig, ToolStep
-from hud.capabilities import Capability
+from hud import Agent, Environment
+from hud.agents import AgentType, ClaudeCLIAgent, CodexCLIAgent, PiAgent
+from hud.agents.types import ClaudeCLIConfig, PiConfig
 from hud.environment.egress import ANY_HOST
 from hud.environment.workspace import usable_bwrap
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime, Shared
 from hud.telemetry.context import get_mcp_trace_id
+from hud.types import AgentStep, Capability, ToolStep
 from tests.conftest import SANDBOX
 from tests.fixtures import clis
 from tests.fixtures.asgi import mcp_server, serve_asgi

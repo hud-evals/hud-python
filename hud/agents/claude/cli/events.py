@@ -5,7 +5,6 @@ import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from hud.agents.types import AgentStep, FinishReason, ToolStep, Usage
 from hud.types.content import (
     BlobResourceContents,
     ContentBlock,
@@ -16,6 +15,7 @@ from hud.types.content import (
     ToolCall,
     ToolResult,
 )
+from hud.types.trace import AgentStep, FinishReason, ToolStep, Usage
 
 if TYPE_CHECKING:
     from pydantic import AwareDatetime

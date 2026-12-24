@@ -7,7 +7,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from hud.environment import Workspace
-from hud.graders import SubScore
+from hud.types import SubScore
 
 
 @dataclass(frozen=True, slots=True)

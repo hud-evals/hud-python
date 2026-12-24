@@ -29,7 +29,7 @@ from .run import rollout, validate_rollout_timeouts
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable, Iterator
 
-    from hud.agents.base import Agent
+    from hud.types.agent import Agent
     from hud.types.runtime import Provider
     from hud.types.trace import Trace
 

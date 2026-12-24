@@ -13,16 +13,8 @@ import pytest
 
 from hud import HudTask
 from hud.eval.run import rollout
-from hud.runtimes import (
-    ComposeProject,
-    DockerBindMount,
-    DockerEndpoint,
-    DockerRuntime,
-    RuntimeConfig,
-    RuntimeLimits,
-    RuntimeResources,
-    Volume,
-)
+from hud.runtimes import DockerBindMount, DockerEndpoint, DockerRuntime
+from hud.types import ComposeProject, RuntimeConfig, RuntimeLimits, RuntimeResources, Volume
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 

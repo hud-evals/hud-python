@@ -49,7 +49,8 @@ Every runnable service has an `image`, a `build`, or both; paths are relative to
 from pathlib import Path
 
 from hud import HudTask, rollout
-from hud.runtimes import ComposeProject, DockerRuntime, RuntimeConfig
+from hud.runtimes import DockerRuntime
+from hud.types import ComposeProject, RuntimeConfig
 
 task = HudTask(
     env="full-stack",

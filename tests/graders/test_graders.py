@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from hud import Environment, Grade, rollout
-from hud.graders import BashGrader, Grader, LLMJudgeGrader, SubScore, combine
+from hud.graders import BashGrader, Grader, LLMJudgeGrader, combine
 from hud.runtimes import LocalRuntime
+from hud.types import SubScore
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.models import Turn
 

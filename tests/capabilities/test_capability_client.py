@@ -4,7 +4,8 @@ from typing import ClassVar, Self
 
 import pytest
 
-from hud.capabilities import Capability, CapabilityClient
+from hud.capabilities import CapabilityClient
+from hud.types import Capability
 
 
 class EchoClient(CapabilityClient):

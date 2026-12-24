@@ -5,10 +5,9 @@ from urllib.parse import urlsplit, urlunsplit
 from browser_use import Agent as BrowserUse
 from browser_use import Browser, ChatAnthropic
 
-from hud import Run
-from hud.agents import Agent
-from hud.agents.types import AgentConfig, AgentStep
-from hud.capabilities import Capability, CapabilityClient
+from hud import Agent, Run
+from hud.capabilities import CapabilityClient
+from hud.types import AgentConfig, AgentStep, Capability
 
 
 class BrowserCDP(CapabilityClient):

@@ -10,7 +10,6 @@ from rich.panel import Panel
 from rich.rule import Rule
 from rich.text import Text
 
-from hud.agents.types import AgentStep, ToolStep
 from hud.cli import (
     CLI,
     CliError,
@@ -23,7 +22,7 @@ from hud.telemetry.span import (
     normalize_trace_id,
 )
 from hud.types.content import TextContent
-from hud.types.trace import Step
+from hud.types.trace import AgentStep, Step, ToolStep
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient

@@ -3,34 +3,18 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
-    BaseModel,
-    ConfigDict,
     Field,
     StringConstraints,
-    field_serializer,
     model_validator,
 )
 
 from hud.capabilities.rfb import ScreenshotEncoding
-from hud.types.content import ToolCall, ToolResult
+from hud.types.agent import AgentConfig
 from hud.types.solution import ShellVariableName
-from hud.types.trace import Step, StepSource
-from hud.utils.serialization import json_safe_value
-
-FinishReason = Literal["stop", "length", "tool_calls", "refusal", "error"]
 
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
 CodexReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
-
-
-class AgentConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    timeout_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    model_name: str | None = None
-    model: str | None = None
-    gateway: bool = False
 
 
 class ClaudeCLIConfig(AgentConfig):
@@ -96,47 +80,3 @@ class PiConfig(AgentConfig):
 
 class NoopConfig(AgentConfig):
     """Calls no model, so ``model`` and ``model_name`` stay unset."""
-
-
-class Sample(BaseModel):
-    """One generation's prompt and output tokens, recorded only by trainable backends."""
-
-    prompt_token_ids: list[int] = Field(default_factory=list[int])
-    output_token_ids: list[int] = Field(default_factory=list[int])
-    output_logprobs: list[float] = Field(default_factory=list[float])
-
-
-class Usage(BaseModel):
-    prompt_tokens: int | None = None
-    completion_tokens: int | None = None
-    cached_tokens: int | None = None
-    cost_usd: float | None = None
-
-
-class AgentStep(Step[StepSource]):
-    """One model output: one LLM call, or one streamed item from a CLI agent."""
-
-    source: StepSource = "agent"
-
-    content: str | None = None
-    reasoning: str | None = None
-    tool_calls: list[ToolCall] = Field(default_factory=list[ToolCall])
-    finish_reason: FinishReason | None = None
-    refusal: str | None = None
-    raw: Any | None = None
-
-    model: str | None = None
-    usage: Usage | None = None
-    sample: Sample | None = None
-
-    @field_serializer("raw", when_used="json")
-    def _serialize_raw(self, raw: Any | None) -> Any:
-        return json_safe_value(raw)
-
-
-class ToolStep(Step[StepSource]):
-    """One tool call and its result."""
-
-    source: StepSource = "tool"
-    call: ToolCall | None = None
-    result: ToolResult | None = None

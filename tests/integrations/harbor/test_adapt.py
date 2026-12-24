@@ -14,7 +14,7 @@ from tests.integrations.harbor.cases import assemble_case, read_expected
 
 if TYPE_CHECKING:
     from hud import Task
-    from hud.runtimes import RuntimeConfig
+    from hud.types import RuntimeConfig
     from tests.conftest import HudEnv
 
 CASES = Path(__file__).parent / "cases"

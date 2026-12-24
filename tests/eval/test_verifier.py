@@ -8,16 +8,16 @@ from typing import TYPE_CHECKING, ClassVar
 import pytest
 from pydantic import ValidationError
 
-from hud import Environment, HudTask, Run, Task, rollout
-from hud.agents.base import Agent
-from hud.runtimes import LocalRuntime, Runtime, RuntimeConfig
+from hud import Agent, Environment, HudTask, Run, Task, rollout
+from hud.runtimes import LocalRuntime
+from hud.types import Runtime, RuntimeConfig
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.runtimes import Provider
+    from hud.types import Provider
 
 JUDGE_RUNTIME = RuntimeConfig(image="judge")
 

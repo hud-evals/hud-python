@@ -5,10 +5,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from hud import Environment, HudTask, Task, Taskset
-from hud.agents.base import Agent
-from hud.agents.types import AgentConfig
-from hud.runtimes import ComposeProject, LocalRuntime, RuntimeConfig, Volume
+from hud import Agent, Environment, HudTask, Task, Taskset
+from hud.runtimes import LocalRuntime
+from hud.types import AgentConfig, ComposeProject, RuntimeConfig, Volume
 from tests.conftest import eventually
 
 if TYPE_CHECKING:

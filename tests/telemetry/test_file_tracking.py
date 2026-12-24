@@ -6,11 +6,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Environment, HudTask
-from hud.agents.base import Agent
-from hud.capabilities import Capability
+from hud import Agent, Environment, HudTask
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime
+from hud.types import Capability
 from tests.conftest import spans
 
 if TYPE_CHECKING:

@@ -4,8 +4,7 @@ from enum import StrEnum
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
-from hud.agents.base import Agent
-from hud.agents.types import AgentConfig, ClaudeCLIConfig, CodexCLIConfig, NoopConfig, PiConfig
+from hud.agents.types import ClaudeCLIConfig, CodexCLIConfig, NoopConfig, PiConfig
 from hud.utils.gateway import resolve_gateway_model
 from hud.utils.platform import PlatformClient
 
@@ -13,6 +12,7 @@ if TYPE_CHECKING:
     from hud.agents.claude.cli.agent import ClaudeCLIAgent
     from hud.agents.codex.agent import CodexCLIAgent
     from hud.agents.pi.agent import PiAgent
+    from hud.types.agent import Agent, AgentConfig
 
 
 class AgentType(StrEnum):
@@ -102,7 +102,6 @@ _LAZY_EXPORTS = {
 }
 
 __all__ = [
-    "Agent",
     "AgentType",
     "ClaudeCLIAgent",
     "CodexCLIAgent",

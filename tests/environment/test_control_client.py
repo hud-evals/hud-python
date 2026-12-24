@@ -9,7 +9,7 @@ import pytest
 from hud import HudTask, Setup
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
-from hud.runtimes import Runtime
+from hud.types import Runtime
 from tests.conftest import eventually
 from tests.fixtures.control_peer import Action, control_peer
 

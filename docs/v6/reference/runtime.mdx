@@ -30,7 +30,8 @@ await taskset.run(agent, runtime=LocalRuntime(env))   # run env.py's environment
 | `HostedRuntime()` | The whole rollout managed by HUD | Agent and env execute remotely together |
 
 Every runtime imports from `hud.runtimes` (`from hud.runtimes import LocalRuntime, DockerRuntime,
-HUDRuntime, HostedRuntime, ModalRuntime, Runtime`). Placing a task yourself with
+HUDRuntime, HostedRuntime, ModalRuntime`); `Runtime`, `RuntimeConfig` and the other types a runtime
+takes or yields import from `hud.types`. Placing a task yourself with
 `DockerRuntime` or `ModalRuntime` yields a `DockerEndpoint` (with its `container` id) or a
 `ModalEndpoint` (with its `sandbox`), both also in `hud.runtimes`.
 
@@ -57,7 +58,7 @@ Compose project, hardware, and timeouts. Set it on the runtime (`runtime_config=
 supports.
 
 ```python
-from hud.runtimes import (
+from hud.types import (
     ComposeProject,
     RuntimeConfig,
     RuntimeGPU,
@@ -234,7 +235,8 @@ ModalRuntime(image_name=None, *, image=None, command=None, app=None, app_name=No
 
 ```python
 import modal
-from hud.runtimes import ModalRuntime, RuntimeConfig
+from hud.runtimes import ModalRuntime
+from hud.types import RuntimeConfig
 
 ModalRuntime(
     runtime_config=RuntimeConfig(image="ghcr.io/org/private:tag"),
@@ -342,7 +344,7 @@ Runloop, your own Kubernetes:
 
 ```python run.py
 from contextlib import asynccontextmanager
-from hud.runtimes import Runtime
+from hud.types import Runtime
 
 @asynccontextmanager
 async def my_runtime(task):

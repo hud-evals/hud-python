@@ -19,7 +19,7 @@ from daytona import (
     Resources,
     SessionExecuteRequest,
 )
-from hud.runtimes import Runtime
+from hud.types import Runtime
 from hud.runtimes.serve import CONTROL_PORT, serve_command
 
 if TYPE_CHECKING:

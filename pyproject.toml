@@ -158,7 +158,8 @@ docstring-code-format = true
 extend-immutable-calls = ["typer.Argument", "typer.Option"]
 
 [tool.ruff.lint.flake8-type-checking]
-runtime-evaluated-base-classes = ["pydantic.BaseModel", "hud.settings.HudSettings", "fastmcp.tools.Tool"]
+exempt-modules = ["typing", "hud.types"]
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "hud.settings.HudSettings", "hud.types.agent.AgentConfig", "fastmcp.tools.Tool"]
 runtime-evaluated-decorators = ["pydantic.dataclasses.dataclass"]
 
 [tool.ty.src]

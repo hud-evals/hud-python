@@ -7,15 +7,16 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud.agents.base import Agent
-from hud.capabilities import Capability, MCPClient, SSHClient
+from hud import Agent
+from hud.capabilities import MCPClient, SSHClient
 from hud.integrations import harbor
 from hud.runtimes import DockerBindMount, DockerRuntime, Shared
+from hud.types import Capability
 from tests.integrations.harbor.cases import assemble_case, read_expected
 
 if TYPE_CHECKING:
     from hud import Run, Trace
-    from hud.runtimes import Provider
+    from hud.types import Provider
 
 TASKS = Path(__file__).parent / "tasks"
 

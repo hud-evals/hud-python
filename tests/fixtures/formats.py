@@ -10,8 +10,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Sequence
 
     from hud import Trace
-    from hud.runtimes import Runtime
-    from hud.types import Observation
+    from hud.types import Observation, Runtime
 
 
 class Quiz(Task, frozen=True):

@@ -5,6 +5,7 @@ from .environment.task import HudTask
 from .eval.job import Job
 from .eval.run import rollout
 from .eval.taskset import Taskset
+from .types.agent import Agent
 from .types.environment import Setup
 from .types.grade import Grade
 from .types.task import Task
@@ -12,6 +13,7 @@ from .types.trace import Run, Trace
 from .version import __version__
 
 __all__ = [
+    "Agent",
     "Environment",
     "Grade",
     "HudTask",

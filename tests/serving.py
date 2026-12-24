@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 from hud.environment.server import bind
-from hud.runtimes import Runtime
+from hud.types import Runtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator

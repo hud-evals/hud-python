@@ -9,8 +9,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from hud.agents.base import call_arguments
 from hud.telemetry.exporter import export
+from hud.types.agent import call_arguments
 from hud.types.grade import Grade
 from hud.types.task import Task
 from hud.types.trace import Run, Step, TaskCall, Trace
@@ -21,7 +21,7 @@ from .job import job_enter, reporting
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.agents.base import Agent
+    from hud.types.agent import Agent
     from hud.types.environment import EnvironmentSession
     from hud.types.runtime import Provider, Runtime, RuntimeConfig
 

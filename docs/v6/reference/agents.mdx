@@ -154,7 +154,7 @@ only for `noop`, and `create_agent("noop")` raises, since a Noop agent has no ga
 
 ## Agent
 
-Every agent implements the `Agent` base class (`hud.agents`): one abstract method,
+Every agent implements the `Agent` base class (`hud.Agent`): one abstract method,
 `__call__(run: Run) -> None`. An agent drives the live [`Run`](/v6/reference/types#run) to completion,
 filling `run.trace` in place; the graded answer is `run.trace.content`. An agent is stateless per run -
 everything comes from `run` - so one instance drives many concurrent rollouts.

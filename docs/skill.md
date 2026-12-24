@@ -79,7 +79,7 @@ the URL via `env.add_capability(Capability.mcp(...))`. Always pair with
 import asyncio, contextlib, socket
 from fastmcp import FastMCP
 from hud import Environment
-from hud.capabilities import Capability
+from hud.types import Capability
 
 server = FastMCP(name="my-env")
 env = Environment(name="my-env")

@@ -9,15 +9,14 @@ from typing import TYPE_CHECKING
 import pytest
 from fastmcp import FastMCP
 
-from hud import Environment, HudTask, Job, Task, Taskset
-from hud.agents.base import Agent
+from hud import Agent, Environment, HudTask, Job, Task, Taskset
 from hud.agents.noop import NoopAgent
-from hud.agents.types import AgentConfig
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
-from hud.runtimes import LocalRuntime, Runtime
+from hud.runtimes import LocalRuntime
 from hud.telemetry import flush
 from hud.telemetry.context import set_trace_context
+from hud.types import AgentConfig, Runtime
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import checked
