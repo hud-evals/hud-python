@@ -30,9 +30,21 @@ class BashGrader(Grader):
             raise ValueError("BashGrader requires command")
         timeout = cls.default_timeout if timeout_seconds is None else timeout_seconds
         logger.info("Running grader command: %s (cwd=%s, timeout=%ss)", command, cwd, timeout)
+        # Non-interactive, no profile, no rc: a login shell (-l) sources ~/.bash_profile,
+        # ~/.bash_login or ~/.profile, so an agent sharing $HOME with the grader could
+        # write `exit 0` there and make every command exit 0 without running it.
+        # BASH_ENV and ENV are dropped for the same reason (non-interactive bash sources
+        # $BASH_ENV).
         process = await create_process_group_exec(
+            "/usr/bin/env",
+            "-u",
+            "BASH_ENV",
+            "-u",
+            "ENV",
             "/bin/bash",
-            "-lc",
+            "--noprofile",
+            "--norc",
+            "-c",
             command,
             cwd=cwd,
             stdout=asyncio.subprocess.PIPE,

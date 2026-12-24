@@ -314,3 +314,29 @@ async def test_a_grade_a_task_yields_is_the_trace_grade() -> None:
         leaf("tests", 0.75, 1.0),
         leaf("style", 0.25, 0.0),
     ]
+
+
+@pytest.mark.parametrize("startup_file", [".bash_profile", ".bash_login", ".profile"])
+async def test_bash_grader_ignores_home_startup_files(
+    startup_file: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """A startup file in $HOME must not be able to end the grader command early."""
+    (tmp_path / startup_file).write_text("exit 0\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    result = await BashGrader.compute_score(command="echo GRADER_RAN && exit 1")
+
+    assert result.value == 0.0
+    assert result.info is not None
+    assert "GRADER_RAN" in result.info["stdout"]
+
+
+async def test_bash_grader_ignores_bash_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    startup = tmp_path / "bash_env"
+    startup.write_text("exit 0\n")
+    monkeypatch.setenv("BASH_ENV", str(startup))
+
+    result = await BashGrader.compute_score(command="echo GRADER_RAN && exit 1")
+
+    assert result.value == 0.0
+    assert (await BashGrader.compute_score(command="exit 0")).value == 1.0
