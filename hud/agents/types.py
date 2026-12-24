@@ -17,7 +17,7 @@ from hud.types.agent import AgentConfig
 from hud.types.solution import ShellVariableName
 
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
-CodexReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+ReasoningEffort = Literal["none", "minimal"] | ClaudeEffort
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
 
 
@@ -64,14 +64,20 @@ class LLMConfig(AgentConfig):
         return config.model_copy(update={"system_prompt": own})
 
 
-class ClaudeCLIConfig(LLMConfig):
-    """Claude Code settings; ``env`` adds variables, such as model tiers, to the CLI."""
+class CLIConfig(LLMConfig):
+    """The settings of every agent that runs a CLI; ``env`` adds variables to the CLI's own."""
+
+    reasoning_effort: ReasoningEffort | None = None
+    env: dict[ShellVariableName, str] = Field(default_factory=dict)
+
+
+class ClaudeCLIConfig(CLIConfig):
+    """Claude Code settings."""
 
     model_name: str = "Claude CLI"
     model: str = "claude-haiku-5-5"
     permission_mode: str = "bypassPermissions"
     reasoning_effort: ClaudeEffort | None = None
-    env: dict[ShellVariableName, str] = Field(default_factory=dict)
     screenshot_encoding: ScreenshotEncoding = ScreenshotEncoding()
     allowed_tools: list[str] = Field(
         default_factory=lambda: [
@@ -88,16 +94,15 @@ class ClaudeCLIConfig(LLMConfig):
     disallowed_tools: list[str] = Field(default_factory=list)
 
 
-class CodexCLIConfig(LLMConfig):
+class CodexCLIConfig(CLIConfig):
     """Codex CLI settings; ``sandbox`` does not apply under an inference connection."""
 
     model_name: str = "Codex CLI"
     model: str = "gpt-6-luna"
     sandbox: Literal["read-only", "workspace-write", "danger-full-access"] = "workspace-write"
-    reasoning_effort: CodexReasoningEffort | None = None
 
 
-class PiConfig(LLMConfig):
+class PiConfig(CLIConfig):
     """Pi's config: ``model`` over Chat Completions, via the HUD gateway or ``OPENAI_BASE_URL``."""
 
     model_name: str = "Pi"
@@ -118,6 +123,8 @@ class PiConfig(LLMConfig):
     def request_body(self) -> dict[str, Any]:
         body = {key: value for key, value in self.completion_kwargs.items() if key != "extra_body"}
         body.update(self.completion_kwargs.get("extra_body") or {})
+        if self.reasoning_effort is not None:
+            body["reasoning_effort"] = self.reasoning_effort
         if self.checkpoint is not None:
             body["checkpoint"] = self.checkpoint
         return body

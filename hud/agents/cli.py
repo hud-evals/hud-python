@@ -15,7 +15,7 @@ from pydantic import Field, field_validator
 from pydantic_core import PydanticUseDefault
 from typing_extensions import TypeVar
 
-from hud.agents.types import LLMConfig
+from hud.agents.types import CLIConfig
 from hud.capabilities import Connection, MCPClient, RFBClient, SSHClient
 from hud.capabilities.ssh import powershell, powershell_quote
 from hud.settings import HudSettings
@@ -25,7 +25,7 @@ from hud.types.capability import Capability
 from hud.types.trace import Run
 from hud.utils.platform import PlatformClient
 
-LLMConfigT_co = TypeVar("LLMConfigT_co", bound=LLMConfig, covariant=True, default=LLMConfig)
+CLIConfigT_co = TypeVar("CLIConfigT_co", bound=CLIConfig, covariant=True, default=CLIConfig)
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ class CLILaunch:
     finish: Callable[[int, str], None]
 
 
-class CLIAgent(Agent[LLMConfigT_co]):
+class CLIAgent(Agent[CLIConfigT_co]):
     """Runs a coding CLI in the environment's workspace; each CLI supplies its ``launch``."""
 
     provider: ClassVar[Literal["anthropic", "openai"]]
@@ -144,9 +144,12 @@ class CLIAgent(Agent[LLMConfigT_co]):
                 tools=tools,
                 screens=screens,
             ) as cli:
+                taken = {name.casefold() for name in cli.env}
+                if clash := sorted(name for name in self.config.env if name.casefold() in taken):
+                    raise ValueError(f"the agent sets {', '.join(clash)} itself")
                 stdin_path = f"{run_dir}/stdin"
                 await ssh.write_text(stdin_path, cli.stdin)
-                command = cli_command(ssh, cli.argv, cli.env, stdin_path)
+                command = cli_command(ssh, cli.argv, {**cli.env, **self.config.env}, stdin_path)
                 logger.info("SSH exec %s CLI (%d chars)", self.executable, len(command))
                 returncode, stderr = await run_jsonl(
                     ssh,

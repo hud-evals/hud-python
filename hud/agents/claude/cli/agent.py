@@ -82,10 +82,6 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 if endpoint.gateway:
                     env["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] = "1"
                 env["CLAUDE_CONFIG_DIR"] = run_dir
-            taken = {key.casefold() for key in env}
-            if clash := sorted(key for key in self.config.env if key.casefold() in taken):
-                raise ValueError(f"the agent sets {', '.join(clash)} itself")
-            env.update(self.config.env)
 
             args = [
                 executable,

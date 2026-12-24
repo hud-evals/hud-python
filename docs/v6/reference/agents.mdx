@@ -37,9 +37,12 @@ Each config lives in `hud.agents.types`, and every setting (`model`,
 [added to the CLI's own system prompt](#system-prompt) unless you ask to replace it. How long an agent
 may take belongs to the [task or the run](/v6/reference/tasks#running), not to the agent.
 
-`ClaudeCLIConfig.env` adds variables, such as model tier settings, to Claude Code's environment in the
-workspace. It is part of the config, so it travels with `agent.dump()`. A variable the agent sets
-itself (`ANTHROPIC_MODEL`, `ANTHROPIC_BASE_URL`, ...), compared case-insensitively, fails the run.
+All three also take `reasoning_effort` and `env`, the settings of their shared `CLIConfig`.
+`reasoning_effort` runs from `low` to `max`, plus `none` and `minimal` on Codex and Pi; without it,
+the CLI or the model decides. `env` adds variables, such as Claude Code's model tiers, to the CLI's
+environment in the workspace. The agent can read them and they travel with `agent.dump()`, so keep
+secrets out. A variable the agent sets itself (`ANTHROPIC_BASE_URL`, `CODEX_HOME`, ...), compared
+case-insensitively, fails the run.
 `CodexCLIConfig.sandbox` sets Codex's own sandbox, except when the agent relays the gateway key into a
 sandboxed workspace: Codex then runs without one, and the workspace isolates it.
 
@@ -188,6 +191,7 @@ Each config extends the one above it:
 |--------|------|-----|
 | `AgentConfig` (`hud.types`) | nothing; subclass it for your own | any agent, such as a script or a trained policy |
 | `LLMConfig` (`hud.agents.types`) | `model`, `gateway`, `system_prompt` | an agent that calls a language model |
+| `CLIConfig` (`hud.agents.types`) | `reasoning_effort`, `env` | an agent that runs a CLI |
 
 A task can carry settings too, in its [`agent_config`](/v6/reference/tasks). The agent that runs it
 puts them over its own with `with_overrides`, and refuses one it does not have before anything runs.

@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from hud import Agent, Environment
 from hud.agents import AgentType, ClaudeCLIAgent, CodexCLIAgent, PiAgent
-from hud.agents.types import ClaudeCLIConfig, PiConfig
+from hud.agents.types import CLIConfig, PiConfig
 from hud.environment.egress import ANY_HOST
 from hud.environment.workspace import usable_bwrap
 from hud.eval.run import rollout
@@ -395,31 +395,43 @@ async def test_a_sandboxed_workspace_that_cannot_relay_is_refused_the_model_key(
     assert "isn't given the agent's model key" in trace.error
 
 
-async def test_claude_code_runs_with_the_variables_its_config_adds(tmp_path: Path) -> None:
-    stub = clis.Stub(tmp_path / "ws" / ".stub", "claude", stdout=clis.answer("claude", "done"))
+@EVERY_CLI
+async def test_every_cli_runs_with_the_variables_its_task_adds(
+    agent_type: str, cli: str, tmp_path: Path
+) -> None:
+    stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    agent = ClaudeCLIAgent(ClaudeCLIConfig(env={"ANTHROPIC_DEFAULT_HAIKU_MODEL": "haiku"}))
+    row = task().model_copy(update={"agent_config": CLIConfig(env={"HUD_FLAVOR": "mint"})})
 
-    await rollout(task(), agent, runtime=LocalRuntime(task.env))
+    await rollout(row, AgentType(agent_type).cls(), runtime=LocalRuntime(task.env))
 
     (capture,) = stub.captures()
-    assert capture["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "haiku"
+    assert capture["env"]["HUD_FLAVOR"] == "mint"
 
 
-def test_claude_code_config_refuses_a_variable_name_no_shell_can_assign() -> None:
+def test_a_cli_config_refuses_a_variable_name_no_shell_can_assign() -> None:
     with pytest.raises(ValidationError, match="HTTP-PROXY"):
-        ClaudeCLIConfig(env={"HTTP-PROXY": "http://proxy"})
+        CLIConfig(env={"HTTP-PROXY": "http://proxy"})
 
 
-@pytest.mark.parametrize("variable", ["ANTHROPIC_API_KEY", "anthropic_api_key"])
-async def test_claude_code_refuses_config_variables_the_agent_sets(
-    variable: str, tmp_path: Path
+@pytest.mark.parametrize(
+    ("agent_type", "cli", "variable"),
+    [
+        ("claude_cli", "claude", "ANTHROPIC_API_KEY"),
+        ("claude_cli", "claude", "anthropic_api_key"),
+        ("codex_cli", "codex", "INFERENCE_API_KEY"),
+        ("pi", "pi", "INFERENCE_API_KEY"),
+    ],
+)
+async def test_a_cli_refuses_config_variables_the_agent_sets(
+    agent_type: str, cli: str, variable: str, tmp_path: Path
 ) -> None:
-    stub = clis.Stub(tmp_path / "ws" / ".stub", "claude", stdout=clis.answer("claude", "done"))
+    stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    agent = ClaudeCLIAgent(ClaudeCLIConfig(env={variable: "key"}))
+    kind = AgentType(agent_type).cls
+    agent = kind.load({"env": {variable: "key"}})
 
     trace = await rollout(task(), agent, runtime=LocalRuntime(task.env))
 
