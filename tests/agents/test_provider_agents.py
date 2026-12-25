@@ -160,6 +160,8 @@ async def test_the_configured_effort_reaches_claude_only_when_set(
 
     task = workspace_task(tmp_path / "ws")
     (trace,) = (await task().run(ClaudeAgent(config))).traces
+    if client is not None:
+        await client.close()
 
     (request,) = models.requests()
     assert trace.status == "completed"
