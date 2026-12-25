@@ -26,7 +26,7 @@ COPY --from=authored-root / /rootfs
 ENV HUD_SKIP_VERSION_CHECK=1
 EXPOSE 8765
 ENTRYPOINT []
-CMD ["/controller/venv/bin/hud", "serve", "hud.integrations.harbor.env:env", "--host", "0.0.0.0", "--port", "8765"]
+CMD ["/controller/venv/bin/python", "-m", "hud.environment", "hud.integrations.harbor.env:env", "--host", "0.0.0.0", "--port", "8765"]
 
 FROM runtime AS plain
 

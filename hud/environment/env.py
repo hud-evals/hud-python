@@ -5,6 +5,7 @@ import functools
 import importlib
 import inspect
 import logging
+import os
 import types
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -238,32 +239,28 @@ class Environment:
             await workspace.sandbox_pid()
 
 
-def load_environment(
-    target: str | Path,
-    *,
-    name: str | None = None,
-    args: dict[str, Any] | None = None,
-) -> Environment:
-    """Resolve an environment reference to the one ``Environment`` it names."""
-    path = Path(target)
-    if not path.exists() and path.suffix != ".py" and Path(f"{target}.py").exists():
-        path = Path(f"{target}.py")
+def load_environment(target: str | Path, *, args: dict[str, Any] | None = None) -> Environment:
+    """The one ``Environment`` at a path or ``module``, either of which may end in ``:name``."""
+    source, name = os.fspath(target), ""
+    if not Path(source).exists():
+        drive, rest = os.path.splitdrive(source)
+        rest, _, name = rest.partition(":")
+        source = f"{drive}{rest}"
+    is_path = not {"/", "\\", ":"}.isdisjoint(source)
+    path = Path(source)
+    if not path.exists() and path.suffix != ".py" and Path(f"{source}.py").exists():
+        path = Path(f"{source}.py")
 
-    package_attribute = (
-        (name is not None or bool(args))
-        and not isinstance(target, Path)
-        and "/" not in str(target)
-        and (path / "__init__.py").is_file()
-    )
+    package_attribute = bool(name or args) and not is_path and (path / "__init__.py").is_file()
     if path.exists() and not package_attribute:
         if args:
-            raise ValueError(f"args= applies to factory targets, not source path {target}")
+            raise ValueError(f"args= applies to factory targets, not source path {source}")
         modules = list(iter_modules(path))
         matched = {
             id(env): env
             for module in modules
             for attr, env in vars(module).items()
-            if isinstance(env, Environment) and (name is None or name in (attr, env.name))
+            if isinstance(env, Environment) and name in ("", attr, env.name)
         }
         for module in modules:
             for value in vars(module).values():
@@ -274,7 +271,7 @@ def load_environment(
                         if (
                             row is not None
                             and (env := row.environment) is not None
-                            and (name is None or name == env.name)
+                            and name in ("", env.name)
                         ):
                             matched[id(env)] = env
         if not matched:
@@ -282,7 +279,7 @@ def load_environment(
                 id(template.env): template.env
                 for module in modules
                 for template in vars(module).values()
-                if isinstance(template, TaskTemplate) and name in (None, template.env.name)
+                if isinstance(template, TaskTemplate) and name in ("", template.env.name)
             }
         if not matched:
             raise ValueError(f"no Environment{f' named {name!r}' if name else ''} found in {path}")
@@ -290,12 +287,12 @@ def load_environment(
             raise ValueError(f"multiple Environments in {path}; select one by name")
         return next(iter(matched.values()))
 
-    if path.suffix == ".py" or "/" in str(target):
-        raise FileNotFoundError(f"no environment source at {target}")
-    obj = getattr(importlib.import_module(str(target)), name or "env")
+    if path.suffix == ".py" or is_path:
+        raise FileNotFoundError(f"no environment source at {source}")
+    obj = getattr(importlib.import_module(source), name or "env")
     env = obj if isinstance(obj, Environment) or not callable(obj) else obj(**args or {})
     if not isinstance(env, Environment):
-        raise ValueError(f"{target}:{name or 'env'} resolved to {env!r}, not an Environment")
+        raise ValueError(f"{source}:{name or 'env'} resolved to {env!r}, not an Environment")
     return env
 
 

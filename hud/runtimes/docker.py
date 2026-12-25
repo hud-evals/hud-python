@@ -20,7 +20,6 @@ from hud.types.runtime import (
     RuntimeLimits,
     RuntimeResources,
 )
-from hud.utils.docker import docker as _docker
 from hud.utils.process import create_process_group_exec, finish_output, stream_output
 
 from .compose import (
@@ -48,6 +47,30 @@ _DOCKER_SECURITY_ARGS = (
     "--security-opt",
     "apparmor=unconfined",
 )
+
+
+async def _docker(
+    *args: str, check: bool = True, timeout_s: float | None = None
+) -> tuple[str, str]:
+    group = await create_process_group_exec(
+        "docker",
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    process = group.process
+    try:
+        out, err = await asyncio.wait_for(process.communicate(), timeout=timeout_s)
+    except TimeoutError:
+        await group.terminate()
+        raise RuntimeError(f"docker {' '.join(args)} timed out after {timeout_s:.0f}s") from None
+    except asyncio.CancelledError:
+        await group.terminate()
+        raise
+    if check and process.returncode != 0:
+        detail = err.decode("utf-8", "replace").strip() or out.decode("utf-8", "replace").strip()
+        raise RuntimeError(f"docker {' '.join(args)} failed ({process.returncode}): {detail}")
+    return out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
 async def _require_free_disk(exec_in_main: Sequence[str], storage_mb: int) -> None:

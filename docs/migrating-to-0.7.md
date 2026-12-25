@@ -158,9 +158,11 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `Runtime.snapshot_session`, `Runtime.restore_session` | `Runtime.sessions`, with `snapshot` and `restore` |
 | Changing a `RuntimeConfig` after it is built | It is frozen; use `with_overrides(...)` |
 | `ComposeConfig.from_file(path)` | `load_compose(path)` from `hud.runtimes.compose` |
+| `load_environment("env.py", name="web")` | `load_environment("env.py:web")` |
 | `hud.connect`, `hud.clients` | `connect(runtime, run_id)` from `hud.environment.client`; `HudProtocolError` from `hud.environment` |
 | `client.start_task(...)`, `client.grade(payload)` | `client.setup(task_id, args)`, `client.grade(task_id, args, rollouts)` |
 | `DockerBindMount(source, target, False)` | `DockerBindMount(source, target, read_only=False)` |
+| `ModalRuntime` starts the image with `hud serve` | It starts it with `python -m hud.environment`, so `python` in the image must be one that imports `hud` |
 | `hud.settings.settings` | `PlatformClient.from_settings()` from `hud.utils.platform` |
 
 ## Import paths

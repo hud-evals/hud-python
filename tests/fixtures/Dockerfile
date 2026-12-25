@@ -5,4 +5,4 @@ COPY envs/ /hud/
 ARG FIXTURE
 ENV FIXTURE=${FIXTURE}
 EXPOSE 8765
-CMD ["sh", "-c", "exec hud serve \"/hud/$FIXTURE.py\" --host 0.0.0.0 --port 8765"]
+CMD ["sh", "-c", "exec python -m hud.environment \"/hud/$FIXTURE.py\" --host 0.0.0.0 --port 8765"]
