@@ -5,6 +5,7 @@ on:
     branches: [main, "release/*"]
     paths: &code
       - "hud/**"
+      - "scripts/**"
       - "tests/**"
       - "environments/**"
       - "cookbooks/**"
@@ -72,11 +73,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
 
       - name: Check the import contracts
         run: uv run --locked lint-imports
+
+      - name: List the names the change adds and removes
+        if: github.event_name == 'pull_request'
+        run: uv run --locked python scripts/report_names.py HEAD^1 >> "$GITHUB_STEP_SUMMARY"
 
   docker:
     name: Docker

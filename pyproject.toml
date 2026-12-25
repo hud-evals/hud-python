@@ -185,7 +185,7 @@ layers = [
 exhaustive = true
 
 [tool.ty.src]
-include = ["hud", "tests"]
+include = ["hud", "scripts", "tests"]
 
 [tool.ty.rules]
 blanket-ignore-comment = "error"
