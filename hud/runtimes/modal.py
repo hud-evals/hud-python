@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
 from hud.types.runtime import (
+    CONTROL_PORT,
     SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
@@ -22,7 +23,7 @@ from hud.utils.process import finish_output, stream_output
 
 from .compose import SECCOMP_PROFILE, load_compose, local_compose, stage
 from .resources import require_support
-from .serve import CONTROL_PORT, serve_command
+from .serve import serve_command
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence

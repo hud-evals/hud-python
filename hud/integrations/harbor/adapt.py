@@ -24,8 +24,8 @@ from hud.runtimes.compose import (
     ComposeUnsupportedError,
     load_compose,
 )
-from hud.runtimes.serve import CONTROL_PORT
 from hud.types.runtime import (
+    CONTROL_PORT,
     ComposeProject,
     RuntimeConfig,
     RuntimeGPU,

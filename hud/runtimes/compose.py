@@ -18,7 +18,7 @@ from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from hud.types.runtime import SESSION_STATE_ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping, Sequence
+    from collections.abc import Generator, Mapping, Sequence
 
     from hud.types.runtime import ComposeProject, RuntimeConfig
 
@@ -258,16 +258,6 @@ def local_compose(project: ComposeProject) -> Path:
             "run it with HostedRuntime or HUDRuntime, or load the task from its source"
         )
     return project.document.resolve()
-
-
-def with_paths(config: RuntimeConfig, convert: Callable[[Path], Path]) -> RuntimeConfig:
-    """``config`` with ``convert`` applied to its Compose project's paths."""
-    if (project := config.compose) is None:
-        return config
-    paths = {"document": convert(project.document)}
-    if project.root is not None:
-        paths["root"] = convert(project.root)
-    return config.model_copy(update={"compose": project.model_copy(update=paths)})
 
 
 @dataclass(frozen=True, slots=True)

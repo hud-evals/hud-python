@@ -253,6 +253,7 @@ A platform taskset still runs hosted by default.
 | `hud init --preset`, `-p` | `--template`, `-t` |
 | `hud task list` | `hud eval <source> --runtime hosted --all --dry-run` |
 | `hud task start`, `hud task grade` | `hud serve`, then `python -m hud.eval <source> <agent> --runtime tcp://host:port` |
+| `hud sync env` | Removed; `hud deploy` links the directory it deploys |
 | `hud jobs <id>`, `hud trace <id>` | `hud jobs get <id>`, `hud trace get <id>` |
 | `hud jobs`, `hud qa`, `hud sync` on their own | `hud jobs list`, `hud qa list`, `hud sync tasks` |
 | `hud project create -C <dir>`, `hud project use -C <dir>` | `hud project -C <dir> create`, `hud project -C <dir> use` |

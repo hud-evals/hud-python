@@ -177,6 +177,26 @@ source_modules = ["hud.eval.run"]
 forbidden_modules = ["hud.agents", "hud.environment", "hud.integrations", "hud.runtimes"]
 
 [[tool.importlinter.contracts]]
+id = "cli"
+name = "hud.cli imports no local run, agent or runtime, but a trace's steps and the hosted runtime"
+type = "forbidden"
+source_modules = ["hud.cli", "hud.cli.*"]
+forbidden_modules = [
+    "hud.agents.**",
+    "hud.eval.__main__",
+    "hud.eval.hosted",
+    "hud.eval.run",
+    "hud.runtimes",
+    "hud.runtimes.**",
+]
+ignored_imports = [
+    "hud.cli.eval -> hud.runtimes.hosted",
+    "hud.cli.trace -> hud.agents.types",
+]
+as_packages = false
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 id = "layers"
 name = "Only hud.__main__ imports hud.cli, and hud.types imports nothing else in hud"
 type = "layers"
