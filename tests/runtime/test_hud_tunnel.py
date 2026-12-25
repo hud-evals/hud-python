@@ -7,6 +7,7 @@ process, so a tunneled rollout really completes and its reward proves it.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,7 @@ from tests.fixtures.environments import checked
 from tests.runtime.conftest import SESSION, SESSIONS, TUNNEL, host_on_runtime
 
 if TYPE_CHECKING:
+    import pytest
     from starlette.websockets import WebSocket
 
     from tests.conftest import HudEnv
@@ -107,3 +109,19 @@ async def test_a_tunnel_that_keeps_dropping_ends_at_the_deadline_and_releases_th
     assert trace.error is not None
     assert "during starting task" in trace.error
     await eventually(lambda: len(services.requests("runtime", "DELETE", SESSION)) == 1)
+
+
+async def test_a_session_the_platform_fails_to_delete_is_reported(
+    services: FakeServices, hud_env: HudEnv, caplog: pytest.LogCaptureFixture
+) -> None:
+    hud_env.set(HUD_API_KEY="k")
+    row = Task(env="checked", id="check")
+
+    async with LocalRuntime(checked())(row) as served:
+        host_on_runtime(services, served.url)
+        services.route("runtime", "DELETE", SESSION, status=500, json={})
+        job = await row.run(ScriptedAgent("yes"), runtime=HUDRuntime())
+
+    assert job.reward == 1.0
+    (warning,) = [record for record in caplog.records if "sess-1" in record.getMessage()]
+    assert (warning.levelno, "500" in warning.getMessage()) == (logging.WARNING, True)
