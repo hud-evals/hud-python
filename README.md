@@ -6,9 +6,9 @@
   </picture>
 </div>
 
-HUD is a platform for building RL environments for AI agents, across coding, browser, and computer-use. Define an environment, write tasks, and run them as evals across any model, at any scale.
+The HUD SDK is the framework for evals and RL environments. Write a task once, run it with Claude Code, Codex or your own agent, and get a reward and a full trace from every run.
 
-To learn more, see the [documentation](https://docs.hud.ai) and [environment reference](https://docs.hud.ai/v6/reference/environment).
+Built by [HUD](https://hud.ai), an AI research company working on what makes data valuable.
 
 [![PyPI](https://img.shields.io/pypi/v/hud?style=flat-square)](https://pypi.org/project/hud/)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
@@ -28,8 +28,6 @@ uv tool install hud --python 3.12
 pip install hud
 ```
 
-> Previously published as [`hud-python`](https://pypi.org/project/hud-python/). The import and CLI names are unchanged. If you have `hud-python` installed, migrate with `pip uninstall -y hud-python hud && pip install hud` (uninstalling both first avoids the two packages clobbering each other's files), and replace `hud-python` with `hud` in requirements files and CI configs.
-
 Get your API key at [hud.ai/project/api-keys](https://hud.ai/project/api-keys) and set it:
 
 ```bash
@@ -46,95 +44,6 @@ hud init my-custom-env --template blank
 ```
 
 ![Agent running on SheetBench](docs/src/images/trace_sheet.gif)
-
-## The protocol
-
-HUD is **protocol-first**. An agent and an environment exchange just two things: **`tasks.setup`**, which returns the prompt and the run's capabilities, and **`tasks.grade`**, which returns the reward. In between, the agent just *works*, driving the capabilities itself. The environment's **manifest** (its tasks and capabilities) is readable on its own, for introspection. HUD owns only that thin envelope, so any model or harness plugs into any environment.
-
-```mermaid
-sequenceDiagram
-    participant Agent
-    participant Env as Environment
-    participant Caps as Capabilities (ssh · mcp · cdp · rfb)
-    Note over Env,Caps: environment holds & serves these
-    Agent->>Env: hello
-    Env-->>Agent: ready
-    Agent->>Env: tasks.setup
-    Env-->>Agent: prompt + capabilities
-    rect rgb(238,238,238)
-    Note over Agent,Caps: the agent works, driving capabilities directly
-    Agent->>Caps: shell · browser · GUI · tools
-    Caps-->>Agent: results
-    end
-    Agent->>Env: tasks.grade
-    Env-->>Agent: reward
-```
-
-Because the protocol only exposes **capabilities** (never a fixed agent), an environment outlives any single harness: new harnesses and models keep running against the same environments, benchmarks, and tasks.
-
-## Package & run anywhere
-
-A built image is the **end product for your tasks**: one build packs every task from a single definition. The recommended path is **`hud deploy`**, which builds and registers your environment on HUD in one step; then sync a taskset and run remotely:
-
-```bash
-hud deploy
-hud sync tasks my-taskset
-hud eval my-taskset --runtime hosted
-```
-
-→ [Run & deploy](https://docs.hud.ai/v6/reference/runtime)
-
-## Environments & templates
-
-A **template** is an async generator registered with `@env.template()`: `yield` a prompt, receive the agent's answer, `yield` a reward. Calling the template mints a runnable **Task**; one function spans a whole dataset of variants. The simplest needs no capabilities — just a prompt and a grader:
-
-```python
-from hud import Environment
-
-env = Environment(name="letter-count")
-
-
-@env.template()
-async def count_letter(word: str = "strawberry", letter: str = "r"):
-    answer = yield f"How many '{letter}'s are in '{word}'? Reply with just the number."
-    yield 1.0 if (answer or "").strip() == str(word.count(letter)) else 0.0
-
-
-tasks = [count_letter(word=w) for w in ("strawberry", "raspberry", "blueberry")]
-```
-
-Run it immediately against any model:
-
-```bash
-hud eval tasks.py claude --group 3
-```
-
-Each graded evaluation is a **trace** (the SDK's live handle is a `Run`). With `HUD_API_KEY` set, every rollout is recorded on [hud.ai](https://hud.ai). Tasks that need a shell, browser, or GUI declare **capabilities** (below); everything else — variants, grading, batching — stays identical.
-
-→ [Quickstart](https://docs.hud.ai/v6/start/quickstart) · [Tasks & tasksets](https://docs.hud.ai/v6/reference/tasks)
-
-## Capabilities & harnesses
-
-A **capability** is a connection the environment exposes; a **harness** attaches its own tools to it. The same environment serves a one-shot Q&A or a full computer-use rollout, depending on which capabilities the harness opens.
-
-| Protocol | What it exposes |
-|----------|-----------------|
-| **`ssh`** | Shell + files in a sandboxed workspace (`env.workspace(root)`) |
-| **`mcp`** | Tools over the Model Context Protocol |
-| **`cdp`** | Browser control over the Chrome DevTools Protocol |
-| **`rfb`** | Full computer-use over VNC: screen + keyboard/mouse |
-
-**Ships natively:** Claude Code, Codex, and Pi (any OpenAI-compatible endpoint) via `create_agent("claude-sonnet-4-5")` (or `gpt-…`). Each runs its CLI in the environment's `ssh` workspace.
-
-**Bring your own:** a harness attaches to a capability and defines a tool spec — wrap `browser-use` on `cdp`, or your own agent on `ssh` / `mcp`. No protocol work required.
-
-→ [Capabilities](https://docs.hud.ai/v6/reference/capabilities) · [Models](https://docs.hud.ai/v6/reference/agents)
-
-## Deploy on the platform
-
-From the [platform UI](https://hud.ai) you can run batches, compare models on the same taskset, and inspect every trace.
-
-→ [Run & deploy](https://docs.hud.ai/v6/reference/runtime)
 
 ## Links
 
@@ -153,9 +62,7 @@ Building agents at scale? We work with teams on custom environments and benchmar
 
 ## Contributing
 
-We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-Key areas: [Agents](hud/agents/) · [Environments](hud/environment/) · [Capabilities](hud/capabilities/) · [Eval](hud/eval/) · [Runtimes](hud/runtimes/) · [Integrations](hud/integrations/)
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem and when to open a pull request.
 
 <a href="https://github.com/hud-evals/hud-python/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=hud-evals/hud-python&max=50" />
