@@ -80,15 +80,16 @@ class SubprocessRuntime:
             raise ValueError("SubprocessRuntime does not support task runtime_config")
         if not self.source.exists():
             raise FileNotFoundError(f"SubprocessRuntime: source not found: {self.source}")
-        cmd = [sys.executable, "-m", "hud.environment", str(self.source)]
-        if self.env is not None:
-            cmd += ["--env", self.env]
+        directory = self.source if self.source.is_dir() else self.source.parent
         proc = await create_process_group_exec(
-            *cmd,
+            sys.executable,
+            "-m",
+            "hud.environment",
+            f"./{self.source.relative_to(directory)}:{self.env or ''}",
             term_timeout=10.0,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            cwd=self.source if self.source.is_dir() else self.source.parent,
+            cwd=directory,
         )
         output = cast("asyncio.StreamReader", proc.stdout)
         error = cast("asyncio.StreamReader", proc.stderr)

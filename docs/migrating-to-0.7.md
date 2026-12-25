@@ -166,6 +166,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `hud.connect`, `hud.clients` | `connect(runtime, run_id)` from `hud.environment.client`; `HudProtocolError` from `hud.environment` |
 | `client.start_task(...)`, `client.grade(payload)` | `client.setup(task_id, args)`, `client.grade(task_id, args, rollouts)` |
 | `DockerBindMount(source, target, False)` | `DockerBindMount(source, target, read_only=False)` |
+| `ModalRuntime` starts the image with `hud serve` | It starts it with `python -m hud.environment`, so `python` in the image must be one that imports `hud` |
 | `hud.settings.settings` | `PlatformClient.from_settings()` from `hud.utils.platform` |
 
 ## Import paths

@@ -78,7 +78,7 @@ async def announced_port(process: asyncio.subprocess.Process) -> int:
             [*HUD_SERVE, "env:env"], "from-env-py", signal.SIGINT, False, 0, id="hud-serve"
         ),
         pytest.param(
-            [*SERVER, "stalls.py"], "stalls", signal.SIGTERM, True, 143, id="server-while-grading"
+            [*SERVER, "stalls:env"], "stalls", signal.SIGTERM, True, 143, id="server-while-grading"
         ),
         pytest.param(
             [*HUD_SERVE, "stalls:env"],

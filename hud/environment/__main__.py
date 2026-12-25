@@ -4,20 +4,36 @@ import argparse
 
 from hud.utils.process import run_until_terminated
 
-from . import load_environment
+from .env import load_target
 from .server import serve
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Serve a HUD environment from source.")
-    parser.add_argument("path", help="A .py file or a directory defining an Environment.")
-    parser.add_argument("--env", default=None, help="Environment name when several are defined.")
+    parser = argparse.ArgumentParser(
+        prog="python -m hud.environment",
+        description="Serve an Environment's control channel over TCP.",
+    )
+    parser.add_argument(
+        "target",
+        nargs="?",
+        default="env",
+        help="An env source ('env:env', 'env', 'env.py') or a factory "
+        "('pkg.mod:make_env' with --arg).",
+    )
+    parser.add_argument(
+        "--arg",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="An argument passed to a factory target (repeatable).",
+    )
     parser.add_argument(
         "--host", default="127.0.0.1", help="Interface to bind (0.0.0.0 inside containers)."
     )
     parser.add_argument("--port", type=int, default=0, help="Port to bind (0 = ephemeral).")
-    args = parser.parse_args()
-    run_until_terminated(serve(load_environment(args.path, name=args.env), args.host, args.port))
+    options = parser.parse_args()
+    env = load_target(options.target, options.arg)
+    run_until_terminated(serve(env, options.host, options.port))
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from hud.types.capability import Capability
+from hud.utils.arguments import key_values
 from hud.utils.modules import iter_modules
 
 from .file_tracker import OBSERVATION
@@ -19,7 +20,7 @@ from .task import HudTask
 from .workspace import Workspace
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
 
     from .file_tracker import ObservationCall, ObservationRecord
 
@@ -297,6 +298,14 @@ def load_environment(
     if not isinstance(env, Environment):
         raise ValueError(f"{target}:{name or 'env'} resolved to {env!r}, not an Environment")
     return env
+
+
+def load_target(target: str, arguments: Iterable[str]) -> Environment:
+    """The environment a command line names as ``source:name``, with its ``--arg`` values."""
+    source, _, name = target.partition(":")
+    return load_environment(
+        source, name=name or None, args=dict(key_values(arguments, option="--arg"))
+    )
 
 
 HudTask.model_rebuild()
