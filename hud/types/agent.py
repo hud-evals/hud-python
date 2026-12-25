@@ -38,17 +38,18 @@ class Run:
     export: Callable[[Observation], None]
 
     def record(self, step: Step) -> None:
-        step.step_id = len(self.trace.steps) + 1
-        step.ended_at = step.ended_at or datetime.now(UTC)
-        step.started_at = step.started_at or step.ended_at
+        ended_at = step.ended_at or datetime.now(UTC)
+        started_at = step.started_at or ended_at
+        step = step.model_copy(update={"started_at": started_at, "ended_at": ended_at})
         self.trace.steps.append(step)
+        position = len(self.trace.steps)
         self.export(
             Observation(
                 name=f"step.{step.source}",
                 schema=step.schema_tag,
-                payload=step.model_dump(mode="json", exclude_none=True),
-                started_at=step.started_at,
-                ended_at=step.ended_at,
+                payload={"step_id": position, **step.model_dump(mode="json", exclude_none=True)},
+                started_at=started_at,
+                ended_at=ended_at,
                 error=step.error,
             )
         )

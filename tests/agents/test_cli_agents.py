@@ -12,14 +12,13 @@ from pydantic import ValidationError
 
 from hud import Agent, Environment
 from hud.agents import AgentType, ClaudeCLIAgent, CodexCLIAgent, PiAgent
-from hud.agents.types import CLIConfig, PiConfig
+from hud.agents.types import AgentStep, CLIConfig, PiConfig, ToolStep
 from hud.capabilities import MCP, RFB, SSH
 from hud.environment.egress import ANY_HOST
 from hud.environment.workspace import usable_bwrap
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime, Shared
 from hud.telemetry.context import get_mcp_trace_id
-from hud.types import AgentStep, ToolStep
 from tests.conftest import SANDBOX
 from tests.fixtures import clis
 from tests.fixtures.asgi import mcp_server, serve_asgi

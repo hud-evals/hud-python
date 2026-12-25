@@ -5,6 +5,7 @@ import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from hud.agents.types import AgentStep, FinishReason, ToolStep, Usage
 from hud.types.content import (
     BlobResourceContents,
     ContentBlock,
@@ -15,7 +16,6 @@ from hud.types.content import (
     ToolCall,
     ToolResult,
 )
-from hud.types.trace import AgentStep, FinishReason, ToolStep, Usage
 
 if TYPE_CHECKING:
     from pydantic import AwareDatetime
@@ -35,7 +35,9 @@ _FINISH_REASONS: dict[str, FinishReason] = {
 }
 
 
-def agent_step(message: dict[str, Any]) -> AgentStep:
+def agent_step(
+    message: dict[str, Any], *, started_at: AwareDatetime, ended_at: AwareDatetime
+) -> AgentStep:
     """The step for one assistant message in Claude Code's stream (an Anthropic message)."""
     blocks = message["content"]
     stop_reason = message["stop_reason"]
@@ -74,6 +76,8 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
             completion_tokens=usage["output_tokens"],
             cached_tokens=cache_read,
         ),
+        started_at=started_at,
+        ended_at=ended_at,
     )
 
 
@@ -95,9 +99,9 @@ class ClaudeEvents:
             case "system" if message.get("subtype") == "init":
                 self.agent_started_at = received_at
             case "assistant":
-                step = agent_step(message["message"])
-                step.started_at = self.agent_started_at
-                step.ended_at = received_at
+                step = agent_step(
+                    message["message"], started_at=self.agent_started_at, ended_at=received_at
+                )
                 if step.content:
                     self.run.trace.content = step.content
                 self.run.record(step)
@@ -116,16 +120,15 @@ class ClaudeEvents:
                     content: list[ContentBlock] = []
                     for index, item in enumerate(raw_items):
                         if isinstance(item, str):
-                            content.append(TextContent(type="text", text=item))
+                            content.append(TextContent(text=item))
                             continue
                         match item["type"]:
                             case "text":
-                                content.append(TextContent(type="text", text=item["text"]))
+                                content.append(TextContent(text=item["text"]))
                             case "image":
                                 source = item["source"]
                                 content.append(
                                     ImageContent(
-                                        type="image",
                                         data=source["data"],
                                         mimeType=source["media_type"],
                                     )
@@ -146,18 +149,15 @@ class ClaudeEvents:
                                         text=source["data"],
                                     )
                                 )
-                                content.append(EmbeddedResource(type="resource", resource=resource))
+                                content.append(EmbeddedResource(resource=resource))
                             case kind:
                                 logger.warning("unsupported Claude tool result block: %s", kind)
-                                content.append(
-                                    TextContent(type="text", text=f"[unsupported {kind} block]")
-                                )
+                                content.append(TextContent(text=f"[unsupported {kind} block]"))
 
                     self.run.record(
                         ToolStep(
                             call=call,
                             result=ToolResult(
-                                call_id=call_id,
                                 content=content,
                                 isError=bool(block.get("is_error")),
                             ),

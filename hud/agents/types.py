@@ -6,6 +6,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     StringConstraints,
     field_validator,
     model_serializer,
@@ -14,11 +15,53 @@ from pydantic import (
 
 from hud.capabilities.rfb import ScreenshotEncoding
 from hud.types.agent import AgentConfig
+from hud.types.capability import Action
+from hud.types.content import ToolCall, ToolResult
+from hud.types.trace import Step
 
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
 ReasoningEffort = Literal["none", "minimal"] | ClaudeEffort
 ShellVariableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
+
+FinishReason = Literal["stop", "length", "tool_calls", "refusal", "error"]
+
+
+class Sample(BaseModel):
+    prompt_token_ids: list[int] = Field(default_factory=list[int])
+    output_token_ids: list[int] = Field(default_factory=list[int])
+    output_logprobs: list[float] = Field(default_factory=list[float])
+
+
+class Usage(BaseModel):
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cached_tokens: int | None = None
+    cost_usd: float | None = None
+
+
+class AgentStep(Step):
+    source: Literal["agent"] = "agent"
+
+    content: str | None = None
+    reasoning: str | None = None
+    tool_calls: list[ToolCall] = Field(default_factory=list[ToolCall])
+    finish_reason: FinishReason | None = None
+    refusal: str | None = None
+
+    model: str | None = None
+    usage: Usage | None = None
+    sample: Sample | None = None
+    raw: JsonValue = None
+
+
+class ToolStep(Step):
+    source: Literal["tool"] = "tool"
+
+    call: ToolCall
+    result: ToolResult | None = None
+    actions: list[Action] | None = None
+    raw: JsonValue = None
 
 
 class SystemPrompt(BaseModel):

@@ -89,7 +89,7 @@ When `__call__` returns, your access ends: the routes to the environment are cut
 | `run.trace.content = ...` | Set the final answer, graded when the run ends. |
 
 Record the step family that matches what happened - `AgentStep` (a model turn) or `ToolStep` (a tool
-round-trip); see [Types](/v6/reference/types).
+round-trip), both from `hud.agents.types`, or a `Step` of your own; see [Types](/v6/reference/types).
 
 ### A client for your own protocol
 

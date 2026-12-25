@@ -41,7 +41,7 @@ class Setup(BaseModel):
         capabilities: Sequence[Capability] = (),
     ) -> None:
         if isinstance(prompt, str):
-            prompt = [PromptMessage(role="user", content=TextContent(type="text", text=prompt))]
+            prompt = [PromptMessage(role="user", content=TextContent(text=prompt))]
         super().__init__(prompt=prompt, capabilities=list(capabilities))
 
 

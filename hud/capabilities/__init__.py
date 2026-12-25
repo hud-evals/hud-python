@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .connection import Connection
-from .mcp import MCP, MCPClient
+from .mcp import MCP, MCPClient, Tool
 from .rfb import RFB, RFBClient
 from .ssh import SSH, SSHClient
 
@@ -13,4 +13,5 @@ __all__ = [
     "MCPClient",
     "RFBClient",
     "SSHClient",
+    "Tool",
 ]

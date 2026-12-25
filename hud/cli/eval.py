@@ -24,6 +24,7 @@ from hud.runtimes.modal import ModalRuntime
 from hud.telemetry import trace_dir
 from hud.types.content import TextContent
 from hud.types.runtime import Runtime
+from hud.types.trace import UserStep
 from hud.utils.gateway import list_gateway_models, resolve_gateway_model
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
@@ -178,7 +179,7 @@ def _print_results(source: str, job: Job, elapsed: float, *, hosted: bool) -> No
         details.add_column("Answer", style="dim", max_width=35)
         details.add_column("Reward", justify="right", style="green", width=8)
         for index, trace in enumerate(job.traces):
-            asked = next((step.messages for step in trace.steps if step.source == "user"), [])
+            asked = next((step.messages for step in trace.steps if isinstance(step, UserStep)), [])
             prompt = " ".join(
                 part.content.text
                 if isinstance(part.content, TextContent)

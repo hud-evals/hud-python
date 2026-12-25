@@ -133,6 +133,7 @@ def written_by_0_6(spans: Path) -> None:
             payload.update(status="error", stop_reason="timeout")
         if attributes.get(SCHEMA_ATTRIBUTE) == Step.schema_tag:
             attributes[SCHEMA_ATTRIBUTE] = "hud.step.v1"
+            payload.setdefault("messages", [])
             if payload.get("source") == "agent":
                 payload.update(done=False, stop_reason=None)
                 payload["finish_reason"] = {"tool_calls": "toolUse"}.get(

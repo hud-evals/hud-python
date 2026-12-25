@@ -4,14 +4,14 @@ import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import pytest
 from pydantic import JsonValue
 
-from hud import Agent, Environment, HudTask, Run, Setup, Task, Taskset, rollout
+from hud import Agent, Environment, HudTask, Run, Setup, Task, Taskset, Trace, rollout
 from hud.agents.noop import NoopAgent
-from hud.agents.types import LLMConfig, SystemPrompt
+from hud.agents.types import LLMConfig, SystemPrompt, ToolStep
 from hud.capabilities import MCP
 from hud.runtimes import LocalRuntime
 from hud.types import (
@@ -23,7 +23,11 @@ from hud.types import (
     RuntimeConfig,
     RuntimeLimits,
     Step,
+    TaskStep,
     TextContent,
+    ToolCall,
+    ToolResult,
+    UserStep,
 )
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
@@ -39,10 +43,8 @@ async def test_the_agent_is_handed_the_prompt_as_turns() -> None:
     @env.template()
     async def ask():
         yield [
-            PromptMessage(role="assistant", content=TextContent(type="text", text="hi")),
-            PromptMessage(
-                role="user", content=ImageContent(type="image", data="aW1n", mimeType="image/png")
-            ),
+            PromptMessage(role="assistant", content=TextContent(text="hi")),
+            PromptMessage(role="user", content=ImageContent(data="aW1n", mimeType="image/png")),
         ]
         yield 1.0
 
@@ -83,7 +85,7 @@ async def test_a_row_format_of_its_own_runs_and_its_verifier_grades_on_the_actor
     (setup,) = [
         step.task_call
         for step in trace.steps
-        if step.task_call is not None and step.task_call.phase == "setup"
+        if isinstance(step, TaskStep) and step.task_call.phase == "setup"
     ]
     assert (setup.name, setup.arguments) == (
         "capital",
@@ -114,7 +116,7 @@ async def test_a_run_capability_replaces_the_environments_for_that_run() -> None
     (recorded,) = [
         Setup.model_validate(step.task_call.result)
         for step in trace.steps
-        if step.task_call is not None and step.task_call.phase == "setup"
+        if isinstance(step, TaskStep) and step.task_call.phase == "setup"
     ]
     assert read == [("pick up the cube", "slot-7")]
     assert [(cap.name, cap.protocol, cap.env_url) for cap in recorded.capabilities] == [
@@ -325,12 +327,40 @@ async def test_an_agent_that_raises_after_answering_keeps_its_grade(error: Excep
     assert "agent exploded" in trace.error
 
 
+class RobotStep(Step):
+    schema_tag: ClassVar[str] = "robot.step.v1"
+    source: Literal["robot"] = "robot"
+    joints: list[float]
+
+
+async def test_a_saved_trace_loads_back_with_an_agents_own_kind_of_step() -> None:
+    class Robot(Agent):
+        async def __call__(self, run: Run) -> None:
+            run.record(RobotStep(joints=[0.5]))
+            run.record(ToolStep(call=ToolCall(name="grip"), result=ToolResult(content=[])))
+            run.trace.content = "yes"
+
+    task = HudTask(env="checked", id="check")
+    trace = await rollout(task, Robot(), runtime=LocalRuntime(checked()))
+
+    saved = trace.model_dump_json()
+    loaded = Trace[TaskStep | UserStep | RobotStep | ToolStep].model_validate_json(saved)
+    assert [type(step) for step in loaded.steps] == [
+        TaskStep,
+        UserStep,
+        RobotStep,
+        ToolStep,
+        TaskStep,
+    ]
+    assert loaded.model_dump() == trace.model_dump()
+
+
 async def test_a_step_error_the_agent_recovered_from_is_not_the_runs_error(
     reporting: FakeServices,
 ) -> None:
     class Recovers(Agent):
         async def __call__(self, run: Run) -> None:
-            run.record(Step(source="tool", error="tool call failed"))
+            run.record(ToolStep(call=ToolCall(name="look"), error="tool call failed"))
             run.trace.content = "yes"
 
     await rollout(HudTask(env="checked", id="check"), Recovers(), runtime=LocalRuntime(checked()))

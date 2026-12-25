@@ -9,10 +9,9 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from typing_extensions import override
 
 from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint
-from hud.agents.types import CodexCLIConfig
+from hud.agents.types import AgentStep, CodexCLIConfig, ToolStep
 from hud.telemetry.context import get_trace_headers
 from hud.types.content import TextContent, ToolCall, ToolResult
-from hud.types.trace import AgentStep, Step, ToolStep
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -106,9 +105,8 @@ class CodexEvents:
                 self.record_tool(item, started_at, received_at)
             case _:
                 self.run.record(
-                    Step(
-                        source="agent",
-                        extra={"codex_item": item},
+                    AgentStep(
+                        raw=item,
                         started_at=started_at,
                         ended_at=received_at,
                     )
@@ -127,8 +125,7 @@ class CodexEvents:
                     arguments={"command": item["command"]},
                 )
                 result = ToolResult(
-                    call_id=call_id,
-                    content=[TextContent(type="text", text=item["aggregated_output"])],
+                    content=[TextContent(text=item["aggregated_output"])],
                     isError=item["status"] != "completed" or item["exit_code"] not in (None, 0),
                 )
             case "file_change":
@@ -139,10 +136,8 @@ class CodexEvents:
                     arguments={"changes": changes},
                 )
                 result = ToolResult(
-                    call_id=call_id,
                     content=[
                         TextContent(
-                            type="text",
                             text="\n".join(
                                 f"{change['kind']}: {change['path']}" for change in changes
                             ),
@@ -160,11 +155,9 @@ class CodexEvents:
                 error = item.get("error")
                 result = ToolResult.model_validate(
                     {
-                        "call_id": call_id,
                         "content": raw_result.get("content")
                         or ([{"type": "text", "text": error["message"]}] if error else []),
                         "structuredContent": raw_result.get("structured_content"),
-                        "_meta": raw_result.get("_meta"),
                         "isError": item["status"] == "failed",
                     }
                 )
@@ -175,10 +168,8 @@ class CodexEvents:
                     arguments={"query": item["query"], "action": item["action"]},
                 )
                 result = ToolResult(
-                    call_id=call_id,
                     content=[
                         TextContent(
-                            type="text",
                             text=json.dumps(item["action"], separators=(",", ":")),
                         )
                     ],
@@ -191,7 +182,7 @@ class CodexEvents:
             ToolStep(
                 call=call,
                 result=result,
-                extra={"codex_item": item},
+                raw=item,
                 started_at=started_at,
                 ended_at=ended_at,
             )

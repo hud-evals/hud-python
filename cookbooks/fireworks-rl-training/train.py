@@ -16,7 +16,8 @@ from fireworks.training.sdk import FiretitanServiceClient
 from hud import Agent, Run, Taskset, Trace
 from hud.environment import load_environment
 from hud.runtimes import HUDRuntime, LocalRuntime
-from hud.types import AgentStep, PromptMessage, Provider, Sample, TextContent, Usage
+from hud.agents.types import AgentStep, Sample, Usage
+from hud.types import PromptMessage, Provider, TextContent, UserStep
 from tinker_cookbook.renderers import get_renderer, get_text_content
 from tinker_cookbook.tokenizer_utils import get_tokenizer
 
@@ -426,7 +427,7 @@ async def evaluate_policy(
                     (
                         [message.model_dump(mode="json") for message in step.messages]
                         for step in trace.steps
-                        if step.source == "user"
+                        if isinstance(step, UserStep)
                     ),
                     None,
                 ),

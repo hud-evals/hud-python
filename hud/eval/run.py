@@ -20,7 +20,7 @@ from hud.types.capability import Capability
 from hud.types.content import PromptMessage, TextContent
 from hud.types.grade import Grade
 from hud.types.task import Setup, Task
-from hud.types.trace import Step, TaskCall, Trace
+from hud.types.trace import SystemStep, TaskCall, TaskStep, Trace, UserStep
 from hud.utils.futures import report_failure
 
 from .job import job_enter, reporting
@@ -235,8 +235,8 @@ async def rollout(
                             ),
                             result=_without_credentials(setup).model_dump(mode="json"),
                         )
-                        run.record(Step(source="task", task_call=call, started_at=started_at))
-                        run.record(Step(source="user", messages=setup.prompt))
+                        run.record(TaskStep(task_call=call, started_at=started_at))
+                        run.record(UserStep(messages=setup.prompt))
                         arguments = _call_arguments(agent, setup)
                         phase = "agent loop"
                         deadline = asyncio.timeout(task.timeout)
@@ -248,7 +248,7 @@ async def rollout(
                                 detail = f"agent timed out after {task.timeout:g}s"
                                 logger.warning(detail)
                                 trace.status = "timeout"
-                                run.record(Step(source="system", error=detail))
+                                run.record(SystemStep(error=detail))
                             else:
                                 logger.warning("rollout failed (%s)", phase, exc_info=True)
                                 _fail(run, phase, exc)
@@ -291,7 +291,7 @@ async def rollout(
             driver.cancel()
             driver.add_done_callback(report_failure)
             if not trace.steps:
-                run.record(Step(source="system", error=f"[{phase}] cancelled"))
+                run.record(SystemStep(error=f"[{phase}] cancelled"))
             trace.status = "cancelled"
             raise
         if not driver.done():
@@ -300,7 +300,7 @@ async def rollout(
             detail = f"rollout timed out after {rollout_timeout:g}s during {phase}"
             logger.warning(detail)
             trace.status = "timeout"
-            run.record(Step(source="system", error=detail))
+            run.record(SystemStep(error=detail))
         elif (exc := driver.exception()) is not None:
             logger.warning("rollout failed (%s)", phase, exc_info=exc)
             _fail(run, phase, exc)
@@ -324,7 +324,7 @@ async def _grade(run: Run, session: object, task: Task, phase: str) -> None:
         result=grade.model_dump(mode="json"),
     )
     error = grade.content if grade.is_error else None
-    run.record(Step(source="task", task_call=call, started_at=started_at, error=error))
+    run.record(TaskStep(task_call=call, started_at=started_at, error=error))
     if trace.status is None:
         trace.status = "completed"
 
@@ -333,4 +333,4 @@ def _fail(run: Run, phase: str, exc: BaseException) -> None:
     detail = "".join(traceback.format_exception_only(exc)).strip()
     if run.trace.status != "timeout":
         run.trace.status = "error"
-    run.record(Step(source="system", error=f"[{phase}] {detail}"))
+    run.record(SystemStep(error=f"[{phase}] {detail}"))

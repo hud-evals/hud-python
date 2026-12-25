@@ -7,24 +7,24 @@ from pydantic import AnyUrl, BaseModel, Field, JsonValue
 
 
 class TextContent(BaseModel):
-    type: Literal["text"]
+    type: Literal["text"] = "text"
     text: str
 
 
 class ImageContent(BaseModel):
-    type: Literal["image"]
+    type: Literal["image"] = "image"
     data: str
     mimeType: str
 
 
 class AudioContent(BaseModel):
-    type: Literal["audio"]
+    type: Literal["audio"] = "audio"
     data: str
     mimeType: str
 
 
 class ResourceLink(BaseModel):
-    type: Literal["resource_link"]
+    type: Literal["resource_link"] = "resource_link"
     name: str
     title: str | None = None
     uri: AnyUrl
@@ -46,7 +46,7 @@ class BlobResourceContents(BaseModel):
 
 
 class EmbeddedResource(BaseModel):
-    type: Literal["resource"]
+    type: Literal["resource"] = "resource"
     resource: TextResourceContents | BlobResourceContents
 
 
@@ -60,12 +60,6 @@ class PromptMessage(BaseModel):
     content: ContentBlock
 
 
-class Tool(BaseModel):
-    name: str
-    description: str | None = None
-    inputSchema: dict[str, JsonValue]
-
-
 class ToolCall(BaseModel):
     name: str
     arguments: dict[str, JsonValue] | str | None = None
@@ -76,4 +70,3 @@ class ToolResult(BaseModel):
     content: list[ContentBlock]
     structuredContent: dict[str, JsonValue] | None = None
     isError: bool = False
-    call_id: str | None = None

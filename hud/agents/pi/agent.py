@@ -11,10 +11,9 @@ from typing_extensions import override
 
 from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint
 from hud.agents.computer import bridge_computer_mcp
-from hud.agents.types import PiConfig
+from hud.agents.types import AgentStep, FinishReason, PiConfig, ToolStep, Usage
 from hud.telemetry.context import get_trace_headers
 from hud.types.content import ContentBlock, ImageContent, TextContent, ToolCall, ToolResult
-from hud.types.trace import AgentStep, FinishReason, Step, ToolStep, Usage
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -70,26 +69,23 @@ class PiEvents:
             case "toolResult":
                 call, started_at = self.pending_calls.pop(message["toolCallId"])
                 content: list[ContentBlock] = [
-                    TextContent(type="text", text=block["text"])
+                    TextContent(text=block["text"])
                     if block["type"] == "text"
-                    else ImageContent(type="image", data=block["data"], mimeType=block["mimeType"])
+                    else ImageContent(data=block["data"], mimeType=block["mimeType"])
                     for block in message["content"]
                 ]
                 self.run.record(
                     ToolStep(
                         call=call,
-                        result=ToolResult(
-                            call_id=call.id, content=content, isError=message["isError"]
-                        ),
+                        result=ToolResult(content=content, isError=message["isError"]),
                         started_at=started_at,
                         ended_at=received_at,
                     )
                 )
             case _:
                 self.run.record(
-                    Step(
-                        source="agent",
-                        extra={"pi_message": message},
+                    AgentStep(
+                        raw=message,
                         started_at=self.message_started_at,
                         ended_at=received_at,
                     )

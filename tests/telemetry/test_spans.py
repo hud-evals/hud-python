@@ -9,10 +9,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from hud import Agent, Environment, HudTask, Taskset
+from hud.agents.types import ToolStep
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime
 from hud.telemetry import flush
-from hud.types import ImageContent, ToolCall, ToolResult, ToolStep
+from hud.types import ImageContent, ToolCall, ToolResult
 from tests.conftest import ROOT, spans
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.services import Reply

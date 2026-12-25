@@ -9,7 +9,8 @@ from browser_use import Browser, ChatAnthropic
 
 from hud import Agent, Run
 from hud.agents.types import LLMConfig
-from hud.types import AgentStep, Capability
+from hud.agents.types import AgentStep
+from hud.types import Capability
 
 
 class CDP(Capability):

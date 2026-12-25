@@ -8,7 +8,8 @@ The serializable shapes agents, tasks, and graders exchange.
 
 ```python
 from hud import Grade, Job, Run, Trace
-from hud.types import AgentStep, Step, ToolStep
+from hud.agents.types import AgentStep, ToolStep
+from hud.types import Step, SystemStep, TaskStep, UserStep
 from hud.environment import Answer
 ```
 
@@ -100,23 +101,51 @@ A rollout has one trace from its first moment. A failure records an error step n
 hit and marks the trace errored, keeping whatever it recorded before - the runtime once placed, the
 setup and prompt once started, partial steps mid-run.
 
-`hud.types.Step` is the shared skeleton (source, timing, error, plus the harness payloads: prompt
-`messages` and `task_call` lifecycle RPCs). Its `step_id` is its 1-based position in the trace, set
-when the run records it. A family of steps subclasses it with its own payload fields and
-parametrizes it with its own `source` values (a bare `Step` takes `StepSource`); a family with a new
-wire schema also sets its own `schema_tag`. An agent's steps are flat on the skeleton:
+`hud.types.Step` is the contract every step keeps. The rollout, the exporter and `trace.error` rely
+on nothing else:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `source` | `str` | Who acted. |
+| `error` | `str \| None` | What went wrong in this step. |
+| `started_at` / `ended_at` | `datetime \| None` | When; `run.record` fills in the ones not given. |
+| `extra` | `dict` | Anything else worth keeping, as JSON. |
+| `schema_tag` | class variable | The format of the step's data, for whoever reads the exported span. |
+
+Each kind of step fixes its `source` and adds its own fields. The rollout records `TaskStep`
+(`task_call`: a setup or grading call), `UserStep` (the prompt's `messages`) and `SystemStep` (an
+error of its own). What an agent records is up to the agent; HUD's own use two kinds, from
+`hud.agents.types`:
 
 - **`AgentStep`** - the model's turn: `content`, `reasoning`, `tool_calls`, `finish_reason` (`"stop"`, `"length"`, `"tool_calls"`, `"refusal"` or `"error"`, whichever provider ran it), plus `model`,
   `usage`, and token-level `sample` when the backend is trainable: a `Sample` of
   `prompt_token_ids`, `output_token_ids`, and `output_logprobs` under the sampling policy.
-- **`ToolStep`** - one tool round-trip: the `ToolCall` paired with its `ToolResult`. `ToolCall.arguments`
-  is a dict, or a string of the provider's raw arguments when they are not a complete JSON object,
-  such as a call cut off at the output token limit. A failed tool call sets `result.isError`; the
-  step's `error` is for a fault in the harness. `actions` holds what would do the call again over the
-  environment's own capabilities: `[]` means there is nothing to do again, and `None` means it was
-  not recorded. An `Action` names a `protocol`, the `capability` when the environment has several of
+- **`ToolStep`** - one tool round-trip: the `ToolCall` paired with its `ToolResult`, or with `error`
+  when the harness failed before there was one. `ToolCall.arguments` is a dict, or a string of the
+  provider's raw arguments when they are not a complete JSON object, such as a call cut off at the
+  output token limit. A failed tool call sets `result.isError`. `actions` holds what would do the
+  call again over the environment's own capabilities: `[]` means there is nothing to do again, and
+  `None` means it was not recorded. An `Action` names a `protocol`, the `capability` when the environment has several of
   that protocol, and the `arguments` that protocol takes: `command` and `env` for `ssh`, `tool` and
   `arguments` for `mcp`, and the `computer` tool's own arguments for `rfb`.
+
+Both can carry `raw`, the agent's own event the step was read from.
+
+For anything else, subclass `Step` with your own `source`, fields and `schema_tag`, and pass it to
+`run.record`:
+
+```python
+class RobotStep(Step):
+    schema_tag: ClassVar[str] = "robot.step.v1"
+    source: Literal["robot"] = "robot"
+    joints: list[float]
+```
+
+A trace saved with `trace.model_dump_json()` loads by naming the kinds of step it holds:
+
+```python
+Trace[TaskStep | UserStep | SystemStep | AgentStep | ToolStep].model_validate_json(saved)
+```
 
 Derived reads go through the trace's two query shapes - `trace.final(get)` (newest non-`None` answer
 wins; `trace.error` is a view on it) and `trace.collect(get)` (every answer, in step order). Family

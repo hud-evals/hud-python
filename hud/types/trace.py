@@ -10,12 +10,10 @@ from pydantic import (
     Field,
     JsonValue,
     SerializeAsAny,
-    model_validator,
 )
 from typing_extensions import TypeVar
 
-from .capability import Action
-from .content import PromptMessage, ToolCall, ToolResult
+from .content import PromptMessage
 from .grade import Grade
 
 if TYPE_CHECKING:
@@ -24,8 +22,16 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
-StepSource: TypeAlias = Literal["user", "agent", "tool", "task", "system"]
-SourceT_co = TypeVar("SourceT_co", covariant=True, default=StepSource)
+class Step(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_tag: ClassVar[str] = "hud.step.v2"
+
+    source: str
+    error: str | None = None
+    started_at: AwareDatetime | None = None
+    ended_at: AwareDatetime | None = None
+    extra: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class TaskCall(BaseModel):
@@ -35,60 +41,21 @@ class TaskCall(BaseModel):
     result: JsonValue = None
 
 
-class Step(BaseModel, Generic[SourceT_co]):
-    # The platform's serializer registry dispatches on this tag.
-    schema_tag: ClassVar[str] = "hud.step.v2"
-
-    step_id: int | None = None
-    source: SourceT_co
-
-    messages: list[PromptMessage] = Field(default_factory=list[PromptMessage])
-    task_call: TaskCall | None = None
-
-    error: str | None = None
-    started_at: AwareDatetime | None = None
-    ended_at: AwareDatetime | None = None
-    extra: dict[str, JsonValue] = Field(default_factory=dict)
-
-    model_config = ConfigDict(extra="forbid")
+class TaskStep(Step):
+    source: Literal["task"] = "task"
+    task_call: TaskCall
 
 
-FinishReason: TypeAlias = Literal["stop", "length", "tool_calls", "refusal", "error"]
+class UserStep(Step):
+    source: Literal["user"] = "user"
+    messages: list[PromptMessage]
 
 
-class Sample(BaseModel):
-    prompt_token_ids: list[int] = Field(default_factory=list[int])
-    output_token_ids: list[int] = Field(default_factory=list[int])
-    output_logprobs: list[float] = Field(default_factory=list[float])
+class SystemStep(Step):
+    source: Literal["system"] = "system"
 
 
-class Usage(BaseModel):
-    prompt_tokens: int | None = None
-    completion_tokens: int | None = None
-    cached_tokens: int | None = None
-    cost_usd: float | None = None
-
-
-class AgentStep(Step[StepSource]):
-    source: StepSource = "agent"
-
-    content: str | None = None
-    reasoning: str | None = None
-    tool_calls: list[ToolCall] = Field(default_factory=list[ToolCall])
-    finish_reason: FinishReason | None = None
-    refusal: str | None = None
-    raw: JsonValue = None
-
-    model: str | None = None
-    usage: Usage | None = None
-    sample: Sample | None = None
-
-
-class ToolStep(Step[StepSource]):
-    source: StepSource = "tool"
-    call: ToolCall | None = None
-    result: ToolResult | None = None
-    actions: list[Action] | None = None
+StepT = TypeVar("StepT", bound=Step, default=Step)
 
 
 TraceStatus: TypeAlias = Literal["completed", "error", "cancelled", "timeout"]
@@ -105,8 +72,8 @@ class Observation:
     error: str | None = None
 
 
-class Trace(BaseModel):
-    steps: list[SerializeAsAny[Step]] = Field(default_factory=list[Step])
+class Trace(BaseModel, Generic[StepT]):
+    steps: list[SerializeAsAny[StepT]] = Field(default_factory=list)
 
     status: TraceStatus | None = None
     content: str | None = Field(default=None)
@@ -126,14 +93,14 @@ class Trace(BaseModel):
     def reward(self) -> float:
         return self.grade.reward
 
-    def final(self, get: Callable[[Step], T | None]) -> T | None:
+    def final(self, get: Callable[[StepT], T | None]) -> T | None:
         """The newest step's non-``None`` answer to ``get``; falsy answers count."""
         return next(
             (value for step in reversed(self.steps) if (value := get(step)) is not None),
             None,
         )
 
-    def collect(self, get: Callable[[Step], T | None]) -> list[T]:
+    def collect(self, get: Callable[[StepT], T | None]) -> list[T]:
         """Every step's non-``None`` answer to ``get``, in step order."""
         return [value for step in self.steps if (value := get(step)) is not None]
 
@@ -144,9 +111,3 @@ class Trace(BaseModel):
     @property
     def error(self) -> str | None:
         return self.final(lambda step: step.error)
-
-    @model_validator(mode="after")
-    def _number_steps(self) -> Trace:
-        for index, step in enumerate(self.steps, start=1):
-            step.step_id = index
-        return self

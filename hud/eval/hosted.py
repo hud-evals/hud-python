@@ -11,7 +11,7 @@ from typing_extensions import TypedDict
 from hud.agents import AgentType
 from hud.telemetry.context import parent_trace
 from hud.types.grade import Grade
-from hud.types.trace import Step, Trace, TraceStatus
+from hud.types.trace import SystemStep, Trace, TraceStatus
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 
@@ -72,7 +72,7 @@ async def hosted_rollout(
         error = state.get("error")
     if error:
         now = datetime.now(UTC)
-        trace.steps.append(Step(step_id=1, source="system", error=error, ended_at=now))
+        trace.steps.append(SystemStep(error=error, ended_at=now))
     return trace
 
 

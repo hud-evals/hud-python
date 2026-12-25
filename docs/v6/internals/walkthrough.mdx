@@ -483,8 +483,8 @@ credentials. Leaving the block cuts the routes.
 
 ```python hud/eval/run.py · rollout (setup)
 async with task.setup(session) as setup:   # tasks.setup
-    run.record(Step(source="task", task_call=TaskCall(phase="setup", result=recorded, ...)))  # params dropped
-    run.record(Step(source="user", messages=setup.prompt))
+    run.record(TaskStep(task_call=TaskCall(phase="setup", result=recorded, ...)))  # params dropped
+    run.record(UserStep(messages=setup.prompt))
     arguments = _call_arguments(agent, setup)
     ...
 ```
