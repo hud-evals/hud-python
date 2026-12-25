@@ -1,0 +1,10 @@
+[verifier]
+timeout_sec = 30
+
+[[verifier.collect]]
+command = "sleep 30"
+timeout_sec = 1
+
+[[verifier.collect]]
+command = "echo collected > /logs/artifacts/later.txt"
+timeout_sec = 10

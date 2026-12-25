@@ -1,0 +1,2 @@
+base = "collect-hook-times-out"
+report = "timed out after 1s"

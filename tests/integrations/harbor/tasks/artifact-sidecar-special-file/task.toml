@@ -1,0 +1,13 @@
+artifacts = [{ source = "/tmp/pipe", service = "workspace" }]
+
+[task]
+name = "sidecar-reachability"
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 30
+
+[[verifier.collect]]
+service = "workspace"
+command = "mkfifo /tmp/pipe"
+timeout_sec = 10

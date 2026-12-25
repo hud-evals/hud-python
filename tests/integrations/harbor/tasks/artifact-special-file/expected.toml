@@ -1,0 +1,6 @@
+base = "agent-answer-separate"
+
+reward = 0.0
+report = "artifact /logs/artifacts contains a special file"
+group = 2
+shared_width = 1

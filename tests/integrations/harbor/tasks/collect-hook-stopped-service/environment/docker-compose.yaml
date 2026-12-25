@@ -1,0 +1,5 @@
+services:
+  sidecar:
+    image: python:3.11-alpine
+    command: ["sh", "-c", "echo made > /made.txt; exec nc -l -p 5678"]
+    expose: ["5678"]

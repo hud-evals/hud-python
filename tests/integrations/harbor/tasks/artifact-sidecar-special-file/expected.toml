@@ -1,0 +1,4 @@
+base = "sidecar-reachability"
+
+reward = 0.0
+report = "artifact /tmp/pipe contains a special file"

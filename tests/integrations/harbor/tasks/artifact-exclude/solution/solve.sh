@@ -7,3 +7,4 @@ echo junk > /app/outputs/logs/nested.tmp
 echo junk > /app/outputs/cache/nested/blob
 ln -s /etc/passwd /app/outputs/cache/link
 ln -s missing /app/outputs/logs/dangling.tmp
+mkfifo /app/outputs/cache/pipe
