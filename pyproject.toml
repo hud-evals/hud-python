@@ -48,7 +48,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.version]
 source = "vcs"
-raw-options = { git_describe_command = "git describe --dirty --tags --long --match v*.*.* --exclude *dev*" }
+raw-options = { git_describe_command = "git describe --dirty --tags --long --match v*.*.* --exclude *dev*", version_scheme = "release-branch-semver" }
 
 [tool.hatch.build.targets.sdist]
 include = [
