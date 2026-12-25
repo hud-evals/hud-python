@@ -560,6 +560,8 @@ class _NamespaceHost:
                 server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")],
                 server_factory=_NoAuth,
                 process_factory=self._handle,
+                max_startups=None,
+                max_sessions=None,
                 encoding=None,
             )
             sys.stdout.write(json.dumps({"holder_pid": self.holders["session"][1]}) + "\n")
