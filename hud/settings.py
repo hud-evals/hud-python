@@ -6,6 +6,7 @@ outside ``hud`` reads them.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -13,7 +14,10 @@ from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.sources import DotEnvSettingsSource, PydanticBaseSettingsSource
 
-from hud.utils.deprecation import Retired, resolve_retired
+from hud.utils.deprecation import Retired, resolve_retired, warn_deprecated
+
+_dotfile_settings: dict[str, str] = {}
+"""Field to variable name, for the settings whose value came from a dotfile."""
 
 
 class _Settings(BaseSettings):
@@ -168,6 +172,17 @@ class _Settings(BaseSettings):
     def _empty_trace_dir_is_off(cls, value: object) -> object:
         return None if value == "" else value
 
+    def __getattribute__(self, name: str) -> Any:
+        if name in _dotfile_settings:
+            names = ", ".join(f"`{variable}`" for variable in _dotfile_settings.values())
+            accept_dotfiles()
+            warn_deprecated(
+                f"Reading {names} from `.env` or `~/.hud/.env` outside the `hud` command",
+                "the library reads only the process environment there: export the variable, "
+                "or start Python with `uv run --env-file .env`",
+            )
+        return super().__getattribute__(name)
+
     @property
     def reporting_enabled(self) -> bool:
         """Whether runs and spans reach the platform: telemetry is on and an API key is set."""
@@ -175,6 +190,26 @@ class _Settings(BaseSettings):
 
 
 _settings = _Settings()
+
+
+def _variables(field: str) -> list[str]:
+    alias = _Settings.model_fields[field].validation_alias
+    choices = alias.choices if isinstance(alias, AliasChoices) else [alias]
+    return [choice for choice in choices if isinstance(choice, str)]
+
+
+_exported = {name.upper() for name in os.environ}
+_dotfile_settings.update(
+    (field, _variables(field)[0])
+    for field in _Settings.model_fields
+    if field in _settings.model_fields_set and _exported.isdisjoint(_variables(field))
+)
+
+
+def accept_dotfiles() -> None:
+    """Read settings from dotfiles without a warning, as the ``hud`` command does."""
+    _dotfile_settings.clear()
+
 
 if TYPE_CHECKING:
     Settings = _Settings

@@ -4,22 +4,22 @@ description: "Reference for HUD runtimes: local Docker, remote workers, and the 
 icon: "rocket"
 ---
 
-A **runtime** chooses where each rollout's environment runs. You pass it to `task.run` /
+A **runtime** chooses where each rollout's environment runs. You pass it to
 `taskset.run` at execution time, and the same task and the same `env.py` run anywhere - only the
 runtime changes.
 
 ```python
-from hud.runtime import LocalRuntime
+from hud.runtime import SubprocessRuntime
 
-await taskset.run(agent, runtime=LocalRuntime("env.py"))   # serve env.py locally, run here
+await taskset.run(agent, runtime=SubprocessRuntime("env.py"))   # serve env.py locally, run here
 ```
 
 ## Built-in runtimes
 
 | Runtime | Where the env runs | When to reach for it |
 |---------|--------------------|----------------------|
-| `LocalRuntime("env.py")` | This process, loading your source per rollout | Fastest iteration; local development |
-| `SubprocessRuntime("env.py")` | A child process from your source | Local runs isolated from your process |
+| `LocalRuntime(env)` | This process, serving an environment you imported | Debugging an environment in place |
+| `SubprocessRuntime("env.py")` | A child process per rollout, from your source | Local development |
 | `DockerRuntime("my-env")` | A fresh local container per rollout | Reproducibility and parity with production |
 | `ModalRuntime("my-env")` | A fresh [Modal](https://modal.com/) sandbox per rollout | Cloud scale, no infra to manage |
 | `Runtime("tcp://host:8765")` | A host you already started | Attaching to a long-lived container or sandbox you own |
@@ -100,7 +100,7 @@ them. `Runtime(url)` provisions nothing, so its host must already hold that data
 Without one, `DockerRuntime` sets no lifetime bound, while `ModalRuntime` and HUD-hosted Modal
 rollouts allow the task's agent timeout (`agent_config.timeout_seconds`) plus 3600 seconds for
 startup, grading, and teardown.
-The optional `rollout_timeout` passed to `Task.run` or `Taskset.run` is the execution deadline
+The optional `rollout_timeout` passed to `Taskset.run` is the execution deadline
 through grading, including submission, queueing, and provisioning. It is not an upper bound on
 method-return latency: cancellation and trace reporting still run after expiry, and `Taskset.run`
 then flushes telemetry. When both are set, `run_timeout_s` and other known phase limits must be less
@@ -150,9 +150,10 @@ LocalRuntime(source, *, env=None, ready_timeout=120.0)
 
 Runs an environment in the current Python process. `source` can be:
 
-- **A `.py` file or directory:** load the environment from that source.
 - **An `Environment`:** reuse that instance.
 - **A `(task) -> Environment` function:** call it for each rollout.
+- **A `.py` file or directory:** load the environment from that source. Deprecated: hud v0.7.0
+  removes this form. Pass the environment, or use `SubprocessRuntime` with the path.
 
 `env` selects an environment by name when loading a source; it defaults to the task's
 environment. `ready_timeout` limits how long initialization can take.
@@ -260,7 +261,7 @@ HostedRuntime(*, poll_interval=5.0)
 
 For example, a task with `RuntimeLimits(run_timeout_s=18_000)` can omit `rollout_timeout` to avoid
 adding an SDK-wide cap. To add one, pass a larger value such as
-`task.run(agent, runtime=HostedRuntime(), rollout_timeout=18_600)`, leaving time for queueing and
+`taskset.run(agent, runtime=HostedRuntime(), rollout_timeout=18_600)`, leaving time for queueing and
 provisioning.
 
 Where `HUDRuntime` runs the agent loop locally against a tunneled env, `HostedRuntime` runs the

@@ -249,6 +249,7 @@ Calling an `@env.template` mints a task; running it drives a fresh rollout whose
 result. Wrap that in a function and return the agent's answer:
 
 ```python subagents.py
+from hud import Taskset
 from hud.agents import create_agent
 from tasks import investigate   # an @env.template you defined
 
@@ -256,7 +257,7 @@ _specialist = create_agent("claude-haiku-4-5")   # one stateless instance drives
 
 async def investigate_issue(issue_id: str) -> str:
     """Investigate an issue and return the root-cause findings."""
-    job = await investigate(issue_id=issue_id).run(_specialist)
+    job = await Taskset("investigate", [investigate(issue_id=issue_id)]).run(_specialist)
     return job.traces[0].content or ""
 ```
 

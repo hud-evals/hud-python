@@ -113,11 +113,10 @@ HUD provides various ways to load, select, and run tasks. For a dedicated overvi
 [evaluating agents](/v6/guides/running-an-eval).
 
 ```python tasks.py
-from hud import Taskset
 from env import some_task_1, some_task_2
 
-# VITAL: a named taskset of concrete tasks to evaluate (parametrize one definition into many)
-TASKS = Taskset("my-taskset", [some_task_1(<args1>), some_task_1(<args2>), some_task_2(<args3>)])
+# VITAL: the concrete tasks to evaluate, in a list named `tasks` (parametrize one definition into many)
+tasks = [some_task_1(<args1>), some_task_1(<args2>), some_task_2(<args3>)]
 ```
 
 </Accordion>
@@ -155,12 +154,12 @@ hud eval env.py claude --runtime hud    # same env, executed on HUD's hosted inf
 [runtime](/v6/reference/runtime) and run a taskset against it:
 
 ```python
-from hud.runtime import DockerRuntime, HUDRuntime, LocalRuntime, ModalRuntime
+from hud.runtime import DockerRuntime, HUDRuntime, ModalRuntime, SubprocessRuntime
 
-LocalRuntime("env.py")     # in this process - fastest iteration
-DockerRuntime("my-env")    # a fresh container per rollout
-ModalRuntime("my-env")     # a Modal cloud sandbox per rollout
-HUDRuntime()               # HUD's hosted infra (after `hud deploy`)
+SubprocessRuntime("env.py")  # a local process per rollout
+DockerRuntime("my-env")      # a fresh container per rollout
+ModalRuntime("my-env")       # a Modal cloud sandbox per rollout
+HUDRuntime()                 # HUD's hosted infra (after `hud deploy`)
 ```
 
 **3. Deploy to the platform.** Build a portable image once and push it to HUD - now your environment lives
@@ -198,13 +197,15 @@ run is traced on the [platform](https://hud.ai), so you can see exactly what the
 You can run this programmatically:
 
 ```python
+from hud import Taskset
 from hud.agents import create_agent
-from hud.runtime import LocalRuntime
-from tasks import TASKS
+from hud.runtime import SubprocessRuntime
+from tasks import tasks
 
 agent = create_agent("claude-sonnet-4-5")               # routed through the HUD gateway
 
-job = await TASKS.run(agent, runtime=LocalRuntime("env.py"))   # start the run
+taskset = Taskset("my-taskset", tasks)
+job = await taskset.run(agent, runtime=SubprocessRuntime("env.py"))   # start the run
 print(job.reward)
 ```
 {/*

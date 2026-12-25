@@ -382,6 +382,12 @@ def eval_command(
         is_file = Path(source).exists()
         cfg = cfg.merge({"runtime": Placement.LOCAL if is_file else Placement.HOSTED})
     assert cfg.runtime is not None
+    if cfg.runtime is not Placement.HOSTED:
+        warn_deprecated(
+            "Running `hud eval` on this machine",
+            "use `python -m hud.eval <source> <agent>` there, or `hud eval --runtime hosted` "
+            "to run on the HUD platform",
+        )
 
     if cfg.gateway or cfg.runtime in (Placement.HUD, Placement.HOSTED):
         PlatformClient.from_settings()

@@ -15,6 +15,7 @@ from weakref import WeakValueDictionary
 from hud.environment import load_environment
 from hud.environment.env import Environment
 from hud.environment.server import PORT_ANNOUNCEMENT, bind, unbind
+from hud.utils.deprecation import warn_deprecated
 from hud.utils.process import (
     OUTPUT_DRAIN_TIMEOUT,
     create_process_group_exec,
@@ -61,6 +62,11 @@ class LocalRuntime:
                 raise TypeError("LocalRuntime: env= applies only to source paths")
             self._build: Callable[[Task], Environment] = lambda _task: source
         elif isinstance(source, (str, Path)):
+            warn_deprecated(
+                f"`LocalRuntime` with a source path ({str(source)!r})",
+                "pass the environment, `LocalRuntime(env)`, or use `SubprocessRuntime` "
+                "with the path",
+            )
             path, pinned = Path(source).resolve(), env
             self._source_dir = path if path.is_dir() else path.parent
 

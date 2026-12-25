@@ -17,6 +17,7 @@ from pydantic import (
 
 from hud.environment.env import Environment
 from hud.runtime.core import RuntimeConfig
+from hud.utils.deprecation import warn_deprecated
 
 if TYPE_CHECKING:
     from hud.agents.base import Agent
@@ -101,7 +102,8 @@ class Task(BaseModel):
         job: Job | None = None,
         rollout_timeout: float | None = None,
     ) -> Job:
-        """Run this task as a taskset of one (see ``Taskset.run``)."""
+        """Run this task as a taskset of one (see ``Taskset.run``); deprecated."""
+        warn_deprecated("`Task.run`", "use `Taskset(name, [task]).run(agent)`")
         from .taskset import Taskset  # circular: taskset -> sync -> task
 
         taskset = Taskset(self.slug, [self])

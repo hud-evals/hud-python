@@ -287,6 +287,7 @@ def sync_env_command(
         hud sync env <environment-id> ./my-env  # link specific directory
         hud sync env                      # interactive: pick from your envs[/not dim]
     """
+    warn_deprecated("`hud sync env`", "`hud deploy` links the directory it deploys")
     hud_console = HUDConsole()
     hud_console.header("Sync Environment", icon="")
 

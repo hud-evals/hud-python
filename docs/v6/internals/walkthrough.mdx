@@ -75,7 +75,7 @@ A `Taskset` is just a named collection of those rows, indexed by slug:
 
 ```python
 taskset = Taskset("bugs", [fix_bug(1), fix_bug(2)])
-job = await taskset.run(agent, runtime=LocalRuntime("env.py"))   # <- the pointer starts here
+job = await taskset.run(agent, runtime=SubprocessRuntime("env.py"))   # <- the pointer starts here
 ```
 
 ## Start point: the scheduler

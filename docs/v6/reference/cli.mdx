@@ -16,6 +16,9 @@ hud set HUD_API_KEY=your-key-here
 
 This stores the key in `~/.hud/.env`. For CI, set `HUD_API_KEY` in the process environment.
 
+From hud v0.7.0, only the `hud` command reads `~/.hud/.env` and a local `.env`. For a Python script
+that imports `hud`, export the variables or start it with `uv run --env-file .env`.
+
 The key's team owns what you deploy and sync. `hud whoami` shows the API URL, user, team, and
 role the configured key acts as (`--json` for the full identity).
 
@@ -116,6 +119,9 @@ hud deploy --project <name-or-id>
 ### `hud eval`
 
 Run and grade tasks from a Python file, a directory, JSON/JSONL, or a platform taskset.
+
+From hud v0.7.0, `hud eval` runs only on the platform (`--runtime hosted`), and
+`python -m hud.eval tasks.py claude` runs locally.
 
 ```bash
 # Split layout (hud init): templates in env.py, task rows in tasks.py
@@ -292,6 +298,8 @@ hud sync env                                       # pick a deployed environment
 hud sync env my-env                                # link by environment name or ID
 hud sync env my-env ./my-env                       # link a directory other than the current one
 ```
+
+`hud sync env` is deprecated, and hud v0.7.0 removes it. `hud deploy` links the directory it deploys.
 
 `hud sync tasks [taskset] [source]` collects tasks from `source` (default: the current directory)
 and uploads only what differs from the remote taskset; without `taskset` it uses the one stored in

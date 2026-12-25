@@ -258,5 +258,6 @@ def test_sync_env_links_the_directory_to_the_environment_it_names(
     first = hud("sync", "env", ref, "--json")
     again = hud("sync", "env", ref, "--json")
 
+    assert "`hud sync env` is deprecated" in first.stderr, first
     assert (first.exit_code, first.json["changed"], again.json["changed"]) == (0, True, False)
     assert linked(hud)["registry_id"] == ENV_ID

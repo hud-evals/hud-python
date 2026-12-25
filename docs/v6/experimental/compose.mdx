@@ -48,7 +48,7 @@ Every runnable service has an `image`, a `build`, or both; paths are relative to
 ```python
 from pathlib import Path
 
-from hud import Task
+from hud import Task, Taskset
 from hud.runtime import ComposeProject, DockerRuntime, RuntimeConfig
 
 task = Task(
@@ -58,7 +58,7 @@ task = Task(
         compose=ComposeProject(document=Path("compose.yaml"), root=Path(".")),
     ),
 )
-job = await task.run(agent, runtime=DockerRuntime())
+job = await Taskset("full-stack", [task]).run(agent, runtime=DockerRuntime())
 ```
 
 </div>
