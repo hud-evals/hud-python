@@ -321,6 +321,63 @@ def claude_assistant(*content: dict[str, Any], stop: str = "end_turn") -> dict[s
     }
 
 
+def claude_response(
+    response_id: str, *blocks: dict[str, Any], stop: str, output: int
+) -> list[dict[str, Any]]:
+    """A streamed response: one assistant event per block with provisional counts, then its
+    stop reason and final output count."""
+    start = {
+        "id": response_id,
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-test",
+        "content": [],
+        "stop_reason": None,
+        "stop_sequence": None,
+        "usage": {
+            "input_tokens": 100,
+            "cache_creation_input_tokens": 20,
+            "cache_read_input_tokens": 1000,
+            "output_tokens": 1,
+        },
+    }
+    deltas = [
+        {"type": "message_start", "message": start},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": stop, "stop_sequence": None},
+            "usage": {"input_tokens": None, "output_tokens": output},
+        },
+        {"type": "message_stop"},
+    ]
+    begin, *end = (
+        {"type": "stream_event", "event": delta, "parent_tool_use_id": None} for delta in deltas
+    )
+    return [
+        begin,
+        *(
+            {
+                "type": "assistant",
+                "message": {**start, "content": [block]},
+                "parent_tool_use_id": None,
+            }
+            for block in blocks
+        ),
+        *end,
+    ]
+
+
+def claude_tool_result(call_id: str, text: str) -> dict[str, Any]:
+    return {
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": call_id, "content": text}],
+        },
+        "parent_tool_use_id": None,
+    }
+
+
 def claude_result(text: str = "done", *, is_error: bool = False) -> dict[str, Any]:
     return {
         "type": "result",

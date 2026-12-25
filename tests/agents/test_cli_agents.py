@@ -184,6 +184,71 @@ async def test_how_the_cli_exits_decides_how_the_run_ends(
     assert trace.error == (None if error is None else f"[agent loop] RuntimeError: {error}")
 
 
+def usage_of(step: AgentStep) -> tuple[int | None, int | None, int | None] | None:
+    if step.usage is None:
+        return None
+    return step.usage.prompt_tokens, step.usage.completion_tokens, step.usage.cached_tokens
+
+
+async def test_claude_code_counts_a_responses_tokens_once_however_many_steps_it_takes(
+    tmp_path: Path,
+) -> None:
+    calls = [{"type": "tool_use", "id": f"tool-{n}", "name": "Read", "input": {}} for n in (1, 2)]
+    started, first, second, *ended = clis.claude_response(
+        "msg-1", *calls, stop="tool_use", output=250
+    )
+    stub = clis.Stub(
+        tmp_path / "ws" / ".stub",
+        "claude",
+        stdout=clis.jsonl(
+            started,
+            first,
+            clis.claude_tool_result("tool-1", "one"),
+            second,
+            *ended,
+            clis.claude_tool_result("tool-2", "two"),
+            *clis.claude_response(
+                "msg-2", {"type": "text", "text": "done"}, stop="end_turn", output=7
+            ),
+            clis.claude_result(),
+        ),
+    )
+    stub.install()
+
+    task = workspace_task(tmp_path / "ws", env=stub.shell_env())
+    (trace,) = (await task().run(ClaudeCLIAgent())).traces
+
+    assert trace.status == "completed", trace.error
+    steps = [step for step in trace.steps if isinstance(step, AgentStep)]
+    assert [(usage_of(step), step.finish_reason) for step in steps] == [
+        (None, None),
+        ((1120, 250, 1000), "tool_use"),
+        ((1120, 7, 1000), "end_turn"),
+    ]
+    order = [
+        [call.id for call in step.tool_calls] if isinstance(step, AgentStep) else step.call.id
+        for step in trace.steps
+        if isinstance(step, AgentStep) or (isinstance(step, ToolStep) and step.call is not None)
+    ]
+    assert order == [["tool-1"], "tool-1", ["tool-2"], "tool-2", []]
+
+
+async def test_a_claude_code_response_cut_short_keeps_its_steps(tmp_path: Path) -> None:
+    started, text, *_ = clis.claude_response(
+        "msg-1", {"type": "text", "text": "partial"}, stop="end_turn", output=9
+    )
+    stub = clis.Stub(
+        tmp_path / "ws" / ".stub", "claude", stdout=clis.jsonl(started, text), stderr="boom", exit=1
+    )
+    stub.install()
+
+    task = workspace_task(tmp_path / "ws", env=stub.shell_env())
+    (trace,) = (await task().run(ClaudeCLIAgent())).traces
+
+    (step,) = [step for step in trace.steps if isinstance(step, AgentStep)]
+    assert (trace.status, step.content, usage_of(step)) == ("error", "partial", (1120, None, 1000))
+
+
 async def test_a_cli_run_that_reaches_its_turn_limit_stops_at_max_steps(tmp_path: Path) -> None:
     stub = clis.Stub(
         tmp_path / "ws" / ".stub",
