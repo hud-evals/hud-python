@@ -14,10 +14,10 @@ from pydantic import (
 
 from hud.capabilities.rfb import ScreenshotEncoding
 from hud.types.agent import AgentConfig
-from hud.types.solution import ShellVariableName
 
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
 ReasoningEffort = Literal["none", "minimal"] | ClaudeEffort
+ShellVariableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
 
 

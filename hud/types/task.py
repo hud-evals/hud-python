@@ -14,10 +14,9 @@ from pydantic import (
 )
 
 from .agent import AgentConfig
-from .capability import Capability
+from .capability import Action, Capability
 from .content import PromptMessage, TextContent
 from .runtime import RuntimeConfig
-from .solution import Solution
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -44,6 +43,24 @@ class Setup(BaseModel):
         if isinstance(prompt, str):
             prompt = [PromptMessage(role="user", content=TextContent(type="text", text=prompt))]
         super().__init__(prompt=prompt, capabilities=list(capabilities))
+
+
+class File(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, ser_json_bytes="base64", val_json_bytes="base64"
+    )
+
+    path: str = Field(pattern=r"^/")
+    content: bytes
+    executable: bool = False
+
+
+class Solution(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    files: list[File] = Field(default_factory=list[File])
+    actions: list[Action]
+    answer: str | None = None
 
 
 class Task(BaseModel, ABC):

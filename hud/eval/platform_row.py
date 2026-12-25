@@ -1,18 +1,23 @@
 from __future__ import annotations
 
+import base64
 import logging
-from typing import Any, cast
+from pathlib import PurePosixPath
+from typing import Any, Literal, cast
 
-from pydantic import AliasChoices, BaseModel, Field, JsonValue
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue
 
 from hud.agents.types import SystemPrompt
 from hud.environment.task import HudTask
 from hud.runtimes.compose import load_compose
 from hud.types.agent import AgentConfig
+from hud.types.capability import Action
 from hud.types.runtime import RuntimeConfig
-from hud.types.solution import Solution
+from hud.types.task import File, Solution
 
 logger = logging.getLogger("hud.eval")
+
+_SOLUTION_ROOT = PurePosixPath("/solution")
 
 
 def stored_config(config: RuntimeConfig) -> dict[str, Any]:
@@ -39,6 +44,109 @@ def _config_from(stored: dict[str, Any]) -> RuntimeConfig:
     if (root := compose.get("root")) is not None:
         project |= {"document": root["compose_path"], "root": "."}
     return RuntimeConfig.model_validate({**stored, "compose": project})
+
+
+class _StoredFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+    content: str
+    encoding: Literal["utf-8", "base64"] = "utf-8"
+    executable: bool = False
+
+    @classmethod
+    def of(cls, file: File) -> _StoredFile:
+        path = PurePosixPath(file.path)
+        if not path.is_relative_to(_SOLUTION_ROOT) or ".." in path.parts:
+            raise ValueError(
+                f"solution file {file.path!r} is outside {_SOLUTION_ROOT}, the only folder the "
+                "platform stores solution files for; put it there and copy it with a command"
+            )
+        try:
+            content, encoding = file.content.decode("utf-8"), "utf-8"
+        except UnicodeDecodeError:
+            content, encoding = base64.b64encode(file.content).decode("ascii"), "base64"
+        return cls(
+            path=path.relative_to(_SOLUTION_ROOT).as_posix(),
+            content=content,
+            encoding=encoding,
+            executable=file.executable,
+        )
+
+    def file(self) -> File:
+        return File(
+            path=(_SOLUTION_ROOT / self.path).as_posix(),
+            content=base64.b64decode(self.content)
+            if self.encoding == "base64"
+            else self.content.encode("utf-8"),
+            executable=self.executable,
+        )
+
+
+class _StoredStep(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    kind: str
+    capability: str | None = None
+    files: list[_StoredFile] | None = None
+
+    @classmethod
+    def of(cls, action: Action) -> _StoredStep:
+        if reserved := sorted(cls.model_fields.keys() & action.arguments.keys()):
+            raise ValueError(
+                f"a solution's {action.protocol} action has arguments named {reserved}, which the "
+                "platform's stored steps use for themselves; files belong in Solution.files"
+            )
+        return cls.model_validate(
+            {
+                **action.arguments,
+                "kind": action.protocol,
+                "capability": action.capability,
+                "files": [] if action.protocol == "ssh" else None,
+            }
+        )
+
+    def action(self) -> Action | None:
+        arguments = self.model_extra or {}
+        if self.files and not any(arguments.values()):
+            return None
+        return Action(protocol=self.kind, capability=self.capability, arguments=arguments)
+
+
+class _StoredSolution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["solution"] = "solution"
+    steps: list[_StoredStep] = []
+    answer: str | None = None
+    setup_args: dict[str, JsonValue] = {}
+
+    @classmethod
+    def of(cls, solution: Solution) -> _StoredSolution:
+        steps = [_StoredStep.of(action) for action in solution.actions]
+        if solution.files:
+            if not steps or steps[0].kind != "ssh":
+                steps.insert(0, _StoredStep(kind="ssh"))
+            steps[0].files = [_StoredFile.of(file) for file in solution.files]
+        return cls(steps=steps, answer=solution.answer)
+
+    def solution(self, slug: str) -> Solution:
+        if self.setup_args:
+            logger.warning(
+                "task %r: dropped its solution's setup_args %s; uploading the task again "
+                "removes them from the platform",
+                slug,
+                self.setup_args,
+            )
+        files: dict[str, File] = {}
+        for file in (stored.file() for step in self.steps for stored in step.files or []):
+            if files.setdefault(file.path, file) != file:
+                raise ValueError(
+                    f"task {slug!r}: its solution's steps stage different files at "
+                    f"{file.path!r}; give them different names"
+                )
+        actions = [action for step in self.steps if (action := step.action()) is not None]
+        return Solution(files=list(files.values()), actions=actions, answer=self.answer)
 
 
 class PlatformRow(BaseModel):
@@ -74,7 +182,9 @@ class PlatformRow(BaseModel):
             runtime_config=None
             if task.runtime_config is None
             else stored_config(task.runtime_config),
-            validation=None if task.solution is None else [task.solution.model_dump(mode="json")],
+            validation=None
+            if task.solution is None
+            else [_StoredSolution.of(task.solution).model_dump(mode="json", exclude_none=True)],
             verifier=None if task.verifier is None else cls.of(task.verifier),
         )
 
@@ -105,6 +215,8 @@ class PlatformRow(BaseModel):
             runtime_config=None
             if self.runtime_config is None
             else _config_from(self.runtime_config),
-            solution=Solution.model_validate(solutions[0]) if solutions else None,
+            solution=_StoredSolution.model_validate(solutions[0]).solution(self.slug)
+            if solutions
+            else None,
             verifier=None if self.verifier is None else self.verifier.task(),
         )

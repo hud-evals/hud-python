@@ -112,7 +112,11 @@ wire schema also sets its own `schema_tag`. An agent's steps are flat on the ske
 - **`ToolStep`** - one tool round-trip: the `ToolCall` paired with its `ToolResult`. `ToolCall.arguments`
   is a dict, or a string of the provider's raw arguments when they are not a complete JSON object,
   such as a call cut off at the output token limit. A failed tool call sets `result.isError`; the
-  step's `error` is for a fault in the harness.
+  step's `error` is for a fault in the harness. `actions` holds what would do the call again over the
+  environment's own capabilities: `[]` means there is nothing to do again, and `None` means it was
+  not recorded. An `Action` names a `protocol`, the `capability` when the environment has several of
+  that protocol, and the `arguments` that protocol takes: `command` and `env` for `ssh`, `tool` and
+  `arguments` for `mcp`, and the `computer` tool's own arguments for `rfb`.
 
 Derived reads go through the trace's two query shapes - `trace.final(get)` (newest non-`None` answer
 wins; `trace.error` is a view on it) and `trace.collect(get)` (every answer, in step order). Family

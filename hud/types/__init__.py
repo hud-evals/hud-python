@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .agent import AgentConfig
-from .capability import Capability
+from .capability import Action, Capability
 from .content import (
     AudioContent,
     BlobResourceContents,
@@ -28,7 +28,7 @@ from .runtime import (
     RuntimeTPU,
     Volume,
 )
-from .solution import MCPStep, Solution, SolutionFile, SSHStep
+from .task import File, Solution
 from .trace import (
     AgentStep,
     FinishReason,
@@ -43,6 +43,7 @@ from .trace import (
 )
 
 __all__ = [
+    "Action",
     "AgentConfig",
     "AgentStep",
     "AudioContent",
@@ -51,9 +52,9 @@ __all__ = [
     "ComposeProject",
     "ContentBlock",
     "EmbeddedResource",
+    "File",
     "FinishReason",
     "ImageContent",
-    "MCPStep",
     "Observation",
     "PromptMessage",
     "Provider",
@@ -64,10 +65,8 @@ __all__ = [
     "RuntimeLimits",
     "RuntimeResources",
     "RuntimeTPU",
-    "SSHStep",
     "Sample",
     "Solution",
-    "SolutionFile",
     "Step",
     "StepSource",
     "SubScore",

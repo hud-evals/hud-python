@@ -113,7 +113,7 @@ Every row has these fields:
 | `agent_config` | `AgentConfig \| None` | Settings for whichever agent runs this task, over the agent's own: `LLMConfig(system_prompt=...)`, or a plain object in a task file. An agent whose config has a fixed set of settings and lacks one of these [refuses the task](/v6/reference/agents#agent) before anything runs. |
 | `metadata` | `dict` | Metadata surfaced as filter/leaderboard facets. |
 | `runtime_config` | `RuntimeConfig \| None` | Per-row launch requirements; the [runtime](/v6/reference/runtime) applies what it supports. |
-| `solution` | `Solution \| None` | The task's reference solution: steps that solve it, the answer to submit, or both. |
+| `solution` | `Solution \| None` | The task's reference solution: the `files` to put in place, the [`actions`](/v6/reference/types#trace) to run (`[]` when the answer is enough), then the `answer` to submit, if any. |
 | `verifier` | `Task \| None` | Agent-less task whose evaluation replaces the actor task's grade. It grades on the actor's session exactly when it has no `runtime_config`. Nested verifiers are rejected. |
 
 A `HudTask` adds:

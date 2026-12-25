@@ -7,7 +7,7 @@ import pytest
 
 from hud import Agent, Environment, HudTask, Task, Taskset
 from hud.runtimes import LocalRuntime
-from hud.types import ComposeProject, RuntimeConfig, Volume
+from hud.types import Action, ComposeProject, File, RuntimeConfig, Solution, Volume
 from tests.conftest import eventually
 
 if TYPE_CHECKING:
@@ -33,7 +33,7 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
                 "id": "add",
                 "args": {"a": 1, "b": 1},
                 "slug": "one-plus-one",
-                "solution": {"answer": "2"},
+                "solution": {"actions": [], "answer": "2"},
                 "timeout": 30.0,
                 "metadata": {"difficulty": "easy"},
                 "runtime_config": {
@@ -124,6 +124,40 @@ def test_a_directory_holds_the_tasks_of_every_source_in_it(tmp_path: Path) -> No
 
     assert loaded.name == "suite"
     assert len(loaded) == 8
+
+
+def test_a_solution_stored_by_an_earlier_release_loads(
+    services: FakeServices, hud_env: HudEnv
+) -> None:
+    hud_env.set(HUD_API_KEY="k")
+    taskset_id = "eeeeeeee-0000-4000-8000-000000000001"
+    solve = {"path": "solve.sh", "content": "echo hi", "encoding": "utf-8", "executable": True}
+    stored = {
+        "kind": "solution",
+        "steps": [
+            {"kind": "ssh", "files": [solve], "command": "/solution/solve.sh", "env": {}},
+            {"kind": "mcp", "tool": "add", "arguments": {"amount": 2}},
+        ],
+        "answer": None,
+        "setup_args": {"stage_solution": True},
+    }
+    row = {"name": "a", "env": "lab", "scenario": "solve", "args": {}, "validation": [stored]}
+    services.route(
+        "api",
+        "GET",
+        f"/v2/tasksets/{taskset_id}/export",
+        json={"name": "harbor", "tasks": [row]},
+    )
+
+    loaded = Taskset.from_api(taskset_id)
+
+    assert loaded["a"].solution == Solution(
+        files=[File(path="/solution/solve.sh", content=b"echo hi", executable=True)],
+        actions=[
+            Action(protocol="ssh", arguments={"command": "/solution/solve.sh", "env": {}}),
+            Action(protocol="mcp", arguments={"tool": "add", "arguments": {"amount": 2}}),
+        ],
+    )
 
 
 @pytest.mark.parametrize("reference", ["SheetBench-50", "eeeeeeee-0000-4000-8000-000000000001"])

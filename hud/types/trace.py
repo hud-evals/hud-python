@@ -14,6 +14,7 @@ from pydantic import (
 )
 from typing_extensions import TypeVar
 
+from .capability import Action
 from .content import PromptMessage, ToolCall, ToolResult
 from .grade import Grade
 
@@ -87,6 +88,7 @@ class ToolStep(Step[StepSource]):
     source: StepSource = "tool"
     call: ToolCall | None = None
     result: ToolResult | None = None
+    actions: list[Action] | None = None
 
 
 TraceStatus: TypeAlias = Literal["completed", "error", "cancelled", "timeout"]

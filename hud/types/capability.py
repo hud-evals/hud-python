@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 
 class Capability(BaseModel):
@@ -25,3 +25,11 @@ class Capability(BaseModel):
     def address(self) -> tuple[str, int]:
         """The host and port to dial."""
         return cast("str", self.url.host).strip("[]"), cast("int", self.url.port)
+
+
+class Action(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    protocol: str
+    capability: str | None = None
+    arguments: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
