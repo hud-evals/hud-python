@@ -19,3 +19,31 @@ updates:
       interval: daily
     cooldown:
       default-days: 1
+
+  - package-ecosystem: uv
+    directory: /
+    target-branch: release/0.6
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 1
+    versioning-strategy: increase-if-necessary
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: release/0.6
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 1
+    groups:
+      actions:
+        patterns: ["*"]
