@@ -259,6 +259,24 @@ async def test_concurrent_sessions_share_one_sandbox(tmp_path: Path) -> None:
 
 @pytest.mark.e2e
 @pytest.mark.sandbox
+async def test_commands_arriving_while_the_sandbox_starts_wait_for_it(tmp_path: Path) -> None:
+    workspace = Workspace(tmp_path / "root", require_isolation=True)
+
+    async def arrive(delay: float) -> int | None:
+        await asyncio.sleep(delay)
+        return (await workspace.run(["true"])).returncode
+
+    await workspace.start()
+    try:
+        returncodes = await asyncio.gather(*(arrive(index * 0.02) for index in range(8)))
+    finally:
+        await workspace.stop()
+
+    assert returncodes == [0] * 8
+
+
+@pytest.mark.e2e
+@pytest.mark.sandbox
 async def test_discarding_the_sandbox_ends_its_detached_processes(tmp_path: Path) -> None:
     marker = str(tmp_path / "detached")
 

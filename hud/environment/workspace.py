@@ -1054,7 +1054,6 @@ class Workspace:
     def _live_sandbox_pid(self) -> int | None:
         if self._sandbox is None or self._sandbox.returncode is not None:
             return None
-        assert self._sandbox_init is not None
         return self._sandbox_init
 
     async def _start_sandbox(self) -> int:
