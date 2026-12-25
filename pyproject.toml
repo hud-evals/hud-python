@@ -20,8 +20,8 @@ dependencies = [
     "openai>=2.45.0,<4",
     "typer>=0.29.0,<0.30",
     "rich>=13.0.0,<16",
-    "asyncssh>=2.23.0,<3",
-    "cryptography>=43,<51",
+    "asyncssh>=2.25.0,<3",
+    "cryptography>=43,<52",
     "keysymdef>=1.2,<2",
     "pillow>=11.0.0,<14",
     "websockets>=15.0.1,<18",
@@ -78,14 +78,14 @@ modal = [
 
 [dependency-groups]
 dev = [
-    "ruff==0.17.6",
+    "ruff==0.17.8",
     "pytest>=8.1.1",
     "pytest-asyncio",
     "pytest-xdist",
     "pytest-split",
     "pytest-timeout",
     "dirty-equals",
-    "ty==0.0.108",
+    "ty==1.5.0",
 ]
 
 [tool.uv]

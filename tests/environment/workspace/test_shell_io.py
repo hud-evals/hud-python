@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 import asyncssh
 import pytest
 
+from hud.capabilities import SSHClient
 from tests.conftest import SANDBOX, eventually
 
 from .conftest import shell
@@ -18,7 +19,6 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
     from pathlib import Path
 
-    from hud.capabilities import SSHClient
     from hud.environment import Workspace
 
 BACKINGS = [
@@ -43,6 +43,27 @@ async def test_output_arrives_while_the_command_is_still_running(tmp_path: Path)
 
     assert first.strip() == "first"
     assert elapsed < 2.0, f"first line took {elapsed:.1f}s — output is not streaming"
+
+
+@pytest.mark.parametrize("backing", BACKINGS)
+async def test_a_workspace_runs_as_many_commands_at_once_as_it_is_given(
+    tmp_path: Path, backing: dict[str, Any]
+) -> None:
+    async with shell(tmp_path / "root", **backing) as (_, client):
+        ran = await asyncio.gather(
+            *(client.run(f"sleep 1; echo {i}", check=True) for i in range(24))
+        )
+
+    assert [str(result.stdout).strip() for result in ran] == [str(i) for i in range(24)]
+
+
+async def test_a_workspace_admits_every_client_that_connects_at_once(tmp_path: Path) -> None:
+    async with shell(tmp_path / "root") as (_, client):
+        clients = await asyncio.gather(*(SSHClient.connect(client.capability) for _ in range(40)))
+        for each in clients:
+            await each.close()
+
+    assert len(clients) == 40
 
 
 PAYLOAD = b"0123456789abcdef" * 131072 + b"tail"
