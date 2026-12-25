@@ -77,6 +77,10 @@ Fake only what CI cannot run; the fakes and fixture environments live in
 uv run ruff format . --check   # Formatting
 uv run ruff check .            # Linting
 uv run ty check                # Type checking
+uv run lint-imports            # Which hud packages may import which
+uv run python scripts/report_names.py origin/main   # Names the change adds and removes
+uv run python scripts/check_interfaces.py          # No interface with one implementation
+uv run python scripts/check_prose.py               # No comments or long docstrings
 ```
 
 ## Code Style
