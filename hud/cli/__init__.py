@@ -154,11 +154,6 @@ class CLISettings(HudSettings):
         description="Send anonymous HUD CLI usage analytics",
         validation_alias="HUD_CLI_ANALYTICS_ENABLED",
     )
-    skip_version_check: bool = Field(
-        default=False,
-        description="Skip the check for a newer hud release",
-        validation_alias="HUD_SKIP_VERSION_CHECK",
-    )
     ci: str | None = Field(
         default=None, description="Set by CI systems; any value means CI", validation_alias="CI"
     )
