@@ -186,7 +186,7 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
 
 def notify_if_outdated(argv: list[str]) -> None:
     cli = CLISettings()
-    if cli.ci is not None or cli.skip_version_check:
+    if cli.ci is not None or not sys.stderr.isatty():
         return
     if not any(not arg.startswith("-") for arg in argv[1:]):
         return

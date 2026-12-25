@@ -48,7 +48,6 @@ CLOSED_PORT = "http://127.0.0.1:9"
 ISOLATED = {
     "HUD_TELEMETRY_ENABLED": "0",
     "HUD_CLI_ANALYTICS_ENABLED": "0",
-    "HUD_SKIP_VERSION_CHECK": "1",
     **{var: f"{CLOSED_PORT}/{service}" for service, var in SERVICE_ENV.items() if service != "web"},
 }
 
