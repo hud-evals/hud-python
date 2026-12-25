@@ -81,6 +81,9 @@ jobs:
       - name: Check the import contracts
         run: uv run --locked lint-imports
 
+      - name: Check for interfaces with one implementation
+        run: uv run --locked python scripts/check_interfaces.py
+
       - name: List the names the change adds and removes
         if: github.event_name == 'pull_request'
         run: uv run --locked python scripts/report_names.py HEAD^1 >> "$GITHUB_STEP_SUMMARY"
