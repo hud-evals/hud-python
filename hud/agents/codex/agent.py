@@ -8,8 +8,11 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
 
+from mcp.types import CallToolResult
+
 from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint
 from hud.agents.types import AgentStep, CodexCLIConfig, ToolStep
+from hud.capabilities.mcp import tool_result
 from hud.telemetry.context import get_trace_headers
 from hud.types.content import TextContent, ToolCall, ToolResult
 
@@ -126,7 +129,7 @@ class CodexEvents:
                 )
                 result = ToolResult(
                     content=[TextContent(text=item["aggregated_output"])],
-                    isError=item["status"] != "completed" or item["exit_code"] not in (None, 0),
+                    is_error=item["status"] != "completed" or item["exit_code"] not in (None, 0),
                 )
             case "file_change":
                 changes = item["changes"]
@@ -143,7 +146,7 @@ class CodexEvents:
                             ),
                         )
                     ],
-                    isError=item["status"] != "completed",
+                    is_error=item["status"] != "completed",
                 )
             case "mcp_tool_call":
                 call = ToolCall(
@@ -153,13 +156,15 @@ class CodexEvents:
                 )
                 raw_result = item.get("result") or {}
                 error = item.get("error")
-                result = ToolResult.model_validate(
-                    {
-                        "content": raw_result.get("content")
-                        or ([{"type": "text", "text": error["message"]}] if error else []),
-                        "structuredContent": raw_result.get("structured_content"),
-                        "isError": item["status"] == "failed",
-                    }
+                result = tool_result(
+                    CallToolResult.model_validate(
+                        {
+                            "content": raw_result.get("content")
+                            or ([{"type": "text", "text": error["message"]}] if error else []),
+                            "structuredContent": raw_result.get("structured_content"),
+                            "isError": item["status"] == "failed",
+                        }
+                    )
                 )
             case "web_search":
                 call = ToolCall(
@@ -173,7 +178,7 @@ class CodexEvents:
                             text=json.dumps(item["action"], separators=(",", ":")),
                         )
                     ],
-                    isError=False,
+                    is_error=False,
                 )
             case _:
                 raise ValueError(f"unsupported Codex tool item {item['type']!r}")

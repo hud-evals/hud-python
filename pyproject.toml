@@ -99,6 +99,7 @@ line-length = 100
 lint.select = [
     "BLE001",
     "FBT",
+    "N",
     "PGH004",
     "PLW0603",
     "TID251",

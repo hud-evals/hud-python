@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     import httpx2
 
 
-class HudException(Exception):
+class HudError(Exception):
     """Base class for HUD API and credential errors."""
 
     def __init__(self, message: str = "", response_json: dict[str, Any] | None = None) -> None:
@@ -24,7 +24,7 @@ class HudException(Exception):
         return self.message
 
 
-class HudRequestError(HudException):
+class HudRequestError(HudError):
     def __init__(
         self,
         message: str,
@@ -95,14 +95,14 @@ class HudReplyError(HudRequestError):
     """The HUD API answered a request with a body this client cannot read."""
 
 
-class HudAuthenticationError(HudException):
+class HudAuthenticationError(HudError):
     """Missing or invalid HUD API key."""
 
 
-class HudTimeoutError(HudException): ...
+class HudTimeoutError(HudError): ...
 
 
-class HudNetworkError(HudException): ...
+class HudNetworkError(HudError): ...
 
 
 class HudDeprecationWarning(FutureWarning):

@@ -58,11 +58,11 @@ async def test_tool_calls_return_canonical_results_over_each_transport(
         finally:
             await client.close()
 
-    assert (added.isError, added.structuredContent) == (False, {"result": 5})
+    assert (added.is_error, added.structured_content) == (False, {"result": 5})
     assert [block.model_dump(include={"type", "text"}) for block in added.content] == [
         {"type": "text", "text": "5"}
     ]
-    assert refused.isError is True
+    assert refused.is_error is True
     assert [block.model_dump(include={"type", "text"}) for block in refused.content] == [
         {"type": "text", "text": "not today"}
     ]
@@ -98,7 +98,7 @@ async def test_an_auth_token_rides_every_request_and_is_needed_where_the_server_
         with pytest.raises(MCPError):
             await MCPClient.connect(MCP(name="tools", url=url))
 
-    assert added.structuredContent == {"result": 5}
+    assert added.structured_content == {"result": 5}
     assert authorized == {"Bearer s3cret"}
 
 
@@ -229,7 +229,7 @@ async def test_a_tool_call_after_the_connection_drops_reconnects() -> None:
         finally:
             await client.close()
 
-    assert added.structuredContent == {"result": 5}
+    assert added.structured_content == {"result": 5}
     assert flaky.accepted > accepted
 
 
@@ -260,7 +260,7 @@ async def test_a_cancelled_and_a_timed_out_tool_call_end_and_the_next_one_runs()
         finally:
             await client.close()
 
-    assert added.structuredContent == {"result": 5}
+    assert added.structured_content == {"result": 5}
 
 
 async def test_a_tool_call_carries_the_callers_trace_id_to_the_server() -> None:

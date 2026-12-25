@@ -139,6 +139,12 @@ def written_by_0_6(spans: Path) -> None:
                 payload["finish_reason"] = {"tool_calls": "toolUse"}.get(
                     payload["finish_reason"], payload["finish_reason"]
                 )
+            image = {"type": "image", "data": "aW1n", "mimeType": "image/png"}
+            if payload.get("source") == "user":
+                payload["messages"].append({"role": "user", "content": image})
+            if payload.get("source") == "tool":
+                content = [*payload["result"]["content"], image]
+                payload["result"] = {"content": content, "isError": True}
     spans.write_text("".join(json.dumps(record) + "\n" for record in records))
 
 
@@ -160,6 +166,10 @@ async def test_a_local_trace_written_by_0_6_renders(
         (None, "toolUse"),
         ("Wrote it.", "stop"),
     ]
+    (prompt,) = [event for event in result.json if event["kind"] == "user_message"]
+    assert prompt["text"] == "Write PASS to REPORT.md."
+    (written,) = [event for event in result.json if event["kind"] == "tool_call"]
+    assert "4 bytes" in written["error"]
     assert result.json[-1]["status"] == "timeout"
 
 

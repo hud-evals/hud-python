@@ -14,7 +14,7 @@ from hud.cli import (
     CliError,
     map_exception,
 )
-from hud.utils.exceptions import HudException, HudRequestError
+from hud.utils.exceptions import HudError, HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import Page, PlatformClient
 
@@ -273,6 +273,6 @@ def cancel_job_command(
                 hud_console.warning(f"No active tasks found for job {job_id}")
             else:
                 hud_console.success(f"Cancellation requested for {cancelled} task(s).")
-    except HudException as exc:
+    except HudError as exc:
         raise map_exception(exc, input={"job_id": job_id, "trace_id": trace_id}) from exc
     return {"action": action, "job_id": job_id, "trace_id": trace_id, **result}

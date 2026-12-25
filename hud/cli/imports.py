@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 import httpx2
 from pydantic import AliasPath, BaseModel, ConfigDict, Field
 
-from hud.utils.exceptions import HudException, HudNetworkError, HudRequestError
+from hud.utils.exceptions import HudError, HudNetworkError, HudRequestError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -125,7 +125,7 @@ def upload_bundle(
     except BaseException as exc:
         try:
             platform.delete(f"/data/{file_id}")
-        except HudException as cleanup:
+        except HudError as cleanup:
             exc.add_note(f"The reserved data file {file_id} could not be deleted: {cleanup}")
         raise
     return file_id

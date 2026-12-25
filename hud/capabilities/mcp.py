@@ -32,7 +32,14 @@ class MCP(Capability):
 class Tool(BaseModel):
     name: str
     description: str | None = None
-    inputSchema: dict[str, JsonValue]
+    input_schema: dict[str, JsonValue]
+
+
+def tool_result(raw: mcp_types.CallToolResult) -> ToolResult:
+    """What an MCP server returned, as a HUD ``ToolResult``."""
+    return ToolResult.model_validate(
+        raw.model_dump(mode="json", include={"content", "structured_content", "is_error"})
+    )
 
 
 class MCPClient:
@@ -63,7 +70,7 @@ class MCPClient:
 
     async def list_tools(self) -> list[Tool]:
         tools = await self._client.list_tools()
-        return [Tool.model_validate(tool.model_dump(mode="json", by_alias=True)) for tool in tools]
+        return [Tool.model_validate(tool.model_dump(mode="json")) for tool in tools]
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         """Invoke a tool and return its result as a HUD ``ToolResult``."""
@@ -75,7 +82,7 @@ class MCPClient:
             ),
             mcp_types.CallToolResult,
         )
-        return ToolResult.model_validate(raw.model_dump(mode="json", by_alias=True))
+        return tool_result(raw)
 
     async def close(self) -> None:
         await self._exit_stack.aclose()

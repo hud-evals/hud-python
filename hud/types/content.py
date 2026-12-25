@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Literal, TypeAlias
 
-from pydantic import AnyUrl, BaseModel, Field, JsonValue
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field, JsonValue
 
 
 class TextContent(BaseModel):
@@ -14,13 +14,13 @@ class TextContent(BaseModel):
 class ImageContent(BaseModel):
     type: Literal["image"] = "image"
     data: str
-    mimeType: str
+    mime_type: str
 
 
 class AudioContent(BaseModel):
     type: Literal["audio"] = "audio"
     data: str
-    mimeType: str
+    mime_type: str
 
 
 class ResourceLink(BaseModel):
@@ -29,19 +29,19 @@ class ResourceLink(BaseModel):
     title: str | None = None
     uri: AnyUrl
     description: str | None = None
-    mimeType: str | None = None
+    mime_type: str | None = None
     size: int | None = None
 
 
 class TextResourceContents(BaseModel):
     uri: AnyUrl
-    mimeType: str | None = None
+    mime_type: str | None = None
     text: str
 
 
 class BlobResourceContents(BaseModel):
     uri: AnyUrl
-    mimeType: str | None = None
+    mime_type: str | None = None
     blob: str
 
 
@@ -67,6 +67,8 @@ class ToolCall(BaseModel):
 
 
 class ToolResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     content: list[ContentBlock]
-    structuredContent: dict[str, JsonValue] | None = None
-    isError: bool = False
+    structured_content: dict[str, JsonValue] | None = None
+    is_error: bool = False

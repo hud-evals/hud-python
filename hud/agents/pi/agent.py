@@ -71,13 +71,13 @@ class PiEvents:
                 content: list[ContentBlock] = [
                     TextContent(text=block["text"])
                     if block["type"] == "text"
-                    else ImageContent(data=block["data"], mimeType=block["mimeType"])
+                    else ImageContent(data=block["data"], mime_type=block["mimeType"])
                     for block in message["content"]
                 ]
                 self.run.record(
                     ToolStep(
                         call=call,
-                        result=ToolResult(content=content, isError=message["isError"]),
+                        result=ToolResult(content=content, is_error=message["isError"]),
                         started_at=started_at,
                         ended_at=received_at,
                     )

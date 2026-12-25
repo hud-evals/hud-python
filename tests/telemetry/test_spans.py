@@ -86,12 +86,12 @@ async def test_the_old_trace_directory_setting_still_places_local_files(
     assert spans(trace.trace_id, tmp_path / "old") != []
 
 
-async def test_a_recorded_tool_result_keeps_mcps_camel_case_field_names(
+async def test_a_recorded_tool_result_has_snake_case_field_names(
     hud_env: HudEnv, tmp_path: Path
 ) -> None:
     class Looker(Agent):
         async def __call__(self, run: Run) -> None:
-            image = ImageContent(type="image", data="aW1n", mimeType="image/png")
+            image = ImageContent(type="image", data="aW1n", mime_type="image/png")
             run.record(ToolStep(call=ToolCall(name="look"), result=ToolResult(content=[image])))
             run.trace.content = "ok"
 
@@ -104,8 +104,8 @@ async def test_a_recorded_tool_result_keeps_mcps_camel_case_field_names(
         for span in spans(trace.trace_id, tmp_path / "spans")
         if span["name"] == "step.tool"
     ]
-    assert result["isError"] is False
-    assert result["content"][0]["mimeType"] == "image/png"
+    assert result["is_error"] is False
+    assert result["content"][0]["mime_type"] == "image/png"
 
 
 def upload_env() -> Environment:

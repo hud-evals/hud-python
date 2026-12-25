@@ -23,7 +23,7 @@ from hud.telemetry.span import (
     new_span_id,
     normalize_trace_id,
 )
-from hud.utils.exceptions import HudException
+from hud.utils.exceptions import HudError
 from hud.utils.platform import PlatformClient
 from hud.utils.requests import make_request_sync
 
@@ -210,7 +210,7 @@ class _Uploader:
                     retry_delay=0.5,
                     client=self.client,
                 )
-            except HudException as exc:
+            except HudError as exc:
                 logger.warning(
                     "telemetry upload failed for trace %s (%d spans): %s",
                     task_run_id,

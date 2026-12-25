@@ -527,7 +527,7 @@ async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
     (recorded,) = [step for step in trace.steps if isinstance(step, ToolStep)]
     assert recorded.call is not None and recorded.result is not None
     sent = [getattr(block, "text", None) for block in recorded.result.content]
-    assert (recorded.call.name, recorded.result.isError, sent) == (name, is_error, texts)
+    assert (recorded.call.name, recorded.result.is_error, sent) == (name, is_error, texts)
 
 
 @pytest.mark.parametrize(
@@ -675,7 +675,7 @@ async def test_each_tool_pi_ran_lands_on_the_trace_as_a_tool_step(
     sent = [getattr(block, "text", None) for block in recorded.result.content]
     assert (trace.status, trace.content) == ("completed", "done")
     assert (recorded.call.name, recorded.call.arguments) == ("write", PI_WRITE_CALL["arguments"])
-    assert (recorded.result.isError, sent) == (is_error, [result["message"]["content"][0]["text"]])
+    assert (recorded.result.is_error, sent) == (is_error, [result["message"]["content"][0]["text"]])
 
 
 @pytest.mark.parametrize(

@@ -12,7 +12,7 @@ from hud.agents import AgentType
 from hud.telemetry.context import parent_trace
 from hud.types.grade import Grade
 from hud.types.trace import SystemStep, Trace, TraceStatus
-from hud.utils.exceptions import HudException
+from hud.utils.exceptions import HudError
 from hud.utils.platform import PlatformClient
 
 from .platform_row import PlatformRow
@@ -62,7 +62,7 @@ async def hosted_rollout(
         error = f"hosted rollout {trace_id.hex} did not finish within {rollout_timeout:g}s"
         logger.warning(error)
         trace.status = "timeout"
-    except (HudException, ValueError) as exc:
+    except (HudError, ValueError) as exc:
         logger.warning("hosted rollout failed: %s", exc)
         trace.status = "error"
         error = str(exc)
@@ -131,5 +131,5 @@ async def _cancel(platform: PlatformClient, trace_id: uuid.UUID) -> None:
     try:
         async with asyncio.timeout(_CANCEL_TIMEOUT_SECONDS):
             await platform.apost("/rollouts/cancel", json={"trace_id": str(trace_id)})
-    except (HudException, TimeoutError) as exc:
+    except (HudError, TimeoutError) as exc:
         logger.warning("hosted rollout %s cancel failed: %s", trace_id.hex, exc)

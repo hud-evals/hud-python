@@ -130,7 +130,7 @@ class ClaudeEvents:
                                 content.append(
                                     ImageContent(
                                         data=source["data"],
-                                        mimeType=source["media_type"],
+                                        mime_type=source["media_type"],
                                     )
                                 )
                             case "document" if item["source"]["type"] in ("base64", "text"):
@@ -139,13 +139,13 @@ class ClaudeEvents:
                                 resource: TextResourceContents | BlobResourceContents = (
                                     BlobResourceContents(
                                         uri=uri,
-                                        mimeType=source.get("media_type"),
+                                        mime_type=source.get("media_type"),
                                         blob=source["data"],
                                     )
                                     if source["type"] == "base64"
                                     else TextResourceContents(
                                         uri=uri,
-                                        mimeType=source.get("media_type"),
+                                        mime_type=source.get("media_type"),
                                         text=source["data"],
                                     )
                                 )
@@ -159,7 +159,7 @@ class ClaudeEvents:
                             call=call,
                             result=ToolResult(
                                 content=content,
-                                isError=bool(block.get("is_error")),
+                                is_error=bool(block.get("is_error")),
                             ),
                             started_at=started_at,
                             ended_at=received_at,

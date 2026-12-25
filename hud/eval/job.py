@@ -13,7 +13,7 @@ from hud.telemetry.context import parent_trace, set_trace_context
 from hud.telemetry.exporter import export
 from hud.telemetry.span import TRACE_ROOT_SCHEMA
 from hud.types.trace import Observation
-from hud.utils.exceptions import HudException
+from hud.utils.exceptions import HudError
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
@@ -124,7 +124,7 @@ async def _report(path: str, payload: dict[str, Any]) -> None:
         try:
             await PlatformClient.from_settings().apost(path, json=body)
             return
-        except HudException as exc:
+        except HudError as exc:
             if attempt == 2:
                 logger.warning("platform report %s failed: %s", path, exc)
             else:

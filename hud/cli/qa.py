@@ -21,7 +21,7 @@ from hud.cli import (
     Result,
     map_exception,
 )
-from hud.utils.exceptions import HudException, HudTimeoutError
+from hud.utils.exceptions import HudError, HudTimeoutError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
 
@@ -429,7 +429,7 @@ def run_checks(
             _Results,
             json={"check_keys": check_keys, ids_field: subject_ids, "overwrite": overwrite},
         )["results"]
-    except HudException as exc:
+    except HudError as exc:
         raise map_exception(exc, input={"check_keys": check_keys, ids_field: subject_ids}) from exc
     if not wait:
         _print_results(results, level)
