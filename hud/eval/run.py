@@ -282,7 +282,6 @@ async def rollout(
     async with reporting(trace):
         driver = asyncio.create_task(run_task())
         try:
-            # Unlike awaiting it, asyncio.wait leaves the driver running if this is cancelled.
             await asyncio.wait({driver}, timeout=rollout_timeout)
         except asyncio.CancelledError:
             driver.cancel()

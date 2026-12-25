@@ -52,8 +52,6 @@ _SECCOMP_IOCTL_NOTIF_SEND = 0xC0182101
 _PIDFD_OPEN_SYSCALL = 434
 _PIDFD_GETFD_SYSCALL = 438
 _REGISTER_ADDRESS = b"\0process-connection-register"
-# Outside /tmp, which every session of the sandbox shares; the guard's directory is bound
-# read-only into the guarded session's own view.
 _SANDBOX_DIR = "/.process-connection"
 _SANDBOX_SOCKET = f"{_SANDBOX_DIR}/control.sock"
 _SANDBOX_HELPER = f"{_SANDBOX_DIR}/process_guard.py"
@@ -180,7 +178,6 @@ def _connect_filter(connect_action: int) -> tuple[_SockFprog, object]:
         _SockFilter(_BPF_JMP_JEQ_K, 1, 0, arch.audit_arch),
         _SockFilter(_BPF_RET_K, 0, 0, _SECCOMP_RET_KILL_PROCESS),
         _SockFilter(_BPF_LD_W_ABS, 0, 0, 0),
-        # x32 syscalls share x86_64's audit arch; only this bit tells them apart.
         _SockFilter(_BPF_JMP_JGE_K, 0, 1, _X32_SYSCALL_BIT),
         _SockFilter(_BPF_RET_K, 0, 0, _SECCOMP_RET_ERRNO | errno.ENOSYS),
         _SockFilter(_BPF_JMP_JEQ_K, 0, 1, arch.connect),
@@ -473,7 +470,7 @@ def _trace_exec(
             os.kill(os.getpid(), signal.SIGSTOP)
             _install_connect_trace()
             _drop_to(identity)
-            os.execvp(argv[0], list(argv))  # noqa: S606 - exact controller-built argv
+            os.execvp(argv[0], list(argv))  # noqa: S606
         finally:
             os._exit(127)
     try:
@@ -744,7 +741,7 @@ def guarded_exec(
     finally:
         registration.close()
     _drop_to(identity)
-    os.execvp(argv[0], list(argv))  # noqa: S606 - exact controller-built argv
+    os.execvp(argv[0], list(argv))  # noqa: S606
 
 
 def main() -> None:

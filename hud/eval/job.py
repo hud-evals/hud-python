@@ -87,7 +87,6 @@ async def reporting(trace: Trace) -> AsyncGenerator[None]:
         try:
             yield
         except asyncio.CancelledError:
-            # The platform still closes the trace; a hung report must not hold the cancel.
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(_report_end(trace, identity, started_at), timeout=5.0)
             raise

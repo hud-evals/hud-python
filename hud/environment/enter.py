@@ -4,8 +4,7 @@ import os
 import signal
 import sys
 
-# Joined in util-linux nsenter's order.
-_NAMESPACES = ("ipc", "uts", "net", "pid", "mnt")
+_NAMESPACE_JOIN_ORDER = ("ipc", "uts", "net", "pid", "mnt")
 _CAP_NET_ADMIN, _CAP_NET_RAW, _CAP_SYS_ADMIN = 12, 13, 21
 _DROPPED_CAPABILITIES = (_CAP_SYS_ADMIN, _CAP_NET_ADMIN, _CAP_NET_RAW)
 _PR_CAPBSET_DROP = 24
@@ -21,7 +20,7 @@ def _check(libc: ctypes.CDLL, result: int) -> None:
 def _join(libc: ctypes.CDLL, descriptors: dict[str, int]) -> None:
     pending = [
         kind
-        for kind in _NAMESPACES
+        for kind in _NAMESPACE_JOIN_ORDER
         if kind in descriptors and libc.setns(descriptors[kind], 0) != 0
     ]
     if "user" in descriptors:
@@ -59,7 +58,7 @@ def main() -> None:
     for option in values:
         if option == "--enter":
             kind, _, path = next(values).partition("=")
-            if kind not in (*_NAMESPACES, "user", "cwd"):
+            if kind not in (*_NAMESPACE_JOIN_ORDER, "user", "cwd"):
                 raise SystemExit(f"hud-enter: unknown namespace {kind}")
             descriptors[kind] = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
         elif option == "--drop-capabilities":
@@ -89,7 +88,7 @@ def main() -> None:
     if "pid" in descriptors:
         _continue_as_child()
     try:
-        os.execvp(argv[0], argv)  # noqa: S606 - exact workspace-built argv
+        os.execvp(argv[0], argv)  # noqa: S606
     except OSError as exc:
         sys.stderr.write(f"hud-enter: failed to execute {argv[0]}: {exc.strerror}\n")
         os._exit(126 if exc.errno in (errno.EACCES, errno.ENOEXEC) else 127)

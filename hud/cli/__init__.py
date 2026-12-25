@@ -317,11 +317,8 @@ def _json_option() -> Any:
 
 
 class CLIContext(typer.Context):
-    """Records the deepest command reached, for usage errors the root reports."""
-
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        # Click shares ``meta`` across a command's nested contexts.
         self.meta["hud.command"] = self
 
 
@@ -336,8 +333,7 @@ class CLICommand(TyperCommand):
 class CLIGroup(TyperGroup):
     context_class = CLIContext
 
-    # Typer emits leaf commands before groups; this is the public help order.
-    command_order = (
+    help_order = (
         "init",
         "serve",
         "deploy",
@@ -363,7 +359,7 @@ class CLIGroup(TyperGroup):
         names = super().list_commands(ctx)
         if ctx is not None and ctx.parent is not None:
             return names
-        rank = {name: index for index, name in enumerate(self.command_order)}
+        rank = {name: index for index, name in enumerate(self.help_order)}
         return sorted(names, key=lambda name: (rank.get(name, len(rank)), name))
 
     def get_help_option_names(self, ctx: Any) -> list[str]:

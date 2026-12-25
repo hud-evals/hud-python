@@ -131,7 +131,6 @@ class PiEvents:
             self.run.trace.content = content
         for call in calls:
             self.pending_calls[call.id] = (call, received_at)
-        # Pi exits 0 after a failed model call; the failure is the last message's stop reason.
         if stop_reason in ("error", "aborted"):
             self.error = message.get("errorMessage") or f"pi model call {stop_reason}"
         else:
@@ -215,10 +214,10 @@ class PiAgent(CLIAgent[PiConfig]):
             self.config.model,
         ]
         if system := self.config.system_prompt:
-            # Passed as a file: Pi reads a value that names an existing file as that file.
-            files["hud-system-prompt.md"] = system.text
+            prompt_file = "hud-system-prompt.md"
+            files[prompt_file] = system.text
             flag = "--system-prompt" if system.replace else "--append-system-prompt"
-            args.extend([flag, f"{run_dir}/hud-system-prompt.md"])
+            args.extend([flag, f"{run_dir}/{prompt_file}"])
         files.update(
             {f"extensions/{name}": source for name, source in self.config.extensions.items()}
         )

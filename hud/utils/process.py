@@ -270,8 +270,6 @@ class ProcessGroup:
                     for reader in pending:
                         reader.cancel()
                     if pending:
-                        # A child that left the group still holds the pipes, and asyncio
-                        # has no public way to close a subprocess's pipes.
                         cast("Any", self.process)._transport.close()  # noqa: SLF001
                     await asyncio.gather(*pending, return_exceptions=True)
                     for reader in done:
@@ -336,7 +334,6 @@ async def _terminate_process_group(
     term_deadline = loop.time() + term_timeout + settle_time
     try:
         os.killpg(proc.pid, signal.SIGTERM)
-    # macOS answers EPERM, not ESRCH, for a group whose leader exited but is not yet reaped.
     except (ProcessLookupError, PermissionError):
         if proc.returncode is None:
             with contextlib.suppress(TimeoutError):
@@ -392,13 +389,12 @@ def run_until_terminated(main: Coroutine[Any, Any, T]) -> T:
                 terminated = True
                 task.cancel()
 
-        # Signal handlers are not available on Windows loops.
-        with contextlib.suppress(NotImplementedError):
+        if sys.platform != "win32":
             loop.add_signal_handler(signal.SIGTERM, terminate)
         try:
             return await main
         finally:
-            with contextlib.suppress(NotImplementedError):
+            if sys.platform != "win32":
                 loop.remove_signal_handler(signal.SIGTERM)
 
     try:

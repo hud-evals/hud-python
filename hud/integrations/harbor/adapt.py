@@ -690,7 +690,7 @@ def adapt(
             "serve",
             CONTROLLER_MODULE,
             "--host",
-            "0.0.0.0",  # noqa: S104 - container control channel
+            "0.0.0.0",  # noqa: S104
             "--port",
             str(CONTROL_PORT),
         ]
@@ -714,8 +714,6 @@ def adapt(
             base_build = {"context": f"./{PROJECT}/environment"}
         additional_contexts: dict[str, str] = {}
         if base_build is not None:
-            # scale: 0 keeps build-only services in the Compose model so
-            # service: additional contexts resolve, without starting them.
             compose_project.services["hud-base"] = HarborService(
                 image=base_image,
                 build=base_build,

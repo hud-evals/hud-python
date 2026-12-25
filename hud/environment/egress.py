@@ -68,9 +68,6 @@ BRIDGE_PORT = 3128
 
 VISITOR_PORT = 3129
 
-# Runs in the workspace's network namespace, one listener per route out. Each stdin line
-# is ``[[host, port, socket], ...]``; it answers ``ready`` once all are bound (a session
-# starting in between would find its port refused), or ``error`` and the cause.
 _BRIDGE = """
 import asyncio, json, sys
 

@@ -168,8 +168,6 @@ class FileTracker:
 
     _MAX_DIFF_FILE_BYTES: int = 1 * 1024 * 1024
 
-    # Captured artifacts ship base64 in telemetry: the raw total stays well under the
-    # default 25 MB span request limit after base64 overhead.
     _MAX_CAPTURE_FILES: int = 20
     _MAX_CAPTURE_FILE_BYTES: int = 5 * 1024 * 1024
     _MAX_CAPTURE_TOTAL_BYTES: int = 15 * 1024 * 1024

@@ -23,7 +23,13 @@ from hud.types.runtime import (
 from hud.utils.docker import docker as _docker
 from hud.utils.process import create_process_group_exec, finish_output, stream_output
 
-from .compose import SECCOMP_PROFILE, DockerBindMount, load_compose, local_compose, stage
+from .compose import (
+    SECCOMP_PROFILE,
+    DockerBindMount,
+    load_compose,
+    local_compose,
+    stage,
+)
 from .resources import require_support
 from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
 
@@ -37,8 +43,6 @@ logger = logging.getLogger("hud.runtimes")
 _DOCKER_SECURITY_ARGS = (
     "--security-opt",
     f"seccomp={SECCOMP_PROFILE}",
-    # Docker exposes system-path masking only as an all-or-nothing option;
-    # bwrap replaces the container's proc and dev mounts while building a wall.
     "--security-opt",
     "systempaths=unconfined",
     "--security-opt",
@@ -108,7 +112,6 @@ async def _wait_serving(container: str, name: str, seconds: float) -> None:
                 try:
                     line = await logs_stdout.readline()
                 except ValueError:
-                    # Longer than the reader's limit, so not the announcement.
                     continue
                 if not line:
                     break
@@ -194,7 +197,6 @@ class DockerRuntime:
             if compose_project.service_access:
                 service_socket = self.compose_service_socket
                 if service_socket is None:
-                    # Docker resolves DOCKER_HOST and the current context into this endpoint.
                     endpoint, _ = await _docker(
                         "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
                     )
@@ -350,8 +352,6 @@ class DockerRuntime:
                         container=container,
                     )
         finally:
-            # check=False: teardown must not shadow the run's own error, and
-            # rm -f only fails when the daemon itself is broken.
             if container:
                 await _docker("rm", "--force", container, check=False)
             await _docker("volume", "rm", "--force", session_volume, check=False)

@@ -241,7 +241,6 @@ class ModalRuntime:
             workdir=None if compose is not None else self.workdir,
             unencrypted_ports=[self.port],
             readiness_probe=(None if compose is not None else modal.Probe.with_tcp(self.port)),
-            # Modal types both timeouts as int seconds; floats raise at proto encode.
             timeout=run_timeout,
             runtime="vm" if compose is not None else None,
             **sandbox_kwargs,

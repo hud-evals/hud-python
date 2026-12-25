@@ -27,10 +27,12 @@ async def splice(
 ) -> None:
     """Pipe two byte streams into each other until both reach EOF, then close both writers."""
 
-    # Under Python 3.12 an unclosed connection parks ``Server.wait_closed()`` forever.
-    async def _drain_close() -> None:
+    def close_both() -> None:
         for writer in (a[1], b[1]):
             writer.close()
+
+    async def close_both_and_wait() -> None:
+        close_both()
         for writer in (a[1], b[1]):
             with contextlib.suppress(Exception):
                 await writer.wait_closed()
@@ -38,16 +40,13 @@ async def splice(
     try:
         await asyncio.gather(_pump(a[0], b[1]), _pump(b[0], a[1]))
     except GeneratorExit:
-        # Abandoned at loop shutdown: awaiting here would raise "coroutine ignored
-        # GeneratorExit", so close synchronously.
-        for writer in (a[1], b[1]):
-            writer.close()
+        close_both()
         raise
     except BaseException:
-        await _drain_close()
+        await close_both_and_wait()
         raise
     else:
-        await _drain_close()
+        await close_both_and_wait()
 
 
 async def forward_output(

@@ -410,8 +410,6 @@ class Mount:
                 return ["--dev", self.dst]
 
 
-# Merged-/usr distros make ``/bin``, ``/sbin``, ``/lib`` and ``/lib64`` links into ``/usr``;
-# the sandbox mirrors those links.
 DEFAULT_SYSTEM_MOUNTS: tuple[Mount, ...] = (
     Mount("ro", src="/usr", dst="/usr"),
     Mount("ro", src="/etc", dst="/etc"),
@@ -427,17 +425,6 @@ DEFAULT_SYSTEM_MOUNTS: tuple[Mount, ...] = (
 
 _DEFAULT_USER = "agent"
 
-# What the sandbox runs so it stays alive between sessions. It must outlast
-# every rollout without waking (a sandbox is discarded, never expired) and
-# come from the task's own image, since the serving venv is masked inside.
-# bwrap's reaper is pid 1 above it, so processes the agent orphans are reaped
-# rather than accumulating for the life of the sandbox.
-#
-# The line it prints first is the readiness signal, and it has to come from
-# in here: bwrap reports the child pid before that child has finished
-# building its mount namespace, so a session joining on the strength of the
-# pid alone can land in a root that is still half-assembled. The payload runs
-# only once setup is done, so its own output is the proof.
 _SANDBOX_HOLDER = ["sh", "-c", "echo ready; exec sleep 2147483647"]
 
 
@@ -654,7 +641,6 @@ class Workspace:
                     )
                 relay = installed.enter_context(ConnectionRelay(connection))
                 peer = Peer(connection.host, connection.port, target=("127.0.0.1", relay.port))
-                # Claimed before the await, so a concurrent process cannot take the name.
                 self._process_connections[connection.name] = peer
                 installed.callback(self._process_connections.pop, connection.name)
                 installed.callback(self.remove_peer, peer)
@@ -979,7 +965,6 @@ class Workspace:
             argv.extend(
                 mount.to_bwrap_args(bind_devices=bind_host_devices, tmpfs_modes=tmpfs_modes)
             )
-        # Implicit bind-mount parents are root-only in bubblewrap.
         argv.extend(["--dir", str(PurePosixPath(self._guest_path).parent)])
         argv.extend(["--bind", str(self.root), self._guest_path])
         selected_mounts = self.mounts if mounts is None else mounts
@@ -1076,8 +1061,6 @@ class Workspace:
                 host_argv = [unshare(), "--net", *host_argv]
             view_fds: list[int] = []
             if not staged:
-                # Only the staged owner already holds the privilege to build the
-                # sandbox; this one joins a user namespace of its own, as root.
                 view, view_fds = await hold_view(
                     [
                         bwrap.path,
@@ -1298,14 +1281,6 @@ class Workspace:
     async def _run_windows_session(
         self, process: asyncssh.SSHServerProcess[bytes], env: dict[str, str]
     ) -> None:
-        # A blocking Popen in a worker thread, not asyncio.create_subprocess_exec:
-        # the ProactorEventLoop's IOCP exit notification can fire after the
-        # subprocess coroutine returned, corrupting asyncssh's IOCP state and
-        # breaking the SSH session. The worker's blocking wait drains the exit
-        # before the Future resolves, so no IOCP event is left pending.
-        #
-        # cmd.exe started via CreateProcess looks up batch files on PATH, not in
-        # the cwd, so relative .bat arguments are made absolute.
         if process.command:
             try:
                 win_argv: list[str] = shlex.split(process.command, posix=False)
@@ -1462,8 +1437,6 @@ class Workspace:
                     session=True,
                 )
             else:
-                # The session env reaches the shell only after any drop: an LD_PRELOAD
-                # in it must never be in the environment of the root-run drop.
                 argv = _payload_argv(process.command, self._full_env(session_env), ctty=wants_tty)
                 if pid is not None:
                     privileges = self._privileges("workspace", no_new_privs=True)
@@ -1578,8 +1551,6 @@ class Workspace:
                     try:
                         chunk = await process.stdin.read(65536)
                     except asyncssh.TerminalSizeChanged as resized:
-                        # asyncssh raises a terminal resize from the read
-                        # instead of returning data.
                         if pty_pair is not None:
                             _set_winsize(
                                 pty_pair[0],

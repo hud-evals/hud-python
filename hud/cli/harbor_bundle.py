@@ -11,7 +11,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 IMPORT_FORMAT = "harbor"
-# Stored v4 reports lack the ``updated`` task status and otherwise read as v5.
 ReportSchema = Literal["harbor_import_report.v4", "harbor_import_report.v5"]
 REPORT_SCHEMAS: tuple[ReportSchema, ...] = get_args(ReportSchema)
 

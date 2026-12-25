@@ -358,7 +358,7 @@ class NamespaceHostClient:
         self._listeners.append(
             await asyncio.start_server(
                 accept,
-                "0.0.0.0",  # noqa: S104 - publish into the host network
+                "0.0.0.0",  # noqa: S104
                 port,
             )
         )

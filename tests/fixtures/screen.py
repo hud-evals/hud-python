@@ -85,7 +85,7 @@ class FakeScreen:
                     await writer.drain()
                     return
             writer.write(struct.pack(">I", 0))
-            await reader.readexactly(1)  # ClientInit's shared-session flag, unused
+            await reader.readexactly(1)
             name = b"hud-fake-screen"
             pixel_format = struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 0, 8, 16)
             writer.write(struct.pack(">HH", self.width, self.height) + pixel_format)
@@ -147,5 +147,4 @@ async def fake_screen(
     screen.port = server.sockets[0].getsockname()[1]
     async with server:
         yield screen
-        # Read what a client sent before it hung up; 3.11's server exit does not wait.
         await asyncio.gather(*screen.sessions)

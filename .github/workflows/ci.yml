@@ -57,6 +57,9 @@ jobs:
           uv run --locked ruff format . --check
           uv run --locked ruff check .
 
+      - name: Check for comments and long docstrings
+        run: uv run --locked python scripts/check_prose.py
+
   lint-ty:
     runs-on: ubuntu-latest
     steps:

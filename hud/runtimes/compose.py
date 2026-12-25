@@ -22,8 +22,6 @@ if TYPE_CHECKING:
 
     from hud.types.runtime import ComposeProject, RuntimeConfig
 
-# Applied to every HUD environment, and default-allow on purpose: Workspace's bwrap
-# sessions need the namespace and mount syscalls; unrelated kernel interfaces stay denied.
 SECCOMP_PROFILE = Path(__file__).parent / "docker-seccomp.json"
 
 _COMPOSE_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")

@@ -107,9 +107,7 @@ GPU_DRIVER_MOUNTS = tuple(
 @dataclass(frozen=True, slots=True)
 class Account:
     identity: tuple[int, int] | None
-    # ``HOME`` from the passwd entry of a non-root account; like Docker, it is only a
-    # default beneath an explicit ``ENV HOME`` of the image.
-    env: dict[str, str]
+    default_env: dict[str, str]
 
 
 def records(path: Path, width: int) -> list[list[str]]:
@@ -132,8 +130,6 @@ def account(user: str | int | None, root: Path) -> Account:
             raise ValueError(f"Harbor user {spec!r} does not exist in this image")
         uid = int(entry[2])
     if not separator:
-        # Docker resolves a known account's primary group; a bare numeric uid
-        # with no passwd entry keeps the container default group (root).
         gid = int(entry[3]) if entry is not None else 0
     elif group_name.isdigit():
         gid = int(group_name)
@@ -190,7 +186,7 @@ workspace = env.workspace(
     shell_gid=agent_account.identity[1] if agent_account.identity else None,
     hand_over_root=False,
     track_files=not rooted_at_filesystem,
-    env={**agent_account.env, **TASK_ENV, **agent.env},
+    env={**agent_account.default_env, **TASK_ENV, **agent.env},
     network=agent.network.enabled,
     allowed_hosts=agent_hosts,
     peers=CONFIG.peers,
@@ -555,7 +551,7 @@ async def grade(task_id: str, timeout_sec: float, answer: Any) -> Grade:
     execution = await workspace.run(
         verifier_command(test_script),
         mounts=verifier_mounts,
-        env={**verifier_account.env, **TASK_ENV, **resolve_env_templates(verifier.env)},
+        env={**verifier_account.default_env, **TASK_ENV, **resolve_env_templates(verifier.env)},
         identity=verifier_account.identity,
         inherit_workspace_env=False,
         allowed_hosts=verifier.network.allowed_hosts,
@@ -688,7 +684,7 @@ async def grade_separate(
                 for path in (ARTIFACTS, *ARTIFACTS.rglob("*")):
                     await asyncio.to_thread(os.lchown, path, *verifier_account.identity)
             verifier_env = {
-                **verifier_account.env,
+                **verifier_account.default_env,
                 **CONFIG.environment.env,
                 **image.env,
                 **resolve_env_templates(verifier.env),

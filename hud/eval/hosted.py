@@ -109,8 +109,6 @@ async def _final_state(
 ) -> _TraceState:
     task = asyncio.current_task()
     while True:
-        # httpx2 can swallow a cancellation that lands mid-request, which
-        # would leave a timed-out or cancelled rollout polling forever.
         if task is not None and task.cancelling():
             raise asyncio.CancelledError
         state = await platform.aget(f"/trace/{trace_id}", _TraceState)

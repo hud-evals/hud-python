@@ -243,13 +243,10 @@ def render_hud_warnings() -> None:
         else:
             show_default(message, category, filename, lineno, file, line)
 
-    # Python documents replacing showwarning; ty rejects assigning to a module function.
     warnings.showwarning = show  # ty: ignore[invalid-assignment]
 
 
 def main() -> None:
-    # cmd.exe's code page (e.g. cp1252) can't encode Rich's emoji; UTF-8 streams
-    # keep Rich's legacy Windows renderer from hitting charmap errors.
     if sys.platform == "win32":
         if hasattr(sys.stdout, "buffer"):
             sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")

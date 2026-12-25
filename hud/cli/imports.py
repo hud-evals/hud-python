@@ -116,7 +116,6 @@ def upload_bundle(
             response = client.put(
                 reserved.upload_url,
                 content=_chunks(stream, on_progress),
-                # S3 refuses chunked uploads, so the length goes up front.
                 headers={"Content-Type": content_type, "Content-Length": str(size)},
             )
         if response.is_error:

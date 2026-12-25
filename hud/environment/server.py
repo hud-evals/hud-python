@@ -335,5 +335,5 @@ async def bind(
 async def serve(env: Environment, host: str = "127.0.0.1", port: int = 0) -> None:
     """Start ``env``'s daemons and serve its control channel until cancelled."""
     async with env.serve(host=host, port=port) as bound:
-        print(f"{PORT_ANNOUNCEMENT}{bound}", flush=True)  # noqa: T201 - SubprocessRuntime reads this from stdout
+        print(f"{PORT_ANNOUNCEMENT}{bound}", flush=True)  # noqa: T201
         await asyncio.Event().wait()
