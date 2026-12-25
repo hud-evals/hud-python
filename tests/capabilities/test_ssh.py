@@ -5,7 +5,6 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 import pytest
 from pydantic_core import to_jsonable_python
@@ -17,7 +16,7 @@ from hud.types import Runtime
 from tests.capabilities.conftest import relayed
 from tests.conftest import eventually
 from tests.fixtures.control_peer import Action, control_peer
-from tests.fixtures.environments import scenario
+from tests.fixtures.environments import published_shell, scenario
 from tests.fixtures.relay import FlakyRelay, relay
 
 if TYPE_CHECKING:
@@ -39,16 +38,13 @@ async def shell(tmp_path: Path) -> AsyncGenerator[tuple[SSHClient, FlakyRelay, P
         LocalRuntime(environment)(task) as runtime,
         task.session(runtime, "run") as control,
         task.setup(control) as setup,
-        relayed(next(cap for cap in setup.capabilities if cap.name == "shell")) as (
+        relayed(published_shell(setup)) as (
             capability,
             flaky,
         ),
+        capability.open() as client,
     ):
-        client = await SSHClient.connect(capability)
-        try:
-            yield client, flaky, root
-        finally:
-            await client.close()
+        yield client, flaky, root
 
 
 def written(path: Path) -> bool:
@@ -119,9 +115,7 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
         task.setup(workspace) as setup,
     ):
         served = next(cap for cap in setup.capabilities if cap.name == "shell")
-        address = urlsplit(served.url)
-        assert address.hostname is not None and address.port is not None
-        async with relay(address.hostname, address.port) as flaky:
+        async with relay(*served.address) as flaky:
             published = {**to_jsonable_python(served), "url": "ssh://agent@environment:22"}
             row = HudTask(env="peer", id="task")
             async with control_peer(
@@ -134,9 +128,7 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
                 async with (
                     row.session(Runtime(peer.url), "run") as client,
                     row.setup(client) as tunneled,
-                    SSHClient.open(
-                        next(cap for cap in tunneled.capabilities if cap.name == "shell")
-                    ) as opened,
+                    published_shell(tunneled).open() as opened,
                 ):
                     assert isinstance(opened, SSHClient)
                     result = await opened.run("echo through the tunnel", timeout=10)

@@ -3,9 +3,8 @@ import contextlib
 import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from pathlib import Path
-from typing import Any, ClassVar, Self
+from typing import Any, Literal
 
 import pytest
 from pydantic import JsonValue
@@ -13,7 +12,7 @@ from pydantic import JsonValue
 from hud import Agent, Environment, HudTask, Run, Setup, Task, Taskset, rollout
 from hud.agents.noop import NoopAgent
 from hud.agents.types import LLMConfig, SystemPrompt
-from hud.capabilities import CapabilityClient
+from hud.capabilities import MCP
 from hud.runtimes import LocalRuntime
 from hud.types import (
     AgentConfig,
@@ -58,16 +57,9 @@ async def test_the_agent_is_handed_the_prompt_as_turns() -> None:
     assert handed == [[("assistant", "hi"), ("user", None)]]
 
 
-class OpenpiClient(CapabilityClient):
-    protocol: ClassVar[str] = "openpi"
-
-    @classmethod
-    async def connect(cls, cap: Capability) -> Self:
-        del cap
-        return cls()
-
-    async def close(self) -> None:
-        pass
+class OpenPI(Capability):
+    protocol: Literal["openpi"] = "openpi"
+    token: str | None = None
 
 
 async def test_a_row_format_of_its_own_runs_and_its_verifier_grades_on_the_actors_session() -> None:
@@ -100,21 +92,21 @@ async def test_a_row_format_of_its_own_runs_and_its_verifier_grades_on_the_actor
 
 
 async def test_a_run_capability_replaces_the_environments_for_that_run() -> None:
-    robot = Capability(name="robot", protocol="openpi", url="ws://127.0.0.1:9091")
+    robot = OpenPI(name="robot", url="ws://127.0.0.1:9091")
     env = Environment("slots")
     env.add_capability(robot)
 
     @env.template()
     async def claim():
-        slot = replace(robot, params={"token": "slot-7"})
+        slot = robot.model_copy(update={"token": "slot-7"})
         yield Setup("pick up the cube", capabilities=[slot])
         yield 1.0
 
     read = []
 
     class Robot(Agent):
-        async def __call__(self, run: Run, prompt: str, robot: Capability[OpenpiClient]) -> None:
-            read.append((prompt, robot.params))
+        async def __call__(self, run: Run, prompt: str, robot: OpenPI) -> None:
+            read.append((prompt, robot.token))
 
     async with serving(env) as served:
         trace = await rollout(claim(), Robot(), runtime=Runtime(served.url))
@@ -124,8 +116,11 @@ async def test_a_run_capability_replaces_the_environments_for_that_run() -> None
         for step in trace.steps
         if step.task_call is not None and step.task_call.phase == "setup"
     ]
-    assert read == [("pick up the cube", {"token": "slot-7"})]
-    assert recorded.capabilities == [robot]
+    assert read == [("pick up the cube", "slot-7")]
+    assert [(cap.name, cap.protocol, cap.env_url) for cap in recorded.capabilities] == [
+        ("robot", "openpi", robot.url)
+    ]
+    assert "slot-7" not in trace.model_dump_json()
 
 
 async def test_an_agent_with_a_parameter_no_run_can_supply_is_refused_before_anything_starts(
@@ -172,11 +167,7 @@ async def test_a_task_that_cannot_supply_what_the_agent_declares_never_runs_it(
 ) -> None:
     env = Environment("bare")
     for index in range(robots):
-        env.add_capability(
-            Capability(
-                name=f"robot-{index}", protocol="openpi", url=f"ws://127.0.0.1:{9091 + index}"
-            )
-        )
+        env.add_capability(OpenPI(name=f"robot-{index}", url=f"ws://127.0.0.1:{9091 + index}"))
 
     @env.template()
     async def ask():
@@ -186,7 +177,7 @@ async def test_a_task_that_cannot_supply_what_the_agent_declares_never_runs_it(
     ran = []
 
     class Robot(Agent):
-        async def __call__(self, run: Run, prompt: str, robot: Capability[OpenpiClient]) -> None:
+        async def __call__(self, run: Run, prompt: str, robot: OpenPI) -> None:
             ran.append(run)
 
     trace = await rollout(ask(), Robot(), runtime=LocalRuntime(env))
@@ -286,7 +277,7 @@ async def test_a_task_that_ends_without_a_reward_is_an_error_grade() -> None:
 
 async def test_the_recorded_setup_holds_no_capability_credentials() -> None:
     env = Environment("credentialed")
-    env.add_capability(Capability.mcp(url="http://127.0.0.1:9/mcp", auth_token="secret-token"))
+    env.add_capability(MCP(name="tools", url="http://127.0.0.1:9/mcp", auth_token="secret-token"))
 
     @env.template()
     async def solve():

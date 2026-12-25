@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from hud import Agent, Environment, HudTask
+from hud.capabilities import SSH
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime
-from hud.types import Capability
 from tests.conftest import spans
 
 if TYPE_CHECKING:
@@ -147,10 +147,10 @@ async def test_a_tracker_that_cannot_be_reached_exports_nothing_and_the_run_goes
 ) -> None:
     env = Environment("tracked")
     env.add_capability(
-        Capability(
+        SSH(
             name="shell",
-            protocol="ssh",
             url="ssh://127.0.0.1:9",
+            host_pubkey="key",
             observations={"filetracking": SCHEMA},
         )
     )

@@ -19,9 +19,8 @@ if TYPE_CHECKING:
 
     from pydantic import AwareDatetime
 
-    from hud.capabilities import MCPClient, RFBClient, SSHClient
+    from hud.capabilities import MCP, RFB, SSHClient
     from hud.types.agent import Run
-    from hud.types.capability import Capability
 
 logger = logging.getLogger(__name__)
 
@@ -218,8 +217,8 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
         endpoint: ModelEndpoint | None,
         run_dir: str,
         prompt: str,
-        tools: list[Capability[MCPClient]],
-        screens: list[Capability[RFBClient]],
+        tools: list[MCP],
+        screens: list[RFB],
     ) -> AsyncGenerator[CLILaunch]:
         connection = endpoint.connection if endpoint is not None else None
         env: dict[str, str] = {}
@@ -247,10 +246,10 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                 await ssh.write_text(value, system.text)
             args.extend(["-c", f"{key}={json.dumps(value, ensure_ascii=False)}"])
         for index, capability in enumerate(tools):
-            if capability.params["transport"] != "streamable-http":
+            if capability.transport != "streamable-http":
                 raise ValueError(
                     f"MCP server {capability.name!r} uses transport "
-                    f"{capability.params['transport']!r}; "
+                    f"{capability.transport!r}; "
                     "codex exec reaches only streamable-HTTP MCP servers"
                 )
             if not MCP_SERVER_NAME.fullmatch(capability.name):
@@ -259,7 +258,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                     "use letters, digits, '_' and '-'"
                 )
             args.extend(
-                ["-c", f"mcp_servers.{capability.name}.url={json.dumps(capability.env_url)}"]
+                ["-c", f"mcp_servers.{capability.name}.url={json.dumps(str(capability.env_url))}"]
             )
             if trace_headers := get_trace_headers():
                 args.extend(
@@ -268,8 +267,8 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                         f"mcp_servers.{capability.name}.http_headers={_toml_table(trace_headers)}",
                     ]
                 )
-            if token := capability.params.get("auth_token"):
-                env[f"MCP_TOKEN_{index}"] = token
+            if capability.auth_token:
+                env[f"MCP_TOKEN_{index}"] = capability.auth_token
                 args.extend(
                     [
                         "-c",

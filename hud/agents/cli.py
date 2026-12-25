@@ -16,12 +16,11 @@ from pydantic_core import PydanticUseDefault
 from typing_extensions import TypeVar
 
 from hud.agents.types import CLIConfig
-from hud.capabilities import Connection, MCPClient, RFBClient, SSHClient
+from hud.capabilities import MCP, RFB, SSH, Connection, SSHClient
 from hud.capabilities.ssh import powershell, powershell_quote
 from hud.settings import HudSettings
 from hud.telemetry.context import get_trace_headers
 from hud.types.agent import Agent, Run
-from hud.types.capability import Capability
 from hud.utils.platform import PlatformClient
 
 CLIConfigT_co = TypeVar("CLIConfigT_co", bound=CLIConfig, covariant=True, default=CLIConfig)
@@ -98,13 +97,13 @@ class CLIAgent(Agent[CLIConfigT_co]):
         self,
         run: Run,
         prompt: str,
-        shell: Capability[SSHClient],
-        tools: list[Capability[MCPClient]],
-        screens: list[Capability[RFBClient]],
+        shell: SSH,
+        tools: list[MCP],
+        screens: list[RFB],
     ) -> None:
         endpoint = resolve_model_endpoint(shell, self.provider, gateway=self.config.gateway)
         connection = endpoint.connection if endpoint is not None else None
-        async with SSHClient.open(shell) as ssh, contextlib.AsyncExitStack() as cleanup:
+        async with shell.open() as ssh, contextlib.AsyncExitStack() as cleanup:
             executable = await resolve_executable(ssh, self.executable, self.managed_paths)
             if connection is not None and not ssh.is_windows:
                 head = await ssh.run(
@@ -169,14 +168,14 @@ class CLIAgent(Agent[CLIConfigT_co]):
         endpoint: ModelEndpoint | None,
         run_dir: str,
         prompt: str,
-        tools: list[Capability[MCPClient]],
-        screens: list[Capability[RFBClient]],
+        tools: list[MCP],
+        screens: list[RFB],
     ) -> contextlib.AbstractAsyncContextManager[CLILaunch]:
         """This CLI's run for one rollout, its files in place for the block."""
 
 
 def resolve_model_endpoint(
-    shell: Capability[SSHClient],
+    shell: SSH,
     provider: Literal["anthropic", "openai"],
     *,
     gateway: bool,
@@ -187,7 +186,7 @@ def resolve_model_endpoint(
     platform = PlatformClient.from_settings()
     if gateway or (not own and platform.api_key):
         key = platform.require_key()
-        if shell.params.get("process_connections"):
+        if shell.process_connections:
             connection = Connection(
                 name="inference",
                 capability=shell.name,
@@ -209,7 +208,7 @@ def resolve_model_endpoint(
         endpoint = ModelEndpoint(url=url[provider], key=own, headers={}, gateway=False)
     else:
         return None
-    if shell.params.get("isolation") != "none":
+    if shell.isolation != "none":
         raise RuntimeError(
             f"the {shell.name!r} workspace is sandboxed, so it isn't given the agent's model "
             "key: give the workspace its own network (network=False or allowed_hosts) on a "

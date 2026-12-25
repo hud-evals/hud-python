@@ -17,12 +17,11 @@ from .events import ClaudeEvents
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.capabilities import MCPClient, RFBClient, SSHClient
+    from hud.capabilities import MCP, RFB, SSHClient
     from hud.types.agent import Run
-    from hud.types.capability import Capability
 
 
-_MCP_SERVER_TYPES = {"streamable-http": "http", "sse": "sse", "websocket": "ws"}
+_MCP_SERVER_TYPES = {"streamable-http": "http", "sse": "sse"}
 
 
 class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
@@ -44,19 +43,19 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
         endpoint: ModelEndpoint | None,
         run_dir: str,
         prompt: str,
-        tools: list[Capability[MCPClient]],
-        screens: list[Capability[RFBClient]],
+        tools: list[MCP],
+        screens: list[RFB],
     ) -> AsyncGenerator[CLILaunch]:
         mcp_config_path = f"{run_dir}/mcp.json"
         async with AsyncExitStack() as resources:
             mcp_servers: dict[str, dict[str, Any]] = {}
             for tool in tools:
                 headers = get_trace_headers()
-                if token := tool.params.get("auth_token"):
-                    headers["Authorization"] = f"Bearer {token}"
+                if tool.auth_token:
+                    headers["Authorization"] = f"Bearer {tool.auth_token}"
                 mcp_servers[tool.name] = {
-                    "type": _MCP_SERVER_TYPES[tool.params["transport"]],
-                    "url": tool.env_url,
+                    "type": _MCP_SERVER_TYPES[tool.transport],
+                    "url": str(tool.env_url),
                     "headers": headers,
                 }
             for screen in screens:

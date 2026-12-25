@@ -5,9 +5,15 @@ import contextlib
 import inspect
 import logging
 from typing import TYPE_CHECKING, Any, Literal, final
-from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializeAsAny,
+    TypeAdapter,
+    ValidationError,
+    create_model,
+)
 
 from hud.runtimes.serve import PORT_ANNOUNCEMENT
 from hud.types.capability import Capability
@@ -68,7 +74,7 @@ class _TaskEntry(BaseModel):
 @final
 class _Manifest(BaseModel):
     tasks: list[_TaskEntry]
-    capabilities: list[Capability]
+    capabilities: list[SerializeAsAny[Capability]]
 
 
 async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
@@ -263,10 +269,7 @@ async def _stream(
             raise ValueError(f"tunnel.open: unknown session {tunnel.session_id!r}")
         else:
             capability = session.capability(name)
-        parts = urlsplit(capability.url)
-        if parts.hostname is None or parts.port is None:
-            raise ValueError(f"capability {name!r} has no host:port to tunnel to")
-        target = await asyncio.open_connection(parts.hostname, parts.port)
+        target = await asyncio.open_connection(*capability.address)
     except (HudProtocolError, KeyError, ValueError, OSError) as exc:
         refusal = exc.message if isinstance(exc, HudProtocolError) else str(exc)
         LOGGER.warning("refusing capability stream: %s", refusal)

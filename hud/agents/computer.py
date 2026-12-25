@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import dataclasses
-import json
 import logging
 import re
 import shlex
@@ -19,9 +17,8 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import Field
 
 from hud.agents.cli import PROCESS_CLOSE_TIMEOUT_S
-from hud.capabilities.rfb import RFBClient, ScreenshotEncoding
+from hud.capabilities.rfb import RFB, RFBClient, ScreenshotEncoding
 from hud.settings import HudSettings
-from hud.types.capability import Capability
 from hud.utils.process import inherit_environment
 
 if TYPE_CHECKING:
@@ -219,24 +216,21 @@ def create_computer_mcp(rfb: RFBClient, encoding: ScreenshotEncoding) -> fastmcp
 
 @final
 class _BridgeSettings(HudSettings):
-    capability: Capability = Field(validation_alias="HUD_RFB_CAPABILITY")
+    capability: RFB = Field(validation_alias="HUD_RFB_CAPABILITY")
     encoding: ScreenshotEncoding = Field(validation_alias="HUD_SCREENSHOT_ENCODING")
 
 
 async def _serve_bridge() -> None:
     bridge = _BridgeSettings()
-    rfb = await RFBClient.connect(bridge.capability)
-    try:
+    async with bridge.capability.open() as rfb:
         await create_computer_mcp(rfb, bridge.encoding).run_async(
             transport="stdio", show_banner=False
         )
-    finally:
-        await rfb.close()
 
 
 @asynccontextmanager
 async def bridge_computer_mcp(
-    ssh: SSHClient, screen: Capability[RFBClient], encoding: ScreenshotEncoding
+    ssh: SSHClient, screen: RFB, encoding: ScreenshotEncoding
 ) -> AsyncGenerator[dict[str, Any]]:
     """An MCP server config through which a CLI in the box drives ``screen`` from here."""
     if ssh.is_windows:
@@ -268,7 +262,7 @@ async def bridge_computer_mcp(
             stderr=asyncio.subprocess.PIPE,
             env=inherit_environment(
                 {
-                    "HUD_RFB_CAPABILITY": json.dumps(dataclasses.asdict(screen)),
+                    "HUD_RFB_CAPABILITY": screen.model_dump_json(),
                     "HUD_SCREENSHOT_ENCODING": encoding.model_dump_json(),
                 }
             ),

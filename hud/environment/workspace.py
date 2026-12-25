@@ -24,7 +24,7 @@ import asyncssh
 from pydantic import TypeAdapter
 
 from hud.capabilities.connection import Connection
-from hud.capabilities.ssh import PROCESS_CONNECTIONS_REQUEST
+from hud.capabilities.ssh import PROCESS_CONNECTIONS_REQUEST, SSH
 from hud.environment.egress import (
     VISITOR_PORT,
     ConnectionRelay,
@@ -45,7 +45,6 @@ from hud.environment.namespace import (
 )
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
 from hud.environment.streams import forward_output
-from hud.types.capability import Capability
 from hud.utils.process import (
     ProcessGroup,
     ProcessOutput,
@@ -785,10 +784,10 @@ class Workspace:
     def ssh_user(self) -> str:
         return self._ssh_user
 
-    def capability(self, name: str = "shell") -> Capability:
+    def capability(self, name: str = "shell") -> SSH:
         """The concrete ``ssh`` capability, carrying the client key's content."""
         key_path = self.ssh_client_key_path
-        capability = Capability.ssh(
+        return SSH(
             name=name,
             url=self.ssh_url,
             user=self.ssh_user,
@@ -798,10 +797,8 @@ class Workspace:
             cwd=self._guest_path,
             isolation="bwrap" if self.bwrap_available else "none",
             process_connections=self.supports_process_connections,
+            observations={OBSERVATION: SCHEMA} if self._track_files else {},
         )
-        if not self._track_files:
-            return capability
-        return replace(capability, observations={OBSERVATION: SCHEMA})
 
     @property
     def tracks_files(self) -> bool:

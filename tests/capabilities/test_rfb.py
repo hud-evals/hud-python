@@ -4,8 +4,7 @@ import io
 
 from PIL import Image
 
-from hud.capabilities import RFBClient
-from hud.types import Capability
+from hud.capabilities import RFB, RFBClient
 from tests.capabilities.conftest import relayed
 from tests.conftest import eventually
 from tests.fixtures.screen import fake_screen
@@ -16,7 +15,10 @@ COLOR = (10, 200, 30)
 async def test_a_screenshot_after_the_connection_drops_reconnects() -> None:
     async with (
         fake_screen(width=4, height=2, color=COLOR, password="s3cret") as screen,
-        relayed(Capability.rfb(url=screen.url, password="s3cret")) as (capability, flaky),
+        relayed(RFB(name="screen", url=screen.url, password="s3cret")) as (
+            capability,
+            flaky,
+        ),
     ):
         client = await RFBClient.connect(capability)
         try:
@@ -32,7 +34,7 @@ async def test_a_screenshot_after_the_connection_drops_reconnects() -> None:
 
 async def test_each_scroll_direction_turns_the_wheel_an_x_server_reads_for_it() -> None:
     async with fake_screen() as screen:
-        client = await RFBClient.connect(Capability.rfb(url=screen.url))
+        client = await RFBClient.connect(RFB(name="screen", url=screen.url))
         try:
             client.scroll(2)
             client.scroll(-1)

@@ -7,8 +7,8 @@ import logging
 import struct
 import zlib
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, Literal, Self
-from urllib.parse import urlsplit
+from functools import partial
+from typing import TYPE_CHECKING, Literal, Self
 
 from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
 from cryptography.hazmat.primitives.ciphers import Cipher, modes
@@ -16,12 +16,13 @@ from keysymdef import keysymdef
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
-from .base import CapabilityClient
+from hud.types.capability import Capability
+
+from .base import opened
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-
-    from hud.types.capability import Capability
+    from contextlib import AbstractAsyncContextManager
 
 LOGGER = logging.getLogger("hud.capabilities.rfb")
 
@@ -53,12 +54,9 @@ async def _read_text(reader: asyncio.StreamReader) -> str:
     return (await reader.readexactly(length)).decode("utf-8", errors="replace")
 
 
-async def _open(capability: Capability) -> _Session:
-    parts = urlsplit(capability.url)
-    if parts.hostname is None or parts.port is None:
-        raise ValueError(f"rfb capability missing host or port: {capability.url!r}")
-    password = capability.params.get("password")
-    reader, writer = await asyncio.open_connection(parts.hostname, parts.port)
+async def _open(capability: RFB) -> _Session:
+    password = capability.password
+    reader, writer = await asyncio.open_connection(*capability.address)
     try:
         greeting = await reader.readline()
         if not greeting.startswith(b"RFB "):
@@ -108,10 +106,21 @@ async def _open(capability: Capability) -> _Session:
     return _Session(reader, writer, width, height, zlib.decompressobj().decompress)
 
 
-class RFBClient(CapabilityClient):
-    protocol: ClassVar[str] = "rfb"
+class RFB(Capability):
+    """A VNC/RFB server."""
 
-    def __init__(self, capability: Capability, session: _Session) -> None:
+    protocol: Literal["rfb"] = "rfb"
+    password: str | None = None
+
+    def open(self) -> AbstractAsyncContextManager[RFBClient]:
+        """A connection to the screen, closed on exit."""
+        return opened(partial(RFBClient.connect, self))
+
+
+class RFBClient:
+    """A live connection to an ``RFB`` capability."""
+
+    def __init__(self, capability: RFB, session: _Session) -> None:
         self.capability = capability
         self._session = session
         self._x = 0
@@ -119,7 +128,7 @@ class RFBClient(CapabilityClient):
         self._buttons = 0
 
     @classmethod
-    async def connect(cls, cap: Capability) -> Self:
+    async def connect(cls, cap: RFB) -> Self:
         client = cls(cap, await _open(cap))
         try:
             # Warm up: the first full refresh gives later captures real content.

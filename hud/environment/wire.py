@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, TypeVar, final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from hud.types.capability import Capability
+from hud.types.content import PromptMessage
 from hud.types.trace import Observation
 
 if TYPE_CHECKING:
@@ -71,6 +73,17 @@ class TaskSetup(BaseModel):
 
     id: str
     args: dict[str, Any] = Field(default_factory=dict)
+
+
+@final
+class Envelope(Capability, extra="allow"):
+    """A capability as it arrived, still holding whatever fields its protocol gave it."""
+
+
+@final
+class SetupReply(BaseModel):
+    prompt: list[PromptMessage]
+    capabilities: list[Envelope]
 
 
 @final

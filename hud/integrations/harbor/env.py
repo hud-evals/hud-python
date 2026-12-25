@@ -15,12 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from hud.capabilities import MCP
 from hud.environment.egress import ANY_HOST
 from hud.environment.env import Environment
 from hud.environment.session import session_state_dir
 from hud.environment.workspace import Mount, Workspace
 from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
-from hud.types.capability import Capability
 from hud.types.grade import Grade
 from hud.utils.process import (
     ProcessResult,
@@ -171,7 +171,7 @@ verifier_mounts = (
 env = Environment(CONFIG.name)
 verifier_lock = asyncio.Lock()
 for capability in CONFIG.capabilities:
-    env.add_capability(Capability(**capability))
+    env.add_capability(MCP(**capability))
 workspace = env.workspace(
     TASK_WORKDIR,
     guest_path=WORKDIR.as_posix(),

@@ -21,9 +21,8 @@ if TYPE_CHECKING:
 
     from pydantic import AwareDatetime
 
-    from hud.capabilities import MCPClient, RFBClient, SSHClient
+    from hud.capabilities import MCP, RFB, SSHClient
     from hud.types.agent import Run
-    from hud.types.capability import Capability
 
 logger = logging.getLogger(__name__)
 
@@ -177,8 +176,8 @@ class PiAgent(CLIAgent[PiConfig]):
         endpoint: ModelEndpoint | None,
         run_dir: str,
         prompt: str,
-        tools: list[Capability[MCPClient]],
-        screens: list[Capability[RFBClient]],
+        tools: list[MCP],
+        screens: list[RFB],
     ) -> AsyncGenerator[CLILaunch]:
         if endpoint is None:
             raise RuntimeError(
@@ -231,17 +230,17 @@ class PiAgent(CLIAgent[PiConfig]):
         async with AsyncExitStack() as bridges:
             mcp_servers: dict[str, dict[str, Any]] = {}
             for tool in tools:
-                if (transport := tool.params["transport"]) != "streamable-http":
+                if tool.transport != "streamable-http":
                     raise ValueError(
-                        f"MCP server {tool.name!r} uses transport {transport!r}; "
+                        f"MCP server {tool.name!r} uses transport {tool.transport!r}; "
                         "pi reaches only streamable-HTTP MCP servers"
                     )
                 headers = get_trace_headers()
-                if token := tool.params.get("auth_token"):
+                if tool.auth_token:
                     variable = f"MCP_TOKEN_{len(mcp_servers)}"
-                    env[variable] = token
+                    env[variable] = tool.auth_token
                     headers["Authorization"] = f"Bearer ${{{variable}}}"
-                mcp_servers[tool.name] = {"url": tool.env_url, "headers": headers}
+                mcp_servers[tool.name] = {"url": str(tool.env_url), "headers": headers}
             for screen in screens:
                 name = "computer-use" if len(screens) == 1 else f"computer-use-{screen.name}"
                 mcp_servers[name] = await bridges.enter_async_context(

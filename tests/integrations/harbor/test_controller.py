@@ -8,10 +8,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from hud import Agent
-from hud.capabilities import MCPClient, SSHClient
+from hud.capabilities import MCP, SSH
 from hud.integrations import harbor
 from hud.runtimes import DockerBindMount, DockerRuntime, Shared
-from hud.types import Capability
 from tests.integrations.harbor.cases import assemble_case, read_expected
 
 if TYPE_CHECKING:
@@ -89,15 +88,13 @@ class Oracle(Agent):
         self.probe = probe
         self.probed: list[list[str]] = []
 
-    async def __call__(
-        self, run: Run, shell: Capability[SSHClient], tools: list[Capability[MCPClient]]
-    ) -> None:
+    async def __call__(self, run: Run, shell: SSH, tools: list[MCP]) -> None:
         if self.probe is not None:
             probed = next(cap for cap in tools if cap.name == self.probe)
-            async with MCPClient.open(probed) as mcp:
+            async with probed.open() as mcp:
                 self.probed.append(sorted(tool.name for tool in await mcp.list_tools()))
         stdout = ""
-        async with SSHClient.open(shell) as ssh:
+        async with shell.open() as ssh:
             for session in range(self.repeat):
                 result = await ssh.run(self.solution, check=False)
                 if result.exit_status != 0:

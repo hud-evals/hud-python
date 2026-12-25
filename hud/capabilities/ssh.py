@@ -5,21 +5,24 @@ import base64
 import contextlib
 import json
 import shlex
-from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
-from urllib.parse import urlsplit
+import sys
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
 import asyncssh
 from pydantic_core import to_jsonable_python
 
+from hud.types.capability import Capability
+
+from .base import opened
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from hud.types.capability import Capability
+    from contextlib import AbstractAsyncContextManager
 
     from .connection import Connection
 
-
-from .base import CapabilityClient
 
 SSH_RECONNECT_ATTEMPTS = 3
 SSH_RECONNECT_BASE_DELAY_S = 0.25
@@ -31,17 +34,35 @@ class SSHConnectionError(ConnectionError):
     """SSH transport was unavailable for an operation."""
 
 
-class SSHClient(CapabilityClient):
-    protocol: ClassVar[str] = "ssh"
+class SSH(Capability):
+    """An SSH daemon with publickey auth."""
 
-    def __init__(self, capability: Capability, conn: asyncssh.SSHClientConnection) -> None:
+    protocol: Literal["ssh"] = "ssh"
+    host_pubkey: str
+    user: str = "agent"
+    client_key: str | None = None
+    client_key_path: Path | None = None
+    shell: str = "cmd" if sys.platform == "win32" else "bash"
+    cwd: str | None = None
+    isolation: Literal["bwrap", "none"] | None = None
+    process_connections: bool = False
+
+    def open(self) -> AbstractAsyncContextManager[SSHClient]:
+        """A connection to the daemon, closed on exit."""
+        return opened(partial(SSHClient.connect, self))
+
+
+class SSHClient:
+    """A live connection to an ``SSH`` capability."""
+
+    def __init__(self, capability: SSH, conn: asyncssh.SSHClientConnection) -> None:
         self.capability = capability
         self._conn = conn
         self._reconnect_lock = asyncio.Lock()
         self._closing = False
 
     @classmethod
-    async def connect(cls, cap: Capability) -> Self:
+    async def connect(cls, cap: SSH) -> Self:
         try:
             connection = await cls._connect(cap)
         except (ConnectionError, asyncssh.ConnectionLost) as exc:
@@ -49,19 +70,15 @@ class SSHClient(CapabilityClient):
         return cls(cap, connection)
 
     @staticmethod
-    async def _connect(cap: Capability) -> asyncssh.SSHClientConnection:
-        parts = urlsplit(cap.url)
-        if parts.hostname is None or parts.port is None:
-            raise ValueError(f"ssh capability missing host or port: {cap.url!r}")
+    async def _connect(cap: SSH) -> asyncssh.SSHClientConnection:
         client_keys: list[Any] | None = None
-        if client_key := cap.params.get("client_key"):
-            client_keys = [asyncssh.import_private_key(client_key)]
-        elif client_key_path := cap.params.get("client_key_path"):
-            client_keys = [client_key_path]
+        if cap.client_key is not None:
+            client_keys = [asyncssh.import_private_key(cap.client_key)]
+        elif cap.client_key_path is not None:
+            client_keys = [cap.client_key_path]
         return await asyncssh.connect(
-            host=parts.hostname,
-            port=parts.port,
-            username=cap.params.get("user", "agent"),
+            *cap.address,
+            username=cap.user,
             client_keys=client_keys,
             known_hosts=None,
             errors="replace",
@@ -80,7 +97,7 @@ class SSHClient(CapabilityClient):
         connections: Sequence[Connection] = (),
     ) -> asyncssh.SSHClientProcess[bytes]:
         """Open a binary exec channel, reconnecting a dropped transport first."""
-        if connections and self.capability.params.get("process_connections") is not True:
+        if connections and not self.capability.process_connections:
             raise ValueError("SSH capability does not support process-bound connections")
         if mismatched := [
             connection.name
@@ -253,7 +270,7 @@ class SSHClient(CapabilityClient):
 
     @property
     def is_windows(self) -> bool:
-        return self.capability.params.get("shell") in ("cmd", "powershell")
+        return self.capability.shell in ("cmd", "powershell")
 
     async def close(self) -> None:
         self._closing = True

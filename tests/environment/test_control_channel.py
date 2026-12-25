@@ -4,7 +4,6 @@ import asyncio
 import socket
 import struct
 from typing import TYPE_CHECKING, Annotated, Any, Literal
-from urllib.parse import urlsplit
 
 import pytest
 from pydantic import BaseModel, Field
@@ -379,7 +378,7 @@ async def echo_port() -> AsyncIterator[int]:
 def echo_env(port: int) -> Environment:
     env = Environment(
         "echo-env",
-        capabilities=[Capability(name="echo", protocol="rfb", url=f"rfb://127.0.0.1:{port}")],
+        capabilities=[Capability(name="echo", protocol="echo", url=f"tcp://127.0.0.1:{port}")],
     )
 
     @env.template()
@@ -409,9 +408,9 @@ async def test_concurrent_tunnel_streams_do_not_interleave(echo_port: int) -> No
         connect(runtime, "run") as client,
         HudTask(env=env.name, id="echo").setup(client) as setup,
     ):
-        binding = urlsplit(next(cap for cap in setup.capabilities if cap.name == "echo").url)
+        binding = next(cap for cap in setup.capabilities if cap.name == "echo")
         echoed = await asyncio.gather(
-            *(round_trip(binding.hostname, binding.port, payload) for payload in payloads)
+            *(round_trip(*binding.address, payload) for payload in payloads)
         )
 
     assert echoed == payloads
@@ -498,19 +497,18 @@ async def test_a_capability_a_run_adds_is_reachable_only_inside_its_setup(echo_p
 
     @env.template()
     async def claim():
-        slot = Capability(name="slot", protocol="rfb", url=f"rfb://127.0.0.1:{echo_port}")
+        slot = Capability(name="slot", protocol="echo", url=f"tcp://127.0.0.1:{echo_port}")
         yield Setup("go", capabilities=[slot])
         yield 1.0
 
     async with serving(env) as runtime, connect(runtime, "run") as client:
         async with HudTask(env=env.name, id="claim").setup(client) as setup:
             (slot,) = setup.capabilities
-            address = urlsplit(slot.url)
-            echoed = await round_trip(address.hostname, address.port, b"ping")
+            echoed = await round_trip(*slot.address, b"ping")
         with pytest.raises(OSError):
-            await round_trip(address.hostname, address.port, b"ping")
+            await round_trip(*slot.address, b"ping")
 
-    assert (echoed, slot.env_url) == (b"ping", f"rfb://127.0.0.1:{echo_port}")
+    assert (echoed, str(slot.env_url)) == (b"ping", f"rfb://127.0.0.1:{echo_port}")
 
 
 async def test_a_template_that_yields_a_frame_dict_is_told_to_yield_a_setup() -> None:

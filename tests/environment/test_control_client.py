@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from urllib.parse import urlsplit
+from typing import Any
 
 import pytest
 
@@ -15,16 +15,21 @@ from tests.fixtures.control_peer import Action, control_peer
 from tests.fixtures.environments import checked
 from tests.serving import serving
 
-HELLO: dict[str, str] = {}
-CAPABILITIES = [
-    {"name": "shell", "protocol": "ssh", "url": "ssh://agent@environment:22"},
-    {"name": "screen-0", "protocol": "rfb", "url": "rfb://environment:5900"},
-    {"name": "screen-1", "protocol": "rfb", "url": "rfb://environment:5901"},
-    {"name": "custom", "protocol": "custom", "url": "tcp://environment:7000"},
+HELLO: dict[str, Any] = {}
+CAPABILITIES: list[dict[str, Any]] = [
+    {
+        "name": "shell",
+        "url": "ssh://agent@environment:22",
+        "protocol": "ssh",
+        "host_pubkey": "key",
+    },
+    {"name": "screen-0", "url": "rfb://environment:5900", "protocol": "rfb"},
+    {"name": "screen-1", "url": "rfb://environment:5901", "protocol": "rfb"},
+    {"name": "custom", "url": "tcp://environment:7000", "protocol": "custom"},
 ]
 
 
-def started(capabilities: list[dict[str, str]]) -> Action:
+def started(capabilities: list[dict[str, Any]]) -> Action:
     return Action(
         "answer", result={**Setup("go").model_dump(mode="json"), "capabilities": capabilities}
     )
@@ -118,15 +123,15 @@ async def test_each_capability_resolves_to_its_own_local_tunnel(name: str, schem
             connect(Runtime(peer.url), "run") as client,
             HudTask(env="peer", id="task").setup(client) as setup,
         ):
-            url = urlsplit(next(cap for cap in setup.capabilities if cap.name == name).url)
-            reader, writer = await asyncio.open_connection(url.hostname, url.port)
+            routed = next(cap for cap in setup.capabilities if cap.name == name)
+            reader, writer = await asyncio.open_connection(*routed.address)
             received = await asyncio.wait_for(reader.read(), 10)
             writer.close()
     finally:
         for server in upstreams.values():
             server.close()
 
-    assert (url.scheme, url.hostname, received) == (scheme, "127.0.0.1", name.encode())
+    assert (routed.url.scheme, routed.url.host, received) == (scheme, "127.0.0.1", name.encode())
 
 
 async def test_a_stream_the_env_refuses_ends_the_local_connection() -> None:
@@ -135,8 +140,8 @@ async def test_a_stream_the_env_refuses_ends_the_local_connection() -> None:
         connect(Runtime(peer.url), "run") as client,
         HudTask(env="peer", id="task").setup(client) as setup,
     ):
-        local = urlsplit(next(cap for cap in setup.capabilities if cap.name == "shell").url)
-        reader, writer = await asyncio.open_connection(local.hostname, local.port)
+        local = next(cap for cap in setup.capabilities if cap.name == "shell")
+        reader, writer = await asyncio.open_connection(*local.address)
         received = await asyncio.wait_for(reader.read(), 10)
         writer.close()
 

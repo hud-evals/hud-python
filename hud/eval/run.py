@@ -11,7 +11,7 @@ import secrets
 import traceback
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, get_args, get_origin, get_type_hints
+from typing import TYPE_CHECKING, cast, get_args, get_origin, get_type_hints
 
 from hud.agents.types import LLMConfig
 from hud.telemetry.exporter import export
@@ -104,6 +104,14 @@ def configured(agent: Agent, task: Task) -> Agent:
     return agent
 
 
+def _is_protocol(hint: object) -> bool:
+    return (
+        isinstance(hint, type)
+        and issubclass(hint, Capability)
+        and isinstance(hint.model_fields["protocol"].default, str)
+    )
+
+
 def _parameters(agent: Agent) -> dict[str, object]:
     call = type(agent).__call__
     hints = get_type_hints(call, localns={"Run": Run})
@@ -111,10 +119,10 @@ def _parameters(agent: Agent) -> dict[str, object]:
     for name in list(inspect.signature(call).parameters)[2:]:
         hint = hints.get(name)
         item = get_args(hint)[0] if get_origin(hint) is list else hint
-        if hint not in (str, list[PromptMessage]) and get_origin(item) is not Capability:
+        if hint not in (str, list[PromptMessage]) and not _is_protocol(item):
             raise TypeError(
                 f"{type(agent).__name__}.__call__: {name!r} is {hint!r}; a parameter takes str, "
-                "list[PromptMessage], Capability[Client] or list[Capability[Client]]"
+                "list[PromptMessage], or a protocol's capability class, such as SSH or list[SSH]"
             )
         parameters[name] = hint
     return parameters
@@ -136,9 +144,13 @@ def _call_arguments(agent: Agent, setup: Setup) -> dict[str, object]:
                     )
         else:
             many = get_origin(hint) is list
-            wanted = get_args(hint)[0] if many else hint
-            protocol = get_args(wanted)[0].protocol
-            matches = [c for c in setup.capabilities if c.protocol == protocol]
+            wanted = cast("type[Capability]", get_args(hint)[0] if many else hint)
+            protocol = wanted.model_fields["protocol"].default
+            matches = [
+                wanted.model_validate(c.model_dump())
+                for c in setup.capabilities
+                if c.protocol == protocol
+            ]
             if not many and len(matches) != 1:
                 published = ", ".join(f"{c.name} ({c.protocol})" for c in setup.capabilities)
                 raise ValueError(
@@ -147,6 +159,20 @@ def _call_arguments(agent: Agent, setup: Setup) -> dict[str, object]:
                 )
             arguments[name] = matches if many else matches[0]
     return arguments
+
+
+def _without_credentials(setup: Setup) -> Setup:
+    capabilities = [
+        Capability(
+            name=c.name,
+            protocol=c.protocol,
+            url=c.url,
+            env_url=c.env_url,
+            observations=c.observations,
+        )
+        for c in setup.capabilities
+    ]
+    return Setup(setup.prompt, capabilities=capabilities)
 
 
 async def rollout(
@@ -196,9 +222,6 @@ async def rollout(
                 async with task.session(actor, run_id) as session:
                     started_at = datetime.now(UTC)
                     async with task.setup(session, observe=run.export) as setup:
-                        recorded = setup.model_dump(mode="json")
-                        for capability in recorded["capabilities"]:
-                            del capability["params"]
                         call = TaskCall(
                             phase="setup",
                             name=task.slug,
@@ -206,7 +229,7 @@ async def rollout(
                                 mode="json",
                                 include=set(type(task).model_fields) - set(Task.model_fields),
                             ),
-                            result=recorded,
+                            result=_without_credentials(setup).model_dump(mode="json"),
                         )
                         run.record(Step(source="task", task_call=call, started_at=started_at))
                         run.record(Step(source="user", messages=setup.prompt))

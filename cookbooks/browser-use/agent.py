@@ -1,33 +1,33 @@
 import os
-from typing import ClassVar, Self
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from browser_use import Agent as BrowserUse
 from browser_use import Browser, ChatAnthropic
 
 from hud import Agent, Run
-from hud.capabilities import CapabilityClient
 from hud.agents.types import LLMConfig
 from hud.types import AgentStep, Capability
 
 
-class BrowserCDP(CapabilityClient):
-    """A ``cdp`` capability as a browser-use ``Browser``, stopped on close."""
+class CDP(Capability):
+    """A Chrome DevTools endpoint."""
 
-    protocol: ClassVar[str] = "cdp"
+    protocol: Literal["cdp"] = "cdp"
 
-    def __init__(self, browser: Browser) -> None:
-        self.browser = browser
-
-    @classmethod
-    async def connect(cls, cap: Capability) -> Self:
+    @asynccontextmanager
+    async def open(self) -> AsyncGenerator[Browser]:
+        """The endpoint as a browser-use ``Browser``, stopped on exit."""
         # browser-use dials the DevTools HTTP endpoint, not the WebSocket one.
-        url = urlsplit(cap.url)
+        url = urlsplit(str(self.url))
         scheme = {"ws": "http", "wss": "https"}.get(url.scheme, url.scheme)
-        return cls(Browser(cdp_url=urlunsplit((scheme, *url[1:]))))
-
-    async def close(self) -> None:
-        await self.browser.stop()
+        browser = Browser(cdp_url=urlunsplit((scheme, *url[1:])))
+        try:
+            yield browser
+        finally:
+            await browser.stop()
 
 
 class BrowserUseConfig(LLMConfig):
@@ -36,18 +36,18 @@ class BrowserUseConfig(LLMConfig):
 
 
 class BrowserUseAgent(Agent[BrowserUseConfig]):
-    async def __call__(self, run: Run, task: str, browser: Capability[BrowserCDP]) -> None:
+    async def __call__(self, run: Run, task: str, browser: CDP) -> None:
         system = self.config.system_prompt
         if system and system.replace:
             raise ValueError("browser-use can only add to its system prompt; drop replace")
         if self.config.gateway:
             raise ValueError("this agent calls Anthropic with ANTHROPIC_API_KEY; drop gateway")
         llm = ChatAnthropic(model=self.config.model, api_key=os.environ["ANTHROPIC_API_KEY"])
-        async with BrowserCDP.open(browser) as cdp:
+        async with browser.open() as session:
             agent = BrowserUse(
                 task=task,
                 llm=llm,
-                browser=cdp.browser,
+                browser=session,
                 extend_system_message=system.text if system else None,
             )
             history = await agent.run(max_steps=self.config.max_steps)

@@ -176,8 +176,7 @@ transport's job (a provider tunnel, an SSH forward, the platform gateway):
 tunnel = _params(TunnelOpen, request)
 owner = env if tunnel.session_id is None else sessions[tunnel.session_id]
 cap = owner.capability(tunnel.capability)
-parts = urlsplit(cap.url)
-backend = await asyncio.open_connection(parts.hostname, parts.port)
+backend = await asyncio.open_connection(*cap.address)
 if request.id is not None:
     await send_frame(writer, reply(request.id, {}))
 await splice((reader, writer), backend)
@@ -206,7 +205,7 @@ async def setup(self, task_id, args):
 ```
 
 The yielded `Setup` carries every capability at its routed local URL, with `env_url` keeping
-the address inside the environment. Agents open those through a capability client's `open`,
+the address inside the environment. Agents open those with the capability's own `open`,
 so all external capability traffic follows the control address even when a capability's
 own address is host-local or otherwise unreachable.
 

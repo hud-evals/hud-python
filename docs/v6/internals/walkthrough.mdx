@@ -24,7 +24,7 @@ the prompt, the value sent back is
 the answer, second `yield` is the score.
 
 ```python hud/environment/env.py
-env = Environment("robolab", capabilities=[Capability.ssh(name="shell", url=...)])
+env = Environment("robolab", capabilities=[SSH(name="shell", url=..., host_pubkey=...)])
 
 @env.template()
 async def fix_bug(difficulty: int):
@@ -579,9 +579,9 @@ it has an answer. Everything it does lands on `run.trace`; the final answer is
 `run.trace.content`.
 
 ```python
-async with SSHClient.open(shell) as ssh:                    # live CapabilityClient
+async with shell.open() as ssh:                             # live SSHClient
     ...                                                      # agent loop fills run.trace
-cdp_url = browser.url                                        # wire data for an SDK to dial
+cdp_url = str(browser.url)                                   # wire data for an SDK to dial
 ```
 
 When `__call__` returns, the setup block ends: it cuts the routes, the session takes the final

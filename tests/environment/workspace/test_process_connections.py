@@ -20,7 +20,7 @@ from hud.environment import process_guard
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, Peer
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
 from hud.runtimes import LocalRuntime
-from tests.fixtures.environments import scenario
+from tests.fixtures.environments import published_shell, scenario
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
@@ -273,9 +273,9 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
             LocalRuntime(env)(task) as runtime,
             task.session(runtime, "run") as client,
             task.setup(client) as setup,
-            SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
+            published_shell(setup).open() as ssh,
         ):
-            advertised = ssh.capability.params["process_connections"]
+            advertised = ssh.capability.process_connections
             for held, cases, requested in (
                 (connection, unbound, ()),
                 (neighbour, bound, (connection,)),
@@ -346,7 +346,7 @@ async def test_a_connection_on_a_process_in_a_running_sandbox_reaches_its_upstre
             LocalRuntime(env)(task) as runtime,
             task.session(runtime, "run") as client,
             task.setup(client) as setup,
-            SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
+            published_shell(setup).open() as ssh,
         ):
             await ssh.run("true", check=True)
             process = await ssh.create_process(
@@ -378,7 +378,7 @@ async def test_a_connection_naming_the_protocol_instead_of_the_capability_is_ref
         LocalRuntime(env)(task) as runtime,
         task.session(runtime, "run") as client,
         task.setup(client) as setup,
-        SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
+        published_shell(setup).open() as ssh,
     ):
         with pytest.raises(ValueError, match="do not belong to SSH capability 'shell': inference"):
             await ssh.create_process("true", connections=(connection,))
@@ -410,7 +410,7 @@ async def test_a_process_with_a_connection_runs_as_the_shell_uid_and_still_reach
             LocalRuntime(env)(task) as runtime,
             task.session(runtime, "run") as client,
             task.setup(client) as setup,
-            SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
+            published_shell(setup).open() as ssh,
         ):
             process = await ssh.create_process(
                 "echo $(id -u) $(id -g) $(id -G); grep NoNewPrivs /proc/self/status; "
@@ -444,7 +444,7 @@ async def test_a_connection_is_held_by_one_process_and_ends_with_it(tmp_path: Pa
             LocalRuntime(env)(task) as runtime,
             task.session(runtime, "run") as client,
             task.setup(client) as setup,
-            SSHClient.open(next(cap for cap in setup.capabilities if cap.protocol == "ssh")) as ssh,
+            published_shell(setup).open() as ssh,
         ):
             async with holding(ssh, connection):
                 second = await ssh.create_process(

@@ -159,11 +159,6 @@ class Environment:
         """Publish concrete wire data, replacing any same-named entry."""
         if not isinstance(cap, Capability):
             raise TypeError(f"add_capability: expected Capability, got {cap!r}")
-        if not cap.url:
-            raise ValueError(
-                f"capability {cap.name!r} has no url; start the service in an "
-                "@env.initialize hook and publish its concrete address",
-            )
         if self._hooks_done:
             LOGGER.warning(
                 "add_capability(%r) called after @env.initialize hooks have already run — "

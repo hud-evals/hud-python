@@ -24,18 +24,17 @@ the prompt and the capabilities it needs. Do your work and write the answer to `
 
 ```python harness.py
 from hud import Agent, Run
-from hud.capabilities import MCPClient, SSHClient
-from hud.types import Capability
+from hud.capabilities import MCP, SSH
 
 class MyHarness(Agent):
     async def __call__(
         self,
         run: Run,
         prompt: str,                               # the task's one user text turn
-        shell: Capability[SSHClient],              # exactly one ssh capability
-        tools: list[Capability[MCPClient]],        # every MCP server, possibly none
+        shell: SSH,                                # exactly one ssh capability
+        tools: list[MCP],                          # every MCP server, possibly none
     ) -> None:
-        async with SSHClient.open(shell) as ssh:
+        async with shell.open() as ssh:
             ...                                    # drive your framework with prompt and ssh
         run.record(...)                            # stream steps to the platform live (optional)
         run.trace.content = "the final answer"
@@ -70,16 +69,15 @@ The prompt and capabilities arrive as arguments; the `run` holds the rest.
 | `str` | the text of the task's one user text turn | one with an image, a resource, an assistant turn, or several turns |
 | `list[PromptMessage]` (`hud.types`) | the turns; a string task is one user text turn | none |
 
-**Take capabilities** - a parameter typed `Capability[Client]` receives the capability that client's
-protocol names: `Capability[SSHClient]` exactly one,
-`list[Capability[SSHClient]]` every one the environment publishes. The SDK ships `SSHClient`,
-`MCPClient` and `RFBClient`. Each capability's `url` is where your process reaches it; `env_url`
-is where code running inside the environment does.
+**Take capabilities** - a parameter typed by a protocol receives the environment's capability of that
+protocol: `SSH` exactly one, `list[SSH]` every one the environment publishes, possibly none.
+`hud.capabilities` has `SSH`, `MCP` and `RFB`. Each capability's `url` is where your process reaches it; `env_url` is where code running inside the
+environment does.
 
 | Call | Description |
 |------|-------------|
-| `async with SSHClient.open(cap) as ssh:` | A connected client for the capability, closed on exit. |
-| `cap.url` | The wire address to hand to an external SDK that connects itself. |
+| `async with shell.open() as ssh:` | A connected client for the capability, closed on exit. |
+| `str(cap.url)` | The wire address to hand to an external SDK that connects itself. |
 
 When `__call__` returns, your access ends: the routes to the environment are cut before grading.
 
@@ -95,29 +93,33 @@ round-trip); see [Types](/v6/reference/types).
 
 ### A client for your own protocol
 
-The SDK has clients for `ssh`, `mcp` and `rfb`. Any other protocol is published the same way - a
-plain `Capability(name="sim", protocol="sim", url=...)` - and has a client of its own, which is how
-an agent names it: subclass `CapabilityClient` with that `protocol`, then take
-`sim: Capability[SimClient]` and open it with `SimClient.open(sim)`.
+The SDK has clients for `ssh`, `mcp` and `rfb`. Any other protocol is a `Capability` subclass with the
+protocol's name and fields. An environment publishes `Sim(name="sim", url=..., seed=7)`, and an agent
+takes `sim: Sim`. Give it an `open` when agents need a client:
 
 ```python
-from typing import ClassVar, Self
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Literal
 
-from hud.capabilities import CapabilityClient
 from hud.types import Capability
 
-class SimClient(CapabilityClient):
-    protocol: ClassVar[str] = "sim"
+class Sim(Capability):
+    protocol: Literal["sim"] = "sim"
+    seed: int = 0
 
-    @classmethod
-    async def connect(cls, cap: Capability) -> Self: ...
-
-    async def close(self) -> None: ...
+    @asynccontextmanager
+    async def open(self) -> AsyncGenerator[SimClient]:
+        client = await SimClient.connect(*self.address, seed=self.seed)
+        try:
+            yield client
+        finally:
+            await client.close()
 ```
 
 The [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use)
-does this for `cdp`: its client opens the capability as a browser-use `Browser`, which drives the
-browser over its own CDP client.
+does this for `cdp`: its `open` returns a browser-use `Browser`, which drives the browser over its own
+CDP client.
 
 A protocol id is a bare name. Version the protocol in its own handshake, not in the id.
 
@@ -306,11 +308,11 @@ opens it sees `investigate_issue` as a callable tool:
 
 ```python env.py
 from hud import Environment
-from hud.types import Capability
+from hud.capabilities import MCP
 
 env = Environment(
     name="orchestrator",
-    capabilities=[Capability.mcp(name="specialists", url="http://127.0.0.1:8080/mcp")],
+    capabilities=[MCP(name="specialists", url="http://127.0.0.1:8080/mcp")],
 )
 ```
 

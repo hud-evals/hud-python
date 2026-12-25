@@ -8,6 +8,7 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    SerializeAsAny,
     field_serializer,
     model_validator,
 )
@@ -32,7 +33,7 @@ class Setup(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     prompt: list[PromptMessage]
-    capabilities: list[Capability] = Field(default_factory=list)
+    capabilities: list[SerializeAsAny[Capability]] = Field(default_factory=list)
 
     def __init__(
         self,

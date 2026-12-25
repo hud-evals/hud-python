@@ -23,7 +23,7 @@ async def served(row: HudTask):
 async def test_the_run_gets_the_screen(desktop):
     row = cua_task(prompt="p", bash_checks=[PASS])
     async with served(row) as client, row.setup(client) as setup:
-        screens = [cap.env_url for cap in setup.capabilities if cap.name == "screen"]
+        screens = [str(cap.env_url) for cap in setup.capabilities if cap.name == "screen"]
 
     assert screens == [f"rfb://127.0.0.1:{desktop}"]
 

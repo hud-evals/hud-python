@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, Literal, TypeAlias
+from typing import Literal, TypeAlias
 
-from pydantic import AnyUrl, BaseModel, Field
+from pydantic import AnyUrl, BaseModel, Field, JsonValue
 
 
 class TextContent(BaseModel):
@@ -63,17 +63,17 @@ class PromptMessage(BaseModel):
 class Tool(BaseModel):
     name: str
     description: str | None = None
-    inputSchema: dict[str, Any]
+    inputSchema: dict[str, JsonValue]
 
 
 class ToolCall(BaseModel):
     name: str
-    arguments: dict[str, Any] | str | None = None
+    arguments: dict[str, JsonValue] | str | None = None
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
 
 
 class ToolResult(BaseModel):
     content: list[ContentBlock]
-    structuredContent: dict[str, Any] | None = None
+    structuredContent: dict[str, JsonValue] | None = None
     isError: bool = False
     call_id: str | None = None

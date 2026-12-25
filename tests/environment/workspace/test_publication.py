@@ -4,7 +4,6 @@ import asyncio
 import stat
 import tempfile
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import asyncssh
 import pytest
@@ -12,7 +11,7 @@ import pytest
 from hud import Environment
 from hud.environment import Workspace
 from hud.runtimes import LocalRuntime
-from tests.fixtures.environments import scenario
+from tests.fixtures.environments import published_shell, scenario
 
 from .conftest import shell
 
@@ -27,17 +26,13 @@ async def test_a_workspace_lives_exactly_while_its_environment_serves(tmp_path: 
     task = scenario(env)
     async with LocalRuntime(env)(task) as runtime:
         async with task.session(runtime, "first") as client, task.setup(client) as setup:
-            first = next(cap for cap in setup.capabilities if cap.name == "shell").params[
-                "host_pubkey"
-            ]
+            first = published_shell(setup)
         async with task.session(runtime, "again") as client, task.setup(client) as setup:
-            again = next(cap for cap in setup.capabilities if cap.name == "shell").params[
-                "host_pubkey"
-            ]
-        backing_port = urlsplit(env.capability("shell").url).port
+            again = published_shell(setup)
+        backing_port = env.capability("shell").url.port
 
     assert not created_before_serving
-    assert again == first
+    assert (again.host_pubkey, again.client_key) == (first.host_pubkey, first.client_key)
     with pytest.raises(OSError):
         _, writer = await asyncio.open_connection("127.0.0.1", backing_port)
         writer.close()
@@ -45,11 +40,15 @@ async def test_a_workspace_lives_exactly_while_its_environment_serves(tmp_path: 
 
 async def test_session_credentials_live_privately_outside_the_served_root(tmp_path: Path) -> None:
     async with shell(tmp_path / "root") as (workspace, client):
-        credentials = Path(client.capability.params["client_key_path"]).parent
+        key_path = client.capability.client_key_path
+        assert key_path is not None
+        credentials = key_path.parent
         mode = stat.S_IMODE(credentials.stat().st_mode)
         listing = await client.run("ls -A", check=True)
         other = Workspace(tmp_path / "other")
-        other_credentials = Path(other.capability().params["client_key_path"]).parent
+        other_key_path = other.capability().client_key_path
+        assert other_key_path is not None
+        other_credentials = other_key_path.parent
         await other.stop()
 
     assert credentials.resolve().is_relative_to(TEMP)

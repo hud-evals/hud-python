@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -14,12 +13,13 @@ from pydantic import ValidationError
 from hud import Agent, Environment
 from hud.agents import AgentType, ClaudeCLIAgent, CodexCLIAgent, PiAgent
 from hud.agents.types import CLIConfig, PiConfig
+from hud.capabilities import MCP, RFB, SSH
 from hud.environment.egress import ANY_HOST
 from hud.environment.workspace import usable_bwrap
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime, Shared
 from hud.telemetry.context import get_mcp_trace_id
-from hud.types import AgentStep, Capability, ToolStep
+from hud.types import AgentStep, ToolStep
 from tests.conftest import SANDBOX
 from tests.fixtures import clis
 from tests.fixtures.asgi import mcp_server, serve_asgi
@@ -200,7 +200,7 @@ async def test_the_cli_drives_the_screen_through_the_computer_bridge(
     stub.install()
 
     async with fake_screen() as screen:
-        rfb = replace(Capability.rfb(url=screen.url), env_url="rfb://screen.invalid:5900")
+        rfb = RFB(name="screen", url=screen.url, env_url="rfb://screen.invalid:5900")
         task = workspace_task(tmp_path / "ws", env=stub.shell_env(), capabilities=(rfb,), **backing)
         trace = await rollout(
             task(), agent(agent.config_cls(**config)), runtime=LocalRuntime(task.env)
@@ -224,7 +224,9 @@ async def test_pi_on_a_text_only_model_is_refused_a_screen(tmp_path: Path) -> No
 
     async with fake_screen() as screen:
         task = workspace_task(
-            tmp_path / "ws", env=stub.shell_env(), capabilities=(Capability.rfb(url=screen.url),)
+            tmp_path / "ws",
+            env=stub.shell_env(),
+            capabilities=(RFB(name="screen", url=screen.url),),
         )
         trace = await rollout(task(), PiAgent(), runtime=LocalRuntime(task.env))
 
@@ -381,7 +383,8 @@ async def test_in_a_sandbox_an_agent_on_its_provider_key_is_refused_rather_than_
 
 async def test_a_sandboxed_workspace_that_cannot_relay_is_refused_the_model_key() -> None:
     env = Environment(
-        "remote", capabilities=(Capability.ssh(url="ssh://127.0.0.1:1", host_pubkey="key"),)
+        "remote",
+        capabilities=(SSH(name="shell", url="ssh://127.0.0.1:1", host_pubkey="key"),),
     )
 
     @env.template()
@@ -774,8 +777,10 @@ async def test_the_cli_calls_the_environments_mcp_tools_with_a_token_kept_out_of
             tmp_path / "ws",
             env=stub.shell_env(),
             capabilities=(
-                Capability.mcp(
-                    name="lookup", url=f"http://127.0.0.1:{port}/mcp", auth_token="mcp-token"
+                MCP(
+                    name="lookup",
+                    url=f"http://127.0.0.1:{port}/mcp",
+                    auth_token="mcp-token",
                 ),
             ),
         )

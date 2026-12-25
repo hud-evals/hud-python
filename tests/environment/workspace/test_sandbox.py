@@ -514,7 +514,7 @@ async def main():
     for attempt in range(2):
         workspace = Workspace(sys.argv[1], require_isolation=True)
         if attempt == 0:
-            print(workspace.capability().params["isolation"])
+            print(workspace.capability().isolation)
         try:
             if not workspace.bwrap_available:
                 await workspace.start()

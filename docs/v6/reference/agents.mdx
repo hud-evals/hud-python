@@ -50,7 +50,7 @@ sandboxed workspace: Codex then runs without one, and the workspace isolates it.
 Completions, through the HUD gateway with `HUD_API_KEY`, or at `OPENAI_BASE_URL` (default
 `https://api.openai.com/v1`) with `OPENAI_API_KEY`. It always needs one of those, since it ignores
 the workspace user's Pi login and settings. The environment's MCP servers reach it as Pi tools; Pi
-speaks only streamable HTTP to them, so an `sse` or `websocket` MCP capability fails the run. It
+speaks only streamable HTTP to them, so an `sse` MCP capability fails the run. It
 needs a POSIX workspace. Computer use over an `rfb` capability needs a model that reads images:
 `model_info={"input": ["text", "image"]}`.
 

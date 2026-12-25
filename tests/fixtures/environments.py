@@ -3,10 +3,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from hud import Environment, HudTask
+from hud.capabilities import SSH
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from hud import Setup
     from hud.types import Capability
 
 
@@ -29,6 +31,11 @@ def scenario(env: Environment) -> HudTask:
         yield 1.0
 
     return run()
+
+
+def published_shell(setup: Setup) -> SSH:
+    (shell,) = (cap for cap in setup.capabilities if cap.name == "shell")
+    return SSH.model_validate(shell.model_dump())
 
 
 def workspace_task(root: Path, *, capabilities: tuple[Capability, ...] = (), **workspace: Any):

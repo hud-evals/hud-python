@@ -14,6 +14,7 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic_core import to_jsonable_python
 
+from hud.capabilities import MCP
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, VISITOR_PORT, Peer
 from hud.environment.task import HudTask
 from hud.environment.workspace import Mount
@@ -24,7 +25,6 @@ from hud.runtimes.compose import (
     load_compose,
 )
 from hud.runtimes.serve import CONTROL_PORT
-from hud.types.capability import Capability
 from hud.types.runtime import (
     ComposeConfig,
     ComposeProject,
@@ -652,7 +652,7 @@ def adapt(
             ),
             capabilities=to_jsonable_python(
                 [
-                    Capability.mcp(
+                    MCP(
                         name=server.name,
                         url=cast("str", server.url),
                         transport=server.transport,

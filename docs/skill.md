@@ -72,14 +72,14 @@ env.workspace("/workspace")
 ### MCP capability — in-process tool server
 
 Declare tools on a `FastMCP` server, start it in `@env.initialize`, and publish
-the URL via `env.add_capability(Capability.mcp(...))`. Always pair with
+the URL via `env.add_capability(MCP(...))`. Always pair with
 `@env.shutdown` to release the port.
 
 ```python
 import asyncio, contextlib, socket
 from fastmcp import FastMCP
 from hud import Environment
-from hud.types import Capability
+from hud.capabilities import MCP
 
 server = FastMCP(name="my-env")
 env = Environment(name="my-env")
@@ -103,7 +103,7 @@ async def _start() -> None:
             server.run_async(transport="http", host="127.0.0.1", port=port, show_banner=False)
         )
         await asyncio.sleep(0.3)
-        env.add_capability(Capability.mcp(name="tools", url=f"http://127.0.0.1:{port}/mcp"))
+        env.add_capability(MCP(name="tools", url=f"http://127.0.0.1:{port}/mcp"))
 
 
 @env.shutdown

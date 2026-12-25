@@ -9,9 +9,9 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 
-from hud.capabilities import MCPClient
+from hud.capabilities import MCP, MCPClient
 from hud.telemetry.context import get_mcp_trace_id, set_trace_context
-from hud.types import Capability, TextContent
+from hud.types import TextContent
 from tests.capabilities.conftest import relayed
 from tests.conftest import eventually
 from tests.fixtures.asgi import mcp_server, serve_asgi
@@ -46,7 +46,11 @@ async def test_tool_calls_return_canonical_results_over_each_transport(
     app = tools().http_app(transport=transport, path=path)
     async with serve_asgi(app) as port:
         client = await MCPClient.connect(
-            Capability.mcp(url=f"http://127.0.0.1:{port}{path}", transport=transport)
+            MCP(
+                name="tools",
+                url=f"http://127.0.0.1:{port}{path}",
+                transport=transport,
+            )
         )
         try:
             added = await client.call_tool("add", {"a": 2, "b": 3})
@@ -85,14 +89,14 @@ async def test_an_auth_token_rides_every_request_and_is_needed_where_the_server_
 
     async with serve_asgi(app) as port:
         url = f"http://127.0.0.1:{port}/mcp"
-        client = await MCPClient.connect(Capability.mcp(url=url, auth_token="s3cret"))
+        client = await MCPClient.connect(MCP(name="tools", url=url, auth_token="s3cret"))
         try:
             added = await client.call_tool("add", {"a": 2, "b": 3})
         finally:
             await client.close()
         authorized = set(seen)
         with pytest.raises(MCPError):
-            await MCPClient.connect(Capability.mcp(url=url))
+            await MCPClient.connect(MCP(name="tools", url=url))
 
     assert added.structuredContent == {"result": 5}
     assert authorized == {"Bearer s3cret"}
@@ -148,7 +152,7 @@ class ScriptedMCPServer:
         )
 
     async def call(self) -> Any:
-        client = await MCPClient.connect(Capability.mcp(url=self.url, transport="streamable-http"))
+        client = await MCPClient.connect(MCP(name="tools", url=self.url))
         try:
             return await asyncio.wait_for(client.call_tool("count", {}), timeout=30)
         finally:

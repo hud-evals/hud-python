@@ -5,10 +5,11 @@ import contextlib
 import itertools
 import logging
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, final
 from urllib.parse import urlsplit, urlunsplit
+
+from pydantic import AnyUrl
 
 from hud.runtimes.dial import dialer
 from hud.types.grade import Grade
@@ -25,6 +26,7 @@ from .wire import (
     ObservationReply,
     Observe,
     Opened,
+    SetupReply,
     TaskGrade,
     TaskSetup,
     TunnelOpen,
@@ -103,10 +105,10 @@ class HudClient:
                 )
                 self._forwarders.append(forwarder)
                 local_port = forwarder.sockets[0].getsockname()[1]
-                parts = urlsplit(capability.url)
+                parts = urlsplit(str(capability.url))
                 userinfo = f"{parts.username}@" if parts.username else ""
                 local = (parts.scheme, f"{userinfo}127.0.0.1:{local_port}", *parts[2:])
-                routed.append(replace(capability, url=urlunsplit(local)))
+                routed.append(capability.model_copy(update={"url": AnyUrl(urlunsplit(local))}))
             yield Setup(setup.prompt, capabilities=routed)
 
     @asynccontextmanager
@@ -147,9 +149,9 @@ class HudClient:
             if live:
                 await report(final=True)
 
-    async def _set_up(self, task_id: str, args: dict[str, Any]) -> Setup:
+    async def _set_up(self, task_id: str, args: dict[str, Any]) -> SetupReply:
         self._task = None
-        setup = await self._call(Method.TASKS_SETUP, TaskSetup(id=task_id, args=args), Setup)
+        setup = await self._call(Method.TASKS_SETUP, TaskSetup(id=task_id, args=args), SetupReply)
         self._task = (task_id, args)
         return setup
 
