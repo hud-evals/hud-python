@@ -20,6 +20,43 @@ one is a finding. This guide is how to look.
   breaks them. Compatibility kept for a consumer nobody can name is also a finding.
 - When you find a break, give the input or sequence that triggers it.
 
+## Design
+
+CI fails a change that names something against PEP 8, passes a boolean by position,
+hides an error, reaches into a private name, or adds an internal interface with one
+implementation. Nothing automatic catches the rest, so look for it. Each of these is a
+finding:
+
+- A second name for an idea that already has one, or a name that nothing needs. A new
+  idea can have a new name. The CI run's summary lists the names a change adds to and
+  removes from `hud/`.
+- Required data read with `.get(key, default)`, a `hasattr` probe on a HUD type, or
+  an unknown key dropped. Input is parsed once, at the edge, into a model that refuses
+  what it does not know.
+- A string two modules have to agree on, such as a span or tool name, written out in
+  both. They import one `Literal`, `StrEnum` or constant.
+- An `if`/`elif` chain on strings where a `match` or a table of handlers would do, or
+  nesting past three levels where an early return would.
+- More than two positional parameters. The rest are keyword-only.
+- A returned tuple that callers unpack by position. A `NamedTuple` or a frozen
+  dataclass names each part.
+- A sleep in a loop, waiting for something the code could await.
+- A mutable field on an object that several holders share.
+- A class with one method and no state, or per-run state kept on an agent or provider.
+- A base class with one subclass, or one whose subclasses sit in other layers. An
+  interface is a `Protocol`, and implementations match it without inheriting. `Task` is
+  the exception, because a format's row inherits its fields.
+- An import from a lower layer to a higher one, a lazy import included.
+- A component that builds or imports the provider, HTTP client, sandbox or sink it
+  uses. It takes one as a parameter typed by its interface, and the entry point that
+  owns the default builds it.
+- A client, cache or parsed file held at module level. State lives in an object the
+  caller holds and closes.
+- An input found missing halfway through a run. The signature declares it, and the
+  caller refuses before anything starts.
+- A built-in that relies on something a user's own implementation cannot reach.
+- A type or an abbreviation in a name.
+
 ## Size and completeness
 
 - Ask whether a much smaller change would do the same. A component, flag, or layer
@@ -49,10 +86,14 @@ The rules are under "No fake tests" in `AGENTS.md`. Treat each of these as a fin
 
 ## Prose
 
-Comments, docstrings, docs, commit messages and PR descriptions say what is and
-what the reader needs. A comment that restates the code or the file's purpose, or
-that carries history, measured counts, or the reasoning behind a version choice,
-is a finding: that belongs in the commit message.
+CI refuses comments and long docstrings in `hud` and `tests`. What it cannot see is a
+comment that moved: a name as long as a sentence, a docstring that explains the
+implementation, or a constant that exists to carry a remark is a finding. The reason
+belongs in a type, a test or the commit message.
+
+Docs, commit messages and PR descriptions say what is and what the reader needs.
+History, measured counts, and the reasoning behind a version choice belong in the
+commit message alone.
 
 ## Isolation and credentials
 
