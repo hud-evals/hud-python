@@ -85,7 +85,7 @@ dev = [
     "pytest-split",
     "pytest-timeout",
     "dirty-equals",
-    "ty==0.0.108",
+    "ty==1.5.0",
 ]
 
 [tool.uv]
