@@ -129,7 +129,7 @@ async def test_a_failed_boot_fails_its_own_lease_and_the_next_lease_boots_again(
     )
 
     assert [(trace.reward, trace.error) for trace in job.traces] == [
-        (0.0, "[provisioning] RuntimeError: boot failed"),
+        (None, "[provisioning] RuntimeError: boot failed"),
         (1.0, None),
     ]
     assert len(attempts) == 2

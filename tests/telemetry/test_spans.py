@@ -121,10 +121,10 @@ def upload_env() -> Environment:
 
 
 @pytest.mark.parametrize(
-    ("broken", "reward"), [(False, 1.0), (True, 0.0)], ids=["graded", "grading-error"]
+    ("broken", "reward"), [(False, 1.0), (True, None)], ids=["graded", "grading-error"]
 )
 async def test_every_rollout_step_is_uploaded_to_its_own_trace(
-    reporting: FakeServices, broken: bool, reward: float
+    reporting: FakeServices, broken: bool, reward: float | None
 ) -> None:
     agent = ScriptedAgent("ok")
     task = HudTask(env="upload", id="answer", args={"broken": broken})

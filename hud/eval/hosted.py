@@ -119,14 +119,12 @@ async def _final_state(
         await asyncio.sleep(poll_interval)
 
 
-def _grade(state: _TraceState) -> Grade:
+def _grade(state: _TraceState) -> Grade | None:
     if (evaluation := state.get("evaluation_result")) is not None:
         return Grade.model_validate(evaluation, by_name=False)
-    error = state.get("error") or None
     if (reward := state.get("reward")) is not None:
-        return Grade(reward=reward, content=error)
-    ungraded = f"the rollout ended as {state['status']} without a grade"
-    return Grade(reward=0.0, is_error=True, content=error or ungraded)
+        return Grade(reward=reward, content=state.get("error") or None)
+    return None
 
 
 async def _cancel(platform: PlatformClient, trace_id: uuid.UUID) -> None:

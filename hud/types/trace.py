@@ -77,7 +77,7 @@ class Trace(BaseModel, Generic[StepT]):
 
     status: TraceStatus | None = None
     content: str | None = Field(default=None)
-    grade: Grade = Field(default_factory=Grade.ungraded)
+    grade: Grade | None = None
 
     extra: dict[str, JsonValue] = Field(default_factory=dict)
 
@@ -90,8 +90,8 @@ class Trace(BaseModel, Generic[StepT]):
     model_config = ConfigDict(extra="forbid")
 
     @property
-    def reward(self) -> float:
-        return self.grade.reward
+    def reward(self) -> float | None:
+        return None if self.grade is None else self.grade.reward
 
     def final(self, get: Callable[[StepT], T | None]) -> T | None:
         """The newest step's non-``None`` answer to ``get``; falsy answers count."""

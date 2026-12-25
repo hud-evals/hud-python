@@ -1,7 +1,7 @@
 base = "verifier-credentials-shared"
 [[case]]
 name = "missing"
-reward = 0.0
+graded = false
 error = "HARBOR_VERIFIER_KEY"
 
 [[case]]

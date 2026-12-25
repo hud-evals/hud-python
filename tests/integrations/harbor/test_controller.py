@@ -30,7 +30,7 @@ pytestmark = [
 class Case:
     fixture: str
     name: str
-    reward: float
+    reward: float | None
     scores: dict[str, float] | None
     error: str | None
     repeat: int
@@ -59,7 +59,7 @@ def load_cases() -> list[Case]:
                 Case(
                     fixture=root.name,
                     name=merged.get("name", ""),
-                    reward=merged.get("reward", 1.0),
+                    reward=merged.get("reward", 1.0) if merged.get("graded", True) else None,
                     scores=merged.get("scores"),
                     error=merged.get("error"),
                     repeat=merged.get("repeat", 1),
@@ -125,13 +125,13 @@ def scores(nodes: list[SubScore] | None, path: str = "") -> dict[str, float]:
 
 
 def report(trace: Trace) -> str:
-    info = trace.grade.info
+    content, info = (trace.grade.content, trace.grade.info) if trace.grade else (None, {})
     return "\n".join(
         str(part)
         for part in (
             trace.content,
             trace.error,
-            trace.grade.content,
+            content,
             info.get("stdout"),
             info.get("stderr"),
         )
@@ -161,6 +161,7 @@ async def test_a_harbor_task_grades_as_its_fixture_expects(
         if case.error is not None:
             assert case.error in detail
         if case.scores is not None:
+            assert trace.grade is not None
             assert scores(trace.grade.subscores) == case.scores, detail
     if case.probe is not None:
         assert oracle.probed == [sorted(case.probe["tools"])] * len(job.traces)

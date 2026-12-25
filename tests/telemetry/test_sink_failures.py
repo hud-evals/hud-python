@@ -29,7 +29,7 @@ async def test_a_span_directory_that_cannot_be_created_does_not_fail_the_run(
         HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=LocalRuntime(checked())
     )
 
-    assert (trace.reward, trace.grade.is_error, trace.status) == (1.0, False, "completed")
+    assert (trace.reward, trace.status) == (1.0, "completed")
 
 
 async def test_a_telemetry_service_that_is_down_does_not_fail_the_run(
@@ -42,7 +42,7 @@ async def test_a_telemetry_service_that_is_down_does_not_fail_the_run(
     )
     assert flush(timeout=10)
 
-    assert (trace.reward, trace.grade.is_error, trace.status) == (1.0, False, "completed")
+    assert (trace.reward, trace.status) == (1.0, "completed")
 
 
 @pytest.mark.parametrize(
@@ -75,7 +75,7 @@ async def test_a_rejected_report_is_retried_intact_and_never_fails_the_run(
 
     first, *retries = reporting.requests(service, "POST", path)
     warned = any(r.name == "hud.eval.job" and r.levelno == logging.WARNING for r in caplog.records)
-    assert (trace.reward, trace.grade.is_error, trace.status) == (1.0, False, "completed")
+    assert (trace.reward, trace.status) == (1.0, "completed")
     assert retries
     assert retries[-1].json == first.json
     assert warned is gave_up

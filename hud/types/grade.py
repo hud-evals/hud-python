@@ -43,24 +43,28 @@ class Grade(BaseModel):
         serialize_by_alias=True,
     )
 
-    reward: float = Field(default=0.0, alias="score", strict=True, allow_inf_nan=False)
+    reward: float = Field(alias="score", strict=True, allow_inf_nan=False)
     done: bool = True
     content: str | None = None
     info: dict[str, Any] = Field(default_factory=dict)
-    is_error: bool = Field(default=False, alias="isError")
     subscores: list[SubScore] | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _is_a_verdict(cls, data: Any) -> Any:
+        if isinstance(data, dict) and (data.get("isError") or data.get("is_error")):
+            raise ValueError(
+                f"the run could not be graded: {data.get('content') or 'no reason given'} "
+                "(a grade is always a verdict; raise from the grader instead of yielding an "
+                "error grade)"
+            )
+        return data
+
     @model_validator(mode="after")
-    def _states_its_reward(self) -> Grade:
+    def _names_its_reward_once(self) -> Grade:
         if self.model_extra and "reward" in self.model_extra:
             raise ValueError("a grade's reward is 'score'; 'reward' is not a grade key")
-        if "reward" in self.model_fields_set or self.is_error:
-            return self
-        keys = sorted(self.model_fields_set)
-        raise ValueError(
-            f"a grade needs a reward ('score'); got keys {keys}. A run that could not "
-            "be graded is Grade(is_error=True, content=...)"
-        )
+        return self
 
     @model_validator(mode="after")
     def _subscores_explain_reward(self) -> Grade:
@@ -84,7 +88,3 @@ class Grade(BaseModel):
             del subscore["info"]
             subscores.extend(subscore["children"] or ())
         return frame
-
-    @classmethod
-    def ungraded(cls) -> Grade:
-        return cls(is_error=True, content="not graded")

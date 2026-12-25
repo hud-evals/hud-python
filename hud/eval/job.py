@@ -12,7 +12,6 @@ from hud.telemetry import is_reporting
 from hud.telemetry.context import parent_trace, set_trace_context
 from hud.telemetry.exporter import export
 from hud.telemetry.span import TRACE_ROOT_SCHEMA
-from hud.types.grade import Grade
 from hud.types.trace import Observation
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
@@ -37,18 +36,18 @@ class Job:
 
     @property
     def reward(self) -> float:
-        """Mean reward over traces whose grade is not an error."""
-        graded = [trace.reward for trace in self.traces if not trace.grade.is_error]
+        """Mean reward over the traces that were graded."""
+        graded = [trace.grade.reward for trace in self.traces if trace.grade is not None]
         if not graded:
             raise ValueError(
                 f"job {self.name!r} has no graded trace ({len(self.errors)} of "
-                f"{len(self.traces)} have an error grade); check `job.errors` first"
+                f"{len(self.traces)} could not be graded); check `job.errors` first"
             )
         return sum(graded) / len(graded)
 
     @property
     def errors(self) -> list[Trace]:
-        return [trace for trace in self.traces if trace.grade.is_error]
+        return [trace for trace in self.traces if trace.grade is None]
 
     @property
     def results(self) -> dict[str, list[Trace]]:
@@ -105,9 +104,7 @@ async def _report_end(
         "status": trace.status or "completed",
         "reward": trace.reward,
         "error": error,
-        "evaluation_result": (
-            None if trace.grade == Grade.ungraded() else trace.grade.to_summary()
-        ),
+        "evaluation_result": None if trace.grade is None else trace.grade.to_summary(),
         "metadata": trace.extra or None,
     }
     root = Observation(

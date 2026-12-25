@@ -83,12 +83,12 @@ def prompts(stub: clis.Stub) -> list[str]:
             '{"score": 0.0, "isError": True, "content": "grader unavailable"}',
             ["--all"],
             0,
-            [1.0, 0.0],
+            [1.0, None],
             [False, True],
             id="a-grade-error",
         ),
-        pytest.param("1 / 0", ["--all"], 0, [1.0, 0.0], [False, True], id="a-grader-crash"),
-        pytest.param("1 / 0", ["--task-ids", "1"], 1, [0.0], [True], id="no-run-graded"),
+        pytest.param("1 / 0", ["--all"], 0, [1.0, None], [False, True], id="a-grader-crash"),
+        pytest.param("1 / 0", ["--task-ids", "1"], 1, [None], [True], id="no-run-graded"),
     ],
 )
 def test_eval_reports_every_run_and_fails_when_none_was_graded(
@@ -97,7 +97,7 @@ def test_eval_reports_every_run_and_fails_when_none_was_graded(
     grade: str,
     selection: list[str],
     exit_code: int,
-    rewards: list[float],
+    rewards: list[float | None],
     errors: list[bool],
 ) -> None:
     (hud.cwd / "tasks.py").write_text(tasks_source(f"1.0 if n == 0 else {grade}"))
@@ -222,7 +222,7 @@ def named(name: str, reward: str) -> str:
     )
 
 
-LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float, int]]] = {
+LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float | None, int]]] = {
     "tasks beside the env": (
         {"env.py": ENV + SOLVE, "tasks.py": "from env import solve\ntasks = [solve()]\n"},
         "tasks.py",
@@ -258,7 +258,7 @@ LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float, int]]] = {
             "tasks.py": "from bound_env import solve\ntasks = [solve()]\n",
         },
         ".",
-        (1, 0.0, 1),
+        (1, None, 1),
     ),
     "a verifier in another module of the project": (
         {
@@ -287,7 +287,7 @@ def test_eval_runs_a_projects_rows_in_the_environments_they_name(
     tmp_path: Path,
     files: dict[str, str],
     source: str,
-    outcome: tuple[int, float, int],
+    outcome: tuple[int, float | None, int],
 ) -> None:
     project = tmp_path / "project"
     write_files(project, files)

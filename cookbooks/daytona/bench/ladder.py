@@ -45,7 +45,7 @@ async def one_rollout(provider, idx: int) -> dict:
     row = {"idx": idx, "spin_up_s": None, "connect_s": None, "ok": False, "error": ""}
     try:
         trace = await rollout(fix_calc(), ClaudeCLIAgent(), runtime=timed)
-        row["ok"] = not trace.grade.is_error
+        row["ok"] = trace.grade is not None
         row["reward"] = trace.reward
         row["error"] = trace.error or ""
         row["spin_up_s"] = timed.spin_ups[0] if timed.spin_ups else None

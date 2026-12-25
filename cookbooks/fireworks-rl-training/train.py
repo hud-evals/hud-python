@@ -55,7 +55,7 @@ def within_group_reward_std(traces: list[Trace]) -> float:
     grouped: dict[str, list[float]] = {}
     for trace in traces:
         if trace.group_id:
-            grouped.setdefault(trace.group_id, []).append(trace.reward)
+            grouped.setdefault(trace.group_id, []).append(_reward(trace))
     stds = []
     for rewards in grouped.values():
         if len(rewards) < 2:
@@ -68,7 +68,7 @@ def within_group_reward_std(traces: list[Trace]) -> float:
 
 def report_calibration(traces: list[Trace], *, debug_samples: int) -> None:
     completed = [trace for trace in traces if _sample(trace) is not None]
-    rewards = [trace.reward for trace in completed]
+    rewards = [_reward(trace) for trace in completed]
     mean_reward = sum(rewards) / len(rewards) if rewards else 0.0
     print(
         f"calibration: {len(completed)}/{len(traces)} rollouts completed "
@@ -81,7 +81,7 @@ def report_calibration(traces: list[Trace], *, debug_samples: int) -> None:
         assert sample is not None
         text = (trace.content or "").strip()
         print(
-            f"--- reward={trace.reward:.2f} output_tokens={len(sample.output_token_ids)}\n{text}",
+            f"--- reward={_reward(trace):.2f} output_tokens={len(sample.output_token_ids)}\n{text}",
             flush=True,
         )
 
@@ -261,6 +261,12 @@ def _sample(trace: Trace) -> Sample | None:
     )
 
 
+def _reward(trace: Trace) -> float:
+    if trace.reward is None:
+        raise ValueError(f"trace {trace.trace_id} was not graded: {trace.error}")
+    return trace.reward
+
+
 def make_training_batch(traces: list[Trace]) -> tuple[list[tinker.Datum], int]:
     """Convert valid HUD rollout groups into Fireworks importance-sampling datums."""
     grouped: dict[str, list[Trace]] = {}
@@ -271,7 +277,7 @@ def make_training_batch(traces: list[Trace]) -> tuple[list[tinker.Datum], int]:
     datums: list[tinker.Datum] = []
     kept_groups = 0
     for group_traces in grouped.values():
-        rewards = [trace.reward for trace in group_traces]
+        rewards = [_reward(trace) for trace in group_traces]
         advantages = group_relative_advantages(rewards)
         if not any(advantages):
             continue
@@ -375,11 +381,11 @@ async def run_rollouts(
         failed = [
             trace
             for trace in job.traces
-            if trace.status != "completed" or trace.grade.is_error or _sample(trace) is None
+            if trace.status != "completed" or trace.grade is None or _sample(trace) is None
         ]
         if failed:
             first = failed[0]
-            detail = first.error or first.grade.content or "missing completed sample"
+            detail = first.error or "missing completed sample"
             raise RuntimeError(
                 f"{len(failed)}/{len(job.traces)} rollouts failed during {snapshot_name}: {detail}"
             )
@@ -432,7 +438,7 @@ async def evaluate_policy(
                     None,
                 ),
                 "reward": trace.reward,
-                "info": trace.grade.info,
+                "info": trace.grade and trace.grade.info,
                 "answer": trace.content,
                 "output_tokens": output_tokens,
                 "at_token_limit": output_tokens == args.max_tokens,
@@ -451,7 +457,7 @@ async def evaluate_policy(
         + "\n",
         encoding="utf-8",
     )
-    return sum(trace.reward for trace in traces) / len(traces), snapshot
+    return sum(_reward(trace) for trace in traces) / len(traces), snapshot
 
 
 def validate_args(args: argparse.Namespace) -> None:
@@ -627,7 +633,7 @@ async def train(args: argparse.Namespace) -> None:
 
             completed = [trace for trace in traces if _sample(trace) is not None]
             mean_reward = (
-                sum(trace.reward for trace in completed) / len(completed) if completed else 0.0
+                sum(_reward(trace) for trace in completed) / len(completed) if completed else 0.0
             )
             metric = {
                 "step": step,

@@ -184,8 +184,8 @@ async def test_a_rollout_that_never_launched_reports_where_it_failed(
     await rollout(HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=unavailable)
 
     (exited,) = reporting.bodies("api", "POST", TRACE_EXIT)
-    assert (exited["status"], exited["reward"]) == ("error", 0.0)
-    assert "evaluation_result" not in exited
+    assert exited["status"] == "error"
+    assert not exited.keys() & {"reward", "evaluation_result"}
     assert exited["error"].startswith("[provisioning] ")
     assert "no host" in exited["error"]
 
@@ -224,7 +224,7 @@ async def test_nothing_is_reported_unless_telemetry_is_on_with_a_key(
         HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=LocalRuntime(checked())
     )
 
-    assert (trace.reward, trace.grade.is_error, reporting.requests()) == (1.0, False, [])
+    assert (trace.reward, reporting.requests()) == (1.0, [])
 
 
 TRACE_ID = "b" * 32

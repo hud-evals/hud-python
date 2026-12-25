@@ -151,7 +151,8 @@ runtime, the phases remain isolated:
   mode, allowlist, and credentials directory;
 - verifier output is read from `/logs/verifier/reward.json` (a number, or an object with a
   `reward` or `score` number), else `/logs/verifier/reward.txt`. A boolean, non-finite, or
-  missing reward, or a verifier past its timeout, is an error result; and
+  missing reward, or a verifier past its timeout, scores `0.0`, and the grade's `content` says why.
+  A `reward.json` with other named scores but no `reward` or `score` leaves the run ungraded; and
 - the `/logs/verifier/reward-details.json` that Harbor's Reward Kit writes becomes the grade's
   `subscores`, each group, judge and criterion a node. If it cannot be read, the reward stands and
   `info["reward_details_error"]` says why.

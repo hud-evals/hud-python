@@ -52,7 +52,7 @@ async def test_a_package_entry_serves_the_env_its_relative_import_brings_in(
         HudTask(env="lab", id="solve"), ScriptedAgent("x"), runtime=SubprocessRuntime(entry)
     )
 
-    assert (trace.reward, trace.grade.is_error) == (1.0, False)
+    assert trace.reward == 1.0
 
 
 WHERE = """
@@ -131,7 +131,7 @@ async def test_a_template_can_import_a_sibling_module_while_it_runs(tmp_path: Pa
         runtime=SubprocessRuntime(source),
     )
 
-    assert (trace.reward, trace.grade.is_error) == (1.0, False)
+    assert trace.reward == 1.0
 
 
 def test_a_live_environment_serves_rollouts_from_one_event_loop_after_another() -> None:
@@ -251,7 +251,7 @@ async def test_a_child_streams_its_output_to_the_terminal(
     )
 
     out, err = capfd.readouterr()
-    assert (trace.reward, trace.grade.is_error) == (1.0, False)
+    assert trace.reward == 1.0
     assert "x" * 100_000 + "\nenvironment booted\n" in out
     assert "solving\n" in out
     assert "y" * 100_000 + "\nenvironment warning\n" in err

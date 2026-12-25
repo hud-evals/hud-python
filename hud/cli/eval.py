@@ -167,7 +167,7 @@ def _print_results(source: str, job: Job, elapsed: float, *, hosted: bool) -> No
         hud_console.print("  [dim]Mean reward:[/dim] [red]no graded traces[/red]")
     if job.errors:
         hud_console.print(f"  [dim]Errors:[/dim] [red]{len(job.errors)}[/red]")
-    failed_mid_run = sum(trace.is_error and not trace.grade.is_error for trace in job.traces)
+    failed_mid_run = sum(trace.is_error and trace.grade is not None for trace in job.traces)
     if failed_mid_run:
         hud_console.print(f"  [dim]Failed mid-run, graded:[/dim] [yellow]{failed_mid_run}[/yellow]")
     if not hosted and (local := trace_dir()) is not None:
@@ -190,7 +190,7 @@ def _print_results(source: str, job: Job, elapsed: float, *, hosted: bool) -> No
             for text in (prompt, trace.content or ""):
                 flat = text.replace("\n", " ").strip()
                 cells.append((flat[:33] + ".." if len(flat) > 35 else flat) or "—")
-            reward = "[red]error[/red]" if trace.grade.is_error else f"{trace.reward:.3f}"
+            reward = "[red]error[/red]" if trace.grade is None else f"{trace.grade.reward:.3f}"
             details.add_row(str(index), *cells, reward)
         hud_console.print(details)
     hud_console.print()
@@ -401,7 +401,7 @@ def eval_command(
         "job_id": job.id,
         "source": source,
         "run_count": len(job.traces),
-        "mean_reward": job.reward if graded else 0.0,
+        "mean_reward": job.reward if graded else None,
         "error_count": len(job.errors),
         "elapsed_seconds": elapsed,
         "runs": [
@@ -409,7 +409,7 @@ def eval_command(
                 "task_id": task_id_by_slug[cast("str", trace.slug)],
                 "slug": trace.slug,
                 "reward": trace.reward,
-                "is_error": trace.grade.is_error,
+                "is_error": trace.grade is None,
                 "trace_error": trace.error if trace.is_error else None,
                 "trace_id": trace.trace_id,
             }

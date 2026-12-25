@@ -81,6 +81,7 @@ async def test_a_row_format_of_its_own_runs_and_its_verifier_grades_on_the_actor
     trace = await rollout(task, ScriptedAgent("Paris"), runtime=place)
 
     assert (trace.status, trace.reward, placed) == ("completed", 1.0, ["capital"])
+    assert trace.grade is not None
     assert trace.grade.info == {"asked": ["What is the capital of France?"]}
     (setup,) = [
         step.task_call
@@ -190,60 +191,30 @@ async def test_a_task_that_cannot_supply_what_the_agent_declares_never_runs_it(
 
 
 @pytest.mark.parametrize(
-    ("grade", "reward", "content", "status", "error"),
+    ("grade", "error"),
     [
         pytest.param(
             {"score": 0.0, "content": "the env broke", "isError": True},
-            0.0,
-            "the env broke",
-            "completed",
-            "the env broke",
+            "could not be graded: the env broke",
             id="a-frame-marked-as-an-error",
         ),
-        pytest.param(
-            {"score": True},
-            0.0,
-            "not graded",
-            "error",
-            "'score'",
-            id="a-boolean-score",
-        ),
-        pytest.param(
-            {"done": True},
-            0.0,
-            "not graded",
-            "error",
-            "'score'",
-            id="a-frame-without-a-score",
-        ),
-        pytest.param(
-            {"reward": 1.0},
-            0.0,
-            "not graded",
-            "error",
-            "'score'",
-            id="a-frame-naming-the-reward-by-its-field",
-        ),
+        pytest.param({"score": True}, "'score'", id="a-boolean-score"),
+        pytest.param({"done": True}, "'score'", id="a-frame-without-a-score"),
+        pytest.param({"reward": 1.0}, "'score'", id="a-frame-naming-the-reward-by-its-field"),
         pytest.param(
             {"score": 1.0, "reward": 0.5},
-            0.0,
-            "not graded",
-            "error",
             "'reward' is not a grade key",
             id="a-frame-with-both-score-and-reward",
         ),
         pytest.param(
             {"score": 1.0, "content": {"detail": 1}},
-            0.0,
-            "not graded",
-            "error",
             "'content'",
             id="a-frame-with-a-non-string-content",
         ),
     ],
 )
-async def test_what_the_task_grades_with_is_the_runs_reward_or_its_error(
-    grade: Any, reward: float, content: str | None, status: str, error: str | None
+async def test_a_yield_that_is_not_a_verdict_leaves_the_run_ungraded(
+    grade: Any, error: str
 ) -> None:
     env = Environment("grades")
 
@@ -254,17 +225,13 @@ async def test_what_the_task_grades_with_is_the_runs_reward_or_its_error(
 
     trace = await rollout(grade_it(), ScriptedAgent("x"), runtime=LocalRuntime(env))
 
-    assert (trace.reward, trace.grade.content, trace.status) == (reward, content, status)
-    assert trace.grade.is_error is (error is not None)
-    if error is None:
-        assert trace.error is None
-    else:
-        assert trace.error is not None
-        assert error in trace.error
-    assert (trace.error or "").startswith("[grading] ") is (status == "error")
+    assert (trace.reward, trace.grade, trace.status) == (None, None, "error")
+    assert trace.error is not None
+    assert trace.error.startswith("[grading] ")
+    assert error in trace.error
 
 
-async def test_a_task_that_ends_without_a_reward_is_an_error_grade() -> None:
+async def test_a_task_that_ends_without_a_reward_leaves_the_run_ungraded() -> None:
     env = Environment("unrewarded")
 
     @env.template()
@@ -273,8 +240,8 @@ async def test_a_task_that_ends_without_a_reward_is_an_error_grade() -> None:
 
     trace = await rollout(forgets(), ScriptedAgent("x"), runtime=LocalRuntime(env))
 
-    assert trace.grade.is_error
-    assert trace.grade.content == "task 'forgets' ended without yielding a reward"
+    assert (trace.grade, trace.status) == (None, "error")
+    assert "task 'forgets' ended without yielding a reward" in (trace.error or "")
 
 
 async def test_the_recorded_setup_holds_no_capability_credentials() -> None:
@@ -300,7 +267,7 @@ async def test_an_agent_that_raises_before_answering_is_graded_on_no_answer() ->
         HudTask(env="checked", id="check"), Raises(), runtime=LocalRuntime(checked())
     )
 
-    assert (trace.reward, trace.status, trace.grade.is_error) == (0.0, "error", False)
+    assert (trace.reward, trace.status) == (0.0, "error")
     assert trace.error is not None
     assert trace.error.startswith("[agent loop] ")
     assert "agent exploded" in trace.error
@@ -321,7 +288,7 @@ async def test_an_agent_that_raises_after_answering_keeps_its_grade(error: Excep
         HudTask(env="checked", id="check"), RaisesAfter(), runtime=LocalRuntime(checked())
     )
 
-    assert (trace.reward, trace.status, trace.grade.is_error) == (1.0, "error", False)
+    assert (trace.reward, trace.status) == (1.0, "error")
     assert trace.error is not None
     assert trace.error.startswith("[agent loop] ")
     assert "agent exploded" in trace.error
@@ -543,7 +510,7 @@ async def test_a_grader_that_raises_leaves_the_run_ungraded() -> None:
 
     trace = await rollout(grade_raises(), ScriptedAgent("x"), runtime=LocalRuntime(env))
 
-    assert (trace.reward, trace.status, trace.grade.is_error) == (0.0, "error", True)
+    assert (trace.reward, trace.status) == (None, "error")
     assert trace.error is not None
     assert trace.error.startswith("[grading] ")
     assert "grader exploded" in trace.error
@@ -598,11 +565,10 @@ async def test_the_rollout_timeout_ends_the_run_naming_its_phase_and_stops_the_e
     )
 
     assert (trace.reward, trace.status, trace.error) == (
-        0.0,
+        None,
         "timeout",
         f"rollout timed out after 2s during {phase}",
     )
-    assert trace.grade.is_error
     await eventually(lambda: events == ["stopped"])
 
 
@@ -698,7 +664,7 @@ async def test_the_rollout_timeout_ends_a_run_whose_agent_ignores_its_cancellati
     )
 
     assert (trace.reward, trace.status, trace.error) == (
-        0.0,
+        None,
         "timeout",
         "rollout timed out after 1s during agent loop",
     )

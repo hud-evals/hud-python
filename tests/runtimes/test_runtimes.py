@@ -194,14 +194,14 @@ LARGE = "x" * (4 * 1024 * 1024)
     [
         pytest.param("echo", "echo", "tangerine", 1.0, "completed", id="a-row-runs-to-its-grade"),
         pytest.param("echo", "echo", LARGE, 1.0, "completed", id="a-frame-of-megabytes-crosses"),
-        pytest.param("faulty", "start_raises", None, 0.0, "error", id="a-start-that-fails"),
+        pytest.param("faulty", "start_raises", None, None, "error", id="a-start-that-fails"),
     ],
 )
 async def test_a_runtime_places_the_env_carries_its_frames_and_leaves_nothing_behind(
     fixture: str,
     template: str,
     word: str | None,
-    reward: float,
+    reward: float | None,
     status: str,
     runtime: str,
     request: pytest.FixtureRequest,
@@ -262,7 +262,7 @@ async def test_cancelling_a_rollout_propagates_and_leaves_nothing_behind(
 
 
 @pytest.mark.parametrize("runtime", [CONTAINER, MODAL])
-@pytest.mark.parametrize(("link", "reward"), [(False, 1.0), (True, 0.0)], ids=["files", "a-link"])
+@pytest.mark.parametrize(("link", "reward"), [(False, 1.0), (True, None)], ids=["files", "a-link"])
 async def test_a_verifier_in_its_own_sandbox_receives_the_actors_session_files(
     link: bool, reward: float, runtime: str, request: pytest.FixtureRequest
 ) -> None:

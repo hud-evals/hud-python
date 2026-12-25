@@ -245,7 +245,7 @@ from hud.runtimes import LocalRuntime
 
 taskset = Taskset("bugs", [fix_bug(difficulty=d) for d in range(1, 6)])
 job = await taskset.run(agent, runtime=LocalRuntime(env), group=8, max_concurrent=10)
-rewards = [trace.reward for trace in job.traces]
+rewards = [trace.reward for trace in job.traces if trace.reward is not None]
 ```
 
 ### Route tasks to different hosts

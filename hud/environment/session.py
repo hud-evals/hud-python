@@ -136,9 +136,7 @@ class Session:
             try:
                 evaluation = await gen.asend(answer)
             except StopAsyncIteration:
-                evaluation = Grade(
-                    content=f"task {task.id!r} ended without yielding a reward", is_error=True
-                )
+                raise ValueError(f"task {task.id!r} ended without yielding a reward") from None
             finally:
                 await self._teardown(gen)
         if isinstance(evaluation, (int, float)):

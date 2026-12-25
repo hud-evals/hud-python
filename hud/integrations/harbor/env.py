@@ -462,14 +462,14 @@ async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
         if task.separate_verifier:
             await workspace.terminate_sessions()
             session = Path(session_state_dir())
+            collection_error = session / "collection-error.txt"
             try:
                 await collect(task, session)
             except (RuntimeError, OSError) as error:
-                collected = Grade(is_error=True, content=str(error))
-            else:
-                collected = Grade(reward=0.0, content="collected for the separate verifier")
-            (session / "actor-grade.json").write_text(collected.model_dump_json())
-            yield collected
+                collection_error.write_text(str(error), encoding="utf-8")
+                raise
+            collection_error.write_text("", encoding="utf-8")
+            yield Grade(reward=0.0, content="collected for the separate verifier")
         else:
             await run_collect_hooks(task, compose_services())
             yield await grade(task.id, task.verifier_timeout, answer)
@@ -490,12 +490,11 @@ if CONFIG.verifier_root is not None:
         if not await asyncio.to_thread(session.is_dir):
             raise ValueError("Harbor actor session files are unavailable in this runtime")
         try:
-            actor = session / "actor-grade.json"
-            if not await asyncio.to_thread(actor.is_file):
+            collection_error = session / "collection-error.txt"
+            if not await asyncio.to_thread(collection_error.is_file):
                 raise RuntimeError("the Harbor actor's run ended before collecting its files")
-            collected = Grade.model_validate_json(await asyncio.to_thread(actor.read_text))
-            if collected.is_error:
-                raise RuntimeError(collected.content)
+            if error := await asyncio.to_thread(collection_error.read_text, encoding="utf-8"):
+                raise RuntimeError(error)
             yield await grade_separate(task, session, "" if answer is None else str(answer))
         finally:
             clear_grading_files()
@@ -749,7 +748,7 @@ def evaluation(execution: ProcessResult, timeout_sec: float) -> Grade:
     if execution.timed_out:
         info["verifier_timeout_sec"] = timeout_sec
         return Grade(
-            is_error=True,
+            reward=0.0,
             content=f"Harbor verifier timed out after {timeout_sec:.0f}s",
             info=info,
         )
@@ -758,7 +757,7 @@ def evaluation(execution: ProcessResult, timeout_sec: float) -> Grade:
     info.update(reward_info)
     if score is None:
         return Grade(
-            is_error=True,
+            reward=0.0,
             content="Harbor verifier did not write a numeric reward",
             info=info,
         )
@@ -785,6 +784,11 @@ def reward() -> tuple[float | None, dict[str, Any]]:
                 score = float(value)
                 if math.isfinite(score):
                     return score, {"reward_file": str(reward_json)}
+        if isinstance(data, dict) and data and not data.keys() & {"reward", "score"}:
+            raise ValueError(
+                f"reward.json has no 'reward', only {sorted(data)}; add a 'reward' that "
+                "combines them"
+            )
         return None, {"reward_parse_error": "reward.json has no numeric reward"}
 
     reward_text = VERIFIER_LOGS / "reward.txt"

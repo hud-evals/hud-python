@@ -25,7 +25,6 @@ def assert_clean_lifecycle(steps: list[dict[str, Any]]) -> tuple[dict[str, Any],
     assert [call["phase"] for call in calls] == ["setup", "evaluate"], calls
     setup, grade = (call["result"] for call in calls)
     assert setup.get("prompt"), f"task setup returned no prompt: {setup}"
-    assert not grade.get("isError"), grade
     assert isinstance(grade["score"], int | float), grade
     assert 0 <= grade["score"] <= 1, grade
     return setup, grade

@@ -80,7 +80,7 @@ async def test_a_refused_session_fails_the_run_with_the_platform_reason(
         HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=HUDRuntime("checked")
     )
 
-    assert trace.grade.is_error
+    assert trace.grade is None
     assert trace.error is not None
     assert reason in trace.error
     assert "'checked'" in trace.error
@@ -133,4 +133,4 @@ async def test_a_tunnel_that_answers_503_while_warming_up_is_dialed_again_until_
             HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=HUDRuntime("checked")
         )
 
-    assert (trace.reward, trace.grade.is_error) == (1.0, False)
+    assert trace.reward == 1.0

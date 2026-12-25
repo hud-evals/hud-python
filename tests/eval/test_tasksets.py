@@ -365,7 +365,7 @@ async def test_a_jobs_reward_averages_its_graded_runs_and_its_errors_are_the_res
 
     assert {trace.slug: trace.reward for trace in job.traces} == {
         "timed-out-after-answering": 1.0,
-        "grader-raised": 0.0,
+        "grader-raised": None,
     }
     assert ([trace.slug for trace in job.errors], job.reward) == (["grader-raised"], 1.0)
 

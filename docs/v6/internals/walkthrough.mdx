@@ -621,7 +621,8 @@ async def grade(self, answer):
 ```
 
 The score travels back: `Session.grade` -> server reply -> `HudClient.grade` ->
-`Grade` -> `trace.grade.reward`.
+`Grade` -> `trace.grade.reward`. A grader that raises sends an error instead, and `trace.grade` stays
+`None`.
 
 When `task.verifier` is present, the actor grade is provisional and the verifier grades the run:
 `verifier.grade(session, [trace])`. A verifier with no row-level runtime configuration grades on

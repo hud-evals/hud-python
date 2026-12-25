@@ -60,7 +60,7 @@ async def pick(cube: str):
 
 The second yield can be a bare `float`, a [`Grade`](/v6/reference/types#grade), or a dict with a
 numeric `score`; the env layer normalizes any of them to the reward. A template that returns without
-a second yield grades as an error naming the task, not as `0.0`.
+a second yield, or raises, leaves the run without a grade and with an error saying why, not with `0.0`.
 
 ## Template
 

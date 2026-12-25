@@ -18,7 +18,6 @@ from hud.telemetry.exporter import export
 from hud.types.agent import Run
 from hud.types.capability import Capability
 from hud.types.content import PromptMessage, TextContent
-from hud.types.grade import Grade
 from hud.types.task import Setup, Task
 from hud.types.trace import SystemStep, TaskCall, TaskStep, Trace, UserStep
 from hud.utils.futures import report_failure
@@ -255,7 +254,7 @@ async def rollout(
                     phase = "grading"
                     await _grade(run, session, task, phase)
                     if verifier is not None:
-                        trace.grade = Grade.ungraded()
+                        trace.grade = None
                         if separate is None:
                             phase = "verifying"
                             await _grade(run, session, verifier, phase)
@@ -323,8 +322,7 @@ async def _grade(run: Run, session: object, task: Task, phase: str) -> None:
         arguments={"answer": trace.content},
         result=grade.model_dump(mode="json"),
     )
-    error = grade.content if grade.is_error else None
-    run.record(TaskStep(task_call=call, started_at=started_at, error=error))
+    run.record(TaskStep(task_call=call, started_at=started_at))
     if trace.status is None:
         trace.status = "completed"
 

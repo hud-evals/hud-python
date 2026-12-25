@@ -106,7 +106,6 @@ async def test_hidden_tests_grade_the_agents_repository(
         edit(repo)
         (grade,) = await row.grade(client, [Trace(content="done")])
 
-    assert not grade.is_error, grade
     assert grade.reward == score
     assert git(repo, "config", "--get", "filter.agent.clean").returncode == 1
 
@@ -118,7 +117,6 @@ async def test_a_run_without_a_junit_report_scores_zero(repo):
             pass
         (grade,) = await row.grade(client, [Trace(content="done")])
 
-    assert not grade.is_error, grade
     assert grade.reward == 0.0
     assert (grade.subscores or [])[0].info["error"] == "test command did not write JUnit XML"
 
@@ -163,5 +161,4 @@ async def test_bundled_tasks_score_zero_at_baseline_and_one_with_the_reference_f
             pass
         (grade,) = await row.grade(client, [Trace(content="done")])
 
-    assert not grade.is_error, grade
     assert grade.reward == score

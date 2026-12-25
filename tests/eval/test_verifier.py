@@ -124,45 +124,41 @@ async def test_a_verifier_on_the_actors_env_grades_on_the_same_host() -> None:
 
 
 @pytest.mark.parametrize(
-    ("grading", "verdict", "reward", "error", "graded"),
+    ("grading", "verdict", "reward", "error"),
     [
         pytest.param(
             "raise",
             "check",
             1.0,
             ("[grading] ", "actor grade exploded"),
-            True,
             id="the-actors-grader-raised",
         ),
         pytest.param(
             "scoreless",
             "check",
             1.0,
-            ("[grading] ", "a grade needs a reward ('score'); got keys ['answer']"),
-            True,
+            ("[grading] ", "'score': Field required"),
             id="a-scoreless-actor-grade",
         ),
         pytest.param(
             "score",
             "raise",
-            0.0,
+            None,
             ("[verifying] ", "verifier exploded"),
-            False,
             id="the-verifier-raised",
         ),
         pytest.param(
             "score",
             "scoreless",
-            0.0,
-            ("[verifying] ", "a grade needs a reward ('score'); got keys ['verdict']"),
-            False,
+            None,
+            ("[verifying] ", "'score': Field required"),
             id="a-scoreless-verdict",
         ),
-        pytest.param("score", "zero", 0.0, None, True, id="a-zero-verdict"),
+        pytest.param("score", "zero", 0.0, None, id="a-zero-verdict"),
     ],
 )
 async def test_the_verdict_is_the_grade_whichever_side_fails(
-    grading: str, verdict: str, reward: float, error: tuple[str, str] | None, graded: bool
+    grading: str, verdict: str, reward: float | None, error: tuple[str, str] | None
 ) -> None:
     actor = Environment("actor")
     judge = Environment("judge")
@@ -194,7 +190,7 @@ async def test_the_verdict_is_the_grade_whichever_side_fails(
     )
     trace = await rollout(task, ScriptedAgent("secret"), runtime=runtimes(actor, judge))
 
-    assert (trace.reward, trace.grade.is_error) == (reward, not graded)
+    assert trace.reward == reward
     if error is None:
         assert trace.error is None
     else:
@@ -226,10 +222,9 @@ async def test_a_verifier_that_cannot_be_placed_leaves_the_run_ungraded() -> Non
     )
     trace = await rollout(task, ScriptedAgent("secret"), runtime=actor_only)
 
-    assert (trace.reward, trace.error, trace.grade.is_error) == (
-        0.0,
+    assert (trace.reward, trace.error) == (
+        None,
         "[provisioning verifier] RuntimeError: no judge here",
-        True,
     )
 
 
@@ -238,7 +233,7 @@ async def test_a_verifier_that_cannot_be_placed_leaves_the_run_ungraded() -> Non
     [
         pytest.param(
             "actor",
-            0.0,
+            None,
             "rollout timed out after 2s during actor cleanup",
             ["actor down"],
             id="in-the-actors-teardown-the-verifier-never-starts",
@@ -253,7 +248,7 @@ async def test_a_verifier_that_cannot_be_placed_leaves_the_run_ungraded() -> Non
     ],
 )
 async def test_a_rollout_timeout_in_teardown_returns_and_lets_teardown_finish(
-    held: str, reward: float, error: str, events: list[str]
+    held: str, reward: float | None, error: str, events: list[str]
 ) -> None:
     seen = []
     release = asyncio.Event()

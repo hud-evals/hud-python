@@ -146,11 +146,7 @@ async def _grade(
         check=False,
     )
     if applied.returncode != 0:
-        return Grade(
-            content="hidden tests failed to apply",
-            info={"git_apply": applied.stderr[-4000:]},
-            is_error=True,
-        )
+        raise RuntimeError(f"hidden tests failed to apply: {applied.stderr[-4000:]}")
 
     test_result = await grade_tests(
         workspace,
