@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
 from typing import TYPE_CHECKING, Any
 
@@ -106,6 +107,16 @@ def test_folders_are_zipped_by_their_own_paths_and_imported_into_the_new_taskset
     assert bundle(importer) == {name: text.encode() for name, text in FOLDERS.items()}
     assert importer.bodies("api", "POST", "/v2/tasksets")[0]["name"] == "tb2"
     assert importer.bodies("api", "POST", "/v2/imports")[0]["taskset_id"] == TASKSET_ID
+
+
+def test_a_file_dated_before_1980_is_imported(importer: FakeServices, hud: Hud) -> None:
+    dated = next(iter(FOLDERS))
+    os.utime(hud.cwd / dated, (0, 0))
+
+    result = hud("harbor", "import", "tasks", "run-1", "--taskset", "TB2", "--yes", "--json")
+
+    assert result.exit_code == 0, result
+    assert bundle(importer)[dated] == FOLDERS[dated].encode()
 
 
 @pytest.mark.parametrize(

@@ -58,7 +58,9 @@ def pack_bundle(paths: Sequence[Path], destination: Path) -> int:
 
     count = 0
     holds_harbor_files = False
-    with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(
+        destination, "w", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False
+    ) as archive:
         for name, path in folders.items():
             root = path.resolve()
             for current, dirnames, filenames in os.walk(root, onerror=_raise):
