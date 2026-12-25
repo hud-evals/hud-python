@@ -68,6 +68,16 @@ jobs:
           uv run --locked --all-extras
           ty check --error-on-warning
 
+  lint-design:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+
+      - name: Check the import contracts
+        run: uv run --locked lint-imports
+
   docker:
     name: Docker
     runs-on: ubuntu-latest

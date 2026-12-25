@@ -86,6 +86,7 @@ dev = [
     "pytest-timeout",
     "dirty-equals",
     "ty==1.5.0",
+    "import-linter",
 ]
 
 [tool.uv]
@@ -159,6 +160,29 @@ extend-immutable-calls = ["typer.Argument", "typer.Option"]
 exempt-modules = ["typing", "hud.types", "hud.capabilities"]
 runtime-evaluated-base-classes = ["pydantic.BaseModel", "hud.settings.HudSettings", "hud.types.agent.AgentConfig", "hud.types.capability.Capability", "hud.agents.types.LLMConfig", "fastmcp.tools.Tool"]
 runtime-evaluated-decorators = ["pydantic.dataclasses.dataclass"]
+
+[tool.importlinter]
+root_package = "hud"
+
+[[tool.importlinter.contracts]]
+id = "run"
+name = "hud.eval.run imports no provider, task format or agent"
+type = "forbidden"
+source_modules = ["hud.eval.run"]
+forbidden_modules = ["hud.agents", "hud.environment", "hud.integrations", "hud.runtimes"]
+
+[[tool.importlinter.contracts]]
+id = "layers"
+name = "Only hud.__main__ imports hud.cli, and hud.types imports nothing else in hud"
+type = "layers"
+containers = ["hud"]
+layers = [
+    "__main__",
+    "cli",
+    "agents : capabilities : environment : eval : graders : integrations : runtimes : settings : telemetry : utils : version",
+    "types",
+]
+exhaustive = true
 
 [tool.ty.src]
 include = ["hud", "tests"]
