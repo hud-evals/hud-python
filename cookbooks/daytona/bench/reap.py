@@ -23,7 +23,7 @@ async def reap_sandboxes(daytona: AsyncDaytona, *, delete: bool, prefix: str) ->
         return
 
     results = await asyncio.gather(*(daytona.delete(s) for s in ours), return_exceptions=True)
-    failed = [(s.id, r) for s, r in zip(ours, results) if isinstance(r, Exception)]
+    failed = [(s.id, r) for s, r in zip(ours, results, strict=True) if isinstance(r, Exception)]
     print(f"  deleted {len(ours) - len(failed)}/{len(ours)}")
     for sid, err in failed:
         print(f"    FAILED {sid}: {type(err).__name__}: {err}")
@@ -45,7 +45,7 @@ async def reap_snapshots(daytona: AsyncDaytona, *, delete: bool, prefix: str) ->
     results = await asyncio.gather(
         *(daytona.snapshot.delete(s) for s in ours), return_exceptions=True
     )
-    failed = [(s.name, r) for s, r in zip(ours, results) if isinstance(r, Exception)]
+    failed = [(s.name, r) for s, r in zip(ours, results, strict=True) if isinstance(r, Exception)]
     print(f"  deleted {len(ours) - len(failed)}/{len(ours)}")
     for name, err in failed:
         print(f"    FAILED {name}: {type(err).__name__}: {err}")

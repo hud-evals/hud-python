@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 import sys
 
-from agent import BrowserUseAgent, BrowserUseConfig
-
 from hud import Taskset
 from hud.runtimes import SubprocessRuntime
+
+from agent import BrowserUseAgent, BrowserUseConfig
 
 
 async def main(source: str) -> None:

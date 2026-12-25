@@ -143,7 +143,6 @@ lint.ignore = [
 "hud/environment/workspace.py" = ["PLC0415"]
 "hud/utils/process.py" = ["TID251"]
 "*.ipynb" = ["ALL"]
-"**/cookbooks/**/*.py" = ["ALL"]
 
 
 [tool.ruff.format]

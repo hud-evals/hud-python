@@ -90,7 +90,7 @@ async def main(snapshot: str, n: int, region: str, ephemeral: bool) -> None:
 
     print("without a warm pool")
     cold_seq = await sequential(snapshot, 3, ephemeral)
-    show(f"sequential x3", cold_seq)
+    show("sequential x3", cold_seq)
     cold_burst = await burst(snapshot, n, ephemeral)
     show(f"{n} at once", cold_burst)
 
@@ -104,7 +104,7 @@ async def main(snapshot: str, n: int, region: str, ephemeral: bool) -> None:
     try:
         print("\nwith a warm pool")
         warm_seq = await sequential(snapshot, 3, ephemeral)
-        show(f"sequential x3", warm_seq)
+        show("sequential x3", warm_seq)
         warm_burst = await burst(snapshot, n, ephemeral)
         show(f"{n} at once", warm_burst)
     finally:

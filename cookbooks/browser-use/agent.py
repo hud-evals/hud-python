@@ -6,10 +6,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 from browser_use import Agent as BrowserUse
 from browser_use import Browser, ChatAnthropic
-
 from hud import Agent, Run
-from hud.agents.types import LLMConfig
-from hud.agents.types import AgentStep
+from hud.agents.types import AgentStep, LLMConfig
 from hud.types import Capability
 
 

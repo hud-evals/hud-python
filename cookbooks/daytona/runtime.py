@@ -19,8 +19,8 @@ from daytona import (
     Resources,
     SessionExecuteRequest,
 )
-from hud.types import Runtime
 from hud.runtimes.serve import CONTROL_PORT, serve_command
+from hud.types import Runtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -75,7 +75,8 @@ class DaytonaRuntime:
     async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
         if task.runtime_config:
             raise ValueError(
-                f"DaytonaRuntime sizes sandboxes through its snapshot; task {task.slug!r} sets runtime_config"
+                "DaytonaRuntime sizes sandboxes through its snapshot; "
+                f"task {task.slug!r} sets runtime_config"
             )
         async with AsyncDaytona() as daytona, AsyncExitStack() as teardown:
             async with self.snapshot_lock:

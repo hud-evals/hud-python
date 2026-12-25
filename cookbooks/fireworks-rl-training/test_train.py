@@ -13,9 +13,9 @@ from unittest.mock import MagicMock
 import hud
 import pytest
 from hud import Grade, Taskset, Trace
-from hud.runtimes import LocalRuntime
 from hud.agents.noop import NoopAgent
 from hud.agents.types import AgentStep, Sample
+from hud.runtimes import LocalRuntime
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast
 
@@ -359,7 +359,8 @@ def test_nondefault_models_require_explicit_tokenizer_and_renderer(
     monkeypatch.setattr(training, "get_tokenizer", load_tokenizer)
     monkeypatch.setattr(training, "FiretitanServiceClient", lambda **kwargs: fireworks_service)
     model = "accounts/fireworks/models/qwen3-8b"
-    fireworks_service.create_rest_client.return_value.get_weights_info_by_tinker_path.return_value = resolved(
+    rest_client = fireworks_service.create_rest_client.return_value
+    rest_client.get_weights_info_by_tinker_path.return_value = resolved(
         SimpleNamespace(base_model=model)
     )
     model_args = (
