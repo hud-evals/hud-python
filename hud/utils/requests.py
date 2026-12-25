@@ -184,10 +184,11 @@ async def make_request(
     """Send an authenticated request to the HUD API; return the body as ``reply``, or its
     decoded JSON without one.
 
-    Retries 429/502/503/504 responses and network errors, waiting out ``Retry-After`` or
-    backing off exponentially from ``retry_delay`` seconds. Raises
-    ``HudAuthenticationError`` without ``api_key``, ``HudTimeoutError`` on a timeout (not
-    retried), ``HudNetworkError`` when network errors outlast the retries,
+    Retries 429/502/503/504 responses, network errors and connections that time out,
+    waiting out ``Retry-After`` or backing off exponentially from ``retry_delay`` seconds.
+    Raises ``HudAuthenticationError`` without ``api_key``, ``HudTimeoutError`` when connect
+    timeouts outlast the retries or on any other timeout (not retried),
+    ``HudNetworkError`` when network errors outlast the retries,
     ``HudReplyError`` for a body that is not JSON or not a ``reply``, and
     ``HudRequestError`` for any other failure.
     """
@@ -218,7 +219,11 @@ async def make_request(
                 _warn_if_deprecated(method, response)
                 response.raise_for_status()
             except httpx2.TimeoutException as e:
-                raise HudTimeoutError(f"Request timed out: {e!s}") from None
+                if not isinstance(e, httpx2.ConnectTimeout) or attempt > max_retries:
+                    raise HudTimeoutError(f"Request timed out: {e!s}") from None
+                await asyncio.sleep(
+                    _retry_delay(attempt, max_retries, retry_delay, url, "Connection timed out")
+                )
             except httpx2.HTTPStatusError as e:
                 raise HudRequestError.from_httpx_error(e) from None
             except (httpx2.RequestError, ssl.SSLError) as e:
@@ -301,7 +306,11 @@ def make_request_sync(
                 _warn_if_deprecated(method, response)
                 response.raise_for_status()
             except httpx2.TimeoutException as e:
-                raise HudTimeoutError(f"Request timed out: {e!s}") from None
+                if not isinstance(e, httpx2.ConnectTimeout) or attempt > max_retries:
+                    raise HudTimeoutError(f"Request timed out: {e!s}") from None
+                time.sleep(
+                    _retry_delay(attempt, max_retries, retry_delay, url, "Connection timed out")
+                )
             except httpx2.HTTPStatusError as e:
                 raise HudRequestError.from_httpx_error(e) from None
             except (httpx2.RequestError, ssl.SSLError) as e:
