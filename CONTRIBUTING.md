@@ -99,7 +99,6 @@ uv run ty check                # Type checking
 
 ## Need Help?
 
-Questions about using HUD go to [Discord](https://discord.gg/wkjtmHYYjm). The
-[internals docs](https://docs.hud.ai/v6/internals/walkthrough) follow one full run through the code.
+Questions about using HUD go to [Discord](https://discord.gg/wkjtmHYYjm).
 
 > By contributing, you agree that your contributions will be licensed under the MIT License.
