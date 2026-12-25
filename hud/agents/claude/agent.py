@@ -322,6 +322,7 @@ class ClaudeAgent(ToolAgent[BetaMessageParam, ClaudeConfig]):
         tools = self._defer_for_tool_search(list(state.params))
         system = system_prompt if system_prompt is not None else Omit()
         is_bedrock = isinstance(self.anthropic_client, AsyncAnthropicBedrock)
+        client = cast("AsyncAnthropic", self.anthropic_client)
 
         response: BetaMessage | None = None
         invalid_json_failures = 0
@@ -330,7 +331,7 @@ class ClaudeAgent(ToolAgent[BetaMessageParam, ClaudeConfig]):
             messages_cached = self._cache_last_user_block(copy.deepcopy(state.messages))
             try:
                 if is_bedrock:
-                    response = await self.anthropic_client.beta.messages.create(
+                    response = await client.beta.messages.create(
                         model=self.config.model,
                         system=system,
                         max_tokens=self.config.max_tokens,
@@ -342,7 +343,6 @@ class ClaudeAgent(ToolAgent[BetaMessageParam, ClaudeConfig]):
                         output_config=output_config,
                     )
                 else:
-                    client = cast("AsyncAnthropic", self.anthropic_client)
                     response = await self._stream_response(
                         client,
                         messages=messages_cached,
@@ -496,12 +496,12 @@ class ClaudeAgent(ToolAgent[BetaMessageParam, ClaudeConfig]):
         if thinking_parts:
             result.reasoning = "\n".join(thinking_parts)
         result.finish_reason = response.stop_reason
-        if response.stop_reason == "refusal" and response.stop_details is not None:
-            explanation = response.stop_details.explanation
-            if explanation:
-                result.refusal = explanation
-            elif response.stop_details.category is not None:
-                result.refusal = f"This request was refused ({response.stop_details.category})."
+        details = response.stop_details
+        if details is not None and details.type == "refusal":
+            if details.explanation:
+                result.refusal = details.explanation
+            elif details.category is not None:
+                result.refusal = f"This request was refused ({details.category})."
         return result
 
     @staticmethod
