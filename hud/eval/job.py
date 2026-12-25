@@ -69,7 +69,7 @@ async def job_enter(job_id: str, *, name: str, group: int, taskset_id: str | Non
 
 
 @contextlib.asynccontextmanager
-async def reporting(trace: Trace, *, model: str | None) -> AsyncGenerator[None]:
+async def reporting(trace: Trace) -> AsyncGenerator[None]:
     """Run ``trace`` in its own trace context, reporting its start and its end to the platform."""
     trace_id = cast("str", trace.trace_id)
     parent = parent_trace(trace_id)
@@ -78,7 +78,6 @@ async def reporting(trace: Trace, *, model: str | None) -> AsyncGenerator[None]:
         "job_id": trace.job_id,
         "group_id": trace.group_id,
         "task_slug": trace.slug,
-        "model": model,
         "parent_trace_id": parent_trace_id,
     }
     started_at = datetime.now(UTC)

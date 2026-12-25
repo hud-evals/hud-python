@@ -13,7 +13,6 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast, get_args, get_origin, get_type_hints
 
-from hud.agents.types import LLMConfig
 from hud.telemetry.exporter import export
 from hud.types.agent import Run
 from hud.types.capability import Capability
@@ -280,8 +279,7 @@ async def rollout(
                         await _grade(run, session, separate, phase)
                     phase = "cleanup"
 
-    model = agent.config.model if isinstance(agent.config, LLMConfig) else None
-    async with reporting(trace, model=model):
+    async with reporting(trace):
         driver = asyncio.create_task(run_task())
         try:
             # Unlike awaiting it, asyncio.wait leaves the driver running if this is cancelled.

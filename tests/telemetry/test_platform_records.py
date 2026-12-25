@@ -10,8 +10,6 @@ import pytest
 from fastmcp import FastMCP
 
 from hud import Agent, Environment, HudTask, Job, Task, Taskset
-from hud.agents.noop import NoopAgent
-from hud.agents.types import LLMConfig
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime
@@ -40,13 +38,8 @@ async def test_a_taskset_reports_one_job_and_enters_each_rollout_under_it(
     caplog.set_level(logging.INFO, logger="hud.eval.job")
     rows = [HudTask(env="checked", id="check", args={"n": n}) for n in (1, 2)]
 
-    class Sampling(Agent):
-        async def __call__(self, run: Run) -> None:
-            run.trace.content = "yes"
-
-    agent = Sampling(LLMConfig(model="claude-test"))
     job = await Taskset("pair", rows, taskset_id="ts-1").run(
-        agent, runtime=LocalRuntime(checked()), group=2
+        ScriptedAgent("yes"), runtime=LocalRuntime(checked()), group=2
     )
 
     (registered,) = reporting.requests("api", "POST", JOB_ENTER)
@@ -55,7 +48,7 @@ async def test_a_taskset_reports_one_job_and_enters_each_rollout_under_it(
     assert (registered.json["group"], registered.json["taskset_id"]) == (2, "ts-1")
     assert f"job: {reporting.url('web')}/jobs/{uuid.UUID(job.id)}" in caplog.messages
     assert set(entered) == {trace.trace_id for trace in job.traces}
-    assert {(e["job_id"], e["model"]) for e in entered.values()} == {(job.id, "claude-test")}
+    assert {e["job_id"] for e in entered.values()} == {job.id}
     assert sorted((e["task_slug"], e["group_id"]) for e in entered.values()) == sorted(
         (trace.slug, trace.group_id) for trace in job.traces
     )
@@ -73,15 +66,6 @@ async def test_a_rollout_given_a_job_reports_none_of_its_own(reporting: FakeServ
 
     (entered,) = reporting.bodies("api", "POST", TRACE_ENTER)
     assert (reporting.requests("api", "POST", JOB_ENTER), entered["job_id"]) == ([], job_id)
-
-
-async def test_an_agent_that_calls_no_model_enters_its_trace_without_one(
-    reporting: FakeServices,
-) -> None:
-    await rollout(HudTask(env="checked", id="check"), NoopAgent(), runtime=LocalRuntime(checked()))
-
-    (entered,) = reporting.bodies("api", "POST", TRACE_ENTER)
-    assert "model" not in entered
 
 
 async def test_runs_given_one_job_report_under_it_in_one_process_or_many(
