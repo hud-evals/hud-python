@@ -8,7 +8,6 @@ import http.client
 import ipaddress
 import json
 import logging
-import os
 import re
 import select
 import shutil
@@ -733,9 +732,9 @@ class Egress:
         self, path: Path, handler: type[socketserver.BaseRequestHandler]
     ) -> tuple[_UnixServer, Path]:
         with contextlib.suppress(FileNotFoundError):
-            os.unlink(path)
+            path.unlink()
         server = _UnixServer(str(path), handler)
-        os.chmod(path, 0o600)
+        path.chmod(0o600)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self._servers.append((server, path))
         return server, path
@@ -787,4 +786,4 @@ def _close(server: _UnixServer, path: Path) -> None:
     server.shutdown()
     server.server_close()
     with contextlib.suppress(FileNotFoundError):
-        os.unlink(path)
+        path.unlink()

@@ -102,10 +102,12 @@ per-file-target-version = { "hud/environment/process_guard.py" = "py311" }
 line-length = 100
 lint.select = [
     "BLE001",
+    "C4",
     "FBT",
     "N",
     "PGH004",
     "PLW0603",
+    "PTH",
     "TID251",
     "I",
     "F",

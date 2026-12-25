@@ -572,7 +572,7 @@ def remove_path(path: Path) -> None:
 def copy_path(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     if source.is_symlink():
-        target.symlink_to(os.readlink(source))
+        target.symlink_to(source.readlink())
     elif source.is_dir():
         shutil.copytree(source, target, symlinks=True)
     else:

@@ -543,7 +543,7 @@ class FileTracker:
     @staticmethod
     def _read_lines(path: str) -> tuple[str, ...] | None:
         try:
-            with open(path, encoding="utf-8", errors="strict") as f:
+            with Path(path).open(encoding="utf-8", errors="strict") as f:
                 return tuple(f.read().splitlines())
         except UnicodeDecodeError:
             return None
@@ -554,7 +554,7 @@ class FileTracker:
     def _hash_file(path: str, size: int) -> str:
         h = hashlib.sha256()
         try:
-            with open(path, "rb") as f:
+            with Path(path).open("rb") as f:
                 while chunk := f.read(65536):
                     h.update(chunk)
         except (PermissionError, OSError):

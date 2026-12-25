@@ -29,7 +29,7 @@ CAP_NET_ADMIN, CAP_NET_RAW, CAP_SYS_ADMIN = 12, 13, 21
 
 def traversable_tempdir() -> Path:
     parent = Path(tempfile.mkdtemp(dir="/tmp"))
-    os.chmod(parent, 0o755)
+    parent.chmod(0o755)
     return parent
 
 
@@ -46,7 +46,7 @@ def test_a_mount_refuses_an_option_its_kind_ignores(
 
 
 def namespace(kind: str) -> str:
-    return os.readlink(f"/proc/self/ns/{kind}")
+    return str(Path(f"/proc/self/ns/{kind}").readlink())
 
 
 @pytest.mark.parametrize(

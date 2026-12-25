@@ -99,7 +99,7 @@ class DirectoryState:
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
                 stream.write(updated.model_dump_json(indent=2) + "\n")
                 stream.flush()
-            os.replace(temporary, path)
+            Path(temporary).replace(path)
         finally:
             Path(temporary).unlink(missing_ok=True)
         return True

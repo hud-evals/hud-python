@@ -1289,7 +1289,7 @@ class Workspace:
             if win_argv and win_argv[0].lower() in ("cmd", "cmd.exe"):
                 win_argv = [
                     str(self.root / arg)
-                    if (arg.lower().endswith(".bat") and not os.path.isabs(arg))
+                    if (arg.lower().endswith(".bat") and not Path(arg).is_absolute())
                     else arg
                     for arg in win_argv
                 ]

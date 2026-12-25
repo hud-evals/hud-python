@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import signal
 import sys
 from typing import TYPE_CHECKING
@@ -47,6 +46,10 @@ def tree(tmp_path: Path) -> Path:
     for name, content in TREE.items():
         (root / name).write_text(content)
     return root
+
+
+def stopped(tree: Path) -> list[str]:
+    return [entry.name for entry in tree.glob("stopped-*")]
 
 
 async def announced_port(process: asyncio.subprocess.Process) -> int:
@@ -111,9 +114,7 @@ async def test_a_serving_process_announces_its_port_and_runs_shutdown_hooks_on_a
 
     assert hello["result"] == {}
     assert code == exit_code
-    assert [name for name in os.listdir(tree) if name.startswith("stopped-")] == [
-        f"stopped-{served_name}"
-    ]
+    assert stopped(tree) == [f"stopped-{served_name}"]
 
 
 async def test_initialize_hooks_finish_before_hello_and_shutdown_hooks_run_in_reverse() -> None:

@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import math
-import os
 import shutil
 import tomllib
 from dataclasses import dataclass
@@ -229,7 +228,7 @@ def _tree_hash(root: Path) -> str:
     for entry in sorted(root.rglob("*")):
         relative_path = entry.relative_to(root).as_posix().encode()
         if entry.is_symlink():
-            digest.update(relative_path + b"\0symlink\0" + os.readlink(entry).encode())
+            digest.update(relative_path + b"\0symlink\0" + bytes(entry.readlink()))
         elif entry.is_file():
             digest.update(relative_path + b"\0" + entry.read_bytes())
     return digest.hexdigest()[:16]

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -37,7 +36,7 @@ def placement(config: RuntimeConfig | None) -> dict[str, Any]:
 def file_tree(root: Path) -> dict[str, bytes | str]:
     return {
         entry.relative_to(root).as_posix(): (
-            f"-> {os.readlink(entry)}" if entry.is_symlink() else entry.read_bytes()
+            f"-> {entry.readlink()}" if entry.is_symlink() else entry.read_bytes()
         )
         for entry in sorted(root.rglob("*"))
         if entry.is_symlink() or entry.is_file()
@@ -64,7 +63,7 @@ def observed(row: Task) -> dict[str, Any]:
             and placement(verifier.runtime_config)
         },
         "links": {
-            entry.relative_to(root).as_posix(): os.readlink(entry)
+            entry.relative_to(root).as_posix(): str(entry.readlink())
             for entry in root.rglob("*")
             if entry.is_symlink()
         },
