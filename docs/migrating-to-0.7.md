@@ -181,6 +181,18 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `SyncPlan` | `hud`, `hud.eval`, `hud.eval.sync` | `hud.cli.tasksets` |
 | `HUDConsole` | `hud.utils.hud_console` | `hud.cli.hud_console`; flags go by name, `console.info("done", stderr=False)`, `select` takes a dictionary of labels to values, and `debug`, `logger=` and the shared `hud_console` are removed |
 
+## Settings
+
+Only the `hud` command reads the current directory's `.env` and `~/.hud/.env`, where `hud set` saves,
+and it takes only the names that start with `HUD_`.
+A script that imports `hud` reads the process environment alone, so without `HUD_API_KEY` there it
+runs signed out. Export the variables, or start with
+`uv run --env-file .env`.
+
+| 0.6 | 0.7 |
+|---|---|
+| `HUD_TELEMETRY_LOCAL_DIR` | `HUD_TRACE_DIR` |
+
 ## Python
 
 hud 0.7 needs Python 3.12 to 3.15; 0.6 keeps 3.11. An image that runs `hud serve` on Python 3.11 needs a

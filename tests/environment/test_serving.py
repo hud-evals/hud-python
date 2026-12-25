@@ -9,11 +9,16 @@ import pytest
 
 from hud import Environment, HudTask
 from hud.runtimes import LocalRuntime
+from hud.types import Runtime
 from hud.utils.process import inherit_environment
+from tests.conftest import write_files
 from tests.environment.conftest import wire
+from tests.fixtures.environments import published_shell
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests.conftest import HudEnv
 
 
 def declare(name: str) -> str:
@@ -33,6 +38,9 @@ TREE = {
     + "import asyncio\n"
     + '@env.template(id="stall")\nasync def stall():\n    yield "go"\n'
     + "    await asyncio.Event().wait()\n    yield 1.0\n",
+    "shell.py": declare("shell")
+    + 'env.workspace("box", track_files=False)\n'
+    + '@env.template(id="idle")\nasync def idle():\n    yield "go"\n    yield 1.0\n',
 }
 
 SERVER = [sys.executable, "-m", "hud.environment"]
@@ -115,6 +123,37 @@ async def test_a_serving_process_announces_its_port_and_runs_shutdown_hooks_on_a
     assert hello["result"] == {}
     assert code == exit_code
     assert stopped(tree) == [f"stopped-{served_name}"]
+
+
+async def test_hud_serve_keeps_saved_keys_out_of_the_agents_shell(
+    tree: Path, hud_env: HudEnv
+) -> None:
+    write_files(tree, {".env": "PROJECT_TOKEN=saved-in-the-project\n"})
+    write_files(hud_env.home / ".hud", {".env": "USER_TOKEN=saved-by-hud-set\n"})
+    process = await asyncio.create_subprocess_exec(
+        *HUD_SERVE,
+        "shell:env",
+        cwd=tree,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=inherit_environment({"NO_COLOR": "1"}),
+    )
+    task = HudTask(env="shell", id="idle")
+    try:
+        runtime = Runtime(f"tcp://127.0.0.1:{await announced_port(process)}")
+        async with (
+            task.session(runtime, "run") as session,
+            task.setup(session) as setup,
+            published_shell(setup).open() as shell,
+        ):
+            seen = await shell.run("env")
+    finally:
+        if process.returncode is None:
+            process.terminate()
+            await process.wait()
+
+    assert "PATH=" in str(seen.stdout)
+    assert "saved" not in str(seen.stdout)
 
 
 async def test_initialize_hooks_finish_before_hello_and_shutdown_hooks_run_in_reverse() -> None:

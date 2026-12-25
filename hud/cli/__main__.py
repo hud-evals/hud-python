@@ -30,6 +30,7 @@ from hud.cli.sync import sync_app
 from hud.cli.trace import trace_app
 from hud.utils.exceptions import HudDeprecationWarning
 from hud.utils.platform import PlatformClient
+from hud.utils.process import export_environment, inherit_environment
 from hud.version import __version__
 
 if TYPE_CHECKING:
@@ -253,6 +254,13 @@ def main() -> None:
         if hasattr(sys.stderr, "buffer"):
             sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
+    for path in (Path.cwd() / ".env", Path.home() / ".hud" / ".env"):
+        settings = {
+            name: value
+            for name, value in dotenv_values(path).items()
+            if name.startswith("HUD_") and value is not None
+        }
+        export_environment({**settings, **inherit_environment()})
     render_hud_warnings()
     notify_if_outdated(sys.argv)
 
@@ -273,14 +281,15 @@ app.add_typer(trace_app, name="trace")
 app.add_typer(models_app, name="models")
 app.command(
     name="set",
-    help="""Persist API keys or other variables for HUD to use by default.
+    help="""Save settings for the hud command to use by default.
 
     [not dim]Examples:
-        hud set ANTHROPIC_API_KEY=sk-... OPENAI_API_KEY=sk-...
-        hud set HUD_API_KEY=sk-... --json
+        hud set HUD_API_KEY=sk-...
+        hud set HUD_API_KEY=sk-... HUD_DEFAULT_PROJECT=research --json
 
     Values are stored in ~/.hud/.env and have the lowest precedence: the
-    process environment and a project .env override them.[/not dim]""",
+    process environment and a project .env override them. hud takes only names
+    that start with HUD_ from either file.[/not dim]""",
 )(set_command)
 app.command(
     help="""Show the HUD API, user, and team the configured API key acts as.
