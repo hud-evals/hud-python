@@ -172,14 +172,6 @@ class CLISettings(HudSettings):
     )
 
 
-def parse_key_value(item: str) -> tuple[str, str] | None:
-    key, sep, value = item.partition("=")
-    key = key.strip()
-    if not sep or not key:
-        return None
-    return key, value.strip()
-
-
 def set_env_values(values: dict[str, str]) -> Path:
     path = Path.home() / ".hud" / ".env"
     path.parent.mkdir(parents=True, exist_ok=True)

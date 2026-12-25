@@ -46,31 +46,37 @@ class AgentType(StrEnum):
             case AgentType.ORACLE:
                 name = "OracleAgent"
             case AgentType.GEMINI:
-                raise ValueError(_NO_GEMINI_AGENT)
+                raise ValueError(
+                    "agent type 'gemini' has no agent in this hud release; the Gemini CLI agent "
+                    "it will run is not available yet"
+                )
         return cast("type[Agent]", __getattr__(name))
 
 
-_NO_GEMINI_AGENT = (
-    "agent type 'gemini' has no agent in this hud release; the Gemini CLI agent it will run "
-    "is not available yet"
-)
+RUNNABLE_AGENTS = tuple(kind for kind in AgentType if kind is not AgentType.GEMINI)
+
+
+def resolve_agent(name: str) -> tuple[AgentType, str | None]:
+    """The agent type ``name`` stands for, and its model when ``name`` is a gateway model."""
+    if name in {*AgentType}:
+        return AgentType(name), None
+    entry = resolve_gateway_model(name)
+    if entry.sdk_agent_type is None:
+        raise ValueError(f"model {entry.model_name!r} has no agent that runs it")
+    return AgentType(entry.sdk_agent_type), entry.model_name
 
 
 def create_agent(model: str, **kwargs: Any) -> ClaudeCLIAgent | CodexCLIAgent | PiAgent:
     """Create an agent routed through the HUD gateway; requires ``HUD_API_KEY``."""
     PlatformClient.from_settings().require_key()
-
-    if model in {member.value for member in AgentType}:
-        agent_type = AgentType(model)
-        if not agent_type.calls_model:
-            raise ValueError(
-                f"agent type {model!r} calls no model, so it has no gateway route; "
-                f"construct {agent_type.cls.__name__}() instead"
-            )
-    else:
-        entry = resolve_gateway_model(model)
-        agent_type = AgentType(entry.sdk_agent_type)
-        kwargs.setdefault("model", entry.model_name)
+    agent_type, model_name = resolve_agent(model)
+    if not agent_type.calls_model:
+        raise ValueError(
+            f"agent type {model!r} calls no model, so it has no gateway route; "
+            f"construct {agent_type.cls.__name__}() instead"
+        )
+    if model_name:
+        kwargs.setdefault("model", model_name)
     kwargs["gateway"] = True
     kind = agent_type.cls
     return cast("ClaudeCLIAgent | CodexCLIAgent | PiAgent", kind(kind.config_cls(**kwargs)))

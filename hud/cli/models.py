@@ -27,7 +27,7 @@ models_app = CLI(
     "list",
     help="""List models available through the HUD inference gateway.
 
-    These are the models create_agent and hud eval resolve names against.
+    These are the models hud eval and python -m hud.eval resolve names against.
 
     [not dim]Examples:
         hud models list

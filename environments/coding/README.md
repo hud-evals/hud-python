@@ -11,9 +11,9 @@ baselines and reference fixes are included in `flask.bundle`; `tasks.py` contain
 test patches, test commands, and expected results.
 
 ```bash
-uv sync
-hud set HUD_API_KEY=your-key-here
-hud eval tasks.py claude --task-ids flask-4992,flask-5063 -y --runtime local
+uv sync --upgrade-package hud
+export HUD_API_KEY=your-key-here
+uv run python -m hud.eval tasks.py claude --task-ids flask-4992,flask-5063
 ```
 
 ## Adapt the environment

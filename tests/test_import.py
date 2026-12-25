@@ -32,7 +32,10 @@ def test_the_package_imports_where_unix_sockets_do_not_exist() -> None:
 
 
 def test_the_sdk_imports_without_the_cli() -> None:
-    loaded = "import sys, hud; print([m for m in ('typer', 'hud.cli') if m in sys.modules])"
+    loaded = (
+        "import sys, hud, hud.environment.__main__, hud.eval.__main__; "
+        "print([m for m in ('typer', 'hud.cli') if m in sys.modules])"
+    )
 
     result = subprocess.run(
         [sys.executable, "-c", loaded], capture_output=True, text=True, timeout=120

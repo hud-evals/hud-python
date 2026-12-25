@@ -7,7 +7,8 @@ without reading this code.
 
 ```bash
 uv sync
-hud eval tasks.py claude --runtime local -y
+export HUD_API_KEY=your-key-here
+uv run python -m hud.eval tasks.py claude
 ```
 
 `env.py` defines one `review_files` template: it stages the referenced data

@@ -31,8 +31,8 @@ pip install hud
 Get your API key at [hud.ai/project/api-keys](https://hud.ai/project/api-keys) and set it:
 
 ```bash
-hud set HUD_API_KEY=your-key-here
-# or: export HUD_API_KEY=your-key-here
+hud set HUD_API_KEY=your-key-here     # for the hud command
+export HUD_API_KEY=your-key-here      # for Python and local runs
 ```
 
 Then start from the coding environment, or choose another example environment:
