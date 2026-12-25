@@ -88,14 +88,14 @@ train = [
 
 [dependency-groups]
 dev = [
-    "ruff==0.17.6",
+    "ruff==0.17.8",
     "pytest>=8.1.1",
     "pytest-asyncio",
     "pytest-xdist",
     "pytest-split",
     "pytest-timeout",
     "dirty-equals",
-    "ty==0.0.107",
+    "ty==0.0.115",
 ]
 
 [tool.uv]
