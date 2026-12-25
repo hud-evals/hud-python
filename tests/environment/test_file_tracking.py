@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import uuid
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -28,7 +29,7 @@ def tracked(root: Path) -> Environment:
 @asynccontextmanager
 async def tracking(url: str) -> AsyncGenerator[Wire]:
     async with wire(url) as peer:
-        hello = await peer.call("hello")
+        hello = await peer.call("hello", {"run_id": uuid.uuid4().hex})
         assert "result" in hello, hello
         yield peer
 

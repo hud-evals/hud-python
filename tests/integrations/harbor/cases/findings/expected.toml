@@ -19,7 +19,7 @@ findings = [
   ["main-build-escape", "harbor.invalid.compose_project_path"],
   ["main-build-escape", "harbor.invalid.compose_main_build_escape"],
   ["main-build-escape", "harbor.invalid.missing_compose_main_dockerfile"],
-  ["main-build-path-type", "harbor.invalid.compose_main_build_path"],
+  ["main-build-path-type", "harbor.invalid.compose"],
   ["mcp-servers", "harbor.invalid.duplicate_mcp_name"],
   ["mcp-servers", "harbor.invalid.reserved_mcp_name"],
   ["mcp-servers", "harbor.invalid.reserved_mcp_name"],

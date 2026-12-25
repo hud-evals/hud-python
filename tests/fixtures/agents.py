@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from hud.agents.base import Agent
+from hud import Agent
 
 if TYPE_CHECKING:
     from hud import Run

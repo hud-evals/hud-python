@@ -41,3 +41,9 @@ name = "no reward file"
 reward = 0.0
 error = "Harbor verifier did not write a numeric reward"
 runtime.env_vars = { REWARD_SHAPE = "none" }
+
+[[case]]
+name = "named rewards without a reward"
+graded = false
+error = "reward.json has no 'reward', only ['correctness', 'quality']"
+runtime.env_vars = { REWARD_SHAPE = "json-named" }

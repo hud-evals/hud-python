@@ -1,17 +1,21 @@
 from __future__ import annotations
 
-from .environment.env import Environment, Setup
+from .environment.env import Environment
+from .environment.task import HudTask
 from .eval.job import Job
-from .eval.run import Run
-from .eval.task import Task
+from .eval.run import rollout
 from .eval.taskset import Taskset
-from .graders.base import Grade
-from .types import Trace
+from .types.agent import Agent, Run
+from .types.grade import Grade
+from .types.task import Setup, Task
+from .types.trace import Trace
 from .version import __version__
 
 __all__ = [
+    "Agent",
     "Environment",
     "Grade",
+    "HudTask",
     "Job",
     "Run",
     "Setup",
@@ -19,4 +23,5 @@ __all__ = [
     "Taskset",
     "Trace",
     "__version__",
+    "rollout",
 ]

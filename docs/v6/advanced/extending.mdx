@@ -23,33 +23,40 @@ the prompt and the capabilities it needs. Do your work and write the answer to `
 (graded on exit):
 
 ```python harness.py
-from hud import Run
-from hud.agents import Agent
-from hud.capabilities import Capability, MCPClient, SSHClient
+from hud import Agent, Run
+from hud.capabilities import MCP, SSH
 
 class MyHarness(Agent):
     async def __call__(
         self,
         run: Run,
         prompt: str,                               # the task's one user text turn
-        shell: Capability[SSHClient],              # exactly one ssh capability
-        tools: list[Capability[MCPClient]],        # every MCP server, possibly none
+        shell: SSH,                                # exactly one ssh capability
+        tools: list[MCP],                          # every MCP server, possibly none
     ) -> None:
-        async with SSHClient.open(shell) as ssh:
+        async with shell.open() as ssh:
             ...                                    # drive your framework with prompt and ssh
         run.record(...)                            # stream steps to the platform live (optional)
         run.trace.content = "the final answer"
 ```
 
-The rollout reads these annotations when the run starts, so every type they name other than `Run`
-must be imported at runtime in the agent's module, not only under `if TYPE_CHECKING:`.
+`rollout` and `Taskset.run` read these annotations before they start anything, and one that is not in
+the tables below raises a `TypeError`. Every type they name other than `Run` must be imported at
+runtime in the agent's module, not only under `if TYPE_CHECKING:`.
 
 The rollout supplies those arguments before `__call__`. A task that cannot - no `ssh`
 capability, two of them, or a prompt the agent cannot take - ends as an error naming the agent and
 what it was missing, and the agent never runs. An agent keeps no per-run
 state - everything comes from its arguments - so one instance drives many concurrent rollouts.
-Every agent carries an `AgentConfig` (`agent.config`, e.g. `timeout_seconds`); if you override
-`__init__`, call `super().__init__()` (or pass your own config).
+Every agent carries a config (`agent.config`). The default, `AgentConfig`, takes any setting. Subclass
+it to name your own, with `extra="forbid"` to refuse the rest, and name it in the base:
+`class MyHarness(Agent[MyConfig])`. A task can set any of these too, and an agent whose config has
+`extra="forbid"` refuses a task that sets something else before anything runs.
+
+An agent that calls a language model subclasses `Agent[LLMConfig]` and follows `model`, `gateway` and
+`system_prompt`: the prompt's `text` goes after the agent's own prompt, or in its place when `replace`
+is true. Raise a `ValueError` for a setting your agent cannot honor. If you override `__init__`, call
+`super().__init__()` (or pass your own config).
 
 ### The Run you drive
 
@@ -62,16 +69,15 @@ The prompt and capabilities arrive as arguments; the `run` holds the rest.
 | `str` | the text of the task's one user text turn | one with an image, a resource, an assistant turn, or several turns |
 | `list[PromptMessage]` (`hud.types`) | the turns; a string task is one user text turn | none |
 
-**Take capabilities** - a parameter typed `Capability[Client]` receives the capability that client's
-protocol names: `Capability[SSHClient]` exactly one, `Capability[SSHClient] | None` at most one,
-`list[Capability[SSHClient]]` every one the environment publishes. The SDK ships `SSHClient`,
-`MCPClient` and `RFBClient`. Each capability's `url` is where your process reaches it; `env_url`
-is where code running inside the environment does.
+**Take capabilities** - a parameter typed by a protocol receives the environment's capability of that
+protocol: `SSH` exactly one, `list[SSH]` every one the environment publishes, possibly none.
+`hud.capabilities` has `SSH`, `MCP` and `RFB`. Each capability's `url` is where your process reaches it; `env_url` is where code running inside the
+environment does.
 
 | Call | Description |
 |------|-------------|
-| `async with SSHClient.open(cap) as ssh:` | A connected client for the capability, closed on exit. |
-| `cap.url` | The wire address to hand to an external SDK that connects itself. |
+| `async with shell.open() as ssh:` | A connected client for the capability, closed on exit. |
+| `str(cap.url)` | The wire address to hand to an external SDK that connects itself. |
 
 When `__call__` returns, your access ends: the routes to the environment are cut before grading.
 
@@ -82,33 +88,38 @@ When `__call__` returns, your access ends: the routes to the environment are cut
 | `run.record(step)` | Append a step and stream it to the platform live (step types in [Types](/v6/reference/types)). |
 | `run.trace.content = ...` | Set the final answer, graded when the run ends. |
 
-Record the step family that matches what happened - `AgentStep` (a model turn), `ToolStep` (a tool
-round-trip), or `SubagentStep` (a nested rollout); see [Types](/v6/reference/types).
+Record the step family that matches what happened - `AgentStep` (a model turn) or `ToolStep` (a tool
+round-trip), both from `hud.agents.types`, or a `Step` of your own; see [Types](/v6/reference/types).
 
 ### A client for your own protocol
 
-The SDK has clients for `ssh`, `mcp` and `rfb`. Any other protocol is published the same way - a
-plain `Capability(name="sim", protocol="sim", url=...)` - and has a client of its own, which is how
-an agent names it: subclass `CapabilityClient` with that `protocol`, then take
-`sim: Capability[SimClient]` and open it with `SimClient.open(sim)`.
+The SDK has clients for `ssh`, `mcp` and `rfb`. Any other protocol is a `Capability` subclass with the
+protocol's name and fields. An environment publishes `Sim(name="sim", url=..., seed=7)`, and an agent
+takes `sim: Sim`. Give it an `open` when agents need a client:
 
 ```python
-from typing import ClassVar, Self
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Literal
 
-from hud.capabilities import Capability, CapabilityClient
+from hud.types import Capability
 
-class SimClient(CapabilityClient):
-    protocol: ClassVar[str] = "sim"
+class Sim(Capability):
+    protocol: Literal["sim"] = "sim"
+    seed: int = 0
 
-    @classmethod
-    async def connect(cls, cap: Capability) -> Self: ...
-
-    async def close(self) -> None: ...
+    @asynccontextmanager
+    async def open(self) -> AsyncGenerator[SimClient]:
+        client = await SimClient.connect(*self.address, seed=self.seed)
+        try:
+            yield client
+        finally:
+            await client.close()
 ```
 
 The [browser-use cookbook](https://github.com/hud-evals/hud-python/tree/main/cookbooks/browser-use)
-does this for `cdp`: its client opens the capability as a browser-use `Browser`, which drives the
-browser over its own CDP client.
+does this for `cdp`: its `open` returns a browser-use `Browser`, which drives the browser over its own
+CDP client.
 
 A protocol id is a bare name. Version the protocol in its own handshake, not in the id.
 
@@ -141,7 +152,7 @@ a shell **and** a browser declares both:
 
 ```python env.py
 from hud import Environment
-from hud.capabilities import Capability
+from hud.types import Capability
 
 env = Environment(
     name="full-stack",
@@ -221,7 +232,7 @@ each task a stable `slug` so it's identifiable on the platform:
 
 ```python tasks.py
 v = fix_bug(difficulty=3)
-v.slug = "fix-bug-3"
+v = v.model_copy(update={"slug": "fix-bug-3"})
 ```
 
 ### Group rollouts for variance
@@ -230,9 +241,11 @@ To measure variance (or feed training), run each task several times. `group` rep
 group:
 
 ```python run.py
+from hud.runtimes import LocalRuntime
+
 taskset = Taskset("bugs", [fix_bug(difficulty=d) for d in range(1, 6)])
-job = await taskset.run(agent, group=8, max_concurrent=10)
-rewards = [trace.reward for trace in job.traces]
+job = await taskset.run(agent, runtime=LocalRuntime(env), group=8, max_concurrent=10)
+rewards = [trace.reward for trace in job.traces if trace.reward is not None]
 ```
 
 ### Route tasks to different hosts
@@ -260,15 +273,17 @@ Calling an `@env.template` mints a task; running it drives a fresh rollout whose
 result. Wrap that in a function and return the agent's answer:
 
 ```python subagents.py
+from hud import rollout
 from hud.agents import create_agent
-from tasks import investigate   # an @env.template you defined
+from hud.runtimes import LocalRuntime
+from tasks import env, investigate   # the environment and an @env.template you defined
 
 _specialist = create_agent("claude-haiku-4-5")   # one stateless instance drives every call
 
 async def investigate_issue(issue_id: str) -> str:
     """Investigate an issue and return the root-cause findings."""
-    job = await investigate(issue_id=issue_id).run(_specialist)
-    return job.traces[0].content or ""
+    trace = await rollout(investigate(issue_id=issue_id), _specialist, runtime=LocalRuntime(env))
+    return trace.content or ""
 ```
 
 The function's signature and docstring are all an MCP server needs to build the tool schema:
@@ -293,11 +308,11 @@ opens it sees `investigate_issue` as a callable tool:
 
 ```python env.py
 from hud import Environment
-from hud.capabilities import Capability
+from hud.capabilities import MCP
 
 env = Environment(
     name="orchestrator",
-    capabilities=[Capability.mcp(name="specialists", url="http://127.0.0.1:8080/mcp")],
+    capabilities=[MCP(name="specialists", url="http://127.0.0.1:8080/mcp")],
 )
 ```
 

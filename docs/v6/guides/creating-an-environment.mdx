@@ -133,8 +133,7 @@ choice: an `@env.initialize` hook starts it, waits for it to bind, then publishe
 async def _start():
     asyncio.create_task(server.run_http_async(host="127.0.0.1", port=8040))   # 1. start the server
     await asyncio.sleep(0.2)                                                   # 2. let it bind
-    env.add_capability(Capability.mcp(name="tools",                           # 3. publish its address
-                                      url="http://127.0.0.1:8040/mcp"))
+    env.add_capability(MCP(name="tools", url="http://127.0.0.1:8040/mcp"))     # 3. publish its address
 ```
 
 Other protocols - a browser over `cdp`, a full desktop over `rfb` - attach the same way.

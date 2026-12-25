@@ -1,29 +1,34 @@
 import asyncio
-import base64
 import contextlib
 import logging
+import re
 import secrets
 import shlex
+import subprocess
 from abc import abstractmethod
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar, Literal, cast, final
 
 import asyncssh
 from pydantic import Field, field_validator
 from pydantic_core import PydanticUseDefault
+from typing_extensions import TypeVar
 
-from hud.agents.base import Agent, ConfigT_co
-from hud.capabilities import Capability, Connection, MCPClient, RFBClient, SSHClient
-from hud.eval.run import Run
+from hud.agents.types import CLIConfig
+from hud.capabilities import MCP, RFB, SSH, Connection, SSHClient
+from hud.capabilities.ssh import powershell, powershell_quote
 from hud.settings import HudSettings
 from hud.telemetry.context import get_trace_headers
+from hud.types.agent import Agent, Run
 from hud.utils.platform import PlatformClient
+
+CLIConfigT_co = TypeVar("CLIConfigT_co", bound=CLIConfig, covariant=True, default=CLIConfig)
 
 logger = logging.getLogger(__name__)
 
-WINDOWS_SHELLS = ("cmd", "powershell")
 PROCESS_CLOSE_TIMEOUT_S = 5.0
+MCP_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 @final
@@ -72,15 +77,16 @@ class ModelEndpoint:
 @final
 @dataclass(frozen=True, slots=True)
 class CLILaunch:
-    """One CLI run: its command, its stdin, and how its JSON-lines output becomes trace steps."""
+    """One CLI run: what it runs, its stdin, and how its JSON-lines output becomes trace steps."""
 
-    command: str
-    stdin: str | None
+    argv: list[str]
+    env: dict[str, str]
+    stdin: str
     consume: Callable[[str], None]
     finish: Callable[[int, str], None]
 
 
-class CLIAgent(Agent[ConfigT_co]):
+class CLIAgent(Agent[CLIConfigT_co]):
     """Runs a coding CLI in the environment's workspace; each CLI supplies its ``launch``."""
 
     provider: ClassVar[Literal["anthropic", "openai"]]
@@ -91,16 +97,15 @@ class CLIAgent(Agent[ConfigT_co]):
         self,
         run: Run,
         prompt: str,
-        shell: Capability[SSHClient],
-        tools: list[Capability[MCPClient]],
-        screens: list[Capability[RFBClient]],
+        shell: SSH,
+        tools: list[MCP],
+        screens: list[RFB],
     ) -> None:
         endpoint = resolve_model_endpoint(shell, self.provider, gateway=self.config.gateway)
         connection = endpoint.connection if endpoint is not None else None
-        kind = shell.params.get("shell", "bash")
-        async with SSHClient.open(shell) as ssh, contextlib.AsyncExitStack() as cleanup:
+        async with shell.open() as ssh, contextlib.AsyncExitStack() as cleanup:
             executable = await resolve_executable(ssh, self.executable, self.managed_paths)
-            if connection is not None and kind not in WINDOWS_SHELLS:
+            if connection is not None and not ssh.is_windows:
                 head = await ssh.run(
                     f"head -c 2 -- {shlex.quote(executable)}", check=True, encoding=None
                 )
@@ -110,21 +115,20 @@ class CLIAgent(Agent[ConfigT_co]):
                         f"connection only reaches the launched process; put the native "
                         f"{self.executable} binary on PATH or provide the managed runtime bundle"
                     )
-            windows = kind in WINDOWS_SHELLS
             make = (
                 powershell(
                     "(New-Item -ItemType Directory -Path (Join-Path "
                     "([System.IO.Path]::GetTempPath()) "
                     "([System.IO.Path]::GetRandomFileName()))).FullName"
                 )
-                if windows
+                if ssh.is_windows
                 else "mktemp -d"
             )
             made = await ssh.run(make, check=True, encoding=None)
             run_dir = cast("bytes", made.stdout).decode().strip()
             remove = (
                 powershell(f"Remove-Item -Recurse -Force -LiteralPath {powershell_quote(run_dir)}")
-                if windows
+                if ssh.is_windows
                 else f"rm -rf -- {shlex.quote(run_dir)}"
             )
             cleanup.push_async_callback(ssh.run, remove, check=True)
@@ -138,12 +142,17 @@ class CLIAgent(Agent[ConfigT_co]):
                 tools=tools,
                 screens=screens,
             ) as cli:
-                logger.info("SSH exec %s CLI (%d chars)", self.executable, len(cli.command))
+                taken = {name.casefold() for name in cli.env}
+                if clash := sorted(name for name in self.config.env if name.casefold() in taken):
+                    raise ValueError(f"the agent sets {', '.join(clash)} itself")
+                stdin_path = f"{run_dir}/stdin"
+                await ssh.write_text(stdin_path, cli.stdin)
+                command = cli_command(ssh, cli.argv, {**cli.env, **self.config.env}, stdin_path)
+                logger.info("SSH exec %s CLI (%d chars)", self.executable, len(command))
                 returncode, stderr = await run_jsonl(
                     ssh,
-                    cli.command,
+                    command,
                     cli.consume,
-                    input_text=cli.stdin,
                     connections=(connection,) if connection is not None else (),
                 )
         logger.info("exit=%s stderr=%d", returncode, len(stderr))
@@ -159,14 +168,14 @@ class CLIAgent(Agent[ConfigT_co]):
         endpoint: ModelEndpoint | None,
         run_dir: str,
         prompt: str,
-        tools: list[Capability[MCPClient]],
-        screens: list[Capability[RFBClient]],
+        tools: list[MCP],
+        screens: list[RFB],
     ) -> contextlib.AbstractAsyncContextManager[CLILaunch]:
         """This CLI's run for one rollout, its files in place for the block."""
 
 
 def resolve_model_endpoint(
-    shell: Capability[SSHClient],
+    shell: SSH,
     provider: Literal["anthropic", "openai"],
     *,
     gateway: bool,
@@ -177,7 +186,7 @@ def resolve_model_endpoint(
     platform = PlatformClient.from_settings()
     if gateway or (not own and platform.api_key):
         key = platform.require_key()
-        if shell.params.get("process_connections"):
+        if shell.process_connections:
             connection = Connection(
                 name="inference",
                 capability=shell.name,
@@ -199,7 +208,7 @@ def resolve_model_endpoint(
         endpoint = ModelEndpoint(url=url[provider], key=own, headers={}, gateway=False)
     else:
         return None
-    if shell.params.get("isolation") != "none":
+    if shell.isolation != "none":
         raise RuntimeError(
             f"the {shell.name!r} workspace is sandboxed, so it isn't given the agent's model "
             "key: give the workspace its own network (network=False or allowed_hosts) on a "
@@ -215,7 +224,7 @@ async def resolve_executable(
     managed_paths: dict[str, str],
 ) -> str:
     """Resolve a CLI against the live SSH target: its runtime-bundle path, else its PATH."""
-    if ssh.capability.params.get("shell", "bash") in WINDOWS_SHELLS:
+    if ssh.is_windows:
         result = await ssh.run(
             powershell("[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture"),
             check=True,
@@ -271,13 +280,25 @@ def _normalize_arch(value: str) -> str:
     return normalized
 
 
-def powershell_quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
-def powershell(script: str) -> str:
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    return f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"
+def cli_command(
+    ssh: SSHClient, argv: Sequence[str], env: Mapping[str, str], stdin_path: str
+) -> str:
+    """The line that runs ``argv`` on the file at ``stdin_path``, for its exit status."""
+    if ssh.is_windows:
+        executable, *args = argv
+        variables = {**env, "ARGV": subprocess.list2cmdline(args)}
+        statements = [
+            *(f"$env:{name}={powershell_quote(value)}" for name, value in variables.items()),
+            f"Get-Content -Raw -Encoding UTF8 -LiteralPath {powershell_quote(stdin_path)} | "
+            f"& {powershell_quote(executable)} --% %ARGV%",
+            "exit $LASTEXITCODE",
+        ]
+        return powershell("\n".join(statements))
+    assignments = " ".join(f"{name}={shlex.quote(value)}" for name, value in env.items())
+    return (
+        f'export PATH="$HOME/.local/bin:$PATH"; '
+        f"exec env {assignments} {shlex.join(argv)} < {shlex.quote(stdin_path)}"
+    )
 
 
 async def run_jsonl(
@@ -285,16 +306,11 @@ async def run_jsonl(
     command: str,
     consume: Callable[[str], None],
     *,
-    input_text: str | None = None,
     connections: Sequence[Connection] = (),
 ) -> tuple[int, str]:
     process = await ssh.create_process(command, connections=connections)
     stderr_task = asyncio.create_task(process.stderr.read())
     try:
-        if input_text is not None:
-            process.stdin.write(input_text.encode())
-            await process.stdin.drain()
-            process.stdin.write_eof()
         while line := await process.stdout.readline():
             consume(line.decode(errors="replace"))
         await process.wait_closed()

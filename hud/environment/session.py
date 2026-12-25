@@ -4,17 +4,17 @@ import asyncio
 import contextlib
 import inspect
 import logging
-import secrets
-from typing import TYPE_CHECKING, Any, final
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, final
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from hud.graders.base import Grade
-from hud.runtime.sessions import session_dir
-from hud.types import Observation
-from hud.utils.time import now_iso
+from hud.types.grade import Grade
+from hud.types.runtime import SESSION_STATE_ROOT
+from hud.types.task import Setup
+from hud.types.trace import Observation
 
-from .env import Answer, Setup, current_session_id
 from .wire import HudProtocolError, validation_problems
 
 if TYPE_CHECKING:
@@ -24,21 +24,31 @@ if TYPE_CHECKING:
     )
     from pathlib import PurePosixPath
 
-    from hud.capabilities.base import Capability
+    from hud.types.capability import Capability
 
     from .env import Environment, TaskTemplate
 
 
 LOGGER = logging.getLogger("hud.environment.session")
 
+T = TypeVar("T")
 
-def session_state_dir(session_id: str | None = None) -> PurePosixPath:
-    """A session's state directory in its host; by default the one whose task code runs."""
+current_session_id: ContextVar[str | None] = ContextVar("hud_current_session_id", default=None)
+
+
+class Answer(BaseModel, Generic[T]):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    content: T = Field(description="The parsed structured answer")
+    raw: str = Field(default="", description="Original answer string before parsing")
+
+
+def session_state_dir() -> PurePosixPath:
+    """The state directory of the session whose task code is running."""
+    session_id = current_session_id.get()
     if session_id is None:
-        session_id = current_session_id.get()
-        if session_id is None:
-            raise RuntimeError("session_state_dir() names the current session only in task code")
-    return session_dir(session_id)
+        raise RuntimeError("session_state_dir() names the current session only in task code")
+    return SESSION_STATE_ROOT / session_id
 
 
 def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:
@@ -58,9 +68,9 @@ def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]
 
 @final
 class Session:
-    def __init__(self, env: Environment) -> None:
+    def __init__(self, env: Environment, session_id: str) -> None:
         self.env = env
-        self.session_id = "sess-" + secrets.token_hex(4)
+        self.session_id = session_id
         self._held: tuple[TaskTemplate[Any], AsyncGenerator[Any, Any], Setup] | None = None
         self._opened: set[tuple[str, str]] = set()
         self._dropped: set[tuple[str, str]] = set()
@@ -126,9 +136,7 @@ class Session:
             try:
                 evaluation = await gen.asend(answer)
             except StopAsyncIteration:
-                evaluation = Grade(
-                    content=f"task {task.id!r} ended without yielding a reward", is_error=True
-                )
+                raise ValueError(f"task {task.id!r} ended without yielding a reward") from None
             finally:
                 await self._teardown(gen)
         if isinstance(evaluation, (int, float)):
@@ -147,7 +155,7 @@ class Session:
                 if key in self._dropped:
                     continue
                 call = "open" if key not in self._opened else "close" if final else "poll"
-                started_at = now_iso()
+                started_at = datetime.now(UTC)
                 try:
                     source = self.env.observer(capability.name, name)
                     records = await asyncio.to_thread(source, call)

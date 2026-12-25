@@ -9,15 +9,15 @@ from typing import TYPE_CHECKING
 import pytest
 from fastmcp import FastMCP
 
-from hud import Environment, Job, Task, Taskset
-from hud.agents.base import Agent
+from hud import Agent, Environment, HudTask, Job, Task, Taskset
 from hud.agents.noop import NoopAgent
-from hud.agents.types import AgentConfig
+from hud.agents.types import LLMConfig
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
-from hud.runtime import LocalRuntime, Runtime
+from hud.runtimes import LocalRuntime
 from hud.telemetry import flush
 from hud.telemetry.context import set_trace_context
+from hud.types import Runtime
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import checked
@@ -38,13 +38,13 @@ async def test_a_taskset_reports_one_job_and_enters_each_rollout_under_it(
     reporting: FakeServices, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, logger="hud.eval.job")
-    rows = [Task(env="checked", id="check", args={"n": n}) for n in (1, 2)]
+    rows = [HudTask(env="checked", id="check", args={"n": n}) for n in (1, 2)]
 
     class Sampling(Agent):
         async def __call__(self, run: Run) -> None:
             run.trace.content = "yes"
 
-    agent = Sampling(AgentConfig(model="claude-test"))
+    agent = Sampling(LLMConfig(model="claude-test"))
     job = await Taskset("pair", rows, taskset_id="ts-1").run(
         agent, runtime=LocalRuntime(checked()), group=2
     )
@@ -65,7 +65,7 @@ async def test_a_rollout_given_a_job_reports_none_of_its_own(reporting: FakeServ
     job_id = "a" * 32
 
     await rollout(
-        Task(env="checked", id="check"),
+        HudTask(env="checked", id="check"),
         ScriptedAgent("yes"),
         runtime=LocalRuntime(checked()),
         job_id=job_id,
@@ -78,7 +78,7 @@ async def test_a_rollout_given_a_job_reports_none_of_its_own(reporting: FakeServ
 async def test_an_agent_that_calls_no_model_enters_its_trace_without_one(
     reporting: FakeServices,
 ) -> None:
-    await rollout(Task(env="checked", id="check"), NoopAgent(), runtime=LocalRuntime(checked()))
+    await rollout(HudTask(env="checked", id="check"), NoopAgent(), runtime=LocalRuntime(checked()))
 
     (entered,) = reporting.bodies("api", "POST", TRACE_ENTER)
     assert "model" not in entered
@@ -91,8 +91,9 @@ async def test_runs_given_one_job_report_under_it_in_one_process_or_many(
     first = Job(name="forge", id=known, group=2)
     second = Job(name="forge", id=known, group=2)
 
+    row = HudTask(env="checked", id="check")
     for job in (first, first, second):
-        await Task(env="checked", id="check").run(
+        await Taskset(row.slug, [row]).run(
             ScriptedAgent("yes"), runtime=LocalRuntime(checked()), job=job
         )
 
@@ -126,7 +127,7 @@ async def test_a_graded_rollout_reports_its_reward_evaluation_and_metadata(
             run.trace.content = "x"
             run.trace.extra["turns"] = 3
 
-    await check().run(Annotating())
+    await rollout(check(), Annotating(), runtime=LocalRuntime(env))
 
     (exited,) = reporting.bodies("api", "POST", TRACE_EXIT)
     assert (exited["status"], exited["reward"], exited["metadata"]["turns"]) == (
@@ -160,7 +161,9 @@ async def test_a_rollout_whose_agent_raised_reports_its_error_beside_its_grade(
             run.trace.content = "yes"
             raise RuntimeError("agent exploded")
 
-    await Task(env="checked", id="check").run(RaisesAfter(), runtime=LocalRuntime(checked()))
+    await rollout(
+        HudTask(env="checked", id="check"), RaisesAfter(), runtime=LocalRuntime(checked())
+    )
 
     (exited,) = reporting.bodies("api", "POST", TRACE_EXIT)
     assert (exited["status"], exited["reward"], exited["error"]) == (
@@ -178,11 +181,11 @@ async def test_a_rollout_that_never_launched_reports_where_it_failed(
         raise RuntimeError("no host")
         yield Runtime("tcp://127.0.0.1:1")
 
-    await rollout(Task(env="checked", id="check"), ScriptedAgent("yes"), runtime=unavailable)
+    await rollout(HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=unavailable)
 
     (exited,) = reporting.bodies("api", "POST", TRACE_EXIT)
-    assert (exited["status"], exited["reward"]) == ("error", 0.0)
-    assert "evaluation_result" not in exited
+    assert exited["status"] == "error"
+    assert not exited.keys() & {"reward", "evaluation_result"}
     assert exited["error"].startswith("[provisioning] ")
     assert "no host" in exited["error"]
 
@@ -196,7 +199,7 @@ async def test_a_cancelled_rollout_still_closes_its_trace(reporting: FakeService
             await asyncio.Event().wait()
 
     running = asyncio.create_task(
-        Task(env="checked", id="check").run(Waits(), runtime=LocalRuntime(checked()))
+        rollout(HudTask(env="checked", id="check"), Waits(), runtime=LocalRuntime(checked()))
     )
     await started.wait()
     running.cancel()
@@ -217,11 +220,11 @@ async def test_nothing_is_reported_unless_telemetry_is_on_with_a_key(
 ) -> None:
     hud_env.set(**variables)
 
-    job = await Task(env="checked", id="check").run(
-        ScriptedAgent("yes"), runtime=LocalRuntime(checked())
+    trace = await rollout(
+        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=LocalRuntime(checked())
     )
 
-    assert (job.reward, reporting.requests()) == (1.0, [])
+    assert (trace.reward, reporting.requests()) == (1.0, [])
 
 
 TRACE_ID = "b" * 32
@@ -265,7 +268,7 @@ async def test_the_trace_record_names_the_parent_trace(
 ) -> None:
     async def start() -> None:
         await rollout(
-            Task(env="checked", id="check"),
+            HudTask(env="checked", id="check"),
             ScriptedAgent("yes"),
             runtime=LocalRuntime(checked()),
             trace_id=TRACE_ID,

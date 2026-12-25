@@ -2,35 +2,26 @@ from __future__ import annotations
 
 import json
 import logging
-import re
-import shlex
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from typing_extensions import override
 
-from hud.agents.cli import (
-    WINDOWS_SHELLS,
-    CLIAgent,
-    CLILaunch,
-    ModelEndpoint,
-    powershell,
-    powershell_quote,
-)
+from hud.agents.cli import MCP_SERVER_NAME, CLIAgent, CLILaunch, ModelEndpoint
 from hud.agents.types import AgentStep, CodexCLIConfig, ToolStep
 from hud.telemetry.context import get_trace_headers
-from hud.types import Step, TextContent, ToolCall, ToolResult
-from hud.utils.time import now_iso
+from hud.types.content import TextContent, ToolCall, ToolResult
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from hud.capabilities import Capability, MCPClient, RFBClient, SSHClient
-    from hud.eval.run import Run
+    from pydantic import AwareDatetime
+
+    from hud.capabilities import MCP, RFB, SSHClient
+    from hud.types.agent import Run
 
 logger = logging.getLogger(__name__)
-
-_CODEX_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _toml_table(values: dict[str, str]) -> str:
@@ -38,11 +29,11 @@ def _toml_table(values: dict[str, str]) -> str:
 
 
 class CodexEvents:
-    def __init__(self, run: Run, *, model: str, started_at: str) -> None:
+    def __init__(self, run: Run, *, model: str, started_at: AwareDatetime) -> None:
         self.run = run
         self.model = model
         self.agent_started_at = started_at
-        self.item_started_at: dict[str, str] = {}
+        self.item_started_at: dict[str, AwareDatetime] = {}
         self.saw_completion = False
         self.error: str | None = None
 
@@ -51,7 +42,7 @@ class CodexEvents:
         if not line:
             return
         event = json.loads(line)
-        received_at = now_iso()
+        received_at = datetime.now(UTC)
         match event.get("type"):
             case "thread.started":
                 self.run.trace.extra["codex_thread_id"] = event["thread_id"]
@@ -84,7 +75,7 @@ class CodexEvents:
             self.run.trace.extra["stderr"] = stderr
         raise RuntimeError(error or fallback)
 
-    def record(self, item: dict[str, Any], received_at: str) -> None:
+    def record(self, item: dict[str, Any], received_at: AwareDatetime) -> None:
         item_id = item["id"]
         started_at = self.item_started_at.pop(item_id, self.agent_started_at)
         match item["type"]:
@@ -114,16 +105,17 @@ class CodexEvents:
                 self.record_tool(item, started_at, received_at)
             case _:
                 self.run.record(
-                    Step(
-                        source="agent",
-                        extra={"codex_item": item},
+                    AgentStep(
+                        raw=item,
                         started_at=started_at,
                         ended_at=received_at,
                     )
                 )
         self.agent_started_at = received_at
 
-    def record_tool(self, item: dict[str, Any], started_at: str, ended_at: str) -> None:
+    def record_tool(
+        self, item: dict[str, Any], started_at: AwareDatetime, ended_at: AwareDatetime
+    ) -> None:
         call_id = item["id"]
         match item["type"]:
             case "command_execution":
@@ -133,8 +125,7 @@ class CodexEvents:
                     arguments={"command": item["command"]},
                 )
                 result = ToolResult(
-                    call_id=call_id,
-                    content=[TextContent(type="text", text=item["aggregated_output"])],
+                    content=[TextContent(text=item["aggregated_output"])],
                     isError=item["status"] != "completed" or item["exit_code"] not in (None, 0),
                 )
             case "file_change":
@@ -145,10 +136,8 @@ class CodexEvents:
                     arguments={"changes": changes},
                 )
                 result = ToolResult(
-                    call_id=call_id,
                     content=[
                         TextContent(
-                            type="text",
                             text="\n".join(
                                 f"{change['kind']}: {change['path']}" for change in changes
                             ),
@@ -160,18 +149,15 @@ class CodexEvents:
                 call = ToolCall(
                     id=call_id,
                     name=item["tool"],
-                    provider_name=f"{item['server']}.{item['tool']}",
                     arguments=item["arguments"],
                 )
                 raw_result = item.get("result") or {}
                 error = item.get("error")
                 result = ToolResult.model_validate(
                     {
-                        "call_id": call_id,
                         "content": raw_result.get("content")
                         or ([{"type": "text", "text": error["message"]}] if error else []),
                         "structuredContent": raw_result.get("structured_content"),
-                        "_meta": raw_result.get("_meta"),
                         "isError": item["status"] == "failed",
                     }
                 )
@@ -182,10 +168,8 @@ class CodexEvents:
                     arguments={"query": item["query"], "action": item["action"]},
                 )
                 result = ToolResult(
-                    call_id=call_id,
                     content=[
                         TextContent(
-                            type="text",
                             text=json.dumps(item["action"], separators=(",", ":")),
                         )
                     ],
@@ -198,7 +182,7 @@ class CodexEvents:
             ToolStep(
                 call=call,
                 result=result,
-                extra={"codex_item": item},
+                raw=item,
                 started_at=started_at,
                 ended_at=ended_at,
             )
@@ -206,7 +190,6 @@ class CodexEvents:
 
 
 class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
-    config_cls = CodexCLIConfig
     provider = "openai"
     executable = "codex"
     managed_paths: ClassVar[dict[str, str]] = {
@@ -225,8 +208,8 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
         endpoint: ModelEndpoint | None,
         run_dir: str,
         prompt: str,
-        tools: list[Capability[MCPClient]],
-        screens: list[Capability[RFBClient]],
+        tools: list[MCP],
+        screens: list[RFB],
     ) -> AsyncGenerator[CLILaunch]:
         connection = endpoint.connection if endpoint is not None else None
         env: dict[str, str] = {}
@@ -247,20 +230,26 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             args.extend(
                 ["-c", f"model_reasoning_effort={json.dumps(self.config.reasoning_effort)}"]
             )
+        if system := self.config.system_prompt:
+            key, value = "developer_instructions", system.text
+            if system.replace:
+                key, value = "model_instructions_file", f"{run_dir}/system.md"
+                await ssh.write_text(value, system.text)
+            args.extend(["-c", f"{key}={json.dumps(value, ensure_ascii=False)}"])
         for index, capability in enumerate(tools):
-            if capability.params["transport"] != "streamable-http":
+            if capability.transport != "streamable-http":
                 raise ValueError(
                     f"MCP server {capability.name!r} uses transport "
-                    f"{capability.params['transport']!r}; "
+                    f"{capability.transport!r}; "
                     "codex exec reaches only streamable-HTTP MCP servers"
                 )
-            if not _CODEX_SERVER_NAME.fullmatch(capability.name):
+            if not MCP_SERVER_NAME.fullmatch(capability.name):
                 raise ValueError(
                     f"MCP server name {capability.name!r} cannot be a codex config key; "
                     "use letters, digits, '_' and '-'"
                 )
             args.extend(
-                ["-c", f"mcp_servers.{capability.name}.url={json.dumps(capability.env_url)}"]
+                ["-c", f"mcp_servers.{capability.name}.url={json.dumps(str(capability.env_url))}"]
             )
             if trace_headers := get_trace_headers():
                 args.extend(
@@ -269,8 +258,8 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                         f"mcp_servers.{capability.name}.http_headers={_toml_table(trace_headers)}",
                     ]
                 )
-            if token := capability.params.get("auth_token"):
-                env[f"MCP_TOKEN_{index}"] = token
+            if capability.auth_token:
+                env[f"MCP_TOKEN_{index}"] = capability.auth_token
                 args.extend(
                     [
                         "-c",
@@ -295,21 +284,5 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                 args.extend(["-c", f"model_providers.inference.http_headers={headers}"])
 
         args.append("-")
-        if ssh.capability.params.get("shell", "bash") in WINDOWS_SHELLS:
-            invocation = (
-                f"& {powershell_quote(executable)} "
-                f"{' '.join(powershell_quote(arg) for arg in args[1:])}; "
-                "$exitCode=$LASTEXITCODE"
-            )
-            statements = [
-                *(f"$env:{key}={powershell_quote(value)}" for key, value in env.items()),
-                invocation,
-            ]
-            command = powershell(";".join([*statements, "exit $exitCode"]))
-        else:
-            env_prefix = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
-            cli = " ".join(shlex.quote(arg) for arg in args)
-            command = f'export PATH="$HOME/.local/bin:$PATH"; exec env {env_prefix} {cli}'
-
-        events = CodexEvents(run, model=self.config.model, started_at=now_iso())
-        yield CLILaunch(command, prompt, events.consume, events.finish)
+        events = CodexEvents(run, model=self.config.model, started_at=datetime.now(UTC))
+        yield CLILaunch(args, env, prompt, events.consume, events.finish)

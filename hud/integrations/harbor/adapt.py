@@ -14,20 +14,20 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic_core import to_jsonable_python
 
-from hud.capabilities.base import Capability
+from hud.capabilities import MCP
 from hud.environment.egress import ANY_HOST, BRIDGE_PORT, VISITOR_PORT, Peer
-from hud.environment.server import DEFAULT_PORT
+from hud.environment.task import HudTask
 from hud.environment.workspace import Mount
-from hud.eval.task import Task
 from hud.eval.taskset import Taskset
-from hud.runtime.compose import (
-    ComposeConfig,
-    ComposeProject,
+from hud.runtimes.compose import (
     ComposeService,
     ComposeUnboundVariableError,
     ComposeUnsupportedError,
+    load_compose,
 )
-from hud.runtime.core import (
+from hud.runtimes.serve import CONTROL_PORT
+from hud.types.runtime import (
+    ComposeProject,
     RuntimeConfig,
     RuntimeGPU,
     RuntimeLimits,
@@ -42,13 +42,17 @@ from .config import (
     Collect,
     ControllerConfig,
     EnvironmentPolicy,
+    HarborCompose,
+    HarborService,
     HealthcheckConfig,
+    HealthcheckError,
     Network,
     PhasePolicy,
     VerifierImage,
 )
 from .images import (
     ImageResolutionError,
+    expand_compose,
     image_environment,
     image_ports,
     require_docker,
@@ -62,7 +66,8 @@ CONTROLLER_ROOT = Path("/controller")
 CONTROLLER_MODULE = "hud.integrations.harbor.env:env"
 MOUNTS_ROOT = Path("/mounts")
 TASK_ROOT = Path("/rootfs")
-RESERVED_PORTS = frozenset({BRIDGE_PORT, VISITOR_PORT, DEFAULT_PORT})
+PROJECT = Path("compose-project")
+RESERVED_PORTS = frozenset({BRIDGE_PORT, VISITOR_PORT, CONTROL_PORT})
 IGNORED = shutil.ignore_patterns(
     "__pycache__",
     "*.pyc",
@@ -114,15 +119,16 @@ class EnvironmentConfig(BaseModel):
 
     @property
     def runtime_resources(self) -> RuntimeResources | None:
-        resources = RuntimeResources(
-            cpu=self.cpus,
-            memory_mb=self.memory_mb,
-            storage_mb=self.storage_mb,
-            gpu=RuntimeGPU(count=self.gpus, type=self.gpu_types or None) if self.gpus else None,
-            os=None if self.os == "linux" else self.os,
-            tpu=self.tpu,
-        )
-        return resources if resources.model_dump(exclude_none=True) else None
+        requested = {
+            "cpu": self.cpus,
+            "memory_mb": self.memory_mb,
+            "storage_mb": self.storage_mb,
+            "gpu": RuntimeGPU(count=self.gpus, type=self.gpu_types or None) if self.gpus else None,
+            "os": None if self.os == "linux" else self.os,
+            "tpu": self.tpu,
+        }
+        declared = {name: value for name, value in requested.items() if value is not None}
+        return RuntimeResources.model_validate(declared) if declared else None
 
     @property
     def runtime_limits(self) -> RuntimeLimits | None:
@@ -212,7 +218,7 @@ class HarborTask:
     config: TaskConfig
     instruction: str
     environment_hash: str
-    compose: ComposeConfig
+    compose: HarborCompose
     dockerfile: Path
     base_image: str
     resources: RuntimeResources | None
@@ -227,6 +233,36 @@ def _tree_hash(root: Path) -> str:
         elif entry.is_file():
             digest.update(relative_path + b"\0" + entry.read_bytes())
     return digest.hexdigest()[:16]
+
+
+def _relocated(compose: HarborCompose, source: Path, destination: Path) -> HarborCompose:
+    document = compose.model_dump(mode="json", exclude_none=True)
+
+    def relocate(holder: Any, key: Any) -> None:
+        path = Path(holder[key])
+        if not path.is_relative_to(source):
+            raise ValueError(f"Compose path {holder[key]!r} is outside the task's environment")
+        holder[key] = f"./{(destination / path.relative_to(source)).as_posix()}"
+
+    for service in document["services"].values():
+        if build := service.get("build"):
+            relocate(build, "context")
+            contexts = build.get("additional_contexts", {})
+            for name, context in contexts.items():
+                if not context.startswith("service:"):
+                    relocate(contexts, name)
+        for file in service.get("env_file", ()):
+            relocate(file, "path")
+        for index, _ in enumerate(service.get("label_file", ())):
+            relocate(service["label_file"], index)
+        for volume in service["volumes"]:
+            if volume["type"] == "bind":
+                relocate(volume, "source")
+    for kind in ("configs", "secrets"):
+        for resource in document.get(kind, {}).values():
+            if "file" in resource:
+                relocate(resource, "file")
+    return HarborCompose.model_validate(document)
 
 
 def _inspect_task(task_dir: Path) -> tuple[HarborTask | None, tuple[AdaptFinding, ...]]:
@@ -286,53 +322,45 @@ def _inspect_task(task_dir: Path) -> tuple[HarborTask | None, tuple[AdaptFinding
     environment_hash = _tree_hash(environment_dir) if environment_dir.exists() else "missing"
     built_base_image = f"hud-harbor-base:{environment_hash}"
     compose_path = environment_dir / COMPOSE_FILENAME
-    compose: ComposeConfig | None = ComposeConfig(services={})
+    compose: HarborCompose | None = None
     dockerfile = environment_dir / "Dockerfile"
     base_image: str | None = None
-    if compose_path.is_file():
+    if not compose_path.is_file():
+        compose = HarborCompose(services={"main": HarborService()})
+    else:
         try:
-            compose = ComposeConfig.from_file(
+            authored = load_compose(
                 compose_path,
                 variables=environment.compose_variables(main_image=built_base_image),
             )
+            main = authored.services.setdefault("main", ComposeService())
+            if environment.healthcheck is None and main.healthcheck is not None:
+                HealthcheckConfig.from_compose(main.healthcheck)
+            compose = expand_compose(authored, environment_dir)
         except ComposeUnboundVariableError as error:
             add("harbor.unsupported.host_compose_variable", str(error))
-            compose = None
         except ComposeUnsupportedError as error:
             add("harbor.unsupported.compose_include_extends", str(error))
-            compose = None
-        except (OSError, ValueError, ValidationError) as error:
+        except HealthcheckError as error:
+            add("harbor.invalid.healthcheck", str(error))
+        except (OSError, ValueError, ImageResolutionError) as error:
             add("harbor.invalid.compose", str(error))
-            compose = None
 
     if compose is not None:
-        compose.services.setdefault("main", ComposeService())
-        compose.name = None
         try:
-            compose.with_project_directory("./environment")
+            _relocated(compose, environment_dir, PROJECT / "environment")
         except ValueError as error:
             add("harbor.invalid.compose_project_path", str(error))
         compose_main = compose.services["main"]
         base_image = environment.docker_image or compose_main.image
         build = compose_main.build
         if build is not None:
-            build_config = {"context": build} if isinstance(build, str) else build
-            build_context = build_config.get("context", ".")
-            build_dockerfile = build_config.get("dockerfile", "Dockerfile")
-            if not isinstance(build_context, str) or not isinstance(build_dockerfile, str):
+            dockerfile = Path(build["context"], build.get("dockerfile", "Dockerfile")).resolve()
+            if not dockerfile.is_relative_to(environment_dir.resolve()):
                 add(
-                    "harbor.invalid.compose_main_build_path",
-                    "Compose main build paths must be strings",
+                    "harbor.invalid.compose_main_build_escape",
+                    "Compose main build escapes environment",
                 )
-            else:
-                dockerfile = (environment_dir / build_context / build_dockerfile).resolve()
-                try:
-                    dockerfile.relative_to(environment_dir.resolve())
-                except ValueError:
-                    add(
-                        "harbor.invalid.compose_main_build_escape",
-                        "Compose main build escapes environment",
-                    )
         if dockerfile.is_file():
             base_image = built_base_image
         elif build is not None:
@@ -376,11 +404,6 @@ def _inspect_task(task_dir: Path) -> tuple[HarborTask | None, tuple[AdaptFinding
                 "harbor.invalid.reserved_main_port",
                 f"Harbor main service port {port} conflicts with a HUD reserved port",
             )
-        if environment.healthcheck is None and compose_main.healthcheck is not None:
-            try:
-                HealthcheckConfig.from_compose(compose_main.healthcheck)
-            except ValueError as error:
-                add("harbor.invalid.healthcheck", str(error))
 
     instruction = task_dir / "instruction.md"
     if not config.steps and not instruction.is_file():
@@ -432,6 +455,7 @@ def adapt(
     if not task_dirs:
         raise ValueError(f"no Harbor tasks found in {path}")
 
+    require_docker()
     tasks: list[HarborTask] = []
     failures: list[AdaptFailure] = []
     for task_dir in task_dirs:
@@ -467,8 +491,6 @@ def adapt(
             [],
         ).append(task)
 
-    if grouped:
-        require_docker()
     rows = []
     base_name = normalize_environment_name(dataset.name, default="harbor")
     for group_key, group in sorted(grouped.items()):
@@ -476,8 +498,8 @@ def adapt(
         environment_name = name or f"{base_name}-{digest}"
         source = group[0]
         environment = source.config.environment
-        compose = source.compose.model_copy(deep=True)
-        compose_project = compose.with_project_directory("./environment")
+        compose = source.compose
+        compose_project = _relocated(compose, source.path / "environment", PROJECT / "environment")
         for service_name, service in compose_project.services.items():
             if service_name != "main" and service.build is not None and service.image is None:
                 sidecar_tag = hashlib.sha256(
@@ -486,32 +508,21 @@ def adapt(
                 compose_project.services[service_name] = service.model_copy(
                     update={"image": f"hud-harbor-sidecar:{sidecar_tag}"}
                 )
-        compose_main = compose.services["main"]
+        compose_main = compose.services["main"].unescaped()
         workspace_mounts: list[Mount] = []
         main = compose_project.services["main"]
-        runtime_volumes: list[str | dict[str, Any]] = []
+        runtime_volumes: list[dict[str, Any]] = []
         for index, volume in enumerate(main.volumes):
-            if isinstance(volume, str):
-                parts = volume.split(":")
-                target_index = 0 if len(parts) == 1 else 1
-                target = PurePosixPath(parts[target_index])
-                if not target.is_absolute():
-                    raise ValueError(f"Compose main volume target must be absolute: {volume!r}")
-                read_only = len(parts) > 2 and "ro" in parts[2].split(",")
-                parts[target_index] = str(MOUNTS_ROOT / str(index))
-                runtime_volumes.append(":".join(parts))
-            else:
-                target_value = volume.get("target")
-                target = PurePosixPath(target_value) if isinstance(target_value, str) else None
-                if target is None or not target.is_absolute():
-                    raise ValueError(f"Compose main volume target must be absolute: {volume!r}")
-                read_only = volume.get("read_only") is True
-                runtime_volumes.append({**volume, "target": str(MOUNTS_ROOT / str(index))})
+            target = PurePosixPath(volume["target"])
+            if not target.is_absolute():
+                raise ValueError(f"Compose main volume target must be absolute: {volume!r}")
+            read_only = volume.get("read_only", False)
+            runtime_volumes.append({**volume, "target": str(MOUNTS_ROOT / str(index))})
             workspace_mounts.append(
                 Mount(
                     "ro" if read_only else "rw",
                     src=str(MOUNTS_ROOT / str(index)),
-                    dst=str(target),
+                    dst=compose_main.volumes[index]["target"],
                 )
             )
         compose_project.services["main"] = main.model_copy(update={"volumes": runtime_volumes})
@@ -531,15 +542,10 @@ def adapt(
         peer_services: set[str] = set()
         completed_services: set[str] = set()
         for service in compose.services.values():
-            depends_on = (service.model_extra or {}).get("depends_on")
-            if not isinstance(depends_on, dict):
-                continue
             completed_services.update(
                 name
-                for name, dependency in depends_on.items()
-                if isinstance(name, str)
-                and isinstance(dependency, dict)
-                and dependency.get("condition") == "service_completed_successfully"
+                for name, dependency in service.depends_on.items()
+                if dependency["condition"] == "service_completed_successfully"
             )
         for service_name, service in compose.services.items():
             if service_name == "main" or service_name in completed_services:
@@ -574,7 +580,7 @@ def adapt(
         context = dataset / ".hud-adapt" / environment_name
         if context.exists():
             shutil.rmtree(context)
-        project = context / "compose-project"
+        project = context / PROJECT
         payload = project / "main"
         (payload / "packages").mkdir(parents=True)
         shutil.copy2(ASSETS / "install.sh", payload / "install.sh")
@@ -651,7 +657,7 @@ def adapt(
             ),
             capabilities=to_jsonable_python(
                 [
-                    Capability.mcp(
+                    MCP(
                         name=server.name,
                         url=cast("str", server.url),
                         transport=server.transport,
@@ -688,16 +694,14 @@ def adapt(
             "--host",
             "0.0.0.0",  # noqa: S104 - container control channel
             "--port",
-            str(DEFAULT_PORT),
+            str(CONTROL_PORT),
         ]
         for service_name, service in compose_project.services.items():
-            depends_on = (service.model_extra or {}).get("depends_on")
-            if service_name == "main" or not isinstance(depends_on, dict):
-                continue
-            main_dependency = depends_on.get("main")
+            main_dependency = service.depends_on.get("main")
             if (
-                isinstance(main_dependency, dict)
-                and main_dependency.get("condition") == "service_healthy"
+                service_name != "main"
+                and main_dependency is not None
+                and main_dependency["condition"] == "service_healthy"
             ):
                 main_dependency["condition"] = "service_started"
         source_environment = source.path / "environment"
@@ -709,26 +713,28 @@ def adapt(
         authored_main = compose_project.services["main"]
         base_build = authored_main.build
         if base_build is None and dockerfile.is_file():
-            base_build = {"context": "./environment"}
+            base_build = {"context": f"./{PROJECT}/environment"}
         additional_contexts: dict[str, str] = {}
         if base_build is not None:
             # scale: 0 keeps build-only services in the Compose model so
             # service: additional contexts resolve, without starting them.
-            compose_project.services["hud-base"] = ComposeService(
+            compose_project.services["hud-base"] = HarborService(
                 image=base_image,
                 build=base_build,
-            ).model_copy(update={"scale": 0})
+                scale=0,
+            )
             additional_contexts["hud-base"] = "service:hud-base"
         if separate:
             shutil.copytree(source.path / "tests", project / "verifier", symlinks=True)
-            compose_project.services["hud-verifier"] = ComposeService(
+            compose_project.services["hud-verifier"] = HarborService(
                 image=verifier_image,
-                build={"context": "./verifier"},
-            ).model_copy(update={"scale": 0})
+                build={"context": f"./{PROJECT}/verifier"},
+                scale=0,
+            )
             additional_contexts["hud-verifier"] = "service:hud-verifier"
 
         wrapper_build: dict[str, Any] = {
-            "context": "./main",
+            "context": f"./{PROJECT}/main",
             "target": (
                 "verifier" if separate else "service-access" if group_service_access else "plain"
             ),
@@ -764,13 +770,22 @@ def adapt(
                 )
             main = compose_project.services["main"]
             compose_project.services["main"] = main.model_copy(
-                update={"volumes": [*main.volumes, "./tests:/controller/tests:ro"]}
+                update={
+                    "volumes": [
+                        *main.volumes,
+                        {
+                            "type": "bind",
+                            "source": f"./{PROJECT}/tests",
+                            "target": f"{CONTROLLER_ROOT}/tests",
+                            "read_only": True,
+                        },
+                    ]
+                }
             )
-        recipe = compose_project.with_project_directory("./compose-project")
         compose_document = context / "compose.yaml"
         compose_document.write_text(
             json.dumps(
-                recipe.model_dump(mode="json", exclude_none=True),
+                compose_project.model_dump(mode="json", exclude_none=True),
                 indent=2,
                 sort_keys=True,
             )
@@ -807,10 +822,10 @@ def adapt(
             verifier_uses_actor = (
                 verifier_resources == task.resources and verifier_limits == runtime_limits
             )
-            columns = dict(config.metadata)
+            metadata = dict(config.metadata)
             if config.task.keywords:
-                columns.setdefault("keywords", config.task.keywords)
-            row = Task(
+                metadata.setdefault("keywords", config.task.keywords)
+            row = HudTask(
                 env=environment_name,
                 id="run",
                 args={
@@ -818,12 +833,8 @@ def adapt(
                     "task": task_config,
                 },
                 slug=task.path.name,
-                agent_config=(
-                    {"timeout_seconds": config.agent.timeout_sec}
-                    if config.agent.timeout_sec is not None
-                    else None
-                ),
-                columns=columns or None,
+                timeout=config.agent.timeout_sec,
+                metadata=metadata,
                 runtime_config=RuntimeConfig(
                     compose=ComposeProject(
                         document=compose_document,
@@ -834,7 +845,7 @@ def adapt(
                     limits=runtime_limits,
                 ),
                 verifier=(
-                    Task(
+                    HudTask(
                         env=environment_name,
                         id="verify",
                         args={"task": task_config},

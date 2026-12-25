@@ -22,7 +22,8 @@ from hud.telemetry.span import (
     TRACE_ROOT_SCHEMA,
     normalize_trace_id,
 )
-from hud.types import STEP_SCHEMA, Step, TextContent
+from hud.types.content import TextContent
+from hud.types.trace import Step, TaskStep, UserStep
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
@@ -126,11 +127,6 @@ def get_command(
     return events
 
 
-_STEP_SCHEMA_V1 = "hud.step.v1"
-_TRACE_ROOT_SCHEMA_V1 = "hud.trace.v1"
-_UNREAD_V1_STEP_FIELDS = frozenset({"done", "stop_reason", "finish_reason"})
-
-
 def _local_events(path: Path) -> list[dict[str, Any]]:
     spans: list[dict[str, Any]] = []
     incomplete = 0
@@ -152,19 +148,25 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
         if not isinstance(payload, dict):
             continue
         schema = attrs.get(SCHEMA_ATTRIBUTE)
-        if schema in (TRACE_ROOT_SCHEMA, _TRACE_ROOT_SCHEMA_V1):
-            timed_out = schema == _TRACE_ROOT_SCHEMA_V1 and payload.get("stop_reason") == "timeout"
+        if schema in (TRACE_ROOT_SCHEMA, "hud.trace.v1"):
+            timed_out = schema == "hud.trace.v1" and payload.get("stop_reason") == "timeout"
             outcome = {
                 "kind": "outcome",
                 "status": "timeout" if timed_out else payload.get("status"),
                 "reward": payload.get("reward"),
                 "error": payload.get("error"),
             }
-        elif schema in (STEP_SCHEMA, _STEP_SCHEMA_V1) and (
-            event := (_step_event if schema == STEP_SCHEMA else _step_from_v1)(
-                payload, span.get("name")
-            )
-        ):
+        elif schema in (Step.schema_tag, "hud.step.v1"):
+            finish_reason = payload.pop("finish_reason", None)
+            for unread in ("citations", "done", "step_id", "stop_reason"):
+                payload.pop(unread, None)
+            if payload.get("source") != "user":
+                payload.pop("messages", None)
+            event = _step_event(payload)
+            if event is None:
+                continue
+            if event["kind"] == "agent_message":
+                event["finish_reason"] = finish_reason
             events.append(
                 {
                     "id": span.get("span_id"),
@@ -176,18 +178,10 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
     return [*events, outcome] if outcome is not None else events
 
 
-def _step_from_v1(payload: dict[str, Any], span_name: str | None) -> dict[str, Any] | None:
-    step = {key: value for key, value in payload.items() if key not in _UNREAD_V1_STEP_FIELDS}
-    event = _step_event(step, span_name)
-    if event is not None and event["kind"] == "agent_message":
-        event["finish_reason"] = payload.get("finish_reason")
-    return event
-
-
-def _step_event(payload: dict[str, Any], span_name: str | None) -> dict[str, Any] | None:
+def _step_event(payload: dict[str, Any]) -> dict[str, Any] | None:
     match payload.get("source"):
         case "user":
-            messages = Step.model_validate(payload).messages
+            messages = UserStep.model_validate(payload).messages
             texts = [m.content.text for m in messages if isinstance(m.content, TextContent)]
             return {"kind": "user_message", "text": "\n\n".join(texts)}
         case "agent":
@@ -196,7 +190,7 @@ def _step_event(payload: dict[str, Any], span_name: str | None) -> dict[str, Any
                 "kind": "agent_message",
                 "text": agent.content,
                 "reasoning": agent.reasoning,
-                "finish_reason": agent.finish_reason,
+                "finish_reason": None,
                 "refusal": agent.refusal,
                 "tool_calls": [
                     {"tool_call_id": c.id, "name": c.name, "arguments": c.arguments or {}}
@@ -212,20 +206,20 @@ def _step_event(payload: dict[str, Any], span_name: str | None) -> dict[str, Any
             return {
                 "kind": "tool_call",
                 "method": "tools/call",
-                "tool_call_id": call.id if call else None,
-                "tool_name": call.name if call else None,
-                "arguments": (call.arguments if call else None) or {},
+                "tool_call_id": call.id,
+                "tool_name": call.name,
+                "arguments": call.arguments or {},
                 "result_text": None if failed else text or None,
                 "error": tool.error or ((text or "tool error (no message)") if failed else None),
             }
         case "task":
-            step = Step.model_validate(payload)
+            step = TaskStep.model_validate(payload)
             task = step.task_call
             return {
-                "kind": f"scenario_{task.phase if task else 'setup'}",
-                "name": task.name if task else span_name,
-                "arguments": task.arguments if task and isinstance(task.arguments, dict) else {},
-                "result": task.result if task else None,
+                "kind": f"scenario_{task.phase}",
+                "name": task.name,
+                "arguments": task.arguments if isinstance(task.arguments, dict) else {},
+                "result": task.result,
                 "error": step.error,
             }
     return None

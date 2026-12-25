@@ -5,18 +5,24 @@ import base64
 import contextlib
 import json
 import shlex
-from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
-from urllib.parse import urlsplit
+import sys
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
 import asyncssh
 from pydantic_core import to_jsonable_python
 
+from hud.types.capability import Capability
+
+from .base import opened
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from contextlib import AbstractAsyncContextManager
 
     from .connection import Connection
 
-from .base import Capability, CapabilityClient
 
 SSH_RECONNECT_ATTEMPTS = 3
 SSH_RECONNECT_BASE_DELAY_S = 0.25
@@ -28,17 +34,35 @@ class SSHConnectionError(ConnectionError):
     """SSH transport was unavailable for an operation."""
 
 
-class SSHClient(CapabilityClient):
-    protocol: ClassVar[str] = "ssh"
+class SSH(Capability):
+    """An SSH daemon with publickey auth."""
 
-    def __init__(self, capability: Capability, conn: asyncssh.SSHClientConnection) -> None:
+    protocol: Literal["ssh"] = "ssh"
+    host_pubkey: str
+    user: str = "agent"
+    client_key: str | None = None
+    client_key_path: Path | None = None
+    shell: str = "cmd" if sys.platform == "win32" else "bash"
+    cwd: str | None = None
+    isolation: Literal["bwrap", "none"] | None = None
+    process_connections: bool = False
+
+    def open(self) -> AbstractAsyncContextManager[SSHClient]:
+        """A connection to the daemon, closed on exit."""
+        return opened(partial(SSHClient.connect, self))
+
+
+class SSHClient:
+    """A live connection to an ``SSH`` capability."""
+
+    def __init__(self, capability: SSH, conn: asyncssh.SSHClientConnection) -> None:
         self.capability = capability
         self._conn = conn
         self._reconnect_lock = asyncio.Lock()
         self._closing = False
 
     @classmethod
-    async def connect(cls, cap: Capability) -> Self:
+    async def connect(cls, cap: SSH) -> Self:
         try:
             connection = await cls._connect(cap)
         except (ConnectionError, asyncssh.ConnectionLost) as exc:
@@ -46,19 +70,15 @@ class SSHClient(CapabilityClient):
         return cls(cap, connection)
 
     @staticmethod
-    async def _connect(cap: Capability) -> asyncssh.SSHClientConnection:
-        parts = urlsplit(cap.url)
-        if parts.hostname is None or parts.port is None:
-            raise ValueError(f"ssh capability missing host or port: {cap.url!r}")
+    async def _connect(cap: SSH) -> asyncssh.SSHClientConnection:
         client_keys: list[Any] | None = None
-        if client_key := cap.params.get("client_key"):
-            client_keys = [asyncssh.import_private_key(client_key)]
-        elif client_key_path := cap.params.get("client_key_path"):
-            client_keys = [client_key_path]
+        if cap.client_key is not None:
+            client_keys = [asyncssh.import_private_key(cap.client_key)]
+        elif cap.client_key_path is not None:
+            client_keys = [cap.client_key_path]
         return await asyncssh.connect(
-            host=parts.hostname,
-            port=parts.port,
-            username=cap.params.get("user", "agent"),
+            *cap.address,
+            username=cap.user,
             client_keys=client_keys,
             known_hosts=None,
             errors="replace",
@@ -77,7 +97,7 @@ class SSHClient(CapabilityClient):
         connections: Sequence[Connection] = (),
     ) -> asyncssh.SSHClientProcess[bytes]:
         """Open a binary exec channel, reconnecting a dropped transport first."""
-        if connections and self.capability.params.get("process_connections") is not True:
+        if connections and not self.capability.process_connections:
             raise ValueError("SSH capability does not support process-bound connections")
         if mismatched := [
             connection.name
@@ -106,7 +126,7 @@ class SSHClient(CapabilityClient):
         except SSHConnectionError:
             raise
         except (OSError, asyncssh.Error) as exc:
-            if _is_closed(self._conn):
+            if self._conn.is_closed():
                 raise SSHConnectionError("SSH connection lost while opening the session") from exc
             raise
 
@@ -148,20 +168,20 @@ class SSHClient(CapabilityClient):
         except SSHConnectionError:
             raise
         except (OSError, asyncssh.Error) as exc:
-            if conn is not None and _is_closed(conn):
+            if conn is not None and conn.is_closed():
                 raise SSHConnectionError("SSH connection lost during operation") from exc
             raise
 
     async def _connection(self) -> asyncssh.SSHClientConnection:
         if self._closing:
             raise SSHConnectionError("SSH client is closed")
-        if not _is_closed(self._conn):
+        if not self._conn.is_closed():
             return self._conn
 
         async with self._reconnect_lock:
             if self._closing:
                 raise SSHConnectionError("SSH client is closed")
-            if not _is_closed(self._conn):
+            if not self._conn.is_closed():
                 return self._conn
 
             last_error: Exception | None = None
@@ -188,14 +208,14 @@ class SSHClient(CapabilityClient):
             ) from last_error
 
     async def read_text(self, path: str, *, timeout_s: float | None = None) -> str:
-        return _decode(await self.read_bytes(path, timeout_s=timeout_s))
+        return (await self.read_bytes(path, timeout_s=timeout_s)).decode("utf-8", errors="replace")
 
     async def read_bytes(self, path: str, *, timeout_s: float | None = None) -> bytes:
-        if self._is_windows:
-            quoted = _powershell_quote(path)
+        if self.is_windows:
+            quoted = powershell_quote(path)
             script = f"[Convert]::ToBase64String([IO.File]::ReadAllBytes({quoted}))"
-            result = await self.run(_powershell(script), check=True, timeout=timeout_s)
-            return base64.b64decode(_stdout(result))
+            result = await self.run(powershell(script), check=True, timeout=timeout_s)
+            return base64.b64decode(cast("str", result.stdout))
         result = await self.run(
             f"cat -- {shlex.quote(path)}",
             check=True,
@@ -212,16 +232,16 @@ class SSHClient(CapabilityClient):
         timeout_s: float | None = None,
     ) -> None:
         """Write UTF-8 text through the exec channel without command interpolation."""
-        if self._is_windows:
+        if self.is_windows:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + timeout_s if timeout_s is not None else None
 
             def remaining_timeout() -> float | None:
                 return None if deadline is None else max(0.0, deadline - loop.time())
 
-            quoted = _powershell_quote(path)
+            quoted = powershell_quote(path)
             truncate = f"[IO.File]::WriteAllBytes({quoted},[byte[]]@())"
-            await self.run(_powershell(truncate), check=True, timeout=remaining_timeout())
+            await self.run(powershell(truncate), check=True, timeout=remaining_timeout())
             raw = content.encode("utf-8")
             for offset in range(0, len(raw), 6144):
                 payload = base64.b64encode(raw[offset : offset + 6144]).decode("ascii")
@@ -231,7 +251,7 @@ class SSHClient(CapabilityClient):
                     "[IO.FileAccess]::Write,[IO.FileShare]::Read);"
                     "try{$f.Write($b,0,$b.Length)}finally{$f.Dispose()}"
                 )
-                await self.run(_powershell(script), check=True, timeout=remaining_timeout())
+                await self.run(powershell(script), check=True, timeout=remaining_timeout())
             return
         run_kwargs: dict[str, Any] = {"input": content}
         if not content:
@@ -240,19 +260,17 @@ class SSHClient(CapabilityClient):
         await self.run(f"cat > {shlex.quote(path)}", check=True, timeout=timeout_s, **run_kwargs)
 
     async def listdir(self, path: str, *, timeout_s: float | None = None) -> list[str]:
-        if self._is_windows:
-            script = f"Get-ChildItem -Force -Name -LiteralPath {_powershell_quote(path)}"
-            result = await self.run(_powershell(script), check=True, timeout=timeout_s)
-            listing = _stdout(result)
+        if self.is_windows:
+            script = f"Get-ChildItem -Force -Name -LiteralPath {powershell_quote(path)}"
+            command = powershell(script)
         else:
             command = f"ls -1A -- {shlex.quote(path)}"
-            result = await self.run(command, check=True, encoding=None, timeout=timeout_s)
-            listing = _decode(result.stdout)
-        return sorted(line for line in listing.splitlines() if line not in (".", ".."))
+        result = await self.run(command, check=True, encoding="utf-8", timeout=timeout_s)
+        return sorted(cast("str", result.stdout).splitlines())
 
     @property
-    def _is_windows(self) -> bool:
-        return self.capability.params.get("shell") in ("cmd", "powershell")
+    def is_windows(self) -> bool:
+        return self.capability.shell in ("cmd", "powershell")
 
     async def close(self) -> None:
         self._closing = True
@@ -261,24 +279,14 @@ class SSHClient(CapabilityClient):
             await self._conn.wait_closed()
 
 
-def _is_closed(conn: asyncssh.SSHClientConnection) -> bool:
-    return conn.is_closed()
-
-
-def _powershell(script: str) -> str:
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+def powershell(script: str) -> str:
+    setup = (
+        "$ProgressPreference='SilentlyContinue';$OutputEncoding=[Console]::InputEncoding="
+        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n"
+    )
+    encoded = base64.b64encode((setup + script).encode("utf-16-le")).decode("ascii")
     return f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"
 
 
-def _stdout(result: asyncssh.SSHCompletedProcess) -> str:
-    return result.stdout if isinstance(result.stdout, str) else ""
-
-
-def _decode(raw: object) -> str:
-    if isinstance(raw, bytes):
-        return raw.decode("utf-8", errors="replace")
-    return raw if isinstance(raw, str) else ""
-
-
-def _powershell_quote(value: str) -> str:
+def powershell_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"

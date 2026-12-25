@@ -1,0 +1,13 @@
+base = "agent-answer"
+reward = 0.0
+
+[scores]
+"reward" = 0.0
+"reward/correctness" = 0.875
+"reward/correctness/files" = 0.75
+"reward/correctness/files/file_exists:a.txt" = 1.0
+"reward/correctness/files/file_exists:b.txt" = 0.0
+"reward/correctness/more" = 1.0
+"reward/correctness/more/file_contains:a.txt" = 1.0
+"reward/structure" = 1.0
+"reward/structure/file_contains:a.txt" = 1.0

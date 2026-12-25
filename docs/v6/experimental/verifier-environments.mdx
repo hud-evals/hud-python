@@ -14,12 +14,13 @@ task owns the environment the agent changes, and its `verifier` field names an a
 whose grade becomes the run's final reward. The rollout engine (`hud/eval/run.py`) owns the phase
 boundary.
 
-The two tasks can share an environment or name different ones. Different environment names produce
-a **two-host rollout**: the engine exits the actor acquisition before opening the verifier's.
-Whether that yields a genuinely separate host is the provider's property - fresh-per-rollout
-providers (`DockerRuntime`, `LocalRuntime`) tear down the actor world and provision a new one, so
-grading material and agent state never coexist; a borrowed `Runtime(url)` or a `Shared` scope can
-hand the verifier the same live server.
+A verifier with no `runtime_config` grades on the actor's session, in the actor's host. A verifier
+with a `runtime_config` gets a runtime of its own, a **two-host rollout**: the engine snapshots
+the actor's session, exits the actor acquisition, places the verifier, and restores the session
+there, so grading material and agent state never coexist. Only placements that move sessions
+(`DockerRuntime`, `ModalRuntime`) run such a verifier; on any other placement the run errors before
+the agent starts. A verifier from another environment needs a `runtime_config`, since the actor's
+host does not serve another environment's templates; a row without one fails when it is built.
 
 ## Declaring the phases
 
@@ -28,11 +29,11 @@ hand the verifier the same live server.
 
 <div className="part-label">1 · Two ordinary tasks</div>
 
-Both phases are ordinary environment templates and `Task` rows - there is no separate verifier
-API. `Task.verifier` accepts another `Task`; nested verifier tasks are rejected. When the verifier
-requires its own acquisition, the same provider receives the verifier row and can route its
-distinct `env` name and `runtime_config` to different infrastructure; on the same-environment
-reuse path below, the provider is called only once, with the actor row.
+Both phases are ordinary environment templates and `HudTask` rows - there is no separate verifier
+API. `verifier` accepts another row, set when the actor row is built; nested verifier tasks are
+rejected. A verifier with a `runtime_config` reaches the same provider, which receives the verifier
+row and can route its `env` name and `runtime_config` to different infrastructure; a verifier
+without one never reaches the provider, which is called only once, with the actor row.
 
 </div>
 <div className="guide-aside">
@@ -40,7 +41,8 @@ reuse path below, the provider is called only once, with the actor row.
 <p className="aside-label">env.py · actor and judge</p>
 
 ```python
-from hud import Environment
+from hud import Environment, HudTask
+from hud.types import RuntimeConfig
 
 actor = Environment("workspace")
 verifier = Environment("judge")
@@ -55,8 +57,16 @@ async def verify(expected: str):
     answer = yield ""
     yield 1.0 if answer == expected else 0.0
 
-task = solve()
-task.verifier = verify(expected="secret")
+task = HudTask(
+    env="workspace",
+    id="solve",
+    verifier=HudTask(
+        env="judge",
+        id="verify",
+        args={"expected": "secret"},
+        runtime_config=RuntimeConfig(image="judge"),
+    ),
+)
 ```
 
 </div>
@@ -91,14 +101,15 @@ agent runs and nothing is tracked. Its evaluation is the run's grade of record. 
 not stop the verifier. A verifier provisioning or grading failure leaves the run errored and
 ungraded.
 
-If both rows name the same environment and the verifier has no row-level `runtime_config`, the
-engine keeps the actor connection and host alive and starts the verifier task on that control
-channel immediately after the actor task completes. A different environment name or verifier
-runtime configuration forces actor cleanup followed by a fresh provider acquisition.
+When the verifier has no `runtime_config`, the engine keeps the actor connection and host alive and
+grades the verifier task on that session immediately after the actor task completes. A verifier
+`runtime_config` forces actor cleanup followed by a fresh provider acquisition, with the actor's
+session restored into it.
 
 `HostedRuntime` accepts a `Task.verifier` row and serializes it with the actor submission, including
-the verifier's environment, arguments, and `runtime_config`. `LocalRuntime`, `DockerRuntime`, and
-custom providers execute verifier acquisitions through the client-side engine described above.
+the verifier's environment, arguments, and `runtime_config`. `DockerRuntime`, `ModalRuntime`, and
+custom providers whose runtime moves sessions place a separate verifier through the client-side
+engine described above.
 
 ## What runs where
 
@@ -137,10 +148,14 @@ runtime, the phases remain isolated:
 - agent-produced state crosses into the verifier filesystem only through declared absolute
   artifact paths and Harbor's `/logs/artifacts` directory;
 - `/tests/test.sh` runs from the verifier image with its own user, workdir, environment, network
-  mode, allowlist, and credentials directory; and
+  mode, allowlist, and credentials directory;
 - verifier output is read from `/logs/verifier/reward.json` (a number, or an object with a
   `reward` or `score` number), else `/logs/verifier/reward.txt`. A boolean, non-finite, or
-  missing reward, or a verifier past its timeout, is an error result.
+  missing reward, or a verifier past its timeout, scores `0.0`, and the grade's `content` says why.
+  A `reward.json` with other named scores but no `reward` or `score` leaves the run ungraded; and
+- the `/logs/verifier/reward-details.json` that Harbor's Reward Kit writes becomes the grade's
+  `subscores`, each group, judge and criterion a node. If it cannot be read, the reward stands and
+  `info["reward_details_error"]` says why.
 
 `RuntimeConfig.compose.service_access=True` mounts a Docker socket in the generated `main` service.
 

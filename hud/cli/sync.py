@@ -4,7 +4,7 @@ import csv
 import json
 import sys
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import typer
@@ -20,10 +20,13 @@ from hud.cli import (
 from hud.cli.deploy import RegistryEnvironment
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.cli.tasksets import diff, find_taskset, upload_taskset
-from hud.eval.taskset import Taskset
+from hud.eval.taskset import Taskset, hud_rows
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import Page, PlatformClient
+
+if TYPE_CHECKING:
+    from hud.environment.task import HudTask
 
 sync_app = CLI(
     name="sync",
@@ -121,31 +124,9 @@ def sync_tasks_command(
             hud_console.warning("No tasks found in taskset")
         out = Path(export)
         if out.suffix.lower() == ".csv":
-            rows = [task.model_dump(mode="json", exclude_none=True) for task in remote]
-            arg_keys = sorted({key for row in rows for key in (row.get("args") or {})})
-            out.parent.mkdir(parents=True, exist_ok=True)
-            with out.open("w", newline="", encoding="utf-8") as handle:
-                writer = csv.DictWriter(
-                    handle, fieldnames=["slug", "id", "env", *(f"arg:{k}" for k in arg_keys)]
-                )
-                writer.writeheader()
-                for row in rows:
-                    args = row.get("args") or {}
-                    writer.writerow(
-                        {
-                            "slug": row["slug"],
-                            "id": row["id"],
-                            "env": row["env"],
-                            **{
-                                f"arg:{key}": json.dumps(args[key], default=str)
-                                if isinstance(args.get(key), (dict, list))
-                                else args.get(key)
-                                for key in arg_keys
-                            },
-                        }
-                    )
+            _write_csv(hud_rows(remote), out)
         else:
-            out = remote.to_file(out)
+            remote.to_file(out)
         hud_console.success(f"Exported {len(remote)} tasks to {out}")
         return {
             "action": "export",
@@ -163,6 +144,7 @@ def sync_tasks_command(
         local_taskset = local_taskset.filter([task_filter])
         if not local_taskset:
             raise ValueError(f"No task found with slug '{task_filter}'")
+    local_rows = hud_rows(local_taskset)
 
     if link.registry_id is not None:
         linked_name = RegistryEnvironment.resolve(platform, str(link.registry_id)).name
@@ -182,7 +164,7 @@ def sync_tasks_command(
             if force
             else Taskset.from_api(str(record.id))
         )
-    elif taskset is not None and not _is_id(taskset):
+    elif not _is_id(target_ref):
         hud_console.info(f"Taskset '{target_ref}' not found; it will be created")
         remote_taskset = Taskset(target_ref, [])
     else:
@@ -192,7 +174,7 @@ def sync_tasks_command(
             input={"taskset": target_ref},
             suggestion="Pass a taskset name to create it, or use an existing id.",
         )
-    plan = diff(local_taskset, remote_taskset)
+    plan = diff(local_rows, remote_taskset)
 
     plan_payload = {
         "taskset": plan.taskset_name,
@@ -205,7 +187,11 @@ def sync_tasks_command(
     if force:
         hud_console.info(f"\n  --force: uploading all {len(plan.to_apply)} task(s)")
     else:
-        hud_console.info("\n" + plan.summary())
+        hud_console.info(f"\nSync plan for '{plan.taskset_name}'")
+        hud_console.info(f"  Create: {len(plan.to_create)}")
+        hud_console.info(f"  Update: {len(plan.to_update)}")
+        hud_console.info(f"  Unchanged: {len(plan.unchanged)}")
+        hud_console.info(f"  Remote-only: {len(plan.remote_only)}")
 
     if not plan.to_apply:
         if link_target and not dry_run:
@@ -236,9 +222,7 @@ def sync_tasks_command(
     if link_target or (link.taskset_id is None and project is None):
         if state.update(DirectoryLink(taskset_id=UUID(result["taskset_id"]))):
             hud_console.dim_info("Taskset ID saved to:", str(CONFIG_PATH))
-        hud_console.info(
-            f"  {PlatformClient.from_settings().web_url}/tasksets/{result['taskset_id']}"
-        )
+        hud_console.info(f"  {platform.web_url}/tasksets/{result['taskset_id']}")
 
     hud_console.success("Sync complete")
     hud_console.info(f"  + {result['tasks_created']} created, ~ {result['tasks_updated']} updated")
@@ -352,6 +336,18 @@ def sync_env_command(
         "short_id": str(selected.id)[:8],
         "changed": changed,
     }
+
+
+def _write_csv(rows: list[HudTask], path: Path) -> None:
+    arg_keys = sorted({key for row in rows for key in row.args})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["slug", "id", "env", *(f"arg:{key}" for key in arg_keys)])
+        for row in rows:
+            args = [row.args.get(key) for key in arg_keys]
+            cells = [json.dumps(arg) if isinstance(arg, dict | list) else arg for arg in args]
+            writer.writerow([row.slug, row.id, row.env, *cells])
 
 
 def _is_id(ref: str) -> bool:

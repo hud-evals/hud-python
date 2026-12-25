@@ -13,12 +13,11 @@ from typing import Any
 
 import pytest
 
-from hud import Environment, Task
+from hud import Environment, HudTask
 from hud.environment import Mount, Workspace
-from hud.environment.client import connect
 from hud.environment.egress import Peer
 from hud.environment.workspace import MountKind, usable_bwrap
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX, eventually
 
@@ -194,9 +193,10 @@ def sandboxes_over(root: Path) -> list[int]:
 async def test_a_new_session_starts_the_sandbox_before_its_first_command(tmp_path: Path) -> None:
     env = Environment("warm")
     env.workspace(tmp_path, track_files=False, require_isolation=True)
-    async with LocalRuntime(env)(Task(env=env.name, id="scenario")) as runtime:
+    task = HudTask(env=env.name, id="scenario")
+    async with LocalRuntime(env)(task) as runtime:
         assert sandboxes_over(tmp_path) == []
-        async with connect(runtime):
+        async with task.session(runtime, "run"):
             assert sandboxes_over(tmp_path) != []
 
 
@@ -514,7 +514,7 @@ async def main():
     for attempt in range(2):
         workspace = Workspace(sys.argv[1], require_isolation=True)
         if attempt == 0:
-            print(workspace.capability().params["isolation"])
+            print(workspace.capability().isolation)
         try:
             if not workspace.bwrap_available:
                 await workspace.start()

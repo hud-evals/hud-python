@@ -8,7 +8,8 @@ Graders turn an agent's answer into a reward. HUD ships reusable ones so you don
 
 ```python
 from hud import Grade
-from hud.graders import BashGrader, Grader, LLMJudgeGrader, SubScore, combine
+from hud.graders import BashGrader, Grader, LLMJudgeGrader, combine
+from hud.types import SubScore
 ```
 
 ## What grading scores
@@ -86,7 +87,7 @@ empty rubric or a negative weight is a grading error; grade a penalty as its own
 subscore in `combine`.
 
 The returned `SubScore` has one child per criterion: `name` is the requirement, `value` is
-`1.0`/`0.0` for the verdict, and `info["reason"]` is the judge's justification. The rubric value
+`1.0`/`0.0` for the verdict, and `content` is the judge's justification. The rubric value
 is the weighted mean of the verdicts: `sum(value * weight)` over the total weight. A judge reply
 without a `MET` or `UNMET` verdict is a grading error.
 
@@ -133,8 +134,8 @@ class LengthGrader(Grader):
 result = await LengthGrader.grade(weight=1.0, answer=answer, target=200)
 ```
 
-Use `info` for grader-specific details and `children` for nested results such as rubric
-verdicts. `grade` applies the caller's weight and optional name override, then records the call
+Use `content` to say why the value is what it is, `children` for nested results such as rubric
+verdicts, and `info` for grader-specific details. `grade` applies the caller's weight and optional name override, then records the call
 parameters under `_parameters`. `compute_score` may also return a bare float or a `(float, info)`
 pair, which `grade` wraps in a `SubScore`.
 
@@ -146,14 +147,16 @@ preserves the measurements used to derive its value in `children`:
 | Field | Default | Description |
 |-------|---------|-------------|
 | `name` | - | Name of this component (for a rubric verdict: the requirement checked). |
-| `value` | - | Measurement, 0-1. |
+| `value` | - | Measurement, usually 0-1; any finite number. |
 | `weight` | `1.0` | Weight in the parent's combination; negative = penalty. |
+| `content` | `None` | Why this node has its value. |
 | `children` | `None` | Input subscores this node was combined from. |
 | `info` | `None` | Grader-specific details recorded on the evaluation span. |
 
 `combine` returns a [`Grade`](/v6/reference/types#grade) carrying the subscores; a task can also
 build one itself, as `Grade(reward=..., subscores=[...])`. A grade's subscores explain its reward:
-the sum of each subscore's `value` times its `weight` equals `reward`.
+the sum of each subscore's `value` times its `weight` equals `reward`. Below the top level, a node's
+value need not be the sum of its children, so say in `content` how it was combined.
 
 Graders run as the second yield of a [task](/v6/reference/tasks). An
 authoritative grader that needs a distinct environment can run as a

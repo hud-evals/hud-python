@@ -72,14 +72,14 @@ env.workspace("/workspace")
 ### MCP capability — in-process tool server
 
 Declare tools on a `FastMCP` server, start it in `@env.initialize`, and publish
-the URL via `env.add_capability(Capability.mcp(...))`. Always pair with
+the URL via `env.add_capability(MCP(...))`. Always pair with
 `@env.shutdown` to release the port.
 
 ```python
 import asyncio, contextlib, socket
 from fastmcp import FastMCP
 from hud import Environment
-from hud.capabilities import Capability
+from hud.capabilities import MCP
 
 server = FastMCP(name="my-env")
 env = Environment(name="my-env")
@@ -103,7 +103,7 @@ async def _start() -> None:
             server.run_async(transport="http", host="127.0.0.1", port=port, show_banner=False)
         )
         await asyncio.sleep(0.3)
-        env.add_capability(Capability.mcp(name="tools", url=f"http://127.0.0.1:{port}/mcp"))
+        env.add_capability(MCP(name="tools", url=f"http://127.0.0.1:{port}/mcp"))
 
 
 @env.shutdown
@@ -151,7 +151,7 @@ one of these projects instead of hand-writing an environment from scratch. Cite
 `hud eval env.py model` is the canonical test loop — no cloud account, docker,
 or SSH required for a local MCP env. Use a cheap model while building; switch
 to the target model to validate. A CLI agent runs until it finishes or hits
-`timeout_seconds`; set it with `--config timeout_seconds=1800`.
+the task's `timeout`; for tasks without one, pass `--agent-timeout 1800`.
 
 Each rollout runs in a **fresh subprocess**: module-level state resets between
 tasks, so don't rely on cross-rollout persistence. Always pair `@env.initialize`
@@ -172,10 +172,12 @@ Then run at scale across models with `group=` for reward spread:
 ```python
 from hud import Taskset
 from hud.agents import create_agent
+from hud.runtimes import HUDRuntime
 
 taskset = Taskset.from_api("my-taskset")
+runtime = HUDRuntime("my-env")  # the deployed environment's name
 for model in ["claude-opus-4-8", "claude-sonnet-4-6", "gpt-5.4"]:
-    job = await taskset.run(create_agent(model), group=8)
+    job = await taskset.run(create_agent(model), runtime=runtime, group=8)
     print(f"{model}: {job.reward:.2f}")
 ```
 

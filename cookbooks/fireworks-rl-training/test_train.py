@@ -5,13 +5,17 @@ import json
 import re
 from argparse import Namespace
 from concurrent.futures import Future
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import hud
 import pytest
 from hud import Grade, Taskset, Trace
+from hud.runtimes import LocalRuntime
+from hud.agents.noop import NoopAgent
 from hud.agents.types import AgentStep, Sample
-from hud.runtime import HUDRuntime, LocalRuntime
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast
 
@@ -55,18 +59,15 @@ def resolved(value: object) -> Future:
 
 
 def rollout(*, group: str, reward: float) -> Trace:
-    trace = Trace(group_id=group, grade=Grade(reward=reward))
-    trace.record(
-        AgentStep(
-            content="42",
-            sample=Sample(
-                prompt_token_ids=[1, 2],
-                output_token_ids=[3, 4],
-                output_logprobs=[-0.2, -0.1],
-            ),
-        )
+    step = AgentStep(
+        content="42",
+        sample=Sample(
+            prompt_token_ids=[1, 2],
+            output_token_ids=[3, 4],
+            output_logprobs=[-0.2, -0.1],
+        ),
     )
-    return trace
+    return Trace(group_id=group, grade=Grade(reward=reward), steps=[step])
 
 
 def test_serverless_url_accepts_root_and_complete_endpoint() -> None:
@@ -129,6 +130,12 @@ def test_make_taskset_rejects_more_tasks_than_unique_operand_pairs() -> None:
         make_taskset(count=5, seed=0, a=(1, 2), b=(1, 2))
 
 
+class RefusesSessions(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_error(403)
+
+
 def test_resolve_rollout_source_supports_hosted_and_local_tasks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -142,14 +149,22 @@ def test_resolve_rollout_source_supports_hosted_and_local_tasks(
         "calibrate": False,
     }
 
-    _, _, hosted_runtime = resolve_rollout_source(
+    hosted_rows, _, hosted_runtime = resolve_rollout_source(
         Namespace(taskset="demo", tasks_file=None, env_path=None, **common)
     )
     _, _, local_runtime = resolve_rollout_source(
         Namespace(taskset=None, tasks_file="tasks.py", env_path="env.py", **common)
     )
 
-    assert isinstance(hosted_runtime, HUDRuntime)
+    with HTTPServer(("127.0.0.1", 0), RefusesSessions) as platform:
+        Thread(target=platform.serve_forever, daemon=True).start()
+        monkeypatch.setenv("HUD_API_KEY", "k")
+        monkeypatch.setenv("HUD_RUNTIME_URL", f"http://127.0.0.1:{platform.server_port}")
+        row = next(iter(hosted_rows))
+        trace = asyncio.run(hud.rollout(row, NoopAgent(), runtime=hosted_runtime))
+        platform.shutdown()
+
+    assert "refused a session for environment 'fireworks-arithmetic'" in (trace.error or "")
     assert isinstance(local_runtime, LocalRuntime)
 
 
@@ -640,6 +655,6 @@ def test_grades_integer_on_last_nonempty_line(a, b, answer, reward, tokenizer, f
         timeout=10,
         max_seq_len=8192,
     )
-    job = asyncio.run(multiply(a=a, b=b).run(agent, runtime=LocalRuntime(training.HERE / "env.py")))
-    assert job.traces[0].status == "completed"
-    assert job.traces[0].reward == reward
+    trace = asyncio.run(hud.rollout(multiply(a=a, b=b), agent, runtime=LocalRuntime(multiply.env)))
+    assert trace.status == "completed"
+    assert trace.reward == reward

@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Literal
 
 import uvicorn
+from pydantic import AnyUrl
 from sse_starlette.sse import AppStatus
 
-from hud.capabilities import Capability
+from hud.capabilities import MCP
 from tests.conftest import eventually
 
 if TYPE_CHECKING:
@@ -45,7 +46,8 @@ async def mcp_server(
     *,
     name: str = "tools",
     transport: Literal["streamable-http", "sse"] = "streamable-http",
-) -> AsyncGenerator[Capability]:
+) -> AsyncGenerator[MCP]:
     path = "/mcp" if transport == "streamable-http" else "/sse"
     async with serve_asgi(server.http_app(path=path, transport=transport)) as port:
-        yield Capability.mcp(name=name, url=f"http://127.0.0.1:{port}{path}", transport=transport)
+        url = AnyUrl(f"http://127.0.0.1:{port}{path}")
+        yield MCP(name=name, url=url, transport=transport)

@@ -21,7 +21,7 @@ _open_website = cua_task(
         "The agent's answer mentions 'free encyclopedia' in any form - this is part of Wikipedia's tagline",
     ],
 )
-_open_website.slug = "open-website-example"
+_open_website = _open_website.model_copy(update={"slug": "open-website-example"})
 
 
 _create_document = cua_task(
@@ -42,7 +42,7 @@ _create_document = cua_task(
         },
     ],
 )
-_create_document.slug = "create-document-example"
+_create_document = _create_document.model_copy(update={"slug": "create-document-example"})
 
 
 _shannon_research = cua_task(
@@ -91,7 +91,7 @@ _shannon_research = cua_task(
         "The agent states that MIT is located in Cambridge, Massachusetts",
     ],
 )
-_shannon_research.slug = "shannon-multistep-research"
+_shannon_research = _shannon_research.model_copy(update={"slug": "shannon-multistep-research"})
 
 
 tasks = [_open_website, _create_document, _shannon_research]

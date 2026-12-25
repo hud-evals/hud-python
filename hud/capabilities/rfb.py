@@ -7,8 +7,8 @@ import logging
 import struct
 import zlib
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Self
-from urllib.parse import urlsplit
+from functools import partial
+from typing import TYPE_CHECKING, Literal, Self
 
 from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
 from cryptography.hazmat.primitives.ciphers import Cipher, modes
@@ -16,37 +16,28 @@ from keysymdef import keysymdef
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
-from .base import Capability, CapabilityClient
+from hud.types.capability import Capability
+
+from .base import opened
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+    from contextlib import AbstractAsyncContextManager
 
 LOGGER = logging.getLogger("hud.capabilities.rfb")
-
-ScreenshotMimeType = Literal["image/png", "image/webp"]
 
 _KEYSYMS: dict[str, int] = {name: code for name, code, _ in keysymdef}
 _KEYSYMS.update((chr(char), code) for _, code, char in keysymdef if char)
 _KEYSYMS.update({"\n": _KEYSYMS["Return"], "\r": _KEYSYMS["Return"], "\t": _KEYSYMS["Tab"]})
 
 
-class PngScreenshotEncoding(BaseModel):
+class ScreenshotEncoding(BaseModel):
+    """How a screen's image is sent; ``quality`` applies to WebP."""
+
     model_config = ConfigDict(frozen=True)
 
-    mime_type: Literal["image/png"] = "image/png"
-
-
-class WebPScreenshotEncoding(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    mime_type: Literal["image/webp"] = "image/webp"
+    mime_type: Literal["image/png", "image/webp"] = "image/webp"
     quality: int = Field(default=85, ge=0, le=100)
-
-
-ScreenshotEncoding = Annotated[
-    PngScreenshotEncoding | WebPScreenshotEncoding,
-    Field(discriminator="mime_type"),
-]
 
 
 @dataclass
@@ -63,12 +54,9 @@ async def _read_text(reader: asyncio.StreamReader) -> str:
     return (await reader.readexactly(length)).decode("utf-8", errors="replace")
 
 
-async def _open(capability: Capability) -> _Session:
-    parts = urlsplit(capability.url)
-    if parts.hostname is None or parts.port is None:
-        raise ValueError(f"rfb capability missing host or port: {capability.url!r}")
-    password = capability.params.get("password")
-    reader, writer = await asyncio.open_connection(parts.hostname, parts.port)
+async def _open(capability: RFB) -> _Session:
+    password = capability.password
+    reader, writer = await asyncio.open_connection(*capability.address)
     try:
         greeting = await reader.readline()
         if not greeting.startswith(b"RFB "):
@@ -118,10 +106,21 @@ async def _open(capability: Capability) -> _Session:
     return _Session(reader, writer, width, height, zlib.decompressobj().decompress)
 
 
-class RFBClient(CapabilityClient):
-    protocol: ClassVar[str] = "rfb"
+class RFB(Capability):
+    """A VNC/RFB server."""
 
-    def __init__(self, capability: Capability, session: _Session) -> None:
+    protocol: Literal["rfb"] = "rfb"
+    password: str | None = None
+
+    def open(self) -> AbstractAsyncContextManager[RFBClient]:
+        """A connection to the screen, closed on exit."""
+        return opened(partial(RFBClient.connect, self))
+
+
+class RFBClient:
+    """A live connection to an ``RFB`` capability."""
+
+    def __init__(self, capability: RFB, session: _Session) -> None:
         self.capability = capability
         self._session = session
         self._x = 0
@@ -129,7 +128,7 @@ class RFBClient(CapabilityClient):
         self._buttons = 0
 
     @classmethod
-    async def connect(cls, cap: Capability) -> Self:
+    async def connect(cls, cap: RFB) -> Self:
         client = cls(cap, await _open(cap))
         try:
             # Warm up: the first full refresh gives later captures real content.
@@ -199,28 +198,31 @@ class RFBClient(CapabilityClient):
 
     async def screenshot(
         self,
-        encoding: ScreenshotEncoding | ScreenshotMimeType = "image/png",
-    ) -> tuple[bytes, ScreenshotMimeType]:
-        """Capture the framebuffer in the requested format; reconnect on desync."""
-        if isinstance(encoding, str):
-            encoding = (
-                WebPScreenshotEncoding() if encoding == "image/webp" else PngScreenshotEncoding()
-            )
-        for attempt in range(3):
+        mime_type: Literal["image/png", "image/webp"] = "image/png",
+        *,
+        quality: int = 85,
+        region: tuple[int, int, int, int] | None = None,
+    ) -> tuple[bytes, Literal["image/png", "image/webp"]]:
+        """The screen, or its ``region`` (left, top, right, bottom); reconnects on desync."""
+        failures = 0
+        while True:
             try:
                 image = await self._capture()
-                buf = io.BytesIO()
-                if isinstance(encoding, WebPScreenshotEncoding):
-                    image.save(buf, format="WEBP", quality=encoding.quality)
-                else:
-                    image.save(buf, format="PNG")
-                return buf.getvalue(), encoding.mime_type
+                break
             except (ValueError, OSError, EOFError, zlib.error) as exc:
-                LOGGER.warning("screenshot failed (attempt %d): %s", attempt + 1, exc)
-                if attempt == 2:
+                failures += 1
+                LOGGER.warning("screenshot failed (attempt %d): %s", failures, exc)
+                if failures == 3:
                     raise
                 await self._reconnect()
-        raise RuntimeError("unreachable")
+        if region is not None:
+            image = image.crop(region)
+        buffer = io.BytesIO()
+        if mime_type == "image/webp":
+            image.save(buffer, format="WEBP", quality=quality)
+        else:
+            image.save(buffer, format="PNG")
+        return buffer.getvalue(), mime_type
 
     def _pointer(self) -> None:
         self._session.writer.write(struct.pack(">BBHH", 5, self._buttons, self._x, self._y))

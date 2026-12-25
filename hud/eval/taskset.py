@@ -2,33 +2,38 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
+import os
 import uuid
+from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from hud.runtime.docker import DockerRuntime
-from hud.runtime.hosted import HostedRuntime
-from hud.runtime.hud import HUDRuntime
-from hud.runtime.local import LocalRuntime
+from pydantic import ValidationError
+
+from hud.environment.task import HudTask
+from hud.environment.wire import validation_problems
+from hud.runtimes.compose import with_paths
+from hud.runtimes.hosted import HostedRuntime
 from hud.telemetry import flush
+from hud.types.task import Task
 from hud.utils.exceptions import HudRequestError
 from hud.utils.modules import iter_modules
 from hud.utils.platform import PlatformClient
 
 from .hosted import hosted_rollout
 from .job import Job, job_enter
-from .run import rollout, validate_rollout_timeouts
-from .task import Task
+from .platform_row import PlatformRow
+from .run import configured, rollout, timed
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
-    from contextlib import AbstractAsyncContextManager
+    from collections.abc import Awaitable, Callable, Iterable, Iterator
 
-    from hud.agents.base import Agent
-    from hud.runtime.core import Provider, Runtime
-    from hud.types import Trace
+    from hud.types.agent import Agent
+    from hud.types.runtime import Provider, RuntimeConfig
+    from hud.types.trace import Trace
 
 logger = logging.getLogger("hud.eval.taskset")
 
@@ -49,26 +54,13 @@ def taskset_id_for(platform: PlatformClient, name_or_id: str) -> str | None:
     return items[0]["id"] if items else None
 
 
-def is_container_row(task: Task) -> bool:
-    config = task.runtime_config
-    return config is not None and (config.image is not None or config.compose is not None)
-
-
-def containers_or(run_env: Callable[[Task], AbstractAsyncContextManager[Runtime]]) -> Provider:
-    """Image and Compose rows start under Docker; ``run_env`` starts every other row."""
-    docker = DockerRuntime()
-
-    def place(task: Task) -> AbstractAsyncContextManager[Runtime]:
-        return docker(task) if is_container_row(task) else run_env(task)
-
-    return place
-
-
-def _job_name(taskset_name: str, tasks: list[Task], group: int) -> str:
-    suffix = f" ({group} times)" if group > 1 else ""
-    if len(tasks) == 1:
-        return f"{tasks[0].id}{suffix}"
-    return f"{taskset_name} ({len(tasks)} tasks){suffix}"
+def _with_task_paths(task: Task, convert: Callable[[Path], Path]) -> Task:
+    changes: dict[str, RuntimeConfig | Task] = {}
+    if task.runtime_config is not None:
+        changes["runtime_config"] = with_paths(task.runtime_config, convert)
+    if task.verifier is not None:
+        changes["verifier"] = _with_task_paths(task.verifier, convert)
+    return task.model_copy(update=changes)
 
 
 class Taskset:
@@ -83,23 +75,47 @@ class Taskset:
     ) -> None:
         self.name = name or "taskset"
         self.taskset_id = taskset_id
-        self.tasks: dict[str, Task] = self._index_by_slug(list(tasks))
+        rows = list(tasks)
+        counts = Counter(task.slug for task in rows)
+        duplicates = [f"{slug} ({n} rows)" for slug, n in sorted(counts.items()) if n > 1]
+        if duplicates:
+            raise ValueError(
+                f"duplicate task slugs: {'; '.join(duplicates)}. Give each row its own slug="
+            )
+        self.tasks: dict[str, Task] = {task.slug: task for task in rows}
 
     @classmethod
     def from_file(cls, path: str | Path) -> Taskset:
         """Load a taskset from Python source, a directory, or JSON/JSONL rows."""
         source = Path(path)
-        if source.suffix in {".json", ".jsonl"}:
-            return cls(source.stem, cls._load_tasks_json(source))
         if source.suffix == ".py" or source.is_dir():
-            return cls.from_module(source)
-        raise ValueError(f"unsupported taskset source: {source}")
-
-    @classmethod
-    def from_module(cls, source: str | Path) -> Taskset:
-        path = Path(source).resolve()
-        found = {id(task): task for module in iter_modules(path) for task in module_tasks(module)}
-        return cls(path.stem if path.is_file() else path.name, found.values())
+            source = source.resolve()
+            found: dict[int, Task] = {}
+            for module in iter_modules(source):
+                for name in dir(module):
+                    if name.startswith("_"):
+                        continue
+                    value = getattr(module, name, None)
+                    rows = value if isinstance(value, Taskset | list | tuple) else [value]
+                    found.update((id(row), row) for row in rows if isinstance(row, Task))
+            return cls(source.stem if source.is_file() else source.name, found.values())
+        if source.suffix not in (".json", ".jsonl"):
+            raise ValueError(f"unsupported taskset source: {source}")
+        text = source.read_text(encoding="utf-8")
+        if source.suffix == ".jsonl":
+            entries = [json.loads(line) for line in text.splitlines() if line.strip()]
+        else:
+            data = json.loads(text)
+            entries = data if isinstance(data, list) else [data]
+        base = source.parent.resolve()
+        tasks: list[Task] = []
+        for number, entry in enumerate(entries, start=1):
+            try:
+                task = HudTask.model_validate(entry)
+            except ValidationError as exc:
+                raise ValueError(f"{source}: task {number}: {validation_problems(exc)}") from exc
+            tasks.append(_with_task_paths(task, lambda path: (base / path).resolve()))
+        return cls(source.stem, tasks)
 
     @classmethod
     def from_api(cls, name: str) -> Taskset:
@@ -114,22 +130,7 @@ class Taskset:
             if exc.status_code == 404:
                 raise ValueError(f"taskset not found: {name}") from exc
             raise
-        tasks = [
-            Task.model_validate(
-                {
-                    "env": row.get("env"),
-                    "id": row.get("scenario"),
-                    "args": row.get("args") or {},
-                    "slug": row.get("name"),
-                    "validation": row.get("validation"),
-                    "agent_config": row.get("agent_config"),
-                    "columns": row.get("columns"),
-                    "runtime_config": row.get("runtime_config"),
-                    "verifier": row.get("verifier"),
-                }
-            )
-            for row in export["tasks"]
-        ]
+        tasks = [PlatformRow.model_validate(row).task() for row in export["tasks"]]
         return cls(export["name"], tasks, taskset_id=taskset_id)
 
     def to_file(self, path: str | Path) -> Path:
@@ -139,54 +140,19 @@ class Taskset:
                 f"unsupported taskset export format: {target.suffix}; use .json or .jsonl"
             )
         target.parent.mkdir(parents=True, exist_ok=True)
-        context = {"base_path": target.parent.resolve()}
-        data = [task.model_dump(mode="json", exclude_none=True, context=context) for task in self]
-
-        if target.suffix == ".json":
-            target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        else:
-            lines = (json.dumps(entry) for entry in data)
-            target.write_text("\n".join(lines) + ("\n" if data else ""), encoding="utf-8")
-        return target
-
-    @staticmethod
-    def _load_tasks_json(path: Path) -> list[Task]:
-        text = path.read_text(encoding="utf-8")
-        if path.suffix == ".jsonl":
-            entries = [json.loads(line) for line in text.splitlines() if line.strip()]
-        else:
-            data = json.loads(text)
-            if isinstance(data, dict):
-                entries = [data]
-            elif isinstance(data, list):
-                entries = data
-            else:
-                raise ValueError(f"{path}: expected a JSON object, list, or JSONL file")
-
-        tasks: list[Task] = []
-        for entry in entries:
-            if not isinstance(entry, dict):
-                raise ValueError(f"{path}: each task entry must be an object")
-            tasks.append(Task.model_validate(entry, context={"base_path": path.parent.resolve()}))
-        return tasks
-
-    @staticmethod
-    def _index_by_slug(tasks: list[Task]) -> dict[str, Task]:
-        rows: dict[str, list[Task]] = {}
-        for task in tasks:
-            rows.setdefault(task.slug, []).append(task)
-        duplicates = [
-            f"{slug} ({', '.join(f'{task.env}/{task.id}' for task in same)})"
-            for slug, same in sorted(rows.items())
-            if len(same) > 1
+        base = target.parent.resolve()
+        data = [
+            _with_task_paths(
+                task, lambda path: Path(os.path.relpath(path.resolve(), base))
+            ).model_dump(mode="json", exclude_none=True)
+            for task in self
         ]
-        if duplicates:
-            # The default slug leaves out the env, so the same template and args in
-            # two envs collide.
-            raise ValueError(
-                f"duplicate task slugs: {'; '.join(duplicates)}. Give each row its own slug="
-            )
-        return {slug: same[0] for slug, same in rows.items()}
+        if target.suffix == ".json":
+            text = json.dumps(data, indent=2) + "\n"
+        else:
+            text = "".join(json.dumps(entry) + "\n" for entry in data)
+        target.write_text(text, encoding="utf-8")
+        return target
 
     def __len__(self) -> int:
         return len(self.tasks)
@@ -209,133 +175,87 @@ class Taskset:
         )
 
     def exclude(self, slugs: Iterable[str]) -> Taskset:
-        excluded = set(slugs)
-        return Taskset(
-            self.name,
-            (task for slug, task in self.tasks.items() if slug not in excluded),
-            taskset_id=self.taskset_id,
-        )
+        return self.filter(self.tasks.keys() - set(slugs))
 
     def environment_names(self) -> set[str]:
-        return {task.env for task in self} | {
-            task.verifier.env for task in self if task.verifier is not None
+        """The HUD environments this taskset's rows and verifiers come from."""
+        return {
+            row.env for task in self for row in (task, task.verifier) if isinstance(row, HudTask)
         }
-
-    def placed_rows(self) -> list[Task]:
-        """Every row a placement starts: each task, and each verifier that runs apart from it."""
-        return [
-            *self,
-            *(
-                task.verifier
-                for task in self
-                if task.verifier is not None and not task.shares_verifier_runtime
-            ),
-        ]
-
-    def _resolve_placement(self) -> Provider:
-        if self.taskset_id is not None:
-            return HUDRuntime()
-        rows = self.placed_rows()
-        if not rows or not all(
-            is_container_row(task) or task.environment is not None for task in rows
-        ):
-            raise ValueError(
-                "no placement: pass runtime= — "
-                'LocalRuntime("env.py") (a source file), LocalRuntime(env) (a live env), '
-                "LocalRuntime(build) (a (task) -> Environment constructor), Runtime(url) "
-                "(a served host), or HUDRuntime() (your deployed env)"
-            )
-        live: dict[int, LocalRuntime] = {}
-        for task in rows:
-            if task.environment is not None and id(task.environment) not in live:
-                live[id(task.environment)] = LocalRuntime(task.environment)
-        return containers_or(lambda task: live[id(task.environment)](task))
 
     async def run(
         self,
         agent: Agent,
         *,
-        runtime: Provider | HostedRuntime | None = None,
+        runtime: Provider | HostedRuntime,
         group: int | None = None,
         max_concurrent: int | None = None,
         job: Job | None = None,
+        agent_timeout: float | None = None,
         rollout_timeout: float | None = None,
     ) -> Job:
         if max_concurrent is not None and max_concurrent < 1:
             raise ValueError("max_concurrent must be >= 1")
-
-        task_list = list(self)
-        placement = runtime if runtime is not None or not task_list else self._resolve_placement()
         group = (job.group if job else 1) if group is None else group
         if group < 1:
             raise ValueError("group must be >= 1")
 
-        for task in task_list:
-            validate_rollout_timeouts(task, agent, rollout_timeout)
-
-        expanded: list[tuple[Task, str]] = []
-        for task in task_list:
-            group_id = uuid.uuid4().hex
-            expanded.extend((task, group_id) for _ in range(group))
+        rows = Taskset(self.name, [timed(task, agent_timeout, rollout_timeout) for task in self])
+        for row in rows:
+            configured(agent, row)
+        if isinstance(runtime, HostedRuntime):
+            starts = [
+                functools.partial(hosted_rollout, runtime, row, agent) for row in hud_rows(rows)
+            ]
+        else:
+            starts = [functools.partial(rollout, row, agent, runtime=runtime) for row in rows]
 
         if job is None:
-            job = Job(
-                name=_job_name(self.name, task_list, group),
-                group=group,
-                taskset_id=self.taskset_id,
-            )
-        await job_enter(job.id, name=job.name, group=job.group, taskset_id=job.taskset_id)
+            name = next(iter(self.tasks)) if len(self) == 1 else f"{self.name} ({len(self)} tasks)"
+            if group > 1:
+                name += f" ({group} times)"
+            job = Job(name=name, group=group, taskset_id=self.taskset_id)
         job_id = job.id
+        await job_enter(job_id, name=job.name, group=job.group, taskset_id=job.taskset_id)
         limit = asyncio.Semaphore(max_concurrent) if max_concurrent else contextlib.nullcontext()
 
-        async def _one(task: Task, group_id: str) -> Trace:
-            assert placement is not None
+        async def run_one(start: Callable[..., Awaitable[Trace]], group_id: str) -> Trace:
             async with limit:
-                if isinstance(placement, HostedRuntime):
-                    return await hosted_rollout(
-                        placement,
-                        task,
-                        agent,
-                        job_id=job_id,
-                        group_id=group_id,
-                        rollout_timeout=rollout_timeout,
-                    )
-                return await rollout(
-                    task,
-                    agent,
-                    runtime=placement,
-                    job_id=job_id,
-                    group_id=group_id,
-                    rollout_timeout=rollout_timeout,
+                return await start(
+                    job_id=job_id, group_id=group_id, rollout_timeout=rollout_timeout
                 )
 
         logger.info(
             "running %d rollouts (%d tasks x %d group)%s",
-            len(expanded),
-            len(task_list),
+            len(self) * group,
+            len(self),
             group,
             f", max_concurrent={max_concurrent}" if max_concurrent else "",
         )
-        async with contextlib.AsyncExitStack() as stack:
-            if isinstance(placement, contextlib.AbstractAsyncContextManager):
-                await stack.enter_async_context(placement)
-            traces = await asyncio.gather(*(_one(t, gid) for t, gid in expanded))
+        group_ids = [uuid.uuid4().hex for _ in starts]
+        shared = isinstance(runtime, contextlib.AbstractAsyncContextManager)
+        async with runtime if shared else contextlib.nullcontext():
+            traces = await asyncio.gather(
+                *(
+                    run_one(start, group_id)
+                    for start, group_id in zip(starts, group_ids, strict=True)
+                    for _ in range(group)
+                )
+            )
         job.traces.extend(traces)
         if not await asyncio.to_thread(flush, timeout=120.0):
             logger.warning("telemetry flush did not fully drain within 120s; some spans may lag")
         return job
 
 
-def module_tasks(module: Any) -> list[Task]:
-    tasks: list[Task] = []
-    for name in dir(module):
-        if name.startswith("_"):
-            continue
-        value = getattr(module, name, None)
-        if isinstance(value, Task):
-            tasks.append(value)
-        elif isinstance(value, Taskset):
-            tasks.extend(value)
-        elif isinstance(value, list | tuple):
-            tasks.extend(item for item in value if isinstance(item, Task))
-    return tasks
+def hud_rows(taskset: Taskset) -> list[HudTask]:
+    """The taskset's rows, all of them HUD environment rows, which the platform takes."""
+    rows = [task for task in taskset if isinstance(task, HudTask)]
+    if len(rows) < len(taskset):
+        other = next(task for task in taskset if not isinstance(task, HudTask))
+        raise ValueError(
+            f"task {other.slug!r} is a {type(other).__name__}, not a HUD environment row; the "
+            "CLI and the platform take HUD rows, so run it from Python with hud.rollout or "
+            "Taskset.run on another runtime"
+        )
+    return rows

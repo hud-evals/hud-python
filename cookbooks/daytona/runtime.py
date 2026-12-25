@@ -19,7 +19,8 @@ from daytona import (
     Resources,
     SessionExecuteRequest,
 )
-from hud.runtime import Runtime
+from hud.types import Runtime
+from hud.runtimes.serve import CONTROL_PORT, serve_command
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -30,10 +31,9 @@ logger = logging.getLogger(__name__)
 
 SSH_GATEWAY = "ssh.app.daytona.io"
 SERVE_SESSION = "hud-serve"
-SERVE_PORT = 8765
 # ``uv run`` puts the project venv on PATH, which the agent's shells inherit, so the task's
 # ``pytest`` resolves.
-SERVE_COMMAND = f"cd /app && uv run hud serve env:env --host 0.0.0.0 --port {SERVE_PORT}"
+SERVE_COMMAND = f"cd /app && uv run {serve_command('env:env')}"
 AUTO_STOP_MINUTES = 10
 REFRESH_EVERY_S = 60
 
@@ -118,5 +118,5 @@ class DaytonaRuntime:
             ssh = await teardown.enter_async_context(
                 asyncssh.connect(SSH_GATEWAY, username=access.token, known_hosts=None)
             )
-            listener = await ssh.forward_local_port("127.0.0.1", 0, "127.0.0.1", SERVE_PORT)
+            listener = await ssh.forward_local_port("127.0.0.1", 0, "127.0.0.1", CONTROL_PORT)
             yield DaytonaEndpoint(f"tcp://127.0.0.1:{listener.get_port()}", sandbox=sandbox)

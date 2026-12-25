@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from hud import Environment, Task
-from hud.environment.client import connect
-from hud.runtime import LocalRuntime
+from hud import Environment, HudTask
+from hud.runtimes import LocalRuntime
 from hud.utils.process import inherit_environment
 from tests.environment.conftest import wire
 
@@ -37,7 +36,7 @@ TREE = {
     + "    await asyncio.Event().wait()\n    yield 1.0\n",
 }
 
-SERVER = [sys.executable, "-m", "hud.environment.server"]
+SERVER = [sys.executable, "-m", "hud.environment"]
 HUD_SERVE = [sys.executable, "-m", "hud.cli", "serve", "--port", "0"]
 
 
@@ -98,7 +97,7 @@ async def test_a_serving_process_announces_its_port_and_runs_shutdown_hooks_on_a
     try:
         port = await announced_port(process)
         async with wire(f"tcp://127.0.0.1:{port}") as control:
-            hello = await control.call("hello", {})
+            hello = await control.call("hello", {"run_id": "run"})
             if grading:
                 await control.call("tasks.setup", {"id": "stall", "args": {}})
                 await control.send("tasks.grade", {"answer": "x"})
@@ -109,7 +108,7 @@ async def test_a_serving_process_announces_its_port_and_runs_shutdown_hooks_on_a
             process.kill()
             await process.wait()
 
-    assert "session_id" in hello["result"]
+    assert hello["result"] == {}
     assert code == exit_code
     assert [name for name in os.listdir(tree) if name.startswith("stopped-")] == [
         f"stopped-{served_name}"
@@ -137,9 +136,10 @@ async def test_initialize_hooks_finish_before_hello_and_shutdown_hooks_run_in_re
     async def second_down() -> None:
         log.append("second down")
 
+    task = HudTask(env=env.name, id="scenario")
     async with (
-        LocalRuntime(env)(Task(env=env.name, id="scenario")) as runtime,
-        connect(runtime),
+        LocalRuntime(env)(task) as runtime,
+        task.session(runtime, "run"),
     ):
         seen_at_hello = list(log)
 

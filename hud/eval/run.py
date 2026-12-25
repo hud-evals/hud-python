@@ -2,85 +2,50 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import functools
 import inspect
 import logging
+import math
+import secrets
 import traceback
-import types
 import uuid
-from dataclasses import dataclass
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Protocol,
-    Union,
-    cast,
-    get_args,
-    get_origin,
-    get_type_hints,
-)
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, cast, get_args, get_origin, get_type_hints
 
-from hud.capabilities.base import Capability
-from hud.environment.client import connect
-from hud.graders.base import Grade
-from hud.telemetry.context import (
-    get_current_trace_id,
-    get_mcp_trace_id,
-    set_trace_context,
-)
+from hud.agents.types import LLMConfig
 from hud.telemetry.exporter import export
-from hud.telemetry.span import normalize_trace_id
-from hud.types import Observation, PromptMessage, Step, TaskCall, TextContent, Trace
+from hud.types.agent import Run
+from hud.types.capability import Capability
+from hud.types.content import PromptMessage, TextContent
+from hud.types.task import Setup, Task
+from hud.types.trace import SystemStep, TaskCall, TaskStep, Trace, UserStep
 from hud.utils.futures import report_failure
-from hud.utils.time import now_iso
 
-from .job import job_enter, trace_enter, trace_exit
+from .job import job_enter, reporting
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-    from contextlib import AbstractAsyncContextManager
+    from collections.abc import AsyncGenerator
 
-    from hud.agents.base import Agent
-    from hud.environment.env import Setup
-    from hud.runtime.core import Provider, RuntimeConfig
-    from hud.utils.serialization import JsonObject
-
-    from .task import Task
+    from hud.types.agent import Agent
+    from hud.types.runtime import Provider, Runtime, RuntimeConfig, SessionFiles
 
 logger = logging.getLogger("hud.eval.run")
 
 
-class EnvironmentSession(Protocol):
-    def setup(
-        self,
-        task_id: str,
-        args: dict[str, Any],
-        *,
-        observe: Callable[[Observation], None] | None = None,
-    ) -> AbstractAsyncContextManager[Setup]: ...
-
-    async def grade(
-        self, task_id: str, args: dict[str, Any], rollouts: Sequence[Trace]
-    ) -> list[Grade]: ...
-
-
-def validate_rollout_timeouts(
-    task: Task, agent: Agent, rollout_timeout: float | None
-) -> float | None:
-    """Return the agent's timeout; ``ValueError`` when it does not fit ``rollout_timeout``."""
-    agent_timeout = agent.config.timeout_seconds
-    if task.agent_config is not None:
-        agent_timeout = task.agent_config.get("timeout_seconds", agent_timeout)
-    if rollout_timeout is None:
-        return agent_timeout
-    if rollout_timeout <= 0:
-        raise ValueError("rollout_timeout must be greater than 0")
-    if agent_timeout is not None and agent_timeout >= rollout_timeout:
+def timed(task: Task, agent_timeout: float | None, rollout_timeout: float | None) -> Task:
+    """``task`` with ``agent_timeout`` when it has none; it must fit ``rollout_timeout``."""
+    for name, value in (("agent_timeout", agent_timeout), ("rollout_timeout", rollout_timeout)):
+        if value is not None and not 0 < value < math.inf:
+            raise ValueError(f"{name} must be a finite number greater than 0, got {value:g}")
+    if task.timeout is None and agent_timeout is not None:
+        task = task.model_copy(update={"timeout": agent_timeout})
+    if task.timeout and rollout_timeout and task.timeout >= rollout_timeout:
         raise ValueError(
-            f"agent timeout ({agent_timeout:g}s) must be less than "
+            f"task {task.slug!r}: agent timeout ({task.timeout:g}s) must be less than "
             f"rollout_timeout ({rollout_timeout:g}s)"
         )
-    return agent_timeout
+    return task
 
 
 def _check_limits(
@@ -101,8 +66,7 @@ def _check_limits(
         )
     if rollout_timeout is None:
         return
-    for name in ("startup_timeout_s", "run_timeout_s"):
-        value = getattr(limits, name)
+    for name, value in limits.model_dump(exclude_unset=True).items():
         if value is not None and value >= rollout_timeout:
             raise ValueError(
                 f"{role} runtime_config.limits.{name} ({value}s) must be less than "
@@ -110,95 +74,112 @@ def _check_limits(
             )
 
 
-def parent_trace(trace_id: str) -> uuid.UUID | None:
-    """The ambient trace a rollout of ``trace_id`` runs inside."""
-    ambient = get_current_trace_id() or get_mcp_trace_id()
-    if ambient is None or normalize_trace_id(ambient) == normalize_trace_id(trace_id):
-        return None
+@contextlib.asynccontextmanager
+async def _placed(runtime: Provider, task: Task) -> AsyncGenerator[Runtime]:
+    stack = contextlib.AsyncExitStack()
     try:
-        return uuid.UUID(ambient)
-    except ValueError:
-        return None
+        yield await stack.enter_async_context(runtime(task))
+    finally:
+        teardown = asyncio.create_task(stack.aclose())
+        try:
+            await asyncio.shield(teardown)
+        except asyncio.CancelledError:
+            teardown.add_done_callback(report_failure)
+            raise
 
 
-def export_step(trace_id: str, step: Step[Any]) -> None:
-    """Export ``step`` as a span of the trace ``trace_id``, for steps recorded outside a run."""
-    export(
-        trace_id,
-        name=f"step.{step.source}",
-        schema=step.schema_tag,
-        payload=cast("JsonObject", step.model_dump(mode="json", exclude_none=True)),
-        started_at=step.started_at,
-        ended_at=step.ended_at,
-        error=step.error,
+def configured(agent: Agent, task: Task) -> Agent:
+    """``agent`` with ``task``'s settings on top of its own, refused if no run can call it."""
+    _parameters(agent)
+    if task.agent_config is None:
+        return agent
+    try:
+        config = agent.config.with_overrides(task.agent_config)
+    except ValueError as exc:
+        raise ValueError(f"task {task.slug!r} sets agent_config: {exc}") from exc
+    agent = copy.copy(agent)
+    agent.config = config
+    return agent
+
+
+def _is_protocol(hint: object) -> bool:
+    return (
+        isinstance(hint, type)
+        and issubclass(hint, Capability)
+        and isinstance(hint.model_fields["protocol"].default, str)
     )
 
 
-def _export_observation(trace_id: str, observation: Observation) -> None:
-    export(
-        trace_id,
-        name=observation.name,
-        schema=observation.schema,
-        payload=observation.payload,
-        started_at=observation.started_at,
-    )
-
-
-@dataclass
-class Run:
-    """What an agent sees of one task besides its ``__call__`` arguments: the trace it writes."""
-
-    trace: Trace
-
-    def record(self, step: Step) -> None:
-        """Append ``step`` to the trace and export it; a trace without an id stays in memory."""
-        self.trace.record(step)
-        if self.trace.trace_id is not None:
-            export_step(self.trace.trace_id, step)
-
-
-def _arguments(
-    agent: Agent, prompt: list[PromptMessage], capabilities: Sequence[Capability]
-) -> dict[str, Any]:
-    name = type(agent).__name__
-    hints = get_type_hints(type(agent).__call__, localns={"Run": Run})
-    published = ", ".join(f"{c.name} ({c.protocol})" for c in capabilities) or "nothing"
-    arguments: dict[str, Any] = {}
-    for parameter in list(inspect.signature(type(agent).__call__).parameters)[2:]:
-        hint = hints[parameter]
-        if hint is str:
-            match prompt:
-                case [PromptMessage(role="user", content=TextContent(text=text))]:
-                    arguments[parameter] = text
-                    continue
-            turns = ", ".join(f"{m.role} {m.content.type}" for m in prompt) or "empty"
-            raise ValueError(f"{name} takes one user text turn; the task's prompt is {turns}")
-        if hint == list[PromptMessage]:
-            arguments[parameter] = prompt
-            continue
-        many = get_origin(hint) is list
-        optional = get_origin(hint) in (Union, types.UnionType) and type(None) in get_args(hint)
-        inner = get_args(hint) if many or optional else (hint,)
-        (kind,) = [arg for arg in inner if arg is not type(None)]
-        if get_origin(kind) is not Capability:
+def _parameters(agent: Agent) -> dict[str, object]:
+    call = type(agent).__call__
+    hints = get_type_hints(call, localns={"Run": Run})
+    parameters: dict[str, object] = {}
+    for name in list(inspect.signature(call).parameters)[2:]:
+        hint = hints.get(name)
+        item = get_args(hint)[0] if get_origin(hint) is list else hint
+        if hint not in (str, list[PromptMessage]) and not _is_protocol(item):
             raise TypeError(
-                f"{name}.__call__: {parameter!r} is {hint!r}; a parameter takes str, "
-                "list[PromptMessage], Capability[Client], Capability[Client] | None "
-                "or list[Capability[Client]]"
+                f"{type(agent).__name__}.__call__: {name!r} is {hint!r}; a parameter takes str, "
+                "list[PromptMessage], or a protocol's capability class, such as SSH or list[SSH]"
             )
-        protocol = get_args(kind)[0].protocol
-        matches = [capability for capability in capabilities if capability.protocol == protocol]
-        if many:
-            arguments[parameter] = matches
-        elif len(matches) == 1 or (optional and not matches):
-            arguments[parameter] = matches[0] if matches else None
+        parameters[name] = hint
+    return parameters
+
+
+def _call_arguments(agent: Agent, setup: Setup) -> dict[str, object]:
+    owner = type(agent).__name__
+    arguments: dict[str, object] = {}
+    for name, hint in _parameters(agent).items():
+        if hint == list[PromptMessage]:
+            arguments[name] = setup.prompt
+        elif hint is str:
+            match setup.prompt:
+                case [PromptMessage(role="user", content=TextContent(text=text))]:
+                    arguments[name] = text
+                case _:
+                    raise ValueError(
+                        f"{owner} takes a prompt of one user text turn; this task's is not"
+                    )
         else:
-            wanted = "at most one" if optional else "exactly one"
-            raise ValueError(
-                f"{name} needs {wanted} {protocol} capability for {parameter!r}; "
-                f"the environment publishes {published}"
-            )
+            many = get_origin(hint) is list
+            wanted = cast("type[Capability]", get_args(hint)[0] if many else hint)
+            protocol = wanted.model_fields["protocol"].default
+            matches = [
+                wanted.model_validate(c.model_dump())
+                for c in setup.capabilities
+                if c.protocol == protocol
+            ]
+            if not many and len(matches) != 1:
+                published = ", ".join(f"{c.name} ({c.protocol})" for c in setup.capabilities)
+                raise ValueError(
+                    f"{owner} needs exactly one {protocol} capability for {name!r}; "
+                    f"the environment publishes {published or 'nothing'}"
+                )
+            arguments[name] = matches if many else matches[0]
     return arguments
+
+
+def _session_files(runtime: Runtime) -> SessionFiles:
+    if runtime.sessions is None:
+        raise ValueError(
+            f"{runtime.url} cannot move the actor's session files to a separate verifier: place "
+            "both with DockerRuntime or ModalRuntime, or drop the verifier's runtime_config"
+        )
+    return runtime.sessions
+
+
+def _without_credentials(setup: Setup) -> Setup:
+    capabilities = [
+        Capability(
+            name=c.name,
+            protocol=c.protocol,
+            url=c.url,
+            env_url=c.env_url,
+            observations=c.observations,
+        )
+        for c in setup.capabilities
+    ]
+    return Setup(setup.prompt, capabilities=capabilities)
 
 
 async def rollout(
@@ -209,208 +190,145 @@ async def rollout(
     job_id: str | None = None,
     group_id: str | None = None,
     trace_id: str | None = None,
+    agent_timeout: float | None = None,
     rollout_timeout: float | None = None,
 ) -> Trace:
-    agent_timeout = validate_rollout_timeouts(task, agent, rollout_timeout)
+    """Run ``task`` once with ``agent`` on the runtime ``runtime`` provides; return its trace."""
+    agent = configured(agent, task)
+    task = timed(task, agent_timeout, rollout_timeout)
     if job_id is None:
         job_id = uuid.uuid4().hex
-        await job_enter(job_id, name=task.id, group=1)
-    trace = Trace(
-        trace_id=trace_id or uuid.uuid4().hex, job_id=job_id, group_id=group_id, slug=task.slug
-    )
-    assert trace.trace_id is not None
-    run = Run(trace)
-    observe = functools.partial(_export_observation, trace.trace_id)
-    parent = parent_trace(trace.trace_id)
-    parent_trace_id = parent.hex if parent is not None else None
-    agent_model = agent.config.model
-    report = functools.partial(
-        trace_exit,
-        trace,
-        model=agent_model,
-        parent_trace_id=parent_trace_id,
-        started_at=now_iso(),
-    )
+        await job_enter(job_id, name=task.slug, group=1)
+    trace_id = trace_id or uuid.uuid4().hex
+    trace = Trace(trace_id=trace_id, job_id=job_id, group_id=group_id, slug=task.slug)
+    run = Run(trace, functools.partial(export, trace_id))
     verifier = task.verifier
+    separate = verifier if verifier and verifier.runtime_config is not None else None
+    run_id = secrets.token_urlsafe(16)
     phase = "provisioning"
-    task_started = False
-    abandoned = False
 
-    async def body() -> None:
-        nonlocal phase, task_started
-        actor = contextlib.AsyncExitStack()
-        snapshot = contextlib.AsyncExitStack()
-        try:
-            actor_runtime = await actor.enter_async_context(runtime(task))
-            trace.runtime = actor_runtime.url
-            _check_limits(
-                "actor",
-                actor_runtime.config,
-                agent_timeout=agent_timeout,
-                rollout_timeout=rollout_timeout,
-            )
-            shares = verifier is not None and (
-                task.shares_verifier_runtime
-                or (verifier.env == task.env and not actor_runtime.transports_sessions)
-            )
-            if shares and not task.shares_verifier_runtime:
-                logger.warning(
-                    "verifier runtime_config ignored: %s cannot transport the actor's "
-                    "session, so the verifier runs beside the actor",
-                    type(actor_runtime).__name__,
-                )
-            phase = "starting task"
-            async with connect(actor_runtime) as session:
-                started_at = now_iso()
-                async with session.setup(task.id, task.args, observe=observe) as setup:
-                    recorded = setup.model_dump(mode="json")
-                    for capability in recorded["capabilities"]:
-                        del capability["params"]
-                    call = TaskCall(
-                        phase="setup", name=task.id, arguments=task.args, result=recorded
-                    )
-                    run.record(Step(source="task", task_call=call, started_at=started_at))
-                    run.record(Step(source="user", messages=setup.prompt))
-                    arguments = _arguments(agent, setup.prompt, setup.capabilities)
-                    task_started = True
-                    phase = "agent loop"
-                    deadline = asyncio.timeout(agent_timeout)
-                    try:
-                        async with deadline:
-                            await agent(run, **arguments)
-                    except Exception as exc:
-                        if isinstance(exc, TimeoutError) and deadline.expired():
-                            logger.warning("agent timed out after %gs", agent_timeout)
-                            trace.status = "timeout"
-                            run.record(
-                                Step(
-                                    source="system",
-                                    error=f"agent timed out after {agent_timeout:g}s",
-                                )
-                            )
-                        else:
-                            logger.warning("rollout failed (%s)", phase, exc_info=True)
-                            _record_failure(run, phase, exc)
-                phase = "grading"
-                await _grade(run, session, task.id, task.args, phase)
-                if verifier is not None:
-                    trace.grade = Grade.ungraded()
-                if shares:
-                    phase = "verifying"
-                    await _grade(run, session, verifier.id, verifier.args, phase)
-            if verifier is None or shares:
-                phase = "actor cleanup"
-                await _close_shielded(actor)
-                return
-            phase = "snapshotting actor"
-            archive = await snapshot.enter_async_context(
-                actor_runtime.snapshot_session(session.session_id)
-            )
-            phase = "actor cleanup"
-            await _close_shielded(actor)
-            if abandoned:
-                return
-            phase = "provisioning verifier"
-            async with runtime(verifier) as verifier_runtime:
+    async def run_task() -> None:
+        nonlocal phase
+        archive = None
+        async with contextlib.AsyncExitStack() as snapshot:
+            async with _placed(runtime, task) as actor:
+                trace.runtime = actor.url
                 _check_limits(
-                    "verifier",
-                    verifier_runtime.config,
-                    agent_timeout=None,
+                    "actor",
+                    actor.config,
+                    agent_timeout=task.timeout,
                     rollout_timeout=rollout_timeout,
                 )
-                async with connect(verifier_runtime) as verifier_session:
-                    if archive is not None:
-                        await verifier_runtime.restore_session(verifier_session.session_id, archive)
-                    phase = "verifying"
-                    await _grade(run, verifier_session, verifier.id, verifier.args, phase)
+                if separate is not None:
+                    _session_files(actor)
+                phase = "starting task"
+                async with task.session(actor, run_id) as session:
+                    started_at = datetime.now(UTC)
+                    async with task.setup(session, observe=run.export) as setup:
+                        call = TaskCall(
+                            phase="setup",
+                            name=task.slug,
+                            arguments=task.model_dump(
+                                mode="json",
+                                include=set(type(task).model_fields) - set(Task.model_fields),
+                            ),
+                            result=_without_credentials(setup).model_dump(mode="json"),
+                        )
+                        run.record(TaskStep(task_call=call, started_at=started_at))
+                        run.record(UserStep(messages=setup.prompt))
+                        arguments = _call_arguments(agent, setup)
+                        phase = "agent loop"
+                        deadline = asyncio.timeout(task.timeout)
+                        try:
+                            async with deadline:
+                                await agent(run, **arguments)
+                        except Exception as exc:
+                            if isinstance(exc, TimeoutError) and deadline.expired():
+                                detail = f"agent timed out after {task.timeout:g}s"
+                                logger.warning(detail)
+                                trace.status = "timeout"
+                                run.record(SystemStep(error=detail))
+                            else:
+                                logger.warning("rollout failed (%s)", phase, exc_info=True)
+                                _fail(run, phase, exc)
+                    phase = "grading"
+                    await _grade(run, session, task, phase)
+                    if verifier is not None:
+                        trace.grade = None
+                        if separate is None:
+                            phase = "verifying"
+                            await _grade(run, session, verifier, phase)
+                if separate is not None:
+                    phase = "snapshotting actor"
+                    archive = await snapshot.enter_async_context(
+                        _session_files(actor).snapshot(run_id)
+                    )
+                phase = "actor cleanup"
+            if separate is not None:
+                phase = "provisioning verifier"
+                async with _placed(runtime, separate) as placed:
+                    _check_limits(
+                        "verifier",
+                        placed.config,
+                        agent_timeout=None,
+                        rollout_timeout=rollout_timeout,
+                    )
+                    async with separate.session(placed, run_id) as session:
+                        if archive is not None:
+                            await _session_files(placed).restore(run_id, archive)
+                        phase = "verifying"
+                        await _grade(run, session, separate, phase)
                     phase = "cleanup"
-        finally:
-            await _close_shielded(actor)
-            await snapshot.aclose()
 
-    with set_trace_context(trace.trace_id, parent_trace_id=parent_trace_id):
-        await trace_enter(
-            trace.trace_id,
-            job_id=job_id,
-            group_id=group_id,
-            task_slug=task.slug,
-            model=agent_model,
-            parent_trace_id=parent_trace_id,
-        )
-        driver = asyncio.create_task(body())
+    model = agent.config.model if isinstance(agent.config, LLMConfig) else None
+    async with reporting(trace, model=model):
+        driver = asyncio.create_task(run_task())
         try:
             # Unlike awaiting it, asyncio.wait leaves the driver running if this is cancelled.
-            done, _ = await asyncio.wait({driver}, timeout=rollout_timeout)
+            await asyncio.wait({driver}, timeout=rollout_timeout)
         except asyncio.CancelledError:
-            abandoned = True
-            if phase not in {"actor cleanup", "cleanup"}:
-                driver.cancel()
+            driver.cancel()
             driver.add_done_callback(report_failure)
-            if not task_started:
-                run.record(Step(source="system", error=f"[{phase}] cancelled"))
+            if not trace.steps:
+                run.record(SystemStep(error=f"[{phase}] cancelled"))
             trace.status = "cancelled"
-            # The platform still closes the trace; a hung report must not hold the cancel.
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(report(), timeout=5.0)
             raise
-        if done:
-            if (exc := driver.exception()) is not None:
-                logger.warning("rollout failed (%s)", phase, exc_info=exc)
-                _record_failure(run, phase, exc)
-        else:
-            abandoned = True
+        if not driver.done():
+            driver.cancel()
+            driver.add_done_callback(report_failure)
             detail = f"rollout timed out after {rollout_timeout:g}s during {phase}"
             logger.warning(detail)
-            if phase not in {"actor cleanup", "cleanup"}:
-                driver.cancel()
-            driver.add_done_callback(report_failure)
             trace.status = "timeout"
-            run.record(Step(source="system", error=detail))
-        await report()
+            run.record(SystemStep(error=detail))
+        elif (exc := driver.exception()) is not None:
+            logger.warning("rollout failed (%s)", phase, exc_info=exc)
+            _fail(run, phase, exc)
     return trace
 
 
-async def _grade(
-    run: Run, session: EnvironmentSession, task_id: str, args: dict[str, Any], phase: str
-) -> None:
+async def _grade(run: Run, session: object, task: Task, phase: str) -> None:
     trace = run.trace
-    started_at = now_iso()
+    started_at = datetime.now(UTC)
     try:
-        (grade,) = await session.grade(task_id, args, [trace])
+        (grade,) = await task.grade(session, [trace])
     except Exception as exc:
         logger.warning("rollout failed (%s)", phase, exc_info=True)
-        _record_failure(run, phase, exc)
+        _fail(run, phase, exc)
         return
     trace.grade = grade
     call = TaskCall(
         phase="evaluate",
-        name=task_id,
+        name=task.slug,
         arguments={"answer": trace.content},
         result=grade.model_dump(mode="json"),
     )
-    run.record(
-        Step(
-            source="task",
-            task_call=call,
-            started_at=started_at,
-            error=grade.content if grade.is_error else None,
-        )
-    )
+    run.record(TaskStep(task_call=call, started_at=started_at))
     if trace.status is None:
         trace.status = "completed"
 
 
-def _record_failure(run: Run, phase: str, exc: BaseException) -> None:
+def _fail(run: Run, phase: str, exc: BaseException) -> None:
     detail = "".join(traceback.format_exception_only(exc)).strip()
     if run.trace.status != "timeout":
         run.trace.status = "error"
-    run.record(Step(source="system", error=f"[{phase}] {detail}"))
-
-
-async def _close_shielded(stack: contextlib.AsyncExitStack) -> None:
-    cleanup = asyncio.create_task(stack.aclose())
-    try:
-        await asyncio.shield(cleanup)
-    except asyncio.CancelledError:
-        cleanup.add_done_callback(report_failure)
-        raise
+    run.record(SystemStep(error=f"[{phase}] {detail}"))

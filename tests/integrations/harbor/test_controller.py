@@ -7,15 +7,15 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud.agents.base import Agent
-from hud.capabilities import Capability, MCPClient, SSHClient
+from hud import Agent
+from hud.capabilities import MCP, SSH
 from hud.integrations import harbor
-from hud.runtime import DockerBindMount, DockerRuntime, Shared
+from hud.runtimes import DockerBindMount, DockerRuntime, Shared
 from tests.integrations.harbor.cases import assemble_case, read_expected
 
 if TYPE_CHECKING:
     from hud import Run, Trace
-    from hud.runtime import Provider
+    from hud.types import Provider, SubScore
 
 TASKS = Path(__file__).parent / "tasks"
 
@@ -30,7 +30,8 @@ pytestmark = [
 class Case:
     fixture: str
     name: str
-    reward: float
+    reward: float | None
+    scores: dict[str, float] | None
     error: str | None
     repeat: int
     group: int | None
@@ -58,7 +59,8 @@ def load_cases() -> list[Case]:
                 Case(
                     fixture=root.name,
                     name=merged.get("name", ""),
-                    reward=merged.get("reward", 1.0),
+                    reward=merged.get("reward", 1.0) if merged.get("graded", True) else None,
+                    scores=merged.get("scores"),
                     error=merged.get("error"),
                     repeat=merged.get("repeat", 1),
                     group=merged.get("group"),
@@ -88,15 +90,13 @@ class Oracle(Agent):
         self.probe = probe
         self.probed: list[list[str]] = []
 
-    async def __call__(
-        self, run: Run, shell: Capability[SSHClient], tools: list[Capability[MCPClient]]
-    ) -> None:
+    async def __call__(self, run: Run, shell: SSH, tools: list[MCP]) -> None:
         if self.probe is not None:
             probed = next(cap for cap in tools if cap.name == self.probe)
-            async with MCPClient.open(probed) as mcp:
+            async with probed.open() as mcp:
                 self.probed.append(sorted(tool.name for tool in await mcp.list_tools()))
         stdout = ""
-        async with SSHClient.open(shell) as ssh:
+        async with shell.open() as ssh:
             for session in range(self.repeat):
                 result = await ssh.run(self.solution, check=False)
                 if result.exit_status != 0:
@@ -116,14 +116,22 @@ def adapted(case: Case, sdk_wheel: Path, tmp_path: Path) -> harbor.AdaptResult:
     return result
 
 
+def scores(nodes: list[SubScore] | None, path: str = "") -> dict[str, float]:
+    found = {}
+    for node in nodes or []:
+        found[path + node.name] = node.value
+        found |= scores(node.children, f"{path}{node.name}/")
+    return found
+
+
 def report(trace: Trace) -> str:
-    info = trace.grade.info
+    content, info = (trace.grade.content, trace.grade.info) if trace.grade else (None, {})
     return "\n".join(
         str(part)
         for part in (
             trace.content,
             trace.error,
-            trace.grade.content,
+            content,
             info.get("stdout"),
             info.get("stderr"),
         )
@@ -152,6 +160,9 @@ async def test_a_harbor_task_grades_as_its_fixture_expects(
         assert trace.reward == case.reward, detail
         if case.error is not None:
             assert case.error in detail
+        if case.scores is not None:
+            assert trace.grade is not None
+            assert scores(trace.grade.subscores) == case.scores, detail
     if case.probe is not None:
         assert oracle.probed == [sorted(case.probe["tools"])] * len(job.traces)
 

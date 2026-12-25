@@ -7,6 +7,7 @@ import queue
 import threading
 import time
 from collections import defaultdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, final
 
@@ -25,10 +26,9 @@ from hud.telemetry.span import (
 from hud.utils.exceptions import HudException
 from hud.utils.platform import PlatformClient
 from hud.utils.requests import make_request_sync
-from hud.utils.time import now_iso
 
 if TYPE_CHECKING:
-    from hud.utils.serialization import JsonObject
+    from hud.types.trace import Observation
 
 logger = logging.getLogger(__name__)
 
@@ -45,36 +45,6 @@ class _Upload(NamedTuple):
     spans: list[dict[str, Any]]
     telemetry_url: str
     api_key: str
-
-
-def export(
-    trace_id: str,
-    *,
-    name: str,
-    schema: str,
-    payload: JsonObject,
-    started_at: str | None = None,
-    ended_at: str | None = None,
-    error: str | None = None,
-) -> None:
-    """Export one schema-tagged record of the trace ``trace_id``; times default to now."""
-    now = now_iso()
-    export_span(
-        Span(
-            name=name,
-            trace_id=normalize_trace_id(trace_id),
-            span_id=new_span_id(),
-            start_time=started_at or now,
-            end_time=ended_at or now,
-            status_code="ERROR" if error else "OK",
-            status_message=error,
-            attributes={
-                SCHEMA_ATTRIBUTE: schema,
-                TASK_RUN_ID_ATTRIBUTE: trace_id,
-                PAYLOAD_ATTRIBUTE: payload,
-            },
-        )
-    )
 
 
 @final
@@ -95,14 +65,11 @@ class _TelemetrySettings(HudSettings):
     def _empty_is_off(cls, value: object) -> object:
         return None if value == "" else value
 
-    @property
-    def is_reporting(self) -> bool:
-        return self.telemetry_enabled and PlatformClient.from_settings().api_key is not None
-
 
 def is_reporting() -> bool:
     """Whether runs and spans reach the HUD platform: telemetry is on and an API key is set."""
-    return _TelemetrySettings().is_reporting
+    enabled = _TelemetrySettings().telemetry_enabled
+    return enabled and PlatformClient.from_settings().api_key is not None
 
 
 def trace_dir() -> Path | None:
@@ -110,9 +77,23 @@ def trace_dir() -> Path | None:
     return _TelemetrySettings().trace_dir
 
 
-def export_span(span: Span) -> None:
-    telemetry = _TelemetrySettings()
-    if (directory := telemetry.trace_dir) is not None:
+def export(trace_id: str, observation: Observation) -> None:
+    """Export ``observation`` as a span of the trace ``trace_id``; one with no end ends now."""
+    span = Span(
+        name=observation.name,
+        trace_id=normalize_trace_id(trace_id),
+        span_id=new_span_id(),
+        start_time=observation.started_at,
+        end_time=observation.ended_at or datetime.now(UTC),
+        status_code="ERROR" if observation.error else "OK",
+        status_message=observation.error,
+        attributes={
+            SCHEMA_ATTRIBUTE: observation.schema,
+            TASK_RUN_ID_ATTRIBUTE: trace_id,
+            PAYLOAD_ATTRIBUTE: observation.payload,
+        },
+    )
+    if (directory := trace_dir()) is not None:
         try:
             directory.mkdir(parents=True, exist_ok=True)
             line = span.model_dump_json()
@@ -125,7 +106,7 @@ def export_span(span: Span) -> None:
                 _warned_unwritable.add(directory)
             if first:
                 logger.warning("local trace files can't be written to %s: %s", directory, exc)
-    if telemetry.is_reporting:
+    if is_reporting():
         _UPLOADER.put(span.model_dump(mode="json"))
 
 

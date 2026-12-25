@@ -8,11 +8,15 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, with_config
 from typing_extensions import TypedDict
 
-from hud.eval.taskset import taskset_id_for
+from hud.cli import CliError
+from hud.eval.platform_row import PlatformRow
+from hud.eval.taskset import hud_rows, taskset_id_for
 from hud.utils.exceptions import HudRequestError
 
 if TYPE_CHECKING:
-    from hud.eval.task import Task
+    from collections.abc import Sequence
+
+    from hud.environment.task import HudTask
     from hud.eval.taskset import Taskset
     from hud.utils.platform import PlatformClient
 
@@ -28,39 +32,31 @@ class TaskUploadResult(TypedDict):
 
 @dataclass(slots=True)
 class SyncPlan:
-    to_create: list[Task] = field(default_factory=list)
-    to_update: list[Task] = field(default_factory=list)
-    unchanged: list[Task] = field(default_factory=list)
-    remote_only: list[Task] = field(default_factory=list)
+    to_create: list[HudTask] = field(default_factory=list)
+    to_update: list[HudTask] = field(default_factory=list)
+    unchanged: list[HudTask] = field(default_factory=list)
+    remote_only: list[HudTask] = field(default_factory=list)
     taskset_name: str = ""
 
     @property
-    def to_apply(self) -> list[Task]:
+    def to_apply(self) -> list[HudTask]:
         return [*self.to_create, *self.to_update]
 
-    def summary(self) -> str:
-        lines = [f"Sync plan for '{self.taskset_name or 'taskset'}'"]
-        lines.append(f"  Create: {len(self.to_create)}")
-        lines.append(f"  Update: {len(self.to_update)}")
-        lines.append(f"  Unchanged: {len(self.unchanged)}")
-        lines.append(f"  Remote-only: {len(self.remote_only)}")
-        return "\n".join(lines)
 
-
-def diff(local: Taskset, remote: Taskset) -> SyncPlan:
+def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
     """Classify local tasks against a remote taskset: matched by slug, compared by content."""
-    remote_by_slug = dict(remote.tasks)
-    to_create: list[Task] = []
-    to_update: list[Task] = []
-    unchanged: list[Task] = []
+    remote_by_slug = {task.slug: task for task in hud_rows(remote)}
+    to_create: list[HudTask] = []
+    to_update: list[HudTask] = []
+    unchanged: list[HudTask] = []
 
-    for slug, task in local.tasks.items():
-        existing = remote_by_slug.pop(slug, None)
+    for task in local:
+        existing = remote_by_slug.pop(task.slug, None)
         if existing is None:
             to_create.append(task)
             continue
         local_row, remote_row = (
-            json.dumps(row.model_dump(mode="json"), sort_keys=True) for row in (task, existing)
+            json.dumps(task_upload_payload(row), sort_keys=True) for row in (task, existing)
         )
         if local_row == remote_row:
             unchanged.append(task)
@@ -72,14 +68,14 @@ def diff(local: Taskset, remote: Taskset) -> SyncPlan:
         to_update=to_update,
         unchanged=unchanged,
         remote_only=list(remote_by_slug.values()),
-        taskset_name=remote.name or local.name,
+        taskset_name=remote.name,
     )
 
 
 def upload_taskset(
     platform: PlatformClient,
     name: str,
-    tasks: list[Task],
+    tasks: Sequence[HudTask],
     *,
     project_id: str | None = None,
     taskset_id: str | None = None,
@@ -96,13 +92,22 @@ def upload_taskset(
     return platform.post("/tasks/upload", TaskUploadResult, json=payload)
 
 
-def task_upload_payload(task: Task) -> dict[str, Any]:
-    row = task.model_dump(mode="json", exclude_none=True)
+def task_upload_payload(task: HudTask) -> dict[str, Any]:
+    row = PlatformRow.of(task)
+    if isinstance((row.agent_config or {}).get("system_prompt"), dict):
+        raise CliError(
+            "usage",
+            f"task {task.slug!r} replaces the agent's system prompt, which the platform "
+            "cannot store.",
+            suggestion="Drop replace from the row's system_prompt to add to the agent's own, or "
+            "set the replacement on the agent with hud eval --config.",
+        )
+    fields = row.model_dump(mode="json", exclude_none=True)
     return {
-        "name": row.pop("slug"),
-        "env": {"name": row.pop("env")},
-        "task_id": row.pop("id"),
-        **row,
+        "name": fields.pop("slug"),
+        "env": {"name": fields.pop("env")},
+        "task_id": fields.pop("id"),
+        **fields,
     }
 
 

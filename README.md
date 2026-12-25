@@ -58,7 +58,7 @@ sequenceDiagram
     participant Caps as Capabilities (ssh · mcp · cdp · rfb)
     Note over Env,Caps: environment holds & serves these
     Agent->>Env: hello
-    Env-->>Agent: session id
+    Env-->>Agent: ready
     Agent->>Env: tasks.setup
     Env-->>Agent: prompt + capabilities
     rect rgb(238,238,238)
@@ -155,7 +155,7 @@ Building agents at scale? We work with teams on custom environments and benchmar
 
 We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Key areas: [Agents](hud/agents/) · [Environments](hud/environment/) · [Capabilities](hud/capabilities/) · [Eval](hud/eval/) · [Runtimes](hud/runtime/) · [Integrations](hud/integrations/)
+Key areas: [Agents](hud/agents/) · [Environments](hud/environment/) · [Capabilities](hud/capabilities/) · [Eval](hud/eval/) · [Runtimes](hud/runtimes/) · [Integrations](hud/integrations/)
 
 <a href="https://github.com/hud-evals/hud-python/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=hud-evals/hud-python&max=50" />

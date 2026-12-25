@@ -10,5 +10,6 @@ case "$SHAPE" in
   text) echo ' 0.5 ' > reward.txt ;;
   text-nan) echo nan > reward.txt ;;
   text-words) echo 'one point zero' > reward.txt ;;
+  json-named) echo '{"correctness": 1, "quality": 0.5}' > reward.json ;;
   none) ;;
 esac

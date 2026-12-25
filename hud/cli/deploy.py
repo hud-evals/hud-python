@@ -9,7 +9,6 @@ import sys
 import tarfile
 import tempfile
 import time
-from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NotRequired
@@ -34,7 +33,9 @@ from hud.cli import (
     parse_key_value,
 )
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
-from hud.runtime.core import RuntimeConfig
+from hud.eval.platform_row import stored_config
+from hud.runtimes.compose import with_paths
+from hud.types.runtime import RuntimeConfig
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
@@ -151,41 +152,9 @@ class _Build(BaseModel):
 
 
 @with_config(ConfigDict(extra="allow"))
-class _ManifestTask(TypedDict):
-    id: str
-
-
-@with_config(ConfigDict(extra="allow"))
-class _ManifestCapability(TypedDict):
-    name: str
-
-
-@with_config(ConfigDict(extra="allow"))
-class _Manifest(TypedDict):
-    tasks: NotRequired[list[_ManifestTask] | None]
-    capabilities: NotRequired[list[_ManifestCapability] | None]
-
-
-@with_config(ConfigDict(extra="allow"))
 class _BuildStatus(TypedDict):
     status: str
-    manifest: NotRequired[_Manifest | None]
-
-
-@dataclass(frozen=True)
-class _DeployResult:
-    success: bool
-    action: str = "deploy"
-    build_id: str | None = None
-    registry_id: str | None = None
-    status: str = ""
-    name: str = ""
-    dry_run: bool = False
-    runtime: str | None = None
-    env_var_keys: list[str] = field(default_factory=list)
-    build_arg_keys: list[str] = field(default_factory=list)
-    dotenv_pending: bool = False
-    details: dict[str, Any] = field(default_factory=dict)
+    manifest: NotRequired[dict[str, list[dict[str, Any]] | None] | None]
 
 
 DEPLOY_HELP = """Build an environment on the HUD platform and stream the build logs.
@@ -357,10 +326,10 @@ def deploy_command(
     if config_path is None:
         resolved_runtime_config = None
     else:
-        resolved_runtime_config = RuntimeConfig.model_validate(
-            json.loads(config_path.read_text(encoding="utf-8")),
-            context={"base_path": config_path.parent},
-        ).model_dump(mode="json", exclude_unset=True)
+        declared = RuntimeConfig.model_validate(json.loads(config_path.read_text(encoding="utf-8")))
+        resolved_runtime_config = stored_config(
+            with_paths(declared, lambda path: config_path.parent / path)
+        )
         if not resolved_runtime_config:
             raise ValueError("--runtime-config must set at least one field.")
     parsed_build_args: dict[str, str] = {}
@@ -430,24 +399,33 @@ def deploy_command(
 
     if not dotenv_pending and not no_env and env_file is None and (env_dir / ".env").is_file():
         hud_console.dim_info("Registry secrets:", "kept. Pass --env-file .env to upsert.")
+    result: dict[str, Any] = {
+        "success": True,
+        "action": "deploy",
+        "build_id": None,
+        "registry_id": registry_id,
+        "status": "",
+        "name": name,
+        "dry_run": dry_run,
+        "runtime": None,
+        "env_var_keys": [],
+        "build_arg_keys": [],
+        "dotenv_pending": False,
+        "details": {},
+    }
     if dry_run:
         hud_console.info(f"Would deploy {name}")
         if dotenv_pending:
             hud_console.info(
                 "Seeding registry secrets from .env requires --env-file or confirmation."
             )
-        return asdict(
-            _DeployResult(
-                success=True,
-                name=name,
-                registry_id=registry_id,
-                dry_run=True,
-                runtime=resolved_runtime,
-                env_var_keys=sorted(env_vars),
-                build_arg_keys=sorted(parsed_build_args),
-                dotenv_pending=dotenv_pending,
-            )
-        )
+        return {
+            **result,
+            "runtime": resolved_runtime,
+            "env_var_keys": sorted(env_vars),
+            "build_arg_keys": sorted(parsed_build_args),
+            "dotenv_pending": dotenv_pending,
+        }
 
     CLI.confirm_or_abort(f"Deploy {name}?", yes=yes, default=True)
     hud_console.progress_message("Creating build context tarball...")
@@ -494,7 +472,7 @@ def deploy_command(
         "build_secrets": build_secrets,
     }
     try:
-        result = run_until_terminated(
+        build, status = run_until_terminated(
             _upload_and_build(
                 platform,
                 tarball,
@@ -506,8 +484,14 @@ def deploy_command(
         )
     finally:
         tarball.unlink(missing_ok=True)
-    payload = asdict(result)
-    return Result(payload) if not result.success else payload
+    result |= {
+        "success": status["status"] == "SUCCEEDED",
+        "build_id": build.id,
+        "registry_id": str(build.registry_id),
+        "status": status["status"],
+        "details": status,
+    }
+    return result if result["success"] else Result(result)
 
 
 async def _upload_and_build(
@@ -518,7 +502,7 @@ async def _upload_and_build(
     no_cache: bool,
     optional: dict[str, Any],
     link: DirectoryState | None,
-) -> _DeployResult:
+) -> tuple[_Build, _BuildStatus]:
     hud_console.progress_message("Getting upload URL...")
     started = time.time()
     upload = await platform.apost("/builds/upload-url", _BuildUpload)
@@ -551,15 +535,13 @@ async def _upload_and_build(
         },
     )
     hud_console.success(f"Build triggered [{time.time() - started:.1f}s]")
-    build_id = build.id
-    built_registry_id = build.registry_id
     if link is not None:
-        link.update(DirectoryLink(registry_id=built_registry_id))
-    hud_console.info(f"Build ID: {build_id}")
+        link.update(DirectoryLink(registry_id=build.registry_id))
+    hud_console.info(f"Build ID: {build.id}")
     hud_console.info("")
 
     hud_console.section_title("Build Logs")
-    http_url = platform.url(f"/builds/{build_id}/logs", params={"api_key": platform.api_key})
+    http_url = platform.url(f"/builds/{build.id}/logs", params={"api_key": platform.api_key})
     parts = urlsplit(http_url)
     ws_url = urlunsplit(
         (
@@ -602,10 +584,10 @@ async def _upload_and_build(
     except (OSError, WebSocketException) as e:
         hud_console.warning(f"Log stream unavailable: {e}")
 
-    status = await platform.aget(f"/builds/{build_id}/status", _BuildStatus)
+    status = await platform.aget(f"/builds/{build.id}/status", _BuildStatus)
     while status["status"] in {"IN_PROGRESS", "MIGRATING", "CANCELLING"}:
         await asyncio.sleep(5)
-        status = await platform.aget(f"/builds/{build_id}/status", _BuildStatus)
+        status = await platform.aget(f"/builds/{build.id}/status", _BuildStatus)
 
     manifest = status.get("manifest") or {}
     tasks = [task["id"] for task in manifest.get("tasks") or []]
@@ -625,12 +607,5 @@ async def _upload_and_build(
         summary["Capabilities"] = ", ".join(capabilities)
     hud_console.section_title("Build")
     hud_console.key_value_table(summary)
-    hud_console.link(f"{PlatformClient.from_settings().web_url}/environments/{built_registry_id}")
-    return _DeployResult(
-        success=status["status"] == "SUCCEEDED",
-        details=dict(status),
-        name=name,
-        build_id=build_id,
-        registry_id=str(built_registry_id),
-        status=status["status"],
-    )
+    hud_console.link(f"{PlatformClient.from_settings().web_url}/environments/{build.registry_id}")
+    return build, status

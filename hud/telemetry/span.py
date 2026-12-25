@@ -1,25 +1,14 @@
 from __future__ import annotations
 
 import uuid
-from typing import Literal, TypeAlias
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
-
-from hud.utils.serialization import JsonObject
-
-SpanKind: TypeAlias = Literal["INTERNAL", "SERVER", "CLIENT", "PRODUCER", "CONSUMER"]
-SpanStatusCode: TypeAlias = Literal["UNSET", "OK", "ERROR"]
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue
 
 SCHEMA_ATTRIBUTE = "hud.schema"
 PAYLOAD_ATTRIBUTE = "hud.payload"
 TASK_RUN_ID_ATTRIBUTE = "hud.task_run_id"
 TRACE_ROOT_SCHEMA = "hud.trace.v2"
-
-
-class SpanEvent(BaseModel):
-    name: str
-    timestamp: str
-    attributes: JsonObject = Field(default_factory=dict)
 
 
 class Span(BaseModel):
@@ -28,17 +17,14 @@ class Span(BaseModel):
     name: str
     trace_id: str = Field(pattern=r"^[0-9a-fA-F]{32}$")
     span_id: str = Field(pattern=r"^[0-9a-fA-F]{16}$")
-    parent_span_id: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{16}$")
-    kind: SpanKind = "INTERNAL"
 
-    start_time: str  # ISO format
-    end_time: str  # ISO format
+    start_time: AwareDatetime
+    end_time: AwareDatetime
 
-    status_code: SpanStatusCode = "UNSET"
+    status_code: Literal["OK", "ERROR"]
     status_message: str | None = None
 
-    attributes: JsonObject = Field(default_factory=dict)
-    events: list[SpanEvent] = Field(default_factory=list)
+    attributes: dict[str, JsonValue] = Field(default_factory=dict)
 
     model_config = ConfigDict(extra="forbid")
 

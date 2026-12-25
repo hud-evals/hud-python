@@ -10,4 +10,4 @@ projects = [
   { service = "main", source = "/app/outputs", destination = "results/outputs", exclude = ["*.tmp", "cache"] },
 ]
 "task.verifier_timeout" = 30.0
-agent_config = { timeout_seconds = 45.0 }
+timeout = 45.0

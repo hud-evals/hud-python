@@ -2,39 +2,30 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import importlib
 import inspect
 import logging
 import types
-from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, TypeVar, cast, final
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, cast
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    field_validator,
-)
-
-from hud.capabilities.base import Capability
-from hud.types import PromptMessage, TextContent
+from hud.types.capability import Capability
+from hud.utils.modules import iter_modules
 
 from .file_tracker import OBSERVATION
+from .server import bind
+from .task import HudTask
 from .workspace import Workspace
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
-    from pathlib import Path
-
-    from hud.eval.task import Task as EvalTask
 
     from .file_tracker import ObservationCall, ObservationRecord
 
 LOGGER = logging.getLogger("hud.environment")
 
 P = ParamSpec("P")
-T = TypeVar("T")
-
-current_session_id: ContextVar[str | None] = ContextVar("hud_current_session_id", default=None)
 
 
 class _TaskFunction(Protocol[P]):
@@ -42,38 +33,6 @@ class _TaskFunction(Protocol[P]):
     __doc__: str | None
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> AsyncGenerator[Any, Any]: ...
-
-
-class Answer(BaseModel, Generic[T]):
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-    content: T = Field(description="The parsed structured answer")
-    raw: str = Field(default="", description="Original answer string before parsing")
-
-
-@final
-class Setup(BaseModel):
-    """What a run's setup hands it: the prompt and the run's capabilities."""
-
-    model_config = ConfigDict(frozen=True)
-
-    prompt: list[PromptMessage]
-    capabilities: list[Capability] = Field(default_factory=list)
-
-    def __init__(
-        self,
-        prompt: str | Sequence[PromptMessage],
-        *,
-        capabilities: Sequence[Capability] = (),
-    ) -> None:
-        super().__init__(prompt=prompt, capabilities=list(capabilities))
-
-    @field_validator("prompt", mode="before")
-    @classmethod
-    def _text_prompt(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            return [PromptMessage(role="user", content=TextContent(type="text", text=value))]
-        return value
 
 
 def _parameter_signature(func: types.FunctionType) -> inspect.Signature:
@@ -88,7 +47,7 @@ def _parameter_signature(func: types.FunctionType) -> inspect.Signature:
 
 
 class TaskTemplate(Generic[P]):
-    """A registered ``@env.template``; calling it with args returns a runnable ``Task``."""
+    """A registered ``@env.template``; calling it with args returns a runnable ``HudTask``."""
 
     def __init__(
         self,
@@ -109,11 +68,11 @@ class TaskTemplate(Generic[P]):
         self.sig = _parameter_signature(cast("types.FunctionType", func))
         functools.update_wrapper(self, func)
 
-    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> EvalTask:
-        from hud.eval.task import Task
-
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> HudTask:
         bound = self.sig.bind(*args, **kwargs)
-        return Task(env=self.env.name, id=self.id, args=dict(bound.arguments), environment=self.env)
+        return HudTask(
+            env=self.env.name, id=self.id, args=dict(bound.arguments), environment=self.env
+        )
 
 
 class Environment:
@@ -147,7 +106,7 @@ class Environment:
         input: Any = None,
         returns: Any = None,
     ) -> Callable[[_TaskFunction[P]], TaskTemplate[P]]:
-        """Register an async-generator task template; calling it with args returns a ``Task``."""
+        """Register an async-generator task template; calling it with args returns a ``HudTask``."""
 
         def decorate(func: _TaskFunction[P]) -> TaskTemplate[P]:
             if not inspect.isasyncgenfunction(func):
@@ -200,11 +159,6 @@ class Environment:
         """Publish concrete wire data, replacing any same-named entry."""
         if not isinstance(cap, Capability):
             raise TypeError(f"add_capability: expected Capability, got {cap!r}")
-        if not cap.url:
-            raise ValueError(
-                f"capability {cap.name!r} has no url; start the service in an "
-                "@env.initialize hook and publish its concrete address",
-            )
         if self._hooks_done:
             LOGGER.warning(
                 "add_capability(%r) called after @env.initialize hooks have already run — "
@@ -270,7 +224,81 @@ class Environment:
         self._started = False
         self._hooks_done = False
 
+    @asynccontextmanager
+    async def serve(self, *, host: str, port: int) -> AsyncGenerator[int]:
+        """Start this environment and serve its control channel; yields the bound port."""
+        try:
+            await self.start()
+            async with bind(self, host, port) as server:
+                yield server.sockets[0].getsockname()[1]
+        finally:
+            await self.stop()
+
     async def open_session(self) -> None:
         """Start every workspace's sandbox before a new session's first command."""
         for workspace in self._workspaces.values():
             await workspace.sandbox_pid()
+
+
+def load_environment(
+    target: str | Path,
+    *,
+    name: str | None = None,
+    args: dict[str, Any] | None = None,
+) -> Environment:
+    """Resolve an environment reference to the one ``Environment`` it names."""
+    path = Path(target)
+    if not path.exists() and path.suffix != ".py" and Path(f"{target}.py").exists():
+        path = Path(f"{target}.py")
+
+    package_attribute = (
+        (name is not None or bool(args))
+        and not isinstance(target, Path)
+        and "/" not in str(target)
+        and (path / "__init__.py").is_file()
+    )
+    if path.exists() and not package_attribute:
+        if args:
+            raise ValueError(f"args= applies to factory targets, not source path {target}")
+        modules = list(iter_modules(path))
+        matched = {
+            id(env): env
+            for module in modules
+            for attr, env in vars(module).items()
+            if isinstance(env, Environment) and (name is None or name in (attr, env.name))
+        }
+        for module in modules:
+            for value in vars(module).values():
+                for task in value if isinstance(value, list | tuple) else (value,):
+                    if not isinstance(task, HudTask):
+                        continue
+                    for row in (task, task.verifier):
+                        if (
+                            row is not None
+                            and (env := row.environment) is not None
+                            and (name is None or name == env.name)
+                        ):
+                            matched[id(env)] = env
+        if not matched:
+            matched = {
+                id(template.env): template.env
+                for module in modules
+                for template in vars(module).values()
+                if isinstance(template, TaskTemplate) and name in (None, template.env.name)
+            }
+        if not matched:
+            raise ValueError(f"no Environment{f' named {name!r}' if name else ''} found in {path}")
+        if len(matched) > 1:
+            raise ValueError(f"multiple Environments in {path}; select one by name")
+        return next(iter(matched.values()))
+
+    if path.suffix == ".py" or "/" in str(target):
+        raise FileNotFoundError(f"no environment source at {target}")
+    obj = getattr(importlib.import_module(str(target)), name or "env")
+    env = obj if isinstance(obj, Environment) or not callable(obj) else obj(**args or {})
+    if not isinstance(env, Environment):
+        raise ValueError(f"{target}:{name or 'env'} resolved to {env!r}, not an Environment")
+    return env
+
+
+HudTask.model_rebuild()

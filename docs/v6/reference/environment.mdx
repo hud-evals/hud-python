@@ -13,8 +13,8 @@ page is the object and its serving API.
 ## The `Environment` object
 
 `hud.Environment` is the lightweight control object the whole file hangs off. When
-served, it acts as the *server* an agent harness connects to: it answers `hello` with its
-capabilities and runs its tasks on request.
+served, it acts as the *server* an agent harness connects to: it opens a session
+for each run that says `hello` and runs its tasks on request.
 
 ```python
 from hud import Environment
@@ -58,7 +58,7 @@ and [Tasks & Tasksets](/v6/reference/tasks).
 
 ## Serving
 
-You rarely serve by hand - `hud eval`, [`task.run()`](/v6/reference/tasks), and `Taskset.run()` bring
+You rarely serve by hand - `hud eval`, [`rollout()`](/v6/reference/tasks#running), and `Taskset.run()` bring
 the environment up for you, and the [runtime](/v6/reference/runtime) you pass decides where. To serve one
 yourself, while you iterate or as a container CMD, run `hud serve`:
 

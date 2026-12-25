@@ -6,11 +6,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Environment, Task
-from hud.agents.base import Agent
-from hud.capabilities import Capability
+from hud import Agent, Environment, HudTask
+from hud.capabilities import SSH
 from hud.eval.run import rollout
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 from tests.conftest import spans
 
 if TYPE_CHECKING:
@@ -70,7 +69,7 @@ async def test_a_tracked_rollout_exports_its_setup_a_snapshot_its_diffs_and_deli
     files = {"notes.md": b"# notes\n", "report.pdf": b"%PDF-1.4 report"}
 
     trace = await rollout(
-        Task(env="tracked", id="write"), Writer(root, files), runtime=LocalRuntime(tracked(root))
+        HudTask(env="tracked", id="write"), Writer(root, files), runtime=LocalRuntime(tracked(root))
     )
 
     tracking = exported(trace)
@@ -121,7 +120,7 @@ async def test_a_large_workspace_snapshot_arrives_whole(tmp_path: Path) -> None:
     root = tmp_path / "ws"
 
     trace = await rollout(
-        Task(env="tracked", id="write"),
+        HudTask(env="tracked", id="write"),
         Writer(root, {}),
         runtime=LocalRuntime(tracked(root, seed=1500)),
     )
@@ -135,7 +134,7 @@ async def test_an_untracked_workspace_exports_no_file_tracking(tmp_path: Path) -
     root = tmp_path / "ws"
 
     trace = await rollout(
-        Task(env="tracked", id="write"),
+        HudTask(env="tracked", id="write"),
         Writer(root, {"notes.md": b"# notes\n"}),
         runtime=LocalRuntime(tracked(root, track_files=False)),
     )
@@ -148,10 +147,10 @@ async def test_a_tracker_that_cannot_be_reached_exports_nothing_and_the_run_goes
 ) -> None:
     env = Environment("tracked")
     env.add_capability(
-        Capability(
+        SSH(
             name="shell",
-            protocol="ssh",
             url="ssh://127.0.0.1:9",
+            host_pubkey="key",
             observations={"filetracking": SCHEMA},
         )
     )
@@ -161,6 +160,8 @@ async def test_a_tracker_that_cannot_be_reached_exports_nothing_and_the_run_goes
         yield "write your files"
         yield 1.0
 
-    (trace,) = (await write().run(Writer(tmp_path, {"notes.md": b"# notes\n"}))).traces
+    trace = await rollout(
+        write(), Writer(tmp_path, {"notes.md": b"# notes\n"}), runtime=LocalRuntime(env)
+    )
 
     assert (trace.reward, exported(trace)) == (1.0, [])

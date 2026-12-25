@@ -116,6 +116,27 @@ def test_a_redeploy_keeps_the_registrys_variables_unless_given_new_ones(
     ]
 
 
+def test_a_deployed_runtime_config_carries_its_compose_files_contents(
+    builds: FakeServices, hud: Hud
+) -> None:
+    project = {"document": "app/compose.yaml", "root": "."}
+    write_files(
+        hud.cwd,
+        {
+            "app/compose.yaml": "services:\n  main:\n    image: app:${TAG}\n",
+            "app/.env": "TAG=2\n",
+            "runtime.json": json.dumps({"compose": project}),
+        },
+    )
+
+    result = hud("deploy", "--no-env", "--runtime-config", "runtime.json", "--yes", "--json")
+
+    assert result.exit_code == 0, result
+    compose = triggered(builds)["runtime_config"]["compose"]
+    assert compose["document"]["services"]["main"]["image"] == "app:2"
+    assert compose["root"] == {"compose_path": "app/compose.yaml"}
+
+
 def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
     builds: FakeServices, hud: Hud
 ) -> None:

@@ -101,7 +101,7 @@ diff --git a/tests/test_config.py b/tests/test_config.py
     ],
     binary=True,
 )
-_flask_config_from_file.slug = "flask-4992"
+_flask_config_from_file = _flask_config_from_file.model_copy(update={"slug": "flask-4992"})
 
 
 _flask_routes_domains = coding_task(
@@ -293,7 +293,7 @@ test.local           static                                                GET  
     ],
     binary=True,
 )
-_flask_routes_domains.slug = "flask-5063"
+_flask_routes_domains = _flask_routes_domains.model_copy(update={"slug": "flask-5063"})
 
 
 tasks = [_flask_config_from_file, _flask_routes_domains]

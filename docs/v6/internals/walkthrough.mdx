@@ -24,7 +24,7 @@ the prompt, the value sent back is
 the answer, second `yield` is the score.
 
 ```python hud/environment/env.py
-env = Environment("robolab", capabilities=[Capability.ssh(name="shell", url=...)])
+env = Environment("robolab", capabilities=[SSH(name="shell", url=..., host_pubkey=...)])
 
 @env.template()
 async def fix_bug(difficulty: int):
@@ -58,15 +58,14 @@ def decorate(func):
     return task
 ```
 
-Calling the template runs nothing. It binds the args and returns a `Task` row - the row's `env` is
+Calling the template runs nothing. It binds the args and returns a `HudTask` row - the row's `env` is
 the environment's *name* (a string). The live object rides along as `environment`, so a local run
 can serve it, and is never serialized.
 
 ```python hud/environment/env.py · TaskTemplate.__call__
-def __call__(self, *args, **kwargs) -> EvalTask:
-    from hud.eval.task import Task
+def __call__(self, *args, **kwargs) -> HudTask:
     bound = self.sig.bind(*args, **kwargs)
-    return Task(
+    return HudTask(
         env=self.env.name, id=self.id, args=dict(bound.arguments), environment=self.env
     )
 ```
@@ -80,34 +79,33 @@ job = await taskset.run(agent, runtime=SubprocessRuntime("env.py"))   # <- the p
 
 ## Start point: the scheduler
 
-The pointer enters `Taskset.run`. It expands the rows, registers one `Job`, resolves placement
-once, then fans out one `rollout` per (task, group) pair with `asyncio.gather`.
+The pointer enters `Taskset.run`. It binds each row to the caller's placement, registers one `Job`,
+then fans out one `rollout` per (task, group) pair with `asyncio.gather`.
 
 <Accordion title="Full code">
 ```python hud/eval/taskset.py · Taskset.run
-async def run(self, agent, *, runtime=None, group=None, max_concurrent=None, ...):
-    group = group or 1
-
-    # expand: task x group; the `group` repeats of one task share a group_id (the GRPO group)
-    expanded = []
-    for task in list(self):
-        group_id = uuid.uuid4().hex
-        expanded += [(task, group_id) for _ in range(group)]
+async def run(self, agent, *, runtime, group=None, max_concurrent=None, ...):
+    # how each row starts: here, or on the platform
+    if isinstance(runtime, HostedRuntime):
+        starts = [partial(hosted_rollout, runtime, row, agent) for row in rows]
+    else:
+        starts = [partial(rollout, row, agent, runtime=runtime) for row in self]    # <- next hop
 
     if job is None:                                  # one platform Job as the receipt
         job = Job(name=..., group=group, ...)
     await job_enter(job.id, ...)                     # register it (an upsert)
+    limit = asyncio.Semaphore(max_concurrent) if max_concurrent else contextlib.nullcontext()
 
-    # placement chosen once for the whole batch (the runtime= you passed, or inferred)
-    placement = runtime if runtime is not None else self._resolve_placement()
-    sem = asyncio.Semaphore(max_concurrent) if max_concurrent else None
+    async def run_one(start, group_id):
+        async with limit:                            # cap parallelism
+            return await start(job_id=job.id, group_id=group_id, rollout_timeout=...)
 
-    async def _one(task, group_id):
-        async with sem or contextlib.nullcontext():  # cap parallelism
-            return await rollout(task, agent, runtime=placement,   # <- next hop
-                                 job_id=job.id, group_id=group_id, rollout_timeout=...)
-
-    job.traces.extend(await asyncio.gather(*(_one(t, gid) for t, gid in expanded)))
+    # expand: task x group; the `group` repeats of one task share a group_id (the GRPO group)
+    group_ids = [uuid.uuid4().hex for _ in starts]
+    traces = await asyncio.gather(*(
+        run_one(start, group_id)
+        for start, group_id in zip(starts, group_ids) for _ in range(group)))
+    job.traces.extend(traces)
     return job
 ```
 </Accordion>
@@ -115,10 +113,10 @@ async def run(self, agent, *, runtime=None, group=None, max_concurrent=None, ...
 <div className="guide-row">
 <div className="guide-main">
 
-<div className="part-label">1 · Expand rows into (task, group) pairs</div>
+<div className="part-label">1 · Decide how each row starts</div>
 
-Each row in the taskset becomes `group` entries (default `1`), and the repeats of one task share a
-`group_id` - the tag that later ties their rewards together into one GRPO group.
+Each row becomes one callable that runs it once: `rollout` on the caller's `runtime`, or
+`hosted_rollout` when the platform runs the whole rollout. Everything after this is the same for both.
 
 </div>
 <div className="guide-aside">
@@ -126,14 +124,14 @@ Each row in the taskset becomes `group` entries (default `1`), and the repeats o
 <p className="aside-label">taskset.py · Taskset.run</p>
 
 ```python
-async def run(self, agent, *, runtime=None,
-               group=None, max_concurrent=None, ...):
-    group = group or 1
-    expanded = []
-    for task in list(self):
-        group_id = uuid.uuid4().hex
-        expanded += [(task, group_id)
-                     for _ in range(group)]
+async def run(self, agent, *, runtime,
+              group=None, max_concurrent=None, ...):
+    if isinstance(runtime, HostedRuntime):
+        starts = [partial(hosted_rollout, runtime, row, agent)
+                  for row in rows]
+    else:
+        starts = [partial(rollout, row, agent, runtime=runtime)
+                  for row in self]             # <- next hop
 ```
 
 </div>
@@ -145,7 +143,7 @@ async def run(self, agent, *, runtime=None,
 <div className="part-label">2 · Register the Job receipt</div>
 
 A `Job` is the accumulator this call fills in and returns - every trace below lands in `job.traces`.
-`Job.start` registers it with the platform so a running batch shows up before any rollout finishes.
+`job_enter` registers it with the platform so a running batch shows up before any rollout finishes.
 
 </div>
 <div className="guide-aside">
@@ -164,9 +162,9 @@ A `Job` is the accumulator this call fills in and returns - every trace below la
 <div className="guide-row">
 <div className="guide-main">
 
-<div className="part-label">3 · Resolve placement once, cap concurrency</div>
+<div className="part-label">3 · One placement, capped concurrency</div>
 
-`placement` is resolved once into a single callable, not once per row - though that callable can
+`runtime` is the caller's single callable for the whole batch, not one per row - though that callable can
 itself branch on the task (see [routing patterns](/v6/internals/placement#routing-patterns)). `max_concurrent`
 becomes the semaphore's capacity, capping how many rollouts run at once.
 
@@ -176,10 +174,8 @@ becomes the semaphore's capacity, capping how many rollouts run at once.
 <p className="aside-label">taskset.py · Taskset.run</p>
 
 ```python
-    placement = (runtime if runtime is not None
-                 else self._resolve_placement())
-    sem = (asyncio.Semaphore(max_concurrent)
-           if max_concurrent else None)
+    limit = (asyncio.Semaphore(max_concurrent)
+             if max_concurrent else contextlib.nullcontext())
 ```
 
 </div>
@@ -188,12 +184,13 @@ becomes the semaphore's capacity, capping how many rollouts run at once.
 <div className="guide-row">
 <div className="guide-main">
 
-<div className="part-label">4 · Fan out one rollout per pair, collect into the job</div>
+<div className="part-label">4 · Fan out `group` rollouts per task, collect into the job</div>
 
-`_one` is the unit `gather` schedules: acquire the semaphore (if there is one), then call
-`rollout` - the next hop, for every placement, hosted included. `gather` starts every `_one` at
-once, but the semaphore blocks all but `max_concurrent` of them until a running rollout exits
-and frees a slot. `gather` returns the traces in order, and `job.traces` takes them as they are.
+Each task runs `group` times (default `1`), and its repeats share a `group_id` - the tag that later
+ties their rewards together into one GRPO group. `run_one` is the unit `gather` schedules: acquire
+the semaphore (if there is one), then start the row. `gather` starts every `run_one` at once, but the
+semaphore blocks all but `max_concurrent` of them until a running rollout exits and frees a slot.
+`gather` returns the traces in order, and `job.traces` takes them as they are.
 
 </div>
 <div className="guide-aside">
@@ -201,57 +198,57 @@ and frees a slot. `gather` returns the traces in order, and `job.traces` takes t
 <p className="aside-label">taskset.py · Taskset.run</p>
 
 ```python
-    async def _one(task, group_id):
-        async with sem or contextlib.nullcontext():
-            return await rollout(
-                task, agent, runtime=placement,   # <- next hop
+    async def run_one(start, group_id):
+        async with limit:
+            return await start(
                 job_id=job.id, group_id=group_id,
                 rollout_timeout=...)
 
-    job.traces.extend(await asyncio.gather(
-        *(_one(t, gid) for t, gid in expanded)))
+    group_ids = [uuid.uuid4().hex for _ in starts]
+    traces = await asyncio.gather(*(
+        run_one(start, group_id)
+        for start, group_id in zip(starts, group_ids)
+        for _ in range(group)))
+    job.traces.extend(traces)
     return job
 ```
 
 </div>
 </div>
 
-Everything below happens inside one `rollout(task, agent, runtime=placement, ...)`.
+Everything below happens inside one `rollout(task, agent, runtime=runtime, ...)`.
 
 ## Into the rollout atom
 
-`rollout` is the whole lifecycle for one task. The key structure is one `AsyncExitStack` that
-stacks three context managers - the **provider**, the **session**, and the **`Run`** -
-and unwinds them in reverse on the way out.
+`rollout` is the whole lifecycle for one task. The key structure is
+three nested context managers - the **provider**, the **session**, and the **setup** - which
+unwind in reverse on the way out.
 
 <Accordion title="Full code">
 ```python hud/eval/run.py · rollout
 async def rollout(task, agent, *, runtime, job_id=None, group_id=None, ...):
     if job_id is None:                       # a lone rollout is a job of one
-        job_id = (await Job.start(task.id)).id
+        job_id = uuid.uuid4().hex
+        await job_enter(job_id, name=task.slug, group=1)
     trace_id = trace_id or uuid.uuid4().hex
-    if isinstance(runtime, HostedRuntime):   # the platform runs the whole rollout
-        return await runtime.submit(task, agent, trace_id=trace_id, job_id=job_id, ...)
+    run_id = secrets.token_urlsafe(16)       # names the run to its environment
 
-    with set_trace_context(trace_id):
-        await trace_enter(trace_id, job_id=job_id, group_id=group_id, ...)
-
-        async def body():                      # the trace exists from the start
-            actor_runtime = await actor.enter_async_context(runtime(task))       # 1. provider -> Runtime
-            trace.runtime = actor_runtime.url
-            async with connect(actor_runtime) as session:                         # 2. connect -> a session
-                async with session.setup(task.id, task.args) as setup:  # 3. tasks.setup
-                    arguments = _arguments(agent, setup.prompt, setup.capabilities)
+    async def run_task():
+        async with _placed(runtime, task) as actor:                  # 1. provider -> Runtime
+            trace.runtime = actor.url
+            async with task.session(actor, run_id) as session:       # 2. the row opens a session
+                async with task.setup(session) as setup:             # 3. tasks.setup
+                    arguments = _call_arguments(agent, setup)
                     phase = "agent loop"
-                    await agent(run, **arguments)                        # agent fills run.trace
+                    await agent(run, **arguments)                    # agent fills run.trace
                 # leaving the setup block ends the agent's access
                 phase = "grading"
-                await _grade(run, session, task.id, task.args, phase)  # 4. tasks.grade
+                await _grade(run, session, task, phase)              # 4. tasks.grade
 
-        driver = asyncio.create_task(body())   # returns at the deadline; teardown runs on
+    async with reporting(trace, model=agent.config.model):   # reports the trace's start and end
+        driver = asyncio.create_task(run_task())   # returns at the deadline; teardown runs on
         await asyncio.wait({driver}, timeout=rollout_timeout)
         # ... a failure becomes an error step on the trace, naming its phase ...
-        await trace_exit(trace)
     return trace
 ```
 </Accordion>
@@ -273,7 +270,8 @@ report against, so it opens its own job and mints a `trace_id` when neither arri
 async def rollout(task, agent, *, runtime,
                    job_id=None, group_id=None, ...):
     if job_id is None:
-        job_id = (await Job.start(task.id)).id
+        job_id = uuid.uuid4().hex
+        await job_enter(job_id, name=task.slug, group=1)
     trace_id = trace_id or uuid.uuid4().hex
 ```
 
@@ -285,21 +283,22 @@ async def rollout(task, agent, *, runtime,
 
 <div className="part-label">2 · Place the task, then connect</div>
 
-The provider yields a `Runtime`; `connect` opens a live session on it - over the control
-channel, a `HudClient`. The placement closes shielded on the way out, so teardown finishes even
+The provider yields a `Runtime`; the row opens a live session on it with its `session`
+method, under the run id `rollout` chose. For a `HudTask` that is `connect`, which opens a `HudClient` over the control
+channel. `_placed` closes the placement shielded on the way out, so teardown finishes even
 when the rollout's deadline has already returned it.
 
 </div>
 <div className="guide-aside">
 
-<p className="aside-label">run.py · rollout · body</p>
+<p className="aside-label">run.py · rollout · run_task</p>
 
 ```python
-actor_runtime = await actor.enter_async_context(runtime(task))  # 1. provider -> Runtime
-trace.runtime = actor_runtime.url
-async with connect(actor_runtime) as session:                   # 2. connect -> a session
-    ...
-# finally: await _close_shielded(actor)               # teardown always finishes
+async with _placed(runtime, task) as actor:            # 1. provider -> Runtime
+    trace.runtime = actor.url
+    async with task.session(actor, run_id) as session: # 2. the row opens a session
+        ...
+# leaving _placed: teardown always finishes
 ```
 
 </div>
@@ -310,22 +309,22 @@ async with connect(actor_runtime) as session:                   # 2. connect -> 
 
 <div className="part-label">3 · Enter the Run, drive the agent</div>
 
-On the open session, `rollout` runs the task and then grades the run: `session.setup` sends
-`tasks.setup` and holds the run's access for its block, and `session.grade` sends `tasks.grade`
+`rollout` hands the open session back to the row to run the task and then grade it: `task.setup` sends
+`tasks.setup` and holds the run's access for its block, and `task.grade` sends `tasks.grade`
 (messages to the environment server). Everything the agent does happens inside the setup block,
 inside `await agent(run)`.
 
 </div>
 <div className="guide-aside">
 
-<p className="aside-label">run.py · rollout · body</p>
+<p className="aside-label">run.py · rollout · run_task</p>
 
 ```python
-async with session.setup(task.id, task.args) as setup:  # 3. tasks.setup
+async with task.setup(session) as setup:  # 3. tasks.setup
     phase = "agent loop"
     await agent(run, **arguments)  # fills run.trace
 phase = "grading"  # access ended with the block
-await _grade(run, session, task.id, task.args, phase)  # tasks.grade
+await _grade(run, session, task, phase)  # tasks.grade
 ```
 
 </div>
@@ -337,7 +336,7 @@ await _grade(run, session, task.id, task.args, phase)  # tasks.grade
 <div className="part-label">4 · Unwind and report</div>
 
 The body runs as one task the rollout waits on under its deadline; if it raises, the failure
-becomes an error step on the rollout's one trace, naming the phase it hit, before `trace_exit`
+becomes an error step on the rollout's one trace, naming the phase it hit, before `reporting`
 closes it and the graded - or failed - trace returns.
 
 </div>
@@ -346,22 +345,22 @@ closes it and the graded - or failed - trace returns.
 <p className="aside-label">run.py · rollout</p>
 
 ```python
-driver = asyncio.create_task(body())
-await asyncio.wait({driver}, timeout=rollout_timeout)
-# ... a failure becomes an error step on the trace,
-# naming the phase it hit ...
-await trace_exit(trace)
+async with reporting(trace, model=agent.config.model):
+    driver = asyncio.create_task(run_task())
+    await asyncio.wait({driver}, timeout=rollout_timeout)
+    # ... a failure becomes an error step on the trace,
+    # naming the phase it hit ...
 return trace
 ```
 
 </div>
 </div>
 
-The pointer follows `stack.enter_async_context` in order. First stop: `runtime(task)`.
+The pointer follows the context managers in order. First stop: `runtime(task)`.
 
 ## Bringing up the server
 
-`runtime(task)` calls whichever provider placement resolved - any callable of the shape
+`runtime(task)` calls whichever provider the caller passed - any callable of the shape
 `(task) -> async context manager yielding a Runtime` (see [placement](/v6/internals/placement)). This whole
 step is the **env side** of the protocol, the provider and the environment together, which the
 [agent side](#connecting) then connects to. Two pieces make it up: the environment's serving code,
@@ -371,19 +370,20 @@ TLS, `ws://` or `wss://` for a WebSocket that carries the stream.
 
 ### The serving code
 
-Every host runs one entry point, `serve()` - the `python -m hud.environment.server` a
-`SubprocessRuntime` child runs, and the `hud serve` a container CMD runs both land here. It starts the
-env, binds the control channel, prints the bound port, and serves until torn down.
+Every host serves through one method, `Environment.serve` - the `python -m hud.environment` a
+`SubprocessRuntime` child runs, the `hud serve` a container CMD runs, and `LocalRuntime` in this
+process all land here. It starts the env, binds the control channel, and yields the bound port until
+the block exits; the entry points print that port and serve until torn down.
 
-```python hud/environment/server.py · serve
-async def serve(env, host="127.0.0.1", port=0):
-    await env.start()                              # run @env.initialize hooks
+```python hud/environment/env.py · Environment.serve
+@asynccontextmanager
+async def serve(self, *, host, port):
     try:
-        async with bind(env, host, port) as server:   # bind the control channel
-            print(f"HUD_SERVE_PORT={server.sockets[0].getsockname()[1]}", flush=True)  # announce it
-            await server.serve_forever()
+        await self.start()                            # run @env.initialize hooks
+        async with bind(self, host, port) as server:  # bind the control channel
+            yield server.sockets[0].getsockname()[1]  # the entry point announces HUD_SERVE_PORT=
     finally:
-        await env.stop()                          # @env.shutdown hooks
+        await self.stop()                             # @env.shutdown hooks
 ```
 
 The initialize hooks run *before* serving, so every capability is concrete by the time a client
@@ -405,9 +405,9 @@ needs back: child and container hosts announce it on stdout.
 
 ### The provider
 
-`SubprocessRuntime` starts `python -m hud.environment.server <path> --env name` in a child
+`SubprocessRuntime` starts `python -m hud.environment <path> --env name` in a child
 process, reads `HUD_SERVE_PORT=` from its output, and yields `Runtime(f"tcp://127.0.0.1:{port}")`,
-the `actor_runtime` back in `rollout`. On exit it stops the process, whose `serve` runs `env.stop()`.
+the `actor` runtime back in `rollout`. On exit it stops the process, whose `serve` runs `env.stop()`.
 
 Every other provider runs that same serve entry point inside a different host and reaches its
 port a different way:
@@ -420,36 +420,32 @@ port a different way:
 | `HUDRuntime` | a HUD-hosted env | the gateway's WebSocket tunnel (`wss://`), dialed directly |
 | `Runtime(url)` | one already served elsewhere | nothing - the url passes straight through |
 
-`LocalRuntime` calls `env.start()` in this process and serves its control channel on a loopback
-port, so a local session takes the same [connecting](#connecting) hop as a served one -
+`LocalRuntime` enters `env.serve` in this process on a loopback port, so a local session takes the same [connecting](#connecting) hop as a served one -
 handshake, frames, tunnels. Blocking environment code stalls other rollouts on the same event
 loop.
 
 Whichever provider ran, the result is a runtime the pointer can open a session on. It returns to
-`rollout` and enters the second context manager: `connect(actor_runtime)` from `hud.environment.client`,
-which for a served runtime opens its control channel.
+`rollout` and enters the second context manager: `task.session(actor, run_id)`, which for a
+`HudTask` is `connect(actor, run_id)` from `hud.environment.client` and opens the runtime's control
+channel.
 
 ## Connecting
 
-`connect` retries the connect-and-`hello` handshake until the env answers (a freshly bound
-port can accept before the env behind it is serving), for the runtime's `ready_timeout`. It then
-yields a `HudClient` that has said `hello` and heartbeats the connection until the session
-closes.
+`connect` retries dialing and saying `hello` until the env answers (a freshly bound port can
+accept before the env behind it is serving), for the runtime's `startup_timeout_s`. The `hello` carries
+the run's id, and the `HudClient` it yields already has that run's session open. `connect` heartbeats
+the connection until the session closes.
 
 ```python hud/environment/client.py · connect
 @asynccontextmanager
-async def connect(runtime):
-    while True:                                     # until runtime.ready_timeout
+async def connect(runtime, run_id):
+    while True:                                     # until startup_timeout_s
         try:
-            reader, writer = await asyncio.open_connection(host, port)
-        except OSError:
-            ...; continue                           # not accepting yet, retry
-        client = HudClient(reader, writer, dial=dial)
-        try:
-            await client.hello()                    # handshake
+            streams, _ = await _open(dial, Method.HELLO, Hello(run_id=run_id), Opened)
             break
         except (EOFError, OSError):
-            await client.close(); ...               # accepted but no env behind it, retry
+            ...                                     # nothing serving yet, retry
+    client = HudClient(streams, run_id, dial=dial)
     heartbeat_task = asyncio.create_task(heartbeat())   # a dead channel cancels the body
     try:
         yield client
@@ -458,51 +454,47 @@ async def connect(runtime):
         await client.close()
 ```
 
-`hello()` sends the frame and keeps the session id from the reply. Capabilities come with a run's
-setup, which is the only time an agent reaches them. The session lives as long as this connection; the [suspended task](/v6/internals/control-channel#the-suspended-task) section
-describes how it ends.
+Capabilities come with a run's setup, which is the only time an agent reaches them. The session lives
+as long as this connection; the [suspended task](/v6/internals/control-channel#the-suspended-task)
+section describes how it ends.
 
-```python hud/environment/client.py · HudClient.hello
-async def hello(self):
-    hello = await self._call(Method.HELLO, None, HelloResult)   # -> server session
-    self._session_id = hello.session_id
-```
-
-On the server, the connection matches the method, and `hello` answers with the session's id (a
-connection's first `hello` opens the session). Each method's result model is what the connection
+On the server, the connection matches the method, and a connection's first `hello` opens the
+session of the run it names. Each method's result model is what the connection
 sends back as the reply:
 
 ```python hud/environment/server.py · _Connection._respond (hello)
 case Method.HELLO:
+    run_id = _params(Hello, request).run_id
     if self.session is None:
         await self.env.open_session()            # start its sandboxes now
-        self.session = Session(self.env)
-        self.sessions[self.session.session_id] = self.session
-    result = HelloResult(session_id=self.session.session_id)
+        self.session = Session(self.env, run_id)
+    result = Opened()                            # an empty reply
 ```
 
 The heartbeat re-sends that `hello`, which names the same session. Then `rollout` sets the task up.
 
 ## Setting the task up
 
-`session.setup` begins the run and yields its `Setup`: the prompt as messages, and the run's
+`task.setup` begins the run and yields its `Setup`: the prompt as messages, and the run's
 capabilities, the environment's with any the template added for this run, routed to addresses
 this process reaches. The engine records the `Setup` on the setup step, at the addresses where
 the environment serves each capability and without their params, which carry connection
 credentials. Leaving the block cuts the routes.
 
 ```python hud/eval/run.py · rollout (setup)
-async with session.setup(task.id, task.args) as setup:   # tasks.setup
-    run.record(Step(source="task", task_call=TaskCall(phase="setup", result=recorded, ...)))  # params dropped
-    run.record(Step(source="user", messages=setup.prompt))
-    arguments = _arguments(agent, setup.prompt, setup.capabilities)
+async with task.setup(session) as setup:   # tasks.setup
+    run.record(TaskStep(task_call=TaskCall(phase="setup", result=recorded, ...)))  # params dropped
+    run.record(UserStep(messages=setup.prompt))
+    arguments = _call_arguments(agent, setup)
     ...
 ```
+
+A `HudTask` passes its `id` and `args` to its session:
 
 ```python hud/environment/client.py · HudClient.setup
 @asynccontextmanager
 async def setup(self, task_id, args):
-    setup = await self._set_up(task_id, args)        # tasks.setup, read into a Setup
+    setup = await self._set_up(task_id, args)             # tasks.setup, read into a Setup
     try:
         yield Setup(setup.prompt, capabilities=routed(setup.capabilities))  # local forwarders
     finally:
@@ -534,12 +526,12 @@ async def setup(self, task_id, args):
     return setup                                    # -> the Setup as JSON over the wire
 ```
 
-The setup travels back: `Session.setup` -> server reply -> `HudClient.setup` -> the
+The setup travels back: `Session.setup` -> server reply -> `HudClient.setup` -> `HudTask.setup` -> the
 agent's prompt and capability arguments.
 
 ## Checkpoint
 
-The pointer is inside `rollout`'s body, just before `await agent(run, **arguments)`. The
+The pointer is inside `rollout`'s `run_task`, just before `await agent(run, **arguments)`. The
 session's server-side `Session` holds the task suspended at its first yield. When a run's
 capability declares an observation, such as a tracked workspace's `filetracking`, the first
 `observe` has reported what setup changed and the file manifest. `rollout` has built:
@@ -555,15 +547,16 @@ capability declares an observation, such as a tracked workspace's `filetracking`
 ## Driving the agent
 
 `rollout` hands the run to the agent. The agent contract is one method, `async __call__`, whose
-parameters after `run` say what the agent takes; `rollout` resolves them before the agent runs.
+parameters after `run` say what the agent takes. `rollout` checks their types before it starts
+anything, and fills them from the `Setup` before the agent runs.
 
 ```python hud/eval/run.py · rollout (around the agent)
-async with session.setup(task.id, task.args, observe=observe) as setup:
+async with task.setup(session, observe=run.export) as setup:
     ...
     try:
         await agent(run, **arguments)
     except Exception as exc:            # recorded on the trace; the run is still graded
-        _record_failure(run, phase, exc)
+        _fail(run, phase, exc)
 # leaving setup cut the routes, then took the final diff and capture; grading follows
 ```
 
@@ -574,7 +567,7 @@ control connection: once after setup for the baseline, every 2 s while the agent
 final time once the agent's access has ended. For files that is the setup changes and file manifest,
 then diffs, then the final diff and capture, all as `filetracking.*` spans.
 
-```python hud/agents/base.py · Agent
+```python hud/types/agent.py · Agent
 class Agent(ABC):
     @abstractmethod
     async def __call__(self, run: Run, *args: Any, **kwargs: Any) -> None:
@@ -586,9 +579,9 @@ it has an answer. Everything it does lands on `run.trace`; the final answer is
 `run.trace.content`.
 
 ```python
-async with SSHClient.open(shell) as ssh:                    # live CapabilityClient
+async with shell.open() as ssh:                             # live SSHClient
     ...                                                      # agent loop fills run.trace
-cdp_url = browser.url                                        # wire data for an SDK to dial
+cdp_url = str(browser.url)                                   # wire data for an SDK to dial
 ```
 
 When `__call__` returns, the setup block ends: it cuts the routes, the session takes the final
@@ -596,17 +589,16 @@ diff and capture, and `rollout` grades the run.
 
 ## Grading and teardown
 
-`session.grade(task_id, args, rollouts)` grades the run: one `Grade` per rollout, here the one
-run. HUD's session maps it onto `tasks.grade`, sending the answer taken from `trace.content`, and
+`task.grade(session, rollouts)` grades the run: one `Grade` per rollout, here the one
+run. A `HudTask` maps it onto `tasks.grade`, sending the answer taken from `trace.content`, and
 reads the reply into a `Grade` (the env's `score` becomes `reward`). On a cancel the run is not
 graded; closing the session cancels the task.
 
 ```python hud/environment/client.py · HudClient.grade
-async def grade(self, task_id, args, rollouts):
-    if self._task != (task_id, args):                # a run this session does not hold
+async def grade(self, task_id, args, answer):
+    if self._task != (task_id, args):                # a task this session does not hold
         await self._set_up(task_id, args)
-    answer = TaskGrade(answer=rollouts[0].content)
-    return [await self._call(Method.TASKS_GRADE, answer, Grade)]  # score -> Grade.reward
+    return await self._call(Method.TASKS_GRADE, TaskGrade(answer=answer), Grade)  # score -> reward
 ```
 
 The server's `tasks.grade` branch grades the session's task:
@@ -629,22 +621,22 @@ async def grade(self, answer):
 ```
 
 The score travels back: `Session.grade` -> server reply -> `HudClient.grade` ->
-`Grade` -> `trace.grade.reward`.
+`Grade` -> `trace.grade.reward`. A grader that raises sends an error instead, and `trace.grade` stays
+`None`.
 
 When `task.verifier` is present, the actor grade is provisional and the verifier grades the run:
-`session.grade(verifier.id, verifier.args, [trace])`. A verifier in the same environment with no
-row-level runtime configuration grades on the existing session. Otherwise the actor's session is
-snapshotted and its provider exits before the same provider is called with the verifier row, and
-the snapshot is restored into the verifier's session. HUD's session sets the verifier task up,
+`verifier.grade(session, [trace])`. A verifier with no row-level runtime configuration grades on
+the existing session. Otherwise the actor's session is snapshotted and its provider exits before the same provider is called with the verifier row, and
+the snapshot is restored, by the run's id, into the verifier's session. HUD's session sets the verifier task up,
 which it does not hold, then grades it on the agent's answer; its grade replaces the actor's. The full phase contract is documented in
 [verifier environments](/v6/experimental/verifier-environments#provisioning-order).
 
-The `AsyncExitStack` unwinds in reverse: the session closes the client (forwarders and socket),
+The context managers unwind in reverse: the session closes the client (forwarders and socket),
 then the provider context exits and tears the host down - for `SubprocessRuntime` it
 terminates the child, whose `serve` runs `env.stop()` (`@env.shutdown`) on the way out; for
 `LocalRuntime`, whose session cancelled any task it left suspended, it runs `env.stop()` itself.
 Back in `rollout`,
-`trace_exit(trace)` reports the trace and the graded trace returns to `Taskset.run`, which collects it
+`reporting` reports the finished trace and the graded trace returns to `Taskset.run`, which collects it
 into `job.traces`.
 
 ## The whole chain
@@ -653,17 +645,17 @@ Every hop above, in order:
 
 <div className="step-list">
 
-1. `Taskset.run` - expand rows, register a `Job`, resolve placement, `gather` one `rollout` per (task, group).
-2. `rollout` - run its body as one task under the deadline: provider, then connect, then setup, agent and grade.
+1. `Taskset.run` - bind each row to the placement, register a `Job`, `gather` one `rollout` per (task, group).
+2. `rollout` - run the steps as one asyncio task under the deadline: provider, then connect, then setup, agent and grade.
 3. `runtime(task)` - bring the env up in its host: `SubprocessRuntime` spawns the serve entry point and reads its announced port; `LocalRuntime` starts the env in this process and serves it on a loopback port.
 4. `serve` (in the host) - `env.start()` (initialize hooks), `bind()` a TCP server, `serve_forever()`; the provider yields a `Runtime(url)`.
-5. `connect(actor_runtime)` - retry until ready, `HudClient.hello()` -> server opens the session and returns its id.
-6. `session.setup` - `tasks.setup` -> `Session.setup` runs the generator to the first yield -> the run's `Setup` back, its capabilities routed for the block and resolved into the agent's arguments.
-7. **Checkpoint** - `run` holds the routed capabilities and the prompt; the client holds the session id and the server's `Session` the suspended task.
+5. `task.session(actor, run_id)`, for a `HudTask` `connect` - retry `hello` until ready -> server opens the run's session.
+6. `task.setup` - `tasks.setup` -> `Session.setup` runs the generator to the first yield -> the run's `Setup` back, its capabilities routed for the block and resolved into the agent's arguments.
+7. **Checkpoint** - `run` holds the routed capabilities and the prompt; the client holds the run id and the server's `Session` the suspended task.
 8. `await agent(run)` - agent opens capabilities with their protocol's client, loops, fills `run.trace` (answer on `trace.content`); the session then cuts its routes.
-9. `session.grade` - `tasks.grade` -> `Session.grade` resumes the generator to the second yield -> provisional `score` -> `trace.grade.reward`.
-10. Optional verifier - reuse the live session, or snapshot it, finish actor cleanup and restore into the verifier host; `session.grade` with the verifier task, graded on the agent's answer; replace the actor grade.
-11. Unwind - close the active client, stop the host (`serve` runs `env.stop()`), `trace_exit`, return the graded trace to `Taskset.run`.
+9. `task.grade` - `tasks.grade` -> `Session.grade` resumes the generator to the second yield -> provisional `score` -> `trace.grade.reward`.
+10. Optional verifier - reuse the live session, or snapshot it, finish actor cleanup and restore into the verifier host; `verifier.grade`, on the agent's answer; replace the actor grade.
+11. Unwind - close the active client, stop the host (`serve` runs `env.stop()`), report the trace, return the graded trace to `Taskset.run`.
 
 </div>
 
@@ -678,10 +670,10 @@ sequenceDiagram
     Roll->>Prov: runtime(task)
     Prov->>Env: serve: env.start() + bind()
     Prov-->>Roll: Runtime(url)
-    Roll->>Cli: connect(actor_runtime)
-    Cli->>Env: hello (retry until ready)
-    Env-->>Cli: session id
-    Roll->>Env: tasks.setup (session.setup)
+    Roll->>Cli: HudTask.session(actor)
+    Cli->>Env: hello {run_id} (retry until ready)
+    Env-->>Cli: ready
+    Roll->>Env: tasks.setup (task.setup)
     Env->>Env: Session.setup -> 1st yield
     Env-->>Roll: prompt
     rect rgb(238,238,238)
@@ -689,7 +681,7 @@ sequenceDiagram
     Roll->>Env: tunnel.open + drive capabilities
     Env-->>Roll: observations
     end
-    Roll->>Env: tasks.grade (session.grade)
+    Roll->>Env: tasks.grade (task.grade)
     Env->>Env: Session.grade -> 2nd yield
     Env-->>Roll: score becomes Grade.reward
     Prov->>Env: provider stops the host + env.stop()

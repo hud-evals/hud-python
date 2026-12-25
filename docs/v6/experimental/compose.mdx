@@ -48,17 +48,18 @@ Every runnable service has an `image`, a `build`, or both; paths are relative to
 ```python
 from pathlib import Path
 
-from hud import Task
-from hud.runtime import ComposeProject, DockerRuntime, RuntimeConfig
+from hud import HudTask, rollout
+from hud.runtimes import DockerRuntime
+from hud.types import ComposeProject, RuntimeConfig
 
-task = Task(
+task = HudTask(
     env="full-stack",
     id="repair",
     runtime_config=RuntimeConfig(
         compose=ComposeProject(document=Path("compose.yaml"), root=Path(".")),
     ),
 )
-job = await task.run(agent, runtime=DockerRuntime())
+trace = await rollout(task, agent, runtime=DockerRuntime())
 ```
 
 </div>
@@ -153,8 +154,8 @@ Two consequences do most of the work:
 
 ## Runtime behavior
 
-**Local `DockerRuntime`** (`hud/runtime/docker.py`) stages override files for `main`'s security
-options, resources, and an ephemeral host port, starts the project with `docker compose up --build`,
+**Local `DockerRuntime`** (`hud/runtimes/docker.py`) stages override files for `main`'s security
+options, resources, and an ephemeral host port, builds and starts the project with `docker compose`,
 returns the published control-channel address, and removes the project and its volumes when the
 rollout ends.
 
@@ -197,7 +198,7 @@ graph and a Docker builder with BuildKit named context support.
 `docker run` must supply the same seccomp profile, system-path, and AppArmor settings:
 
 ```bash
-HUD_SECCOMP=/path/to/site-packages/hud/runtime/docker-seccomp.json
+HUD_SECCOMP=/path/to/site-packages/hud/runtimes/docker-seccomp.json
 docker run \
   --rm \
   --publish 8765:8765 \

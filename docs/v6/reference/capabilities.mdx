@@ -1,6 +1,6 @@
 ---
 title: "Capabilities"
-description: "Reference for HUD capabilities: the wire protocols an environment exposes, each capability's factory signature, and the clients agents use to attach."
+description: "Reference for HUD capabilities: the wire protocols an environment exposes, each protocol's class, and the clients agents use to attach."
 icon: "plug"
 ---
 
@@ -16,26 +16,27 @@ A **capability** is a connection the environment exposes; a harness attaches its
 A protocol id is a bare name; each protocol settles its version in its own handshake.
 
 ```python
-from hud.capabilities import Capability
+from hud.capabilities import MCP, RFB, SSH
+from hud.types import Capability
 ```
 
-## The `Capability` dataclass
+## The `Capability` model
 
-A capability is `(name, protocol, url, params)` - concrete wire data carrying the real address of something serving the protocol.
+A capability names something serving a protocol and carries its real address. `SSH`, `MCP` and `RFB` are capabilities with their protocol's own fields added; a protocol that needs none is a plain `Capability`.
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `name` | `str` | Capability name (e.g. `"shell"`, `"browser"`). |
-| `protocol` | `str` | Protocol name (e.g. `"ssh"`). |
-| `url` | `str` | Connection URL. |
-| `params` | `dict` | Protocol-specific connection params. |
+| `protocol` | `str` | The protocol it speaks. `SSH`, `MCP` and `RFB` set their own. |
+| `url` | `AnyUrl` | Connection URL, in full: scheme, host and port (`ws` and `http` URLs default to 80, `wss` and `https` to 443). A string is parsed; `str(cap.url)` is the string, `cap.address` the `host` and `port` to dial. |
+| `env_url` | `AnyUrl` | Where code inside the environment reaches it. Defaults to `url`; it stays put when a run routes `url` through a local port. |
 | `observations` | `dict[str, str]` | What the capability can report of a run, each observation's name mapped to the schema of its spans, such as `{"filetracking": "hud.filetracking.v1"}` on a tracked workspace. The session reads them with `observe`; the agent cannot. |
 
-`Capability.ssh`, `Capability.mcp` and `Capability.rfb` build a capability for their protocol: they set the `protocol`, fill in the URL's default scheme and port, and pack the params. Other protocols, `cdp` among them, use the constructor. A capability is a pydantic dataclass: it validates its fields, loads from its wire form with `Capability(**data)`, and serializes at the address the environment publishes it on.
+A capability is a frozen pydantic model that refuses a field its class does not have. A run hands an agent the class its signature names. The capabilities in a `Setup` read from a served environment are not yet of their protocol's class, so code that uses one without an agent converts it: `SSH.model_validate(cap.model_dump())`, which refuses a capability of another protocol.
 
 ## Spinning up a capability
 
-Every capability points at a daemon. A daemon that already exists (a managed service, a remote box) is described with its factory and you're done. A daemon the **environment runs itself** follows the same four steps inside an `@env.initialize` hook:
+Every capability points at a daemon. A daemon that already exists (a managed service, a remote box) is described with a `Capability` and you're done. A daemon the **environment runs itself** follows the same four steps inside an `@env.initialize` hook:
 
 1. **Launch it** as a subprocess or background task, bound to `127.0.0.1`.
 2. **Block until it is listening** before publishing. A subprocess returns before its port is bound, so poll the port (or `asyncio.sleep` for a daemon you know starts fast). The environment runs every `@env.initialize` hook to completion before accepting a client, so a capability published here is live the moment any agent connects.
@@ -44,41 +45,39 @@ Every capability points at a daemon. A daemon that already exists (a managed ser
 
 Bind every daemon to `127.0.0.1`: the environment exposes a single control port, and the HUD client transparently forwards a `127.0.0.1` capability through that port to the daemon inside. A capability already on a public address is used as-is.
 
-## Factories
+## Protocols
 
 ### `ssh` - a sandboxed shell
 
-```text
-Capability.ssh(*, name="shell", url, user="agent", host_pubkey, client_key=None, client_key_path=None, shell=None, cwd=None, isolation=None, process_connections=False)
+```python
+SSH(name="shell", url="ssh://127.0.0.1:22", host_pubkey="...")
 ```
 
-The shell case is built in via [`Workspace`](#workspace), so you rarely call this factory directly. [`env.workspace(root)`](/v6/reference/environment#methods) starts a workspace, publishes its `ssh` capability, and stops it with the env.
+The shell case is built in via [`Workspace`](#workspace), so you rarely write this one yourself. [`env.workspace(root)`](/v6/reference/environment#methods) starts a workspace, publishes its `ssh` capability, and stops it with the env.
 
-| Parameter | Type | Description |
+| `SSH` field | Type | Description |
 |-----------|------|-------------|
-| `name` | `str` | Capability name. Default `"shell"`. |
-| `url` | `str` | SSH URL (`host[:port]`, default port `22`). |
 | `user` | `str` | SSH username. Default `"agent"`. |
 | `host_pubkey` | `str` | Server host public key (for the harness's `known_hosts`). |
 | `client_key` | `str \| None` | Private key *content*; authenticates across a container boundary. |
-| `client_key_path` | `str \| None` | Path to a key file; only works when client and daemon share a filesystem. |
-| `shell` | `str \| None` | Remote shell type (`bash` / `powershell` / `cmd`); auto-detected from `sys.platform`. |
+| `client_key_path` | `Path \| None` | Path to a key file; only works when client and daemon share a filesystem. |
+| `shell` | `str` | Remote shell type (`bash` / `powershell` / `cmd`); auto-detected from `sys.platform`. |
 | `cwd` | `str \| None` | Absolute path sessions start in (the served workspace), as sessions see it. File helpers anchor absolute paths to it. |
 | `isolation` | `"bwrap" \| "none" \| None` | The sandbox the workspace actually granted its sessions. |
 | `process_connections` | `bool` | Whether the daemon accepts connections bound to a single process (`SSHClient.create_process(..., connections=...)`). Default `False`. |
 
 ### `mcp` - your own tools
 
-```text
-Capability.mcp(*, name="tools", url, auth_token=None, transport=None)
+```python
+MCP(name="tools", url="http://127.0.0.1:8040/mcp")
 ```
 
-| Parameter | Type | Description |
+`url` is an `http` / `https` URL (no stdio or WebSocket). The streamable-HTTP transport serves under `/mcp`.
+
+| `MCP` field | Type | Description |
 |-----------|------|-------------|
-| `name` | `str` | Capability name. Default `"tools"`. |
-| `url` | `str` | `ws` / `wss` / `http` / `https` URL (no stdio). The streamable-HTTP transport serves under `/mcp`. |
+| `transport` | `"streamable-http" \| "sse"` | MCP transport. Default `"streamable-http"`. |
 | `auth_token` | `str \| None` | Optional bearer token. |
-| `transport` | `"sse" \| "streamable-http" \| "websocket" \| None` | MCP transport. Defaults to `websocket` for `ws`/`wss` URLs and `streamable-http` for `http`/`https`; `sse` needs an `http`/`https` URL. |
 
 <Accordion title="Example env.py">
 ```python env.py
@@ -87,7 +86,7 @@ import asyncio
 from fastmcp import FastMCP
 
 from hud import Environment
-from hud.capabilities import Capability
+from hud.capabilities import MCP
 
 server = FastMCP(name="tools")
 
@@ -107,7 +106,7 @@ async def _up():
             server.run_async(transport="http", host="127.0.0.1", port=8040)
         )
         await asyncio.sleep(1.0)
-    env.add_capability(Capability.mcp(name="tools", url="http://127.0.0.1:8040/mcp"))
+    env.add_capability(MCP(name="tools", url="http://127.0.0.1:8040/mcp"))
 
 @env.shutdown
 async def _down():
@@ -127,7 +126,7 @@ A harness reaches `cdp` through a client of its own, as the
 Capability(name="browser", protocol="cdp", url="ws://127.0.0.1:9222")
 ```
 
-`url` is the DevTools URL. To pin a target, pass `params={"target_id": ...}`.
+`url` is the DevTools URL. To carry more, such as a target to pin, give `cdp` [a class of its own](/v6/advanced/extending#a-client-for-your-own-protocol).
 
 Playwright ships the Chromium binary (`playwright install chromium`). Add `--no-sandbox` to the launch flags only when running as root in a container.
 
@@ -139,7 +138,7 @@ import tempfile
 from playwright.async_api import async_playwright
 
 from hud import Environment
-from hud.capabilities import Capability
+from hud.types import Capability
 
 env = Environment(name="browser")
 _proc: asyncio.subprocess.Process | None = None
@@ -172,16 +171,15 @@ async def _down():
 
 ### `rfb` - a virtual screen
 
-```text
-Capability.rfb(*, name="screen", url, password=None, display=0)
+```python
+RFB(name="screen", url="rfb://127.0.0.1:5900")
 ```
 
-| Parameter | Type | Description |
+Host multiple screens by publishing one `rfb` capability per screen.
+
+| `RFB` field | Type | Description |
 |-----------|------|-------------|
-| `name` | `str` | Capability name. Default `"screen"`. |
-| `url` | `str` | VNC URL (default scheme `rfb`). When the URL omits a port it defaults to `5900 + display`. |
 | `password` | `str \| None` | Optional VNC password. |
-| `display` | `int` | VNC display number. Default `0`. Host multiple screens by publishing one `rfb` capability per display. |
 
 On Linux, `Xvfb` paints the framebuffer and TigerVNC's scraping server serves it
 (`apt install xvfb tigervnc-scraping-server`, which installs it as `X0tigervnc`).
@@ -191,7 +189,7 @@ On Linux, `Xvfb` paints the framebuffer and TigerVNC's scraping server serves it
 import asyncio
 
 from hud import Environment
-from hud.capabilities import Capability
+from hud.capabilities import RFB
 
 env = Environment(name="desktop")
 _procs: tuple | None = None
@@ -210,7 +208,7 @@ async def _up():
         )
         await asyncio.sleep(1.0)
         _procs = (xvfb, vnc)
-    env.add_capability(Capability.rfb(name="screen", url="rfb://127.0.0.1", display=0))
+    env.add_capability(RFB(name="screen", url="rfb://127.0.0.1:5900"))
 
 @env.shutdown
 async def _down():
@@ -244,13 +242,13 @@ Files larger than 10 MiB are left out of snapshots and diffs. Paths matching a p
 
 ## Harness clients
 
-Spinning up a capability is the environment side. The harness side is the mirror: its `__call__` takes the capabilities it needs as parameters typed by their client (`shell: Capability[SSHClient]`, `tools: list[Capability[MCPClient]]`), and it **opens** each with that client. `async with SSHClient.open(cap) as ssh:` connects and closes it on exit; a close that fails raises, unless the block already raised. The capability clients live in `hud.capabilities`:
+Spinning up a capability is the environment side. The harness side is the mirror: its `__call__` takes the capabilities it needs as parameters typed by their protocol (`shell: SSH`, `tools: list[MCP]`), and it **opens** the ones it uses. `async with shell.open() as ssh:` connects and closes on exit; a close that fails raises, unless the block already raised. What `open` returns:
 
-| Client | Protocol |
+| Capability | Client |
 |--------|----------|
-| `SSHClient` | `ssh` (`.conn` for commands/forwarding; `.read_bytes()`, `.read_text()`, `.write_text()`, and `.listdir()` for files) |
-| `MCPClient` | `mcp` (`.list_tools()`; `.call_tool(name, arguments)` returns a `ToolResult` without checking it against the tool's output schema) |
-| `RFBClient` | `rfb` |
+| `SSH` | `SSHClient` (`.conn` for commands/forwarding; `.read_bytes()`, `.read_text()`, `.write_text()`, and `.listdir()` for files) |
+| `MCP` | `MCPClient` (`.list_tools()`; `.call_tool(name, arguments)` returns a `ToolResult` without checking it against the tool's output schema) |
+| `RFB` | `RFBClient` |
 
 A `Connection` (`hud.capabilities`) is an authenticated HTTP endpoint that a single process started
 over `ssh` reaches: `Connection(name, capability, url, headers)`, where `capability` names the `ssh`

@@ -83,12 +83,12 @@ def prompts(stub: clis.Stub) -> list[str]:
             '{"score": 0.0, "isError": True, "content": "grader unavailable"}',
             ["--all"],
             0,
-            [1.0, 0.0],
+            [1.0, None],
             [False, True],
             id="a-grade-error",
         ),
-        pytest.param("1 / 0", ["--all"], 0, [1.0, 0.0], [False, True], id="a-grader-crash"),
-        pytest.param("1 / 0", ["--task-ids", "1"], 1, [0.0], [True], id="no-run-graded"),
+        pytest.param("1 / 0", ["--all"], 0, [1.0, None], [False, True], id="a-grader-crash"),
+        pytest.param("1 / 0", ["--task-ids", "1"], 1, [None], [True], id="no-run-graded"),
     ],
 )
 def test_eval_reports_every_run_and_fails_when_none_was_graded(
@@ -97,7 +97,7 @@ def test_eval_reports_every_run_and_fails_when_none_was_graded(
     grade: str,
     selection: list[str],
     exit_code: int,
-    rewards: list[float],
+    rewards: list[float | None],
     errors: list[bool],
 ) -> None:
     (hud.cwd / "tasks.py").write_text(tasks_source(f"1.0 if n == 0 else {grade}"))
@@ -222,9 +222,18 @@ def named(name: str, reward: str) -> str:
     )
 
 
-LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float, int]]] = {
+LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float | None, int]]] = {
     "tasks beside the env": (
         {"env.py": ENV + SOLVE, "tasks.py": "from env import solve\ntasks = [solve()]\n"},
+        "tasks.py",
+        (1, 1.0, 0),
+    ),
+    "a taskset of templates imported from the env": (
+        {
+            "env.py": ENV + SOLVE,
+            "tasks.py": "from hud import Taskset\nfrom env import solve\n"
+            'TASKS = Taskset("t", [solve()])\n',
+        },
         "tasks.py",
         (1, 1.0, 0),
     ),
@@ -249,23 +258,21 @@ LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float, int]]] = {
             "tasks.py": "from bound_env import solve\ntasks = [solve()]\n",
         },
         ".",
-        (1, 0.0, 1),
+        (1, None, 1),
     ),
-    "a verifier in another env of the project": (
+    "a verifier in another module of the project": (
         {
             "core.py": 'from hud import Environment\nactor = Environment("actor")\n'
-            + 'judge = Environment("judge")\n'
             + workspace("actor"),
             "actor.py": "from core import actor\n"
             '@actor.template(id="solve")\nasync def solve():\n'
             '    answer = yield "answer ok"\n    yield {"score": 0.0, "answer": answer}\n',
-            "judge.py": "from core import judge\n"
-            '@judge.template(id="verify")\nasync def verify():\n'
+            "judge.py": "from core import actor\n"
+            '@actor.template(id="verify")\nasync def verify():\n'
             '    answer = yield ""\n    yield 1.0 if answer == "ok" else 0.0\n',
-            "env.py": "from core import actor, judge\n"
-            "from actor import solve\nfrom judge import verify\n",
-            "tasks.py": "from env import solve, verify\n"
-            "tasks = [solve()]\ntasks[0].verifier = verify()\n",
+            "env.py": "from core import actor\nfrom actor import solve\nfrom judge import verify\n",
+            "tasks.py": "from hud import HudTask\nfrom env import verify\n"
+            'tasks = [HudTask(env="actor", id="solve", verifier=verify())]\n',
         },
         "tasks.py",
         (1, 1.0, 0),
@@ -280,7 +287,7 @@ def test_eval_runs_a_projects_rows_in_the_environments_they_name(
     tmp_path: Path,
     files: dict[str, str],
     source: str,
-    outcome: tuple[int, float, int],
+    outcome: tuple[int, float | None, int],
 ) -> None:
     project = tmp_path / "project"
     write_files(project, files)
@@ -465,6 +472,18 @@ def test_eval_prints_its_job_link_once_before_hosted_execution_finishes(
         assert "https://hud.test/jobs/" not in "".join(stderr)
 
 
+def test_eval_stops_an_agent_at_the_timeout_it_is_given_and_grades_the_task(
+    hud: Hud, pi: clis.Stub, tasks: Path
+) -> None:
+    pi.hang = True
+    pi.install()
+
+    document = run(hud, "tasks.py", "pi", "--agent-timeout", "1")
+
+    (ran,) = document["runs"]
+    assert (ran["is_error"], ran["trace_error"]) == (False, "agent timed out after 1s")
+
+
 def test_the_noop_agent_runs_signed_out_and_its_task_is_graded_on_no_answer(
     hud: Hud, hud_env: HudEnv
 ) -> None:
@@ -489,3 +508,15 @@ def test_the_gemini_agent_type_is_refused_until_it_has_an_agent(
     assert result.exit_code != 0, result
     assert "agent type 'gemini' has no agent" in result.json["message"], result
     assert pi.captures() == []
+
+
+@pytest.mark.parametrize("argv", [["--runtime", "hud"], ["--runtime", "hosted"], ["--gateway"]])
+def test_eval_that_needs_the_platform_stops_before_running_when_signed_out(
+    hud: Hud, hud_env: HudEnv, argv: list[str]
+) -> None:
+    (hud.cwd / "tasks.py").write_text(tasks_source())
+
+    result = hud("eval", "tasks.py", "noop", *argv, "--yes", "--json")
+
+    assert result.exit_code != 0, result
+    assert result.json["error"] == "permission_denied", result

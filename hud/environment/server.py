@@ -1,19 +1,23 @@
 from __future__ import annotations
 
-import argparse
 import asyncio
 import contextlib
 import inspect
 import logging
 from typing import TYPE_CHECKING, Any, Literal, final
-from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializeAsAny,
+    TypeAdapter,
+    ValidationError,
+    create_model,
+)
 
-from hud.capabilities.base import Capability
-from hud.environment import load_environment
+from hud.runtimes.serve import PORT_ANNOUNCEMENT
+from hud.types.capability import Capability
 from hud.utils.futures import settle
-from hud.utils.process import run_until_terminated
 
 from .session import Session
 from .streams import splice
@@ -21,12 +25,13 @@ from .wire import (
     CONTROL_FRAME_LIMIT_BYTES,
     OBSERVATION_FRAME_LIMIT_BYTES,
     FrameTooLargeError,
-    HelloResult,
+    Hello,
     HudProtocolError,
     InvalidFrameError,
     Method,
     ObservationReply,
     Observe,
+    Opened,
     Result,
     TaskGrade,
     TaskSetup,
@@ -41,20 +46,12 @@ from .wire import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Coroutine
 
-    from hud.graders.base import Grade
+    from hud.types.grade import Grade
+    from hud.types.task import Setup
 
-    from .env import Environment, Setup, TaskTemplate
+    from .env import Environment, TaskTemplate
 
 LOGGER = logging.getLogger("hud.environment.server")
-
-
-PORT_ANNOUNCEMENT = "HUD_SERVE_PORT="
-
-DEFAULT_PORT = 8765
-
-
-def default_serve_command(port: int = DEFAULT_PORT) -> str:
-    return f'PATH="$PWD/.venv/bin:$PATH" hud serve env.py --host 0.0.0.0 --port {port}'
 
 
 @final
@@ -77,7 +74,7 @@ class _TaskEntry(BaseModel):
 @final
 class _Manifest(BaseModel):
     tasks: list[_TaskEntry]
-    capabilities: list[Capability]
+    capabilities: list[SerializeAsAny[Capability]]
 
 
 async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
@@ -122,7 +119,8 @@ class _Connection:
         if (session := self.session) is None:
             return
         self.session = None
-        del self.sessions[session.session_id]
+        if self.sessions.get(session.session_id) is session:
+            del self.sessions[session.session_id]
         if (call := self._call) is not None:
             self._call = None
             call.cancel()
@@ -171,15 +169,16 @@ class _Connection:
             result: BaseModel
             match request.method:
                 case Method.HELLO:
-                    if request.params:
-                        raise HudProtocolError(
-                            f"hello takes no params, got {sorted(request.params)}"
-                        )
+                    run_id = _params(Hello, request).run_id
                     if self.session is None:
                         await self.env.open_session()
-                        self.session = Session(self.env)
-                        self.sessions[self.session.session_id] = self.session
-                    result = HelloResult(session_id=self.session.session_id)
+                        self.session = Session(self.env, run_id)
+                    elif run_id != self.session.session_id:
+                        raise HudProtocolError(
+                            f"hello: this connection serves run {self.session.session_id!r}, "
+                            f"not {run_id!r}"
+                        )
+                    result = Opened()
                 case Method.MANIFEST:
                     result = _Manifest(
                         tasks=[_task_entry(task) for task in self.env.tasks.values()],
@@ -191,6 +190,11 @@ class _Connection:
                     call: Coroutine[Any, Any, Setup | Grade]
                     if request.method == Method.TASKS_SETUP:
                         params = _params(TaskSetup, request)
+                        run_id = session.session_id
+                        if self.sessions.setdefault(run_id, session) is not session:
+                            raise HudProtocolError(
+                                f"tasks.setup: run {run_id!r} is set up on another connection"
+                            )
                         call = session.setup(params.id, params.args)
                     else:
                         call = session.grade(_params(TaskGrade, request).answer)
@@ -265,10 +269,7 @@ async def _stream(
             raise ValueError(f"tunnel.open: unknown session {tunnel.session_id!r}")
         else:
             capability = session.capability(name)
-        parts = urlsplit(capability.url)
-        if parts.hostname is None or parts.port is None:
-            raise ValueError(f"capability {name!r} has no host:port to tunnel to")
-        target = await asyncio.open_connection(parts.hostname, parts.port)
+        target = await asyncio.open_connection(*capability.address)
     except (HudProtocolError, KeyError, ValueError, OSError) as exc:
         refusal = exc.message if isinstance(exc, HudProtocolError) else str(exc)
         LOGGER.warning("refusing capability stream: %s", refusal)
@@ -334,27 +335,6 @@ async def bind(
 
 async def serve(env: Environment, host: str = "127.0.0.1", port: int = 0) -> None:
     """Start ``env``'s daemons and serve its control channel until cancelled."""
-    await env.start()
-    try:
-        async with bind(env, host, port) as server:
-            port_line = f"{PORT_ANNOUNCEMENT}{server.sockets[0].getsockname()[1]}"
-            print(port_line, flush=True)  # noqa: T201 - SubprocessRuntime reads this from stdout
-            await asyncio.Event().wait()
-    finally:
-        await env.stop()
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Serve a HUD environment from source.")
-    parser.add_argument("path", help="A .py file or a directory defining an Environment.")
-    parser.add_argument("--env", default=None, help="Environment name when several are defined.")
-    parser.add_argument(
-        "--host", default="127.0.0.1", help="Interface to bind (0.0.0.0 inside containers)."
-    )
-    parser.add_argument("--port", type=int, default=0, help="Port to bind (0 = ephemeral).")
-    args = parser.parse_args()
-    run_until_terminated(serve(load_environment(args.path, name=args.env), args.host, args.port))
-
-
-if __name__ == "__main__":
-    main()
+    async with env.serve(host=host, port=port) as bound:
+        print(f"{PORT_ANNOUNCEMENT}{bound}", flush=True)  # noqa: T201 - SubprocessRuntime reads this from stdout
+        await asyncio.Event().wait()

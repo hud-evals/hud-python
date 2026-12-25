@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Task
+from hud import HudTask
 
 from .conftest import TEAM_ID, USER_ID
 
@@ -31,13 +31,13 @@ async def solve(n: int = 0):
 
 tasks = [solve(n=1), solve(n=2)]
 """
-ONE, TWO = (Task(env="example", id="solve", args={"n": n}).slug for n in (1, 2))
+ONE, TWO = (HudTask(env="example", id="solve", args={"n": n}).slug for n in (1, 2))
 
 
 def exported(*ns: int, env: str = "example") -> list[dict[str, Any]]:
     return [
         {
-            "name": Task(env="example", id="solve", args={"n": n}).slug,
+            "name": HudTask(env="example", id="solve", args={"n": n}).slug,
             "env": env,
             "scenario": "solve",
             "args": {"n": n},
@@ -135,6 +135,22 @@ def test_a_task_whose_argument_changes_type_uploads_again(platform: FakeServices
 
     assert (result.exit_code, result.json["status"]) == (0, "synced"), result
     assert [[t["name"] for t in u["tasks"]] for u in uploads(platform)] == [[ONE]]
+
+
+def test_a_task_that_replaces_the_system_prompt_is_refused_before_anything_uploads(
+    platform: FakeServices, hud: Hud
+) -> None:
+    prompt = {"text": "You are a grader.", "replace": True}
+    row = {"env": "example", "id": "solve", "slug": "strict"}
+    (hud.cwd / "rows.json").write_text(
+        json.dumps([{**row, "agent_config": {"system_prompt": prompt}}])
+    )
+
+    result = hud("sync", "tasks", "demo", "rows.json", "--yes", "--json")
+
+    assert result.exit_code == 2, result
+    assert "'strict'" in result.stderr + result.stdout
+    assert uploads(platform) == []
 
 
 def test_a_task_moved_to_another_env_uploads_again(platform: FakeServices, hud: Hud) -> None:

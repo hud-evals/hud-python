@@ -5,7 +5,6 @@ import asyncio
 import statistics
 import time
 
-from hud.environment.client import connect
 from daytona import AsyncDaytona, Image
 
 import pool
@@ -17,9 +16,10 @@ from snapshot import snapshot_name
 async def one(provider) -> tuple[float | None, str]:
     t0 = time.perf_counter()
     try:
-        async with provider(fix_calc(variant=0)) as rt:
+        task = fix_calc(variant=0)
+        async with provider(task) as rt:
             elapsed = time.perf_counter() - t0
-            async with connect(rt):
+            async with task.session(rt, "warmpool"):
                 pass
             return elapsed, ""
     except Exception as exc:

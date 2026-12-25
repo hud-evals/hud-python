@@ -139,7 +139,7 @@ uv run ty check
 
 - Core flow: `hud/environment/` (spec: capabilities, tasks, serving, and
   its sessions, in process or over the control channel) → `hud/eval/`
-  (engine: rollout, jobs) placing work through `hud/runtime/` (providers and
+  (engine: rollout, jobs) placing work through `hud/runtimes/` (providers and
   transport) → `hud/agents/` (harnesses), connected by `hud/capabilities/`.
 - `hud/cli/` is the Typer surface over the same modules.
 - `hud/integrations/` holds adapters for external task formats.

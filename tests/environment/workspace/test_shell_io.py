@@ -6,7 +6,6 @@ import shutil
 import sys
 import time
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 import asyncssh
 import pytest
@@ -129,13 +128,13 @@ async def test_terminal_output_survives_a_client_that_reads_slowly(
 ) -> None:
     async with shell(tmp_path / "root", **backing) as (_, client):
         binding = client.capability
-        address = urlsplit(binding.url)
-        assert address.hostname is not None and address.port is not None
+        assert binding.client_key is not None
+        host, port = binding.address
         async with asyncssh.connect(
-            address.hostname,
-            address.port,
-            username=binding.params["user"],
-            client_keys=[asyncssh.import_private_key(binding.params["client_key"])],
+            host,
+            port,
+            username=binding.user,
+            client_keys=[asyncssh.import_private_key(binding.client_key)],
             known_hosts=None,
             window=32768,
         ) as conn:

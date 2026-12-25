@@ -4,8 +4,9 @@ from collections.abc import Awaitable
 from typing import Annotated, Any
 
 from hud import Environment
-from hud.capabilities import Capability
-from hud.graders import BashGrader, LLMJudgeGrader, SubScore, combine
+from hud.capabilities import RFB
+from hud.graders import BashGrader, LLMJudgeGrader, combine
+from hud.types import SubScore
 from hud.utils.platform import PlatformClient
 from pydantic import Field
 
@@ -34,7 +35,7 @@ async def _listening(host: str, port: int, timeout: float = 30.0) -> None:
 @env.initialize
 async def _up() -> None:
     await _listening(_HOST, _VNC_PORT)
-    env.add_capability(Capability.rfb(name="screen", url=f"rfb://{_HOST}:{_VNC_PORT}"))
+    env.add_capability(RFB(name="screen", url=f"rfb://{_HOST}:{_VNC_PORT}"))
 
 
 @env.template(description="Run a computer-use task with shell checks, an LLM judge, or both.")

@@ -5,17 +5,46 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 import pytest
+from pydantic import ValidationError
 
-from hud import Environment, Task
-from hud.runtime import LocalRuntime, Runtime
+from hud import Agent, Environment, HudTask, Run, Task, rollout
+from hud.runtimes import LocalRuntime
+from hud.types import Runtime, RuntimeConfig
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+    from pathlib import Path
+
+    from hud.types import Provider
+
+JUDGE_RUNTIME = RuntimeConfig(image="judge")
 
 
-def verified(actor: Environment, judge: Environment) -> Task:
+class NoSessionFiles:
+    @asynccontextmanager
+    async def snapshot(self, session_id: str) -> AsyncGenerator[Path | None]:
+        yield None
+
+    async def restore(self, session_id: str, source: Path) -> None:
+        raise AssertionError("nothing was archived")
+
+
+def runtimes(*envs: Environment) -> Provider:
+    served = {env.name: env for env in envs}
+
+    @asynccontextmanager
+    async def place(task: Task) -> AsyncGenerator[Runtime]:
+        assert isinstance(task, HudTask)
+        unplaced = task.model_copy(update={"runtime_config": None})
+        async with LocalRuntime(served[task.env])(unplaced) as runtime:
+            yield Runtime(runtime.url, sessions=NoSessionFiles())
+
+    return place
+
+
+def verified(actor: Environment, judge: Environment) -> HudTask:
 
     @actor.template()
     async def solve():
@@ -27,9 +56,11 @@ def verified(actor: Environment, judge: Environment) -> Task:
         answer = yield ""
         yield 1.0 if answer == "secret" else 0.0
 
-    task = solve()
-    task.verifier = verify()
-    return task
+    return HudTask(
+        env=actor.name,
+        id="solve",
+        verifier=HudTask(env=judge.name, id="verify", runtime_config=JUDGE_RUNTIME),
+    )
 
 
 async def test_a_verifier_on_its_own_env_runs_after_the_actors_env_is_torn_down() -> None:
@@ -53,9 +84,10 @@ async def test_a_verifier_on_its_own_env_runs_after_the_actors_env_is_torn_down(
     async def judge_down() -> None:
         events.append("judge down")
 
-    job = await verified(actor, judge).run(ScriptedAgent("secret"))
+    trace = await rollout(
+        verified(actor, judge), ScriptedAgent("secret"), runtime=runtimes(actor, judge)
+    )
 
-    (trace,) = job.traces
     assert (trace.reward, trace.status) == (1.0, "completed")
     assert events == ["actor up", "actor down", "judge up", "judge down"]
 
@@ -84,54 +116,49 @@ async def test_a_verifier_on_the_actors_env_grades_on_the_same_host() -> None:
         events.append("verifier graded")
         yield 1.0 if answer == "secret" else 0.0
 
-    task = solve()
-    task.verifier = verify()
-    job = await task.run(ScriptedAgent("secret"))
+    task = HudTask(env=env.name, id="solve", verifier=verify())
+    trace = await rollout(task, ScriptedAgent("secret"), runtime=LocalRuntime(env))
 
-    assert job.traces[0].reward == 1.0
+    assert trace.reward == 1.0
     assert events == ["up", "actor graded", "verifier graded", "down"]
 
 
 @pytest.mark.parametrize(
-    ("grading", "verdict", "reward", "error", "graded"),
+    ("grading", "verdict", "reward", "error"),
     [
         pytest.param(
             "raise",
             "check",
             1.0,
             ("[grading] ", "actor grade exploded"),
-            True,
             id="the-actors-grader-raised",
         ),
         pytest.param(
             "scoreless",
             "check",
             1.0,
-            ("[grading] ", "a grade needs a reward ('score'); got keys ['answer']"),
-            True,
+            ("[grading] ", "'score': Field required"),
             id="a-scoreless-actor-grade",
         ),
         pytest.param(
             "score",
             "raise",
-            0.0,
+            None,
             ("[verifying] ", "verifier exploded"),
-            False,
             id="the-verifier-raised",
         ),
         pytest.param(
             "score",
             "scoreless",
-            0.0,
-            ("[verifying] ", "a grade needs a reward ('score'); got keys ['verdict']"),
-            False,
+            None,
+            ("[verifying] ", "'score': Field required"),
             id="a-scoreless-verdict",
         ),
-        pytest.param("score", "zero", 0.0, None, True, id="a-zero-verdict"),
+        pytest.param("score", "zero", 0.0, None, id="a-zero-verdict"),
     ],
 )
 async def test_the_verdict_is_the_grade_whichever_side_fails(
-    grading: str, verdict: str, reward: float, error: tuple[str, str] | None, graded: bool
+    grading: str, verdict: str, reward: float | None, error: tuple[str, str] | None
 ) -> None:
     actor = Environment("actor")
     judge = Environment("judge")
@@ -153,12 +180,17 @@ async def test_the_verdict_is_the_grade_whichever_side_fails(
         else:
             yield 1.0 if verdict == "check" and answer == "secret" else 0.0
 
-    task = solve(grading=grading)
-    task.verifier = verify(verdict=verdict)
-    job = await task.run(ScriptedAgent("secret"))
+    task = HudTask(
+        env=actor.name,
+        id="solve",
+        args={"grading": grading},
+        verifier=HudTask(
+            env=judge.name, id="verify", args={"verdict": verdict}, runtime_config=JUDGE_RUNTIME
+        ),
+    )
+    trace = await rollout(task, ScriptedAgent("secret"), runtime=runtimes(actor, judge))
 
-    (trace,) = job.traces
-    assert (trace.reward, trace in job.errors) == (reward, not graded)
+    assert trace.reward == reward
     if error is None:
         assert trace.error is None
     else:
@@ -178,20 +210,21 @@ async def test_a_verifier_that_cannot_be_placed_leaves_the_run_ungraded() -> Non
 
     @asynccontextmanager
     async def actor_only(task: Task) -> AsyncGenerator[Runtime]:
-        if task.env != "actor":
+        if task.runtime_config is not None:
             raise RuntimeError("no judge here")
         async with LocalRuntime(actor)(task) as runtime:
-            yield runtime
+            yield Runtime(runtime.url, sessions=NoSessionFiles())
 
-    task = solve()
-    task.verifier = Task(env="judge", id="verify")
-    job = await task.run(ScriptedAgent("secret"), runtime=actor_only)
+    task = HudTask(
+        env=actor.name,
+        id="solve",
+        verifier=HudTask(env="judge", id="verify", runtime_config=JUDGE_RUNTIME),
+    )
+    trace = await rollout(task, ScriptedAgent("secret"), runtime=actor_only)
 
-    (trace,) = job.traces
-    assert (trace.reward, trace.error, job.errors) == (
-        0.0,
+    assert (trace.reward, trace.error) == (
+        None,
         "[provisioning verifier] RuntimeError: no judge here",
-        [trace],
     )
 
 
@@ -200,7 +233,7 @@ async def test_a_verifier_that_cannot_be_placed_leaves_the_run_ungraded() -> Non
     [
         pytest.param(
             "actor",
-            0.0,
+            None,
             "rollout timed out after 2s during actor cleanup",
             ["actor down"],
             id="in-the-actors-teardown-the-verifier-never-starts",
@@ -215,7 +248,7 @@ async def test_a_verifier_that_cannot_be_placed_leaves_the_run_ungraded() -> Non
     ],
 )
 async def test_a_rollout_timeout_in_teardown_returns_and_lets_teardown_finish(
-    held: str, reward: float, error: str, events: list[str]
+    held: str, reward: float | None, error: str, events: list[str]
 ) -> None:
     seen = []
     release = asyncio.Event()
@@ -238,10 +271,14 @@ async def test_a_rollout_timeout_in_teardown_returns_and_lets_teardown_finish(
             await release.wait()
         seen.append("judge down")
 
-    job = await verified(actor, judge).run(ScriptedAgent("secret"), rollout_timeout=2)
+    trace = await rollout(
+        verified(actor, judge),
+        ScriptedAgent("secret"),
+        runtime=runtimes(actor, judge),
+        rollout_timeout=2,
+    )
     release.set()
 
-    (trace,) = job.traces
     assert (trace.reward, trace.status, trace.error) == (reward, "timeout", error)
     await eventually(lambda: seen == events)
 
@@ -262,7 +299,9 @@ async def test_a_rollout_cancelled_in_the_actors_teardown_never_places_the_verif
     async def judge_up() -> None:
         judged.set()
 
-    pending = asyncio.create_task(verified(actor, judge).run(ScriptedAgent("secret")))
+    pending = asyncio.create_task(
+        rollout(verified(actor, judge), ScriptedAgent("secret"), runtime=runtimes(actor, judge))
+    )
     await tearing_down.wait()
     pending.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -271,3 +310,24 @@ async def test_a_rollout_cancelled_in_the_actors_teardown_never_places_the_verif
 
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(judged.wait(), timeout=2)
+
+
+async def test_a_separate_verifier_where_sessions_cannot_move_never_runs_the_agent() -> None:
+    actor = Environment("actor")
+    judge = Environment("judge")
+    prompts = []
+
+    class Records(Agent):
+        async def __call__(self, run: Run, prompt: str) -> None:
+            prompts.append(prompt)
+
+    trace = await rollout(verified(actor, judge), Records(), runtime=LocalRuntime(actor))
+
+    assert (trace.status, prompts) == ("error", [])
+    assert trace.error is not None
+    assert f"{trace.runtime} cannot move the actor's session files" in trace.error
+
+
+def test_a_verifier_from_another_environment_needs_a_runtime_of_its_own() -> None:
+    with pytest.raises(ValidationError, match="give it a runtime_config"):
+        HudTask(env="actor", id="solve", verifier=HudTask(env="judge", id="verify"))

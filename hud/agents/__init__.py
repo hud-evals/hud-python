@@ -1,24 +1,87 @@
 from __future__ import annotations
 
+from enum import StrEnum
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
-from hud.agents.base import Agent
-from hud.types import AgentType
+from hud.agents.types import (
+    ClaudeCLIConfig,
+    CodexCLIConfig,
+    LLMConfig,
+    NoopConfig,
+    PiConfig,
+)
 from hud.utils.gateway import resolve_gateway_model
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
-    from typing import TypeAlias
-
     from hud.agents.claude.cli.agent import ClaudeCLIAgent
     from hud.agents.codex.agent import CodexCLIAgent
     from hud.agents.pi.agent import PiAgent
+    from hud.types.agent import Agent
 
-    GatewayAgent: TypeAlias = ClaudeCLIAgent | CodexCLIAgent | PiAgent
+
+class AgentType(StrEnum):
+    CLAUDE = "claude"
+    CLAUDE_CLI = "claude_cli"
+    CODEX_CLI = "codex_cli"
+    OPENAI = "openai"
+    GEMINI = "gemini"
+    OPENAI_COMPATIBLE = "openai_compatible"
+    PI = "pi"
+    NOOP = "noop"
+
+    @property
+    def calls_model(self) -> bool:
+        """Whether the agent needs a model."""
+        return self is not AgentType.NOOP
+
+    @property
+    def cls(self) -> type[Agent]:
+        match self:
+            case AgentType.CLAUDE | AgentType.CLAUDE_CLI:
+                name = "ClaudeCLIAgent"
+            case AgentType.OPENAI | AgentType.CODEX_CLI:
+                name = "CodexCLIAgent"
+            case AgentType.OPENAI_COMPATIBLE | AgentType.PI:
+                name = "PiAgent"
+            case AgentType.NOOP:
+                name = "NoopAgent"
+            case AgentType.GEMINI:
+                raise ValueError(_NO_GEMINI_AGENT)
+        return cast("type[Agent]", __getattr__(name))
+
+    @property
+    def config_cls(self) -> type[LLMConfig]:
+        """The agent's config class, without importing the agent."""
+        match self:
+            case AgentType.CLAUDE | AgentType.CLAUDE_CLI:
+                return ClaudeCLIConfig
+            case AgentType.OPENAI | AgentType.CODEX_CLI:
+                return CodexCLIConfig
+            case AgentType.OPENAI_COMPATIBLE | AgentType.PI:
+                return PiConfig
+            case AgentType.NOOP:
+                return NoopConfig
+            case AgentType.GEMINI:
+                raise ValueError(_NO_GEMINI_AGENT)
+
+    @classmethod
+    def of(cls, agent: object) -> AgentType | None:
+        """The agent type ``agent`` is an instance of, or ``None``."""
+        for agent_type in (cls.CLAUDE_CLI, cls.CODEX_CLI, cls.PI, cls.NOOP):
+            if isinstance(agent, agent_type.cls):
+                return agent_type
+        return None
 
 
-def create_agent(model: str, **kwargs: Any) -> GatewayAgent:
+_NO_GEMINI_AGENT = (
+    "agent type 'gemini' has no agent in this hud release; the Gemini CLI agent it will run "
+    "is not available yet"
+)
+
+
+def create_agent(model: str, **kwargs: Any) -> ClaudeCLIAgent | CodexCLIAgent | PiAgent:
     """Create an agent routed through the HUD gateway; requires ``HUD_API_KEY``."""
     PlatformClient.from_settings().require_key()
 
@@ -34,7 +97,7 @@ def create_agent(model: str, **kwargs: Any) -> GatewayAgent:
         agent_type = AgentType(entry.sdk_agent_type)
         kwargs.setdefault("model", entry.model_name)
     kwargs["gateway"] = True
-    return cast("GatewayAgent", agent_type.cls.load(kwargs))
+    return cast("ClaudeCLIAgent | CodexCLIAgent | PiAgent", agent_type.cls.load(kwargs))
 
 
 _LAZY_EXPORTS = {
@@ -45,7 +108,7 @@ _LAZY_EXPORTS = {
 }
 
 __all__ = [
-    "Agent",
+    "AgentType",
     "ClaudeCLIAgent",
     "CodexCLIAgent",
     "NoopAgent",

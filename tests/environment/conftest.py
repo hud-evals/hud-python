@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import uuid
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -73,6 +74,6 @@ async def wire(url: str) -> AsyncGenerator[Wire]:
 @asynccontextmanager
 async def session(url: str) -> AsyncGenerator[Wire]:
     async with wire(url) as connection:
-        opened = await connection.call("hello", {})
+        opened = await connection.call("hello", {"run_id": uuid.uuid4().hex})
         assert "result" in opened, opened
         yield connection

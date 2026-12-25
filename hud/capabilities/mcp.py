@@ -1,25 +1,46 @@
 from __future__ import annotations
 
-from contextlib import AsyncExitStack
-from typing import Any, ClassVar, Self
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from functools import partial
+from typing import Any, Literal, Self
 
 import fastmcp
 import mcp.types as mcp_types
 from fastmcp.client.auth import BearerAuth
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
+from pydantic import BaseModel, JsonValue
 
 from hud.telemetry.context import TRACE_ID_META_KEY, get_current_trace_id
-from hud.types import Tool, ToolResult
+from hud.types.capability import Capability
+from hud.types.content import ToolResult
 
-from .base import Capability, CapabilityClient
+from .base import opened
 
 
-class MCPClient(CapabilityClient):
-    protocol: ClassVar[str] = "mcp"
+class MCP(Capability):
+    """An MCP server."""
+
+    protocol: Literal["mcp"] = "mcp"
+    transport: Literal["streamable-http", "sse"] = "streamable-http"
+    auth_token: str | None = None
+
+    def open(self) -> AbstractAsyncContextManager[MCPClient]:
+        """A session with the server, closed on exit."""
+        return opened(partial(MCPClient.connect, self))
+
+
+class Tool(BaseModel):
+    name: str
+    description: str | None = None
+    inputSchema: dict[str, JsonValue]
+
+
+class MCPClient:
+    """A live session with an ``MCP`` capability."""
 
     def __init__(
         self,
-        capability: Capability,
+        capability: MCP,
         client: fastmcp.Client[Any],
         exit_stack: AsyncExitStack,
     ) -> None:
@@ -28,16 +49,14 @@ class MCPClient(CapabilityClient):
         self._exit_stack = exit_stack
 
     @classmethod
-    async def connect(cls, cap: Capability) -> Self:
-        token = cap.params.get("auth_token")
-        auth = BearerAuth(token) if token else None
-        transport = cap.params.get("transport")
-        if transport == "sse":
-            client: fastmcp.Client[Any] = fastmcp.Client(SSETransport(cap.url, auth=auth))
-        elif transport == "streamable-http":
-            client = fastmcp.Client(StreamableHttpTransport(cap.url, auth=auth))
-        else:
-            client = fastmcp.Client(cap.url, auth=auth)
+    async def connect(cls, cap: MCP) -> Self:
+        url = str(cap.url)
+        auth = BearerAuth(cap.auth_token) if cap.auth_token else None
+        match cap.transport:
+            case "sse":
+                client: fastmcp.Client[Any] = fastmcp.Client(SSETransport(url, auth=auth))
+            case "streamable-http":
+                client = fastmcp.Client(StreamableHttpTransport(url, auth=auth))
         stack = AsyncExitStack()
         await stack.enter_async_context(client)
         return cls(cap, client, stack)

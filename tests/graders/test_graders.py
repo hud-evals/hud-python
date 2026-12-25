@@ -6,8 +6,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Environment, Grade
-from hud.graders import BashGrader, Grader, LLMJudgeGrader, SubScore, combine
+from hud import Environment, Grade, rollout
+from hud.graders import BashGrader, Grader, LLMJudgeGrader, combine
+from hud.runtimes import LocalRuntime
+from hud.types import SubScore
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.models import Turn
 
@@ -19,7 +21,7 @@ ANSWER = "Paris is the capital."
 
 
 def leaf(name: str, weight: float, value: float) -> dict[str, Any]:
-    return {"name": name, "weight": weight, "value": value, "children": None}
+    return {"name": name, "weight": weight, "value": value, "content": None, "children": None}
 
 
 async def test_repeated_graders_are_named_apart_and_weighted_into_the_reward() -> None:
@@ -34,9 +36,10 @@ async def test_repeated_graders_are_named_apart_and_weighted_into_the_reward() -
             SubScore(name="BashGrader-1", value=0.0, weight=0.4),
         )
 
-    (trace,) = (await check().run(ScriptedAgent(ANSWER))).traces
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
     assert trace.reward == pytest.approx(0.6)
+    assert trace.grade is not None
     assert trace.grade.to_summary()["subscores"] == [
         leaf("BashGrader-2", 0.3, 1.0),
         leaf("BashGrader-3", 0.3, 1.0),
@@ -60,9 +63,10 @@ async def test_a_negative_weight_is_a_penalty_taken_off_the_reward(
             SubScore(name="penalty", value=1.0, weight=-0.2),
         )
 
-    (trace,) = (await check().run(ScriptedAgent(ANSWER))).traces
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
     assert trace.reward == pytest.approx(reward)
+    assert trace.grade is not None
     assert [s["weight"] for s in trace.grade.to_summary()["subscores"]] == [1.0, -0.2]
 
 
@@ -78,10 +82,9 @@ async def test_positive_weights_not_summing_to_one_are_a_grading_error() -> None
             SubScore(name="c", value=0.0, weight=0.3),
         )
 
-    job = await check().run(ScriptedAgent(ANSWER))
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
-    assert trace in job.errors
+    assert trace.grade is None
     assert "must sum to 1.0, got 1.1000" in (trace.error or "")
 
 
@@ -121,10 +124,10 @@ async def test_a_custom_grader_returns_a_number_a_pair_or_a_subscore() -> None:
             ),
         )
 
-    (trace,) = (await check().run(ScriptedAgent(ANSWER))).traces
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
-    assert trace.grade.subscores is not None
-    info = {s.name: s.info or {} for s in trace.grade.subscores}
+    assert trace.grade is not None
+    info = {s.name: s.info or {} for s in trace.grade.subscores or []}
     assert trace.reward == pytest.approx(0.8125)
     assert info.keys() == {"scaled", "explained", "renamed", "legacy"}
     assert (info["explained"]["source"], info["renamed"]["reason"], info["legacy"]["from"]) == (
@@ -168,10 +171,10 @@ async def test_the_bash_grader_scores_by_exit_code_and_reports_what_ran(
         yield await combine(BashGrader.grade(weight=1.0, command=command, timeout_seconds=limit))
 
     started = time.monotonic()
-    (trace,) = (await check().run(ScriptedAgent(ANSWER))).traces
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
-    assert trace.grade.subscores is not None
-    (subscore,) = trace.grade.subscores
+    assert trace.grade is not None
+    (subscore,) = trace.grade.subscores or []
     assert trace.reward == value
     assert {key: (subscore.info or {})[key] for key in info} == info
     assert time.monotonic() - started < 15
@@ -213,9 +216,9 @@ VERDICTS = {
             0.0,
             [("names Paris", 1.0, 0.0, VERDICTS["prose-not-met"])],
         ),
-        ([["names Paris", 1.0]], {"names Paris": "no-verdict"}, 0.0, None),
-        ([["names Paris", 1.0]], {"names Paris": "unknown-status"}, 0.0, None),
-        ([], {}, 0.0, None),
+        ([["names Paris", 1.0]], {"names Paris": "no-verdict"}, None, None),
+        ([["names Paris", 1.0]], {"names Paris": "unknown-status"}, None, None),
+        ([], {}, None, None),
     ],
     ids=[
         "json-fenced-and-prose-verdicts",
@@ -229,7 +232,7 @@ VERDICTS = {
 async def test_the_judge_asks_once_per_criterion_and_weighs_each_verdict(
     criteria: list[list[Any]],
     verdicts: dict[str, str],
-    reward: float,
+    reward: float | None,
     children: list[tuple[str, float, float, str]] | None,
     models: Models,
     hud_env: HudEnv,
@@ -254,15 +257,14 @@ async def test_the_judge_asks_once_per_criterion_and_weighs_each_verdict(
         )
         yield await combine(judged)
 
-    job = await check().run(ScriptedAgent(ANSWER))
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
-    assert (trace.reward, trace in job.errors) == (pytest.approx(reward), children is None)
+    assert trace.reward == (None if reward is None else pytest.approx(reward))
     if children is not None:
-        assert trace.grade.subscores is not None
-        (judge,) = trace.grade.subscores
+        assert trace.grade is not None
+        (judge,) = trace.grade.to_summary()["subscores"]
         assert [
-            (c.name, c.weight, c.value, (c.info or {})["reason"]) for c in judge.children or []
+            (c["name"], c["weight"], c["value"], c["content"]) for c in judge["children"]
         ] == children
     assert [request.credential for request in models.requests()] == ["k"] * len(criteria)
 
@@ -280,10 +282,9 @@ async def test_a_negative_criterion_is_a_grading_error_without_asking_the_judge(
             LLMJudgeGrader.grade(weight=1.0, answer=answer, criteria=[("invents facts", -1.0)])
         )
 
-    job = await check().run(ScriptedAgent(ANSWER))
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
-    (trace,) = job.traces
-    assert trace in job.errors
+    assert trace.grade is None
     assert "weights of 0 or more" in (trace.error or "")
     assert models.requests() == []
 
@@ -300,17 +301,13 @@ async def test_a_grade_a_task_yields_is_the_trace_grade() -> None:
         yield "go"
         yield Grade(reward=0.75, content="tests pass", info={"run": 1}, subscores=subscores)
 
-    (trace,) = (await check().run(ScriptedAgent(ANSWER))).traces
+    trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
     grade = trace.grade
-    assert (grade.reward, grade.content, grade.info, grade.is_error) == (
-        0.75,
-        "tests pass",
-        {"run": 1},
-        False,
-    )
+    assert grade is not None
+    assert (grade.reward, grade.content, grade.info) == (0.75, "tests pass", {"run": 1})
     assert grade.subscores == subscores
-    assert trace.grade.to_summary()["subscores"] == [
+    assert grade.to_summary()["subscores"] == [
         leaf("tests", 0.75, 1.0),
         leaf("style", 0.25, 0.0),
     ]

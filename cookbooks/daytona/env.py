@@ -7,9 +7,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from hud import Environment
+from hud import Environment, rollout
 from hud.agents import ClaudeCLIAgent
-from hud.runtime import LocalRuntime
+from hud.runtimes import LocalRuntime
 
 import bugs
 
@@ -65,8 +65,8 @@ async def fix_calc(variant: int = 0):
 
 
 async def test() -> None:
-    job = await fix_calc(variant=0).run(ClaudeCLIAgent(), runtime=LocalRuntime(__file__))
-    print("reward:", job.reward)
+    trace = await rollout(fix_calc(variant=0), ClaudeCLIAgent(), runtime=LocalRuntime(env))
+    print("reward:", trace.reward)
 
 
 if __name__ == "__main__":
