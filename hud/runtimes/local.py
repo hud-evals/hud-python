@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from weakref import WeakValueDictionary
 
-from hud.types.runtime import READY_TIMEOUT_SECONDS, Runtime
+from hud.types.runtime import Runtime
 from hud.utils.process import (
     OUTPUT_DRAIN_TIMEOUT,
     create_process_group_exec,
@@ -41,7 +41,7 @@ class LocalRuntime:
         source: Servable | Callable[[Task], Servable],
         /,
         *,
-        ready_timeout: float = READY_TIMEOUT_SECONDS,
+        ready_timeout: float = 300.0,
     ) -> None:
         self.ready_timeout = ready_timeout
         self._build = (
@@ -68,7 +68,7 @@ class SubprocessRuntime:
         source: str | Path,
         env: str | None = None,
         *,
-        ready_timeout: float = READY_TIMEOUT_SECONDS,
+        ready_timeout: float = 300.0,
     ) -> None:
         self.source = Path(source).resolve()
         self.env = env

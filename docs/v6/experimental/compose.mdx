@@ -155,7 +155,7 @@ Two consequences do most of the work:
 ## Runtime behavior
 
 **Local `DockerRuntime`** (`hud/runtimes/docker.py`) stages override files for `main`'s security
-options, resources, and an ephemeral host port, starts the project with `docker compose up --build`,
+options, resources, and an ephemeral host port, builds and starts the project with `docker compose`,
 returns the published control-channel address, and removes the project and its volumes when the
 rollout ends.
 

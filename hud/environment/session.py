@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar, final
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from hud.types.grade import Grade
-from hud.types.runtime import session_dir
+from hud.types.runtime import SESSION_STATE_ROOT
 from hud.types.task import Setup
 from hud.types.trace import Observation
 
@@ -43,13 +43,12 @@ class Answer(BaseModel, Generic[T]):
     raw: str = Field(default="", description="Original answer string before parsing")
 
 
-def session_state_dir(session_id: str | None = None) -> PurePosixPath:
-    """A session's state directory in its host; by default the one whose task code runs."""
+def session_state_dir() -> PurePosixPath:
+    """The state directory of the session whose task code is running."""
+    session_id = current_session_id.get()
     if session_id is None:
-        session_id = current_session_id.get()
-        if session_id is None:
-            raise RuntimeError("session_state_dir() names the current session only in task code")
-    return session_dir(session_id)
+        raise RuntimeError("session_state_dir() names the current session only in task code")
+    return SESSION_STATE_ROOT / session_id
 
 
 def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:

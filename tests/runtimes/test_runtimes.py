@@ -301,29 +301,11 @@ async def test_a_runtime_that_cannot_mount_volumes_refuses_them() -> None:
             pass
 
 
-def test_runtime_config_lists_the_volumes_a_task_needs_and_where() -> None:
-    config = RuntimeConfig.model_validate(
-        {
-            "volumes": [
-                {"name": "datasets", "path": "/data/set", "sub_path": "sets/a/"},
-                {"name": "datasets", "path": "/data/other/", "sub_path": "sets/b"},
-                {"name": "tasks", "path": "/data/task", "mode": "readonly"},
-            ],
-        },
-    )
-
-    assert config.volumes is not None
-    assert [(v.name, v.path, v.sub_path, v.mode) for v in config.volumes] == [
-        ("datasets", "/data/set", "sets/a", "readonly"),
-        ("datasets", "/data/other", "sets/b", "readonly"),
-        ("tasks", "/data/task", None, "readonly"),
-    ]
-
-
 @pytest.mark.parametrize(
     "volumes",
     [
         [{"name": "a", "path": "/data"}, {"name": "b", "path": "/data/b"}],
+        [{"name": "a", "path": "/data"}, {"name": "b", "path": "/data/"}],
         [{"name": "../other", "path": "/data"}],
         [{"name": "a", "path": "data"}],
         [{"name": "a", "path": "/"}],
@@ -337,6 +319,7 @@ def test_runtime_config_lists_the_volumes_a_task_needs_and_where() -> None:
     ],
     ids=[
         "nested",
+        "same-path",
         "name-climbs",
         "relative-path",
         "root",

@@ -8,8 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .config import HarborCompose
+
 if TYPE_CHECKING:
-    from hud.types.runtime import ComposeConfig
+    from hud.runtimes.compose import ComposeConfig
 
     from .adapt import HarborTask
 
@@ -57,6 +59,31 @@ def require_docker() -> None:
         ) from error
 
 
+def expand_compose(compose: ComposeConfig, directory: Path) -> HarborCompose:
+    """``compose`` in Docker's long form, its paths made absolute from ``directory``."""
+    with tempfile.TemporaryDirectory(prefix="hud-harbor-expand-") as scratch:
+        document = Path(scratch) / "compose.json"
+        document.write_text(compose.model_dump_json(exclude_none=True), encoding="utf-8")
+        expanded = docker(
+            "compose",
+            "--project-name",
+            "hud-adapt",
+            "--project-directory",
+            str(directory),
+            "--profile",
+            "*",
+            "--file",
+            str(document),
+            "config",
+            "--format",
+            "json",
+            "--no-consistency",
+            "--no-env-resolution",
+            "--no-normalize",
+        )
+    return HarborCompose.model_validate_json(expanded).model_copy(update={"name": None})
+
+
 def inspect_image(image: str) -> dict[str, Any]:
     result = json.loads(docker("image", "inspect", image))
     if not isinstance(result, list) or len(result) != 1:
@@ -69,7 +96,7 @@ def inspect_image(image: str) -> dict[str, Any]:
 
 def resolve_images(
     source: HarborTask,
-    compose_project: ComposeConfig,
+    compose_project: HarborCompose,
     *,
     verifier_image: str,
     peer_services: set[str],

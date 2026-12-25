@@ -57,9 +57,13 @@ class Task(BaseModel, ABC):
     solution: Solution | None = None
     verifier: Task | None = None
 
-    @field_serializer("agent_config")
-    def _only_overrides(self, value: AgentConfig | None) -> dict[str, JsonValue] | None:
-        return None if value is None else value.model_dump(mode="json", exclude_unset=True)
+    @field_serializer("agent_config", "runtime_config")
+    def _only_overrides(
+        self, value: AgentConfig | RuntimeConfig | None
+    ) -> dict[str, JsonValue] | None:
+        if value is None:
+            return None
+        return value.model_dump(mode="json", exclude_unset=True)
 
     @abstractmethod
     def session(self, runtime: Runtime, run_id: str, /) -> AbstractAsyncContextManager[Any]:

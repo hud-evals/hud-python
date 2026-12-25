@@ -7,12 +7,38 @@ from pydantic import AliasChoices, BaseModel, Field, JsonValue
 
 from hud.agents.types import SystemPrompt
 from hud.environment.task import HudTask
-from hud.runtimes.compose import inline_compose
+from hud.runtimes.compose import load_compose
 from hud.types.agent import AgentConfig
 from hud.types.runtime import RuntimeConfig
 from hud.types.solution import Solution
 
 logger = logging.getLogger("hud.eval")
+
+
+def stored_config(config: RuntimeConfig) -> dict[str, Any]:
+    """``config`` as the platform stores it, with its Compose file's contents and location."""
+    fields = config.model_dump(mode="json", exclude_unset=True)
+    if (project := config.compose) is None:
+        return fields
+    document, root, contents = project.document, project.root, project.contents
+    if contents is None:
+        document = document.resolve()
+        root = None if root is None else root.resolve()
+        contents = load_compose(document).model_dump(mode="json", exclude_none=True)
+    compose = {**fields["compose"], "document": contents}
+    compose.pop("contents", None)
+    if root is not None:
+        compose["root"] = {"compose_path": document.relative_to(root).as_posix()}
+    return {**fields, "compose": compose}
+
+
+def _config_from(stored: dict[str, Any]) -> RuntimeConfig:
+    if (compose := stored.get("compose")) is None:
+        return RuntimeConfig.model_validate(stored)
+    project = {**compose, "document": "compose.yaml", "contents": compose["document"]}
+    if (root := compose.get("root")) is not None:
+        project |= {"document": root["compose_path"], "root": "."}
+    return RuntimeConfig.model_validate({**stored, "compose": project})
 
 
 class PlatformRow(BaseModel):
@@ -47,7 +73,7 @@ class PlatformRow(BaseModel):
             columns=task.metadata or None,
             runtime_config=None
             if task.runtime_config is None
-            else inline_compose(task.runtime_config).model_dump(mode="json", exclude_unset=True),
+            else stored_config(task.runtime_config),
             validation=None if task.solution is None else [task.solution.model_dump(mode="json")],
             verifier=None if task.verifier is None else cls.of(task.verifier),
         )
@@ -78,7 +104,7 @@ class PlatformRow(BaseModel):
             metadata=self.columns or {},
             runtime_config=None
             if self.runtime_config is None
-            else RuntimeConfig.model_validate(self.runtime_config),
+            else _config_from(self.runtime_config),
             solution=Solution.model_validate(solutions[0]) if solutions else None,
             verifier=None if self.verifier is None else self.verifier.task(),
         )

@@ -13,6 +13,7 @@ from pydantic import AnyUrl
 
 from hud.runtimes.dial import dialer
 from hud.types.grade import Grade
+from hud.types.runtime import RuntimeConfig, RuntimeLimits
 from hud.types.task import Setup
 from hud.utils.futures import settle
 
@@ -238,7 +239,8 @@ async def connect(runtime: Runtime, run_id: str) -> AsyncGenerator[HudClient]:
     """Open the session of the run ``run_id`` on the environment ``runtime`` places."""
     dial = dialer(runtime.url, runtime.headers)
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + runtime.ready_timeout
+    limits = (runtime.config or RuntimeConfig()).limits or RuntimeLimits()
+    deadline = loop.time() + limits.startup_timeout_s
     while True:
         try:
             streams, _ = await _open(dial, Method.HELLO, Hello(run_id=run_id), Opened)

@@ -9,9 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from hud.environment.egress import Peer
 from hud.environment.workspace import Mount
+from hud.runtimes.compose import ComposeService
 
 if TYPE_CHECKING:
-    from hud.types.runtime import ComposeHealthcheck
+    from hud.runtimes.compose import ComposeHealthcheck
 
 
 class Artifact(BaseModel):
@@ -58,6 +59,40 @@ class Collect(BaseModel):
     timeout_sec: float = Field(default=600.0, gt=0)
 
 
+class HarborService(ComposeService):
+    """A service in the long form ``docker compose config`` prints."""
+
+    image: str | None = None
+    build: dict[str, Any] | None = None
+    user: str | None = None
+    working_dir: str | None = None
+    environment: dict[str, str] = Field(default_factory=dict)
+    ports: list[dict[str, Any]] = Field(default_factory=list)
+    volumes: list[dict[str, Any]] = Field(default_factory=list)
+    depends_on: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    def unescaped(self) -> HarborService:
+        """The service as Docker reads it, each ``$$`` a literal ``$``."""
+        return HarborService.model_validate_json(self.model_dump_json().replace("$$", "$"))
+
+    @property
+    def tcp_ports(self) -> set[int]:
+        exposed = (entry.partition("/") for entry in self.expose)
+        return {
+            *(int(port) for port, _, kind in exposed if port.isdigit() and kind in {"", "tcp"}),
+            *(port["target"] for port in self.ports if port["protocol"] == "tcp"),
+        }
+
+
+class HarborCompose(BaseModel, extra="allow"):
+    name: str | None = None
+    services: dict[str, HarborService]
+
+
+class HealthcheckError(ValueError):
+    """The main service's healthcheck cannot be run by the controller."""
+
+
 class HealthcheckConfig(BaseModel):
     command: str
     interval_sec: float = 5.0
@@ -77,7 +112,7 @@ class HealthcheckConfig(BaseModel):
         elif test[0] == "CMD-SHELL" and len(test) == 2:
             command = str(test[1])
         else:
-            raise ValueError("Compose main healthcheck test must be CMD or CMD-SHELL")
+            raise HealthcheckError("Compose main healthcheck test must be CMD or CMD-SHELL")
 
         def seconds(raw: str | None, default: float) -> float:
             if raw is None:
@@ -93,7 +128,7 @@ class HealthcheckConfig(BaseModel):
             }
             parts = re.findall(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)", str(raw))
             if not parts or "".join(number + unit for number, unit in parts) != raw:
-                raise ValueError(f"invalid Compose healthcheck duration {raw!r}")
+                raise HealthcheckError(f"invalid Compose healthcheck duration {raw!r}")
             return sum(float(number) * units[unit] for number, unit in parts)
 
         return cls(

@@ -5,6 +5,7 @@ import contextlib
 import functools
 import json
 import logging
+import os
 import uuid
 from collections import Counter
 from pathlib import Path
@@ -14,6 +15,7 @@ from pydantic import ValidationError
 
 from hud.environment.task import HudTask
 from hud.environment.wire import validation_problems
+from hud.runtimes.compose import with_paths
 from hud.runtimes.hosted import HostedRuntime
 from hud.telemetry import flush
 from hud.types.task import Task
@@ -30,7 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable, Iterator
 
     from hud.types.agent import Agent
-    from hud.types.runtime import Provider
+    from hud.types.runtime import Provider, RuntimeConfig
     from hud.types.trace import Trace
 
 logger = logging.getLogger("hud.eval.taskset")
@@ -50,6 +52,15 @@ def taskset_id_for(platform: PlatformClient, name_or_id: str) -> str | None:
             "pass the taskset id instead."
         )
     return items[0]["id"] if items else None
+
+
+def _with_task_paths(task: Task, convert: Callable[[Path], Path]) -> Task:
+    changes: dict[str, RuntimeConfig | Task] = {}
+    if task.runtime_config is not None:
+        changes["runtime_config"] = with_paths(task.runtime_config, convert)
+    if task.verifier is not None:
+        changes["verifier"] = _with_task_paths(task.verifier, convert)
+    return task.model_copy(update=changes)
 
 
 class Taskset:
@@ -96,13 +107,14 @@ class Taskset:
         else:
             data = json.loads(text)
             entries = data if isinstance(data, list) else [data]
-        context = {"base_path": source.parent.resolve()}
+        base = source.parent.resolve()
         tasks: list[Task] = []
         for number, entry in enumerate(entries, start=1):
             try:
-                tasks.append(HudTask.model_validate(entry, context=context))
+                task = HudTask.model_validate(entry)
             except ValidationError as exc:
                 raise ValueError(f"{source}: task {number}: {validation_problems(exc)}") from exc
+            tasks.append(_with_task_paths(task, lambda path: (base / path).resolve()))
         return cls(source.stem, tasks)
 
     @classmethod
@@ -128,8 +140,13 @@ class Taskset:
                 f"unsupported taskset export format: {target.suffix}; use .json or .jsonl"
             )
         target.parent.mkdir(parents=True, exist_ok=True)
-        context = {"base_path": target.parent.resolve()}
-        data = [task.model_dump(mode="json", exclude_none=True, context=context) for task in self]
+        base = target.parent.resolve()
+        data = [
+            _with_task_paths(
+                task, lambda path: Path(os.path.relpath(path.resolve(), base))
+            ).model_dump(mode="json", exclude_none=True)
+            for task in self
+        ]
         if target.suffix == ".json":
             text = json.dumps(data, indent=2) + "\n"
         else:

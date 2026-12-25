@@ -52,10 +52,9 @@ async def test_a_hosted_rollout_submits_the_row_and_its_agent_then_polls_to_its_
             "id": "add",
             "args": {"a": 1, "b": 2},
             "timeout": 45.0,
-            "runtime_config": {"compose": {"document": "compose.yaml"}},
+            "runtime_config": {"compose": {"document": tmp_path / "compose.yaml"}},
             "verifier": {"env": "judge", "id": "verify", "runtime_config": {"image": "judge:1"}},
-        },
-        context={"base_path": tmp_path},
+        }
     )
 
     job = await Taskset("sums", [row]).run(pi_agent(), runtime=HostedRuntime(poll_interval=0))

@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import ValidationError
@@ -16,15 +15,20 @@ from tests.fixtures.agents import ScriptedAgent
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+    from pathlib import Path
 
     from hud.types import Provider
 
 JUDGE_RUNTIME = RuntimeConfig(image="judge")
 
 
-@dataclass(frozen=True)
-class MovesSessions(Runtime):
-    transports_sessions: ClassVar[bool] = True
+class NoSessionFiles:
+    @asynccontextmanager
+    async def snapshot(self, session_id: str) -> AsyncGenerator[Path | None]:
+        yield None
+
+    async def restore(self, session_id: str, source: Path) -> None:
+        raise AssertionError("nothing was archived")
 
 
 def runtimes(*envs: Environment) -> Provider:
@@ -35,7 +39,7 @@ def runtimes(*envs: Environment) -> Provider:
         assert isinstance(task, HudTask)
         unplaced = task.model_copy(update={"runtime_config": None})
         async with LocalRuntime(served[task.env])(unplaced) as runtime:
-            yield MovesSessions(runtime.url)
+            yield Runtime(runtime.url, sessions=NoSessionFiles())
 
     return place
 
@@ -213,7 +217,7 @@ async def test_a_verifier_that_cannot_be_placed_leaves_the_run_ungraded() -> Non
         if task.runtime_config is not None:
             raise RuntimeError("no judge here")
         async with LocalRuntime(actor)(task) as runtime:
-            yield MovesSessions(runtime.url)
+            yield Runtime(runtime.url, sessions=NoSessionFiles())
 
     task = HudTask(
         env=actor.name,

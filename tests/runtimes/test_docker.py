@@ -224,7 +224,8 @@ async def test_a_restored_session_archive_may_hold_only_files_and_directories(
         with pytest.raises(
             ValueError, match="runtime session archive contains an unsupported entry"
         ):
-            await runtime.restore_session("sess-12345678", archive)
+            assert runtime.sessions is not None
+            await runtime.sessions.restore("sess-12345678", archive)
 
 
 @pytest.mark.e2e

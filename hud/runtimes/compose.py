@@ -3,22 +3,24 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import shlex
 import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import yaml
 from dotenv import dotenv_values
+from pydantic import BaseModel, Field, field_validator
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from hud.types.runtime import SESSION_STATE_ROOT, ComposeConfig, ComposeProjectRef
+from hud.types.runtime import SESSION_STATE_ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
 
-    from hud.types.runtime import RuntimeConfig
+    from hud.types.runtime import ComposeProject, RuntimeConfig
 
 # Applied to every HUD environment, and default-allow on purpose: Workspace's bwrap
 # sessions need the namespace and mount syscalls; unrelated kernel interfaces stay denied.
@@ -33,6 +35,58 @@ class ComposeUnboundVariableError(ValueError):
 
 class ComposeUnsupportedError(ValueError):
     """A Compose document uses a feature the serialized project contract excludes."""
+
+
+class ComposeHealthcheck(BaseModel, extra="allow"):
+    disable: bool | None = None
+    test: list[str] | None = Field(default=None, min_length=1)
+    interval: str | None = None
+    timeout: str | None = None
+    start_period: str | None = None
+    start_interval: str | None = None
+    retries: int | None = None
+
+
+class ComposeService(BaseModel, extra="allow"):
+    network_mode: str | None = None
+    healthcheck: ComposeHealthcheck | None = None
+    profiles: list[str] | None = None
+    scale: int | None = None
+    entrypoint: list[str] | None = None
+    command: list[str] | None = None
+    expose: list[Annotated[str, Field(coerce_numbers_to_str=True)]] = Field(default_factory=list)
+
+    @field_validator("entrypoint", "command", mode="before")
+    @classmethod
+    def _split_command(cls, value: Any) -> Any:
+        return shlex.split(value) if isinstance(value, str) else value
+
+
+class ComposeConfig(BaseModel, extra="allow"):
+    name: str | None = None
+    services: dict[str, ComposeService]
+    networks: dict[str, Any] = Field(default_factory=dict)
+
+    def network_owner(self, service: str) -> str:
+        """Service whose network namespace and published ports ``service`` uses."""
+        if service not in self.services:
+            raise ValueError(f"Compose project has no service {service!r}")
+        mode = self.services[service].network_mode or ""
+        if not mode.startswith("service:"):
+            return service
+        return self.network_owner(mode.removeprefix("service:"))
+
+    def healthchecked_services(self) -> list[str]:
+        """Services startup waits on: started by default and declaring a live healthcheck."""
+        return [
+            name
+            for name, service in self.services.items()
+            if service.healthcheck is not None
+            and not service.healthcheck.disable
+            and service.healthcheck.test != ["NONE"]
+            and not service.profiles
+            and service.scale != 0
+        ]
 
 
 def _interpolate_compose_value(
@@ -181,20 +235,41 @@ def load_compose(path: Path, *, variables: Mapping[str, str] | None = None) -> C
         raise ComposeUnsupportedError(
             "remote adaptation does not support Compose include or extends"
         )
-    return ComposeConfig.model_validate(raw)
+    config = ComposeConfig.model_validate(raw)
+    for name, service in raw["services"].items():
+        match service.get("environment"):
+            case list(entries):
+                inherited = [str(entry) for entry in entries if "=" not in str(entry)]
+            case dict(values):
+                inherited = [key for key, value in values.items() if value is None]
+            case _:
+                continue
+        if inherited:
+            raise ComposeUnboundVariableError(
+                f"Compose service {name!r} takes {', '.join(inherited)} from the host; "
+                "give each a value in the Compose file"
+            )
+    return config
 
 
-def inline_compose(config: RuntimeConfig) -> RuntimeConfig:
-    """``config`` with its Compose file's contents in place of the local path."""
-    project = config.compose
-    if project is None or not isinstance(project.document, Path):
+def local_compose(project: ComposeProject) -> Path:
+    """The Compose file on this machine; a downloaded project has only its contents."""
+    if project.contents is not None:
+        raise ValueError(
+            f"Compose project {project.document} was downloaded without the files it needs; "
+            "run it with HostedRuntime or HUDRuntime, or load the task from its source"
+        )
+    return project.document.resolve()
+
+
+def with_paths(config: RuntimeConfig, convert: Callable[[Path], Path]) -> RuntimeConfig:
+    """``config`` with ``convert`` applied to its Compose project's paths."""
+    if (project := config.compose) is None:
         return config
-    path = project.document.resolve()
-    changes: dict[str, ComposeConfig | ComposeProjectRef] = {"document": load_compose(path)}
-    if isinstance(project.root, Path):
-        relative = path.relative_to(project.root.resolve()).as_posix()
-        changes["root"] = ComposeProjectRef(compose_path=relative)
-    return config.model_copy(update={"compose": project.model_copy(update=changes)})
+    paths = {"document": convert(project.document)}
+    if project.root is not None:
+        paths["root"] = convert(project.root)
+    return config.model_copy(update={"compose": project.model_copy(update=paths)})
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,9 +314,8 @@ def stage(
 ) -> Generator[Path]:
     """The files that launch ``config``'s project; ``archive`` adds it as ``project.tar.gz``."""
     project = config.compose
-    if project is None or not isinstance(project.document, Path):
-        raise ValueError("Compose project is not available on the local filesystem")
-    compose = project.document.resolve()
+    assert project is not None
+    compose = local_compose(project)
     document = load_compose(compose)
     port_service = document.network_owner("main")
     mounts: list[dict[str, Any]] = [
@@ -320,9 +394,7 @@ def stage(
             encoding="utf-8",
         )
         if archive:
-            project_root = (
-                project.root.resolve() if isinstance(project.root, Path) else compose.parent
-            )
+            project_root = compose.parent if project.root is None else project.root.resolve()
             compose_path = compose.relative_to(project_root).as_posix()
 
             def omit_authored_compose(info: tarfile.TarInfo) -> tarfile.TarInfo | None:

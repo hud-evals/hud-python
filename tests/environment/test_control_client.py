@@ -8,7 +8,7 @@ import pytest
 from hud import HudTask, Setup, rollout
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
-from hud.types import Runtime
+from hud.types import Runtime, RuntimeConfig, RuntimeLimits
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.control_peer import Action, control_peer
@@ -35,6 +35,10 @@ def started(capabilities: list[dict[str, Any]]) -> Action:
     )
 
 
+def within(seconds: int) -> RuntimeConfig:
+    return RuntimeConfig(limits=RuntimeLimits(startup_timeout_s=seconds))
+
+
 @pytest.mark.parametrize("immediately", [True, False], ids=["on-accept", "during-hello"])
 async def test_connect_retries_an_env_that_hangs_up_until_it_answers_hello(
     immediately: bool,
@@ -43,7 +47,7 @@ async def test_connect_retries_an_env_that_hangs_up_until_it_answers_hello(
 
     async with (
         control_peer(not_ready, not_ready, [Action("answer", result=HELLO)]) as peer,
-        connect(Runtime(peer.url, ready_timeout=10), "run"),
+        connect(Runtime(peer.url, within(10)), "run"),
     ):
         pass
 
@@ -65,20 +69,22 @@ async def test_connect_retries_a_port_that_refuses_until_the_env_starts_listenin
     trace = await rollout(
         HudTask(env="checked", id="check"),
         ScriptedAgent("yes"),
-        runtime=Runtime(f"tcp://127.0.0.1:{port}", ready_timeout=10),
+        runtime=Runtime(f"tcp://127.0.0.1:{port}", within(10)),
     )
     later.cancel()
 
     assert trace.reward == 1.0
 
 
-async def test_an_env_that_keeps_hanging_up_is_given_up_on_at_the_runtimes_ready_timeout() -> None:
+async def test_an_env_that_keeps_hanging_up_is_given_up_on_at_the_runtimes_startup_timeout() -> (
+    None
+):
     loop = asyncio.get_running_loop()
 
     async with control_peer([Action("hang_up")]) as peer:
         started = loop.time()
         with pytest.raises(EOFError, match="the peer closed the stream during 'hello'"):
-            async with connect(Runtime(peer.url, ready_timeout=0.3), "run"):
+            async with connect(Runtime(peer.url, within(1)), "run"):
                 pass
 
     assert loop.time() - started < 5
@@ -89,7 +95,7 @@ async def test_a_hello_the_env_refuses_closes_the_connection_it_was_sent_on() ->
 
     async with control_peer([refused]) as peer:
         with pytest.raises(HudProtocolError) as refusal:
-            async with connect(Runtime(peer.url, ready_timeout=10), "run"):
+            async with connect(Runtime(peer.url, within(10)), "run"):
                 pass
         await eventually(lambda: not peer.handlers, within=5)
 

@@ -33,7 +33,8 @@ from hud.cli import (
     parse_key_value,
 )
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
-from hud.runtimes.compose import inline_compose
+from hud.eval.platform_row import stored_config
+from hud.runtimes.compose import with_paths
 from hud.types.runtime import RuntimeConfig
 from hud.utils.exceptions import HudRequestError
 from hud.utils.hud_console import HUDConsole
@@ -325,12 +326,9 @@ def deploy_command(
     if config_path is None:
         resolved_runtime_config = None
     else:
-        declared = RuntimeConfig.model_validate(
-            json.loads(config_path.read_text(encoding="utf-8")),
-            context={"base_path": config_path.parent},
-        )
-        resolved_runtime_config = inline_compose(declared).model_dump(
-            mode="json", exclude_unset=True
+        declared = RuntimeConfig.model_validate(json.loads(config_path.read_text(encoding="utf-8")))
+        resolved_runtime_config = stored_config(
+            with_paths(declared, lambda path: config_path.parent / path)
         )
         if not resolved_runtime_config:
             raise ValueError("--runtime-config must set at least one field.")

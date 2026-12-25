@@ -31,8 +31,7 @@ def load_case(case: str, tmp_path: Path, hud_env: HudEnv) -> Path:
 def placement(config: RuntimeConfig | None) -> dict[str, Any]:
     if config is None:
         return {}
-    declared = config.model_dump(mode="json", include={"resources", "limits"})
-    return {name: value for name, value in declared.items() if value is not None}
+    return config.model_dump(mode="json", include={"resources", "limits"}, exclude_none=True)
 
 
 def file_tree(root: Path) -> dict[str, bytes | str]:
@@ -78,14 +77,13 @@ def assert_stock_compose_complete(compose_path: Path) -> None:
     for name, service in services.items():
         assert service.get("image"), name
         for volume in service.get("volumes", []):
-            if isinstance(volume, str) and volume.endswith(":/controller/tests:ro"):
-                tests = (project_root / volume.partition(":")[0]).resolve()
+            if volume["target"] == "/controller/tests":
+                tests = (project_root / volume["source"]).resolve()
                 assert tests.is_relative_to(project_root) and tests.is_dir(), (name, tests)
         build = service.get("build")
         if build is None:
             continue
-        build = {"context": build} if isinstance(build, str) else build
-        context = (project_root / build.get("context", ".")).resolve()
+        context = (project_root / build["context"]).resolve()
         assert context.is_relative_to(project_root) and context.is_dir(), (name, context)
         assert (context / build.get("dockerfile", "Dockerfile")).is_file(), name
         for target in build.get("additional_contexts", {}).values():

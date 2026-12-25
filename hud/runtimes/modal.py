@@ -9,19 +9,19 @@ import tempfile
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 from hud.types.runtime import (
-    READY_TIMEOUT_SECONDS,
     SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
+    RuntimeLimits,
     RuntimeResources,
-    session_dir,
 )
 from hud.utils.process import finish_output, stream_output
 
-from .compose import SECCOMP_PROFILE, load_compose, stage
+from .compose import SECCOMP_PROFILE, load_compose, local_compose, stage
+from .resources import require_support
 from .serve import CONTROL_PORT, serve_command
 
 if TYPE_CHECKING:
@@ -38,8 +38,11 @@ _SESSION_ARCHIVE = "/runtime/session.tar.gz"
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModalEndpoint(Runtime):
-    transports_sessions: ClassVar[bool] = True
+    sandbox: modal.Sandbox
 
+
+@dataclass(frozen=True, slots=True)
+class ModalSessions:
     sandbox: modal.Sandbox
     compose_command: str | None
 
@@ -54,8 +57,8 @@ class ModalEndpoint(Runtime):
         return stdout
 
     @asynccontextmanager
-    async def snapshot_session(self, session_id: str) -> AsyncGenerator[Path | None]:
-        session = str(session_dir(session_id))
+    async def snapshot(self, session_id: str) -> AsyncGenerator[Path | None]:
+        session = str(SESSION_STATE_ROOT / session_id)
         with tempfile.TemporaryDirectory(prefix="hud-session-") as directory:
             destination = Path(directory) / "session.tar.gz"
             if self.compose_command is None:
@@ -81,8 +84,8 @@ class ModalEndpoint(Runtime):
             await self.sandbox.filesystem.copy_to_local.aio(_SESSION_ARCHIVE, destination)
             yield destination
 
-    async def restore_session(self, session_id: str, source: Path) -> None:
-        session = str(session_dir(session_id))
+    async def restore(self, session_id: str, source: Path) -> None:
+        session = str(SESSION_STATE_ROOT / session_id)
         await self.sandbox.filesystem.copy_from_local.aio(source, _SESSION_ARCHIVE)
         if self.compose_command is None:
             command = (
@@ -148,7 +151,7 @@ class ModalRuntime:
         if config.volumes is not None:
             raise ValueError("ModalRuntime does not support runtime_config.volumes")
         resources = config.resources or RuntimeResources()
-        resources.require_support("ModalRuntime", {"cpu", "memory_mb", "gpu"})
+        require_support(resources, provider="ModalRuntime", supported={"cpu", "memory_mb", "gpu"})
         gpu = resources.gpu
         gpu_type = gpu.type if gpu is not None else None
         if isinstance(gpu_type, list):
@@ -158,10 +161,7 @@ class ModalRuntime:
         project = config.compose
         compose = None
         if project is not None:
-            compose = project.document
-            if not isinstance(compose, Path):
-                raise ValueError("ModalRuntime requires compose as a local file path")
-            compose = compose.resolve()
+            compose = local_compose(project)
         if compose is not None and gpu is not None:
             raise ValueError(
                 "ModalRuntime cannot attach GPUs to services inside Docker-in-Docker; "
@@ -220,11 +220,9 @@ class ModalRuntime:
             gpu_type = gpu_type or "any"
             sandbox_kwargs["gpu"] = gpu_type if gpu.count == 1 else f"{gpu_type}:{gpu.count}"
 
-        run_timeout = 3600 + math.ceil(task.timeout or 0)
-        ready_timeout = READY_TIMEOUT_SECONDS
-        if config.limits is not None:
-            run_timeout = config.limits.run_timeout_s or run_timeout
-            ready_timeout = config.limits.startup_timeout_s or ready_timeout
+        limits = config.limits or RuntimeLimits()
+        run_timeout = limits.run_timeout_s or 3600 + math.ceil(task.timeout or 0)
+        startup_timeout = limits.startup_timeout_s
 
         command = (
             ()
@@ -258,10 +256,10 @@ class ModalRuntime:
         compose_command: str | None = None
         try:
             if project is None:
-                await sb.wait_until_ready.aio(timeout=ready_timeout)
+                await sb.wait_until_ready.aio(timeout=startup_timeout)
             else:
                 assert compose is not None
-                project_root = project.root if isinstance(project.root, Path) else compose.parent
+                project_root = compose.parent if project.root is None else project.root
                 compose_path = (
                     PurePosixPath("/hud/project")
                     / compose.relative_to(project_root.resolve()).as_posix()
@@ -298,12 +296,12 @@ class ModalRuntime:
                     else ""
                 )
                 try:
-                    async with asyncio.timeout(ready_timeout):
-                        process = await sb.exec.aio("sh", "-c", command, timeout=ready_timeout)
+                    async with asyncio.timeout(startup_timeout):
+                        process = await sb.exec.aio("sh", "-c", command, timeout=startup_timeout)
                         returncode = await process.wait.aio()
                 except TimeoutError:
                     raise TimeoutError(
-                        f"Modal Compose startup timed out after {ready_timeout} seconds"
+                        f"Modal Compose startup timed out after {startup_timeout} seconds"
                     ) from None
                 if returncode != 0:
                     error = (await process.stderr.read.aio()).strip()
@@ -318,10 +316,9 @@ class ModalRuntime:
             host, port = (await sb.tunnels.aio())[self.port].tcp_socket
             yield ModalEndpoint(
                 url=f"tcp://{host}:{port}",
-                ready_timeout=ready_timeout,
                 config=config if config != RuntimeConfig() else None,
+                sessions=ModalSessions(sb, compose_command),
                 sandbox=sb,
-                compose_command=compose_command,
             )
         finally:
             if compose_command is not None:

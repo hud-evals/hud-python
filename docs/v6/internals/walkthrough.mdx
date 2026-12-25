@@ -432,14 +432,14 @@ channel.
 ## Connecting
 
 `connect` retries dialing and saying `hello` until the env answers (a freshly bound port can
-accept before the env behind it is serving), for the runtime's `ready_timeout`. The `hello` carries
+accept before the env behind it is serving), for the runtime's `startup_timeout_s`. The `hello` carries
 the run's id, and the `HudClient` it yields already has that run's session open. `connect` heartbeats
 the connection until the session closes.
 
 ```python hud/environment/client.py · connect
 @asynccontextmanager
 async def connect(runtime, run_id):
-    while True:                                     # until runtime.ready_timeout
+    while True:                                     # until startup_timeout_s
         try:
             streams, _ = await _open(dial, Method.HELLO, Hello(run_id=run_id), Opened)
             break

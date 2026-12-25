@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from hud.types.agent import Agent
-    from hud.types.runtime import Provider, Runtime, RuntimeConfig
+    from hud.types.runtime import Provider, Runtime, RuntimeConfig, SessionFiles
 
 logger = logging.getLogger("hud.eval.run")
 
@@ -67,8 +67,7 @@ def _check_limits(
         )
     if rollout_timeout is None:
         return
-    for name in ("startup_timeout_s", "run_timeout_s"):
-        value = getattr(limits, name)
+    for name, value in limits.model_dump(exclude_unset=True).items():
         if value is not None and value >= rollout_timeout:
             raise ValueError(
                 f"{role} runtime_config.limits.{name} ({value}s) must be less than "
@@ -161,6 +160,15 @@ def _call_arguments(agent: Agent, setup: Setup) -> dict[str, object]:
     return arguments
 
 
+def _session_files(runtime: Runtime) -> SessionFiles:
+    if runtime.sessions is None:
+        raise ValueError(
+            f"{runtime.url} cannot move the actor's session files to a separate verifier: place "
+            "both with DockerRuntime or ModalRuntime, or drop the verifier's runtime_config"
+        )
+    return runtime.sessions
+
+
 def _without_credentials(setup: Setup) -> Setup:
     capabilities = [
         Capability(
@@ -212,12 +220,8 @@ async def rollout(
                     agent_timeout=task.timeout,
                     rollout_timeout=rollout_timeout,
                 )
-                if separate is not None and not actor.transports_sessions:
-                    raise ValueError(
-                        f"{type(actor).__name__} cannot move the actor's session to a "
-                        "separate verifier: place with DockerRuntime or ModalRuntime, or drop "
-                        "the verifier's runtime_config"
-                    )
+                if separate is not None:
+                    _session_files(actor)
                 phase = "starting task"
                 async with task.session(actor, run_id) as session:
                     started_at = datetime.now(UTC)
@@ -257,7 +261,9 @@ async def rollout(
                             await _grade(run, session, verifier, phase)
                 if separate is not None:
                     phase = "snapshotting actor"
-                    archive = await snapshot.enter_async_context(actor.snapshot_session(run_id))
+                    archive = await snapshot.enter_async_context(
+                        _session_files(actor).snapshot(run_id)
+                    )
                 phase = "actor cleanup"
             if separate is not None:
                 phase = "provisioning verifier"
@@ -270,7 +276,7 @@ async def rollout(
                     )
                     async with separate.session(placed, run_id) as session:
                         if archive is not None:
-                            await placed.restore_session(run_id, archive)
+                            await _session_files(placed).restore(run_id, archive)
                         phase = "verifying"
                         await _grade(run, session, separate, phase)
                     phase = "cleanup"

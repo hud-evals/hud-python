@@ -10,22 +10,21 @@ from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from hud.types.runtime import (
-    READY_TIMEOUT_SECONDS,
     SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
     RuntimeLimits,
     RuntimeResources,
-    session_dir,
 )
 from hud.utils.docker import docker as _docker
 from hud.utils.process import create_process_group_exec, finish_output, stream_output
 
-from .compose import SECCOMP_PROFILE, DockerBindMount, load_compose, stage
+from .compose import SECCOMP_PROFILE, DockerBindMount, load_compose, local_compose, stage
+from .resources import require_support
 from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
 
 if TYPE_CHECKING:
@@ -177,14 +176,14 @@ class DockerRuntime:
         resources = config.resources or RuntimeResources()
         limits = config.limits or RuntimeLimits()
         startup_timeout, run_timeout = limits.startup_timeout_s, limits.run_timeout_s
-        ready_timeout = startup_timeout or READY_TIMEOUT_SECONDS
-        resources.require_support("DockerRuntime", {"cpu", "memory_mb", "storage_mb", "gpu"})
+        require_support(
+            resources,
+            provider="DockerRuntime",
+            supported={"cpu", "memory_mb", "storage_mb", "gpu"},
+        )
         compose_project = config.compose
         if compose_project is not None:
-            compose = compose_project.document
-            if not isinstance(compose, Path):
-                raise ValueError("DockerRuntime requires compose as a local file path")
-            compose = compose.resolve()
+            compose = local_compose(compose_project)
             if self.run_args:
                 raise ValueError("DockerRuntime run_args apply only to image environments")
             compose_config = load_compose(compose)
@@ -230,16 +229,15 @@ class DockerRuntime:
                 )
                 teardown = (*command, "down", "--volumes", "--remove-orphans")
                 loop = asyncio.get_running_loop()
-                startup_deadline = (
-                    None if startup_timeout is None else loop.time() + startup_timeout
-                )
                 try:
+                    await _docker(*command, "create", "--build", "--remove-orphans")
+                    startup_deadline = loop.time() + startup_timeout
                     await _docker(
                         *command,
                         "up",
                         "--detach",
-                        "--build",
-                        "--remove-orphans",
+                        "--no-build",
+                        "--no-recreate",
                         timeout_s=startup_timeout,
                     )
                     if awaited := compose_config.healthchecked_services():
@@ -251,9 +249,7 @@ class DockerRuntime:
                             "--no-recreate",
                             "--no-build",
                             *awaited,
-                            timeout_s=(
-                                None if startup_deadline is None else startup_deadline - loop.time()
-                            ),
+                            timeout_s=startup_deadline - loop.time(),
                         )
                     out, _ = await _docker(*command, "ps", "--all", "--quiet", "main")
                     container = out.strip()
@@ -261,9 +257,7 @@ class DockerRuntime:
                         await _wait_serving(
                             container,
                             "Compose main service",
-                            ready_timeout
-                            if startup_deadline is None
-                            else startup_deadline - loop.time(),
+                            startup_deadline - loop.time(),
                         )
                         if resources.storage_mb is not None:
                             await _require_free_disk(
@@ -275,8 +269,8 @@ class DockerRuntime:
                         async with _docker_deadline(run_timeout, teardown):
                             yield DockerEndpoint(
                                 f"tcp://127.0.0.1:{host_port}",
-                                ready_timeout=ready_timeout,
                                 config=config if config != RuntimeConfig() else None,
+                                sessions=DockerSessions(container),
                                 container=container,
                             )
                 finally:
@@ -333,7 +327,6 @@ class DockerRuntime:
                 "--publish",
                 f"127.0.0.1::{self.port}",
                 config.image,
-                timeout_s=startup_timeout,
             )
             container = out.strip()
             await _docker("start", container, timeout_s=startup_timeout)
@@ -342,7 +335,7 @@ class DockerRuntime:
                 await _wait_serving(
                     container,
                     f"container for image {config.image!r}",
-                    ready_timeout,
+                    startup_timeout,
                 )
                 if resources.storage_mb is not None:
                     await _require_free_disk(("exec", container), resources.storage_mb)
@@ -352,8 +345,8 @@ class DockerRuntime:
                 async with _docker_deadline(run_timeout, teardown):
                     yield DockerEndpoint(
                         f"tcp://127.0.0.1:{host_port}",
-                        ready_timeout=ready_timeout,
                         config=config,
+                        sessions=DockerSessions(container),
                         container=container,
                     )
         finally:
@@ -366,13 +359,16 @@ class DockerRuntime:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DockerEndpoint(Runtime):
-    transports_sessions: ClassVar[bool] = True
+    container: str
 
+
+@dataclass(frozen=True, slots=True)
+class DockerSessions:
     container: str
 
     @asynccontextmanager
-    async def snapshot_session(self, session_id: str) -> AsyncGenerator[Path | None]:
-        root = str(session_dir(session_id))
+    async def snapshot(self, session_id: str) -> AsyncGenerator[Path | None]:
+        root = str(SESSION_STATE_ROOT / session_id)
         with tempfile.TemporaryDirectory(prefix="hud-session-") as directory:
             destination = Path(directory) / "session.tar.gz"
             exists, _ = await _docker(
@@ -422,8 +418,8 @@ with tarfile.open(sys.argv[2], "w:gz") as output:
                 )
             yield destination
 
-    async def restore_session(self, session_id: str, source: Path) -> None:
-        target = str(session_dir(session_id))
+    async def restore(self, session_id: str, source: Path) -> None:
+        target = str(SESSION_STATE_ROOT / session_id)
         with tempfile.TemporaryDirectory(prefix="hud-session-import-") as directory:
             root = Path(directory)
             with tarfile.open(source, "r:gz") as archive:
