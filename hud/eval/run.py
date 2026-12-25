@@ -20,6 +20,7 @@ from hud.graders.base import Grade, grade_problems
 from hud.runtime.core import resolve_runtime_config
 from hud.settings import settings
 from hud.telemetry.context import (
+    TraceGrant,
     get_current_trace_id,
     get_mcp_trace_id,
     get_trace_headers,
@@ -402,6 +403,20 @@ def _gateway_relay(
     ]
 
 
+def _trace_grant(client: HudClient, trace_id: str) -> TraceGrant | None:
+    """The grant that lets the env upload its own spans to ``trace_id``.
+
+    ``None`` unless reporting is on and a binding of the session declares ``telemetry``.
+    """
+    assert client.manifest is not None
+    api_key = settings.api_key
+    if not settings.telemetry_enabled or not api_key:
+        return None
+    if not any(binding.params.get("telemetry") for binding in client.manifest.bindings):
+        return None
+    return TraceGrant(id=trace_id, token=api_key)
+
+
 async def _verify(
     run: Run,
     client: HudClient,
@@ -537,8 +552,9 @@ async def rollout(
                 async with connect(addr) as actor_client:
                     client = actor_client
                     bound = [*connections, *_gateway_relay(agent, actor_client, connections)]
-                    if bound:
-                        await actor_client.bind(bound)
+                    grant = _trace_grant(actor_client, trace_id)
+                    if bound or grant:
+                        await actor_client.bind(bound, trace=grant)
                     live = Run(
                         actor_client,
                         task.id,
@@ -619,6 +635,8 @@ async def rollout(
                             verifier_client.manifest.session_id,
                             archive,
                         )
+                    if (grant := _trace_grant(verifier_client, trace_id)) is not None:
+                        await verifier_client.bind((), trace=grant)
                     client = verifier_client
                     _phase = "verifying"
                     await _verify(live, verifier_client, verifier, actor_result)

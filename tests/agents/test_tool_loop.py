@@ -1,6 +1,6 @@
 """What the provider agents' shared tool loop decides: that a call cut off mid-arguments
-is refused, how long a tool may take, when a lost workspace ends the run, and that
-colliding MCP tool names fail it.
+is refused, how long a tool may take, when a lost workspace ends the run, that
+colliding MCP tool names fail it, and that a clip reaches only a video model and not the trace.
 
 The loop is one implementation every provider agent runs, so each rule is checked on
 one agent; what each provider does differently is ``test_provider_agents``."""
@@ -8,6 +8,7 @@ one agent; what each provider does differently is ``test_provider_agents``."""
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import sys
 from contextlib import AsyncExitStack
@@ -17,6 +18,10 @@ from urllib.parse import urlsplit
 
 import pytest
 from fastmcp import FastMCP
+from fastmcp.tools import ToolResult as McpToolResult
+from mcp.types import BlobResourceContents, EmbeddedResource
+from mcp.types import ImageContent as McpImageContent
+from mcp.types import TextContent as McpTextContent
 
 from hud.agents import ClaudeAgent, OpenAIChatAgent
 from hud.agents.types import ClaudeConfig, OpenAIChatConfig, ToolStep
@@ -229,3 +234,52 @@ async def test_two_mcp_tools_qualified_to_one_name_fail_the_run(
         "[agent loop] ValueError: MCP tool name collision after qualification: 'a__b__c'"
     )
     assert models.requests() == []
+
+
+def robot(stamp: dict[str, int | str]) -> FastMCP:
+    clip = EmbeddedResource(
+        type="resource",
+        resource=BlobResourceContents(
+            uri="clip://front", mime_type="video/mp4", blob=base64.b64encode(b"clip").decode()
+        ),
+        _meta={"hud/video": stamp},
+    )
+    server = FastMCP("robot")
+    server.tool(name="move", description="Move.")(
+        lambda: McpToolResult(
+            content=[
+                McpTextContent(type="text", text="moved"),
+                McpImageContent(type="image", data="aW1n", mime_type="image/png"),
+                clip,
+            ]
+        )
+    )
+    return server
+
+
+@pytest.mark.parametrize("video_clips", [True, False])
+async def test_a_clip_reaches_only_a_video_model_and_the_tool_step_keeps_only_its_stamp(
+    models: Models, tmp_path: Path, video_clips: bool
+) -> None:
+    stamp = {"camera": "front", "t0": 0, "t1": 100_000, "fps": 10}
+    models.script([call("move"), Turn(text="done")])
+
+    async with mcp_server(robot(stamp), name="robot") as server:
+        task = workspace_task(tmp_path / "ws", capabilities=(server,))
+        config = OpenAIChatConfig(model="qwen3.6-plus", video_clips=video_clips)
+        (trace,) = (await task().run(OpenAIChatAgent(config))).traces
+
+    sent = models.requests()[1].body["messages"]
+    clip = f"data:video/mp4;base64,{base64.b64encode(b'clip').decode()}"
+    assert (clip in str(sent), "[video omitted: video_clips is off]" in str(sent)) == (
+        video_clips,
+        not video_clips,
+    )
+    (step,) = [s for s in trace.steps if isinstance(s, ToolStep)]
+    assert step.result is not None
+    recorded = [
+        b.model_dump(mode="json") for b in step.result.content if not isinstance(b, TextContent)
+    ]
+    image = {"type": "image", "data": "aW1n", "mimeType": "image/png"}
+    clip = {"_meta": {"hud/video": stamp}, "type": "video", "mimeType": "video/mp4"}
+    assert recorded == ([image, clip] if video_clips else [image])

@@ -16,7 +16,7 @@ from hud.agents.tools.ssh import SSHInfrastructureErrorResult, SSHTool
 from hud.agents.types import AgentStep, ToolStep
 from hud.capabilities.mcp import MCPClient
 from hud.capabilities.ssh import SSHConnectionError
-from hud.types import PromptMessage, Step, StopCondition, TextContent, Tool, ToolCall, ToolResult
+from hud.types import Step, TextContent, Tool, ToolCall, ToolResult, VideoContent
 from hud.utils.deprecation import warn_deprecated
 from hud.utils.time import now_iso
 
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from hud.agents.types import ToolAgentConfig
     from hud.capabilities.base import CapabilityClient
     from hud.eval.run import Run
+    from hud.types import PromptMessage, StopCondition
     from hud.utils.serialization import JsonObject
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,7 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
     """Catalog-driven provider tool-call loop."""
 
     tool_catalog: ClassVar[tuple[type[AgentTool[Any]], ...]] = ()
+    supports_video: ClassVar[bool] = False
     # Capability-client types this agent can drive (derived from the catalog).
     clients: ClassVar[tuple[type[CapabilityClient], ...]] = ()
     _deprecated_as: ClassVar[tuple[str, str]] = (
@@ -84,6 +86,11 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
             for t in cls.tool_catalog:
                 seen.setdefault(t.client_type, None)
             cls.clients = tuple(seen.keys())
+
+    def __init__(self, config: ConfigT | None = None) -> None:
+        super().__init__(config)
+        if self.config.video_clips and not self.supports_video:
+            raise ValueError(f"{type(self).__name__} cannot send video; unset `video_clips`")
 
     def dump(self) -> JsonObject:
         if self.config.model_client is not None:
@@ -220,7 +227,22 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
                 for call in step.tool_calls:
                     call_started_at = now_iso()
                     result = await self._dispatch_call(call, state)
-                    run.record(ToolStep(call=call, result=result, started_at=call_started_at))
+                    if not self.config.video_clips:
+                        omitted = TextContent(
+                            type="text", text="[video omitted: video_clips is off]"
+                        )
+                        kept = [
+                            omitted if isinstance(b, VideoContent) else b for b in result.content
+                        ]
+                        result = result.model_copy(update={"content": kept})
+                    content = [
+                        b.model_copy(update={"data": ""})
+                        if isinstance(b, VideoContent) and "hud/video" in (b.meta or {})
+                        else b
+                        for b in result.content
+                    ]
+                    recorded = result.model_copy(update={"content": content})
+                    run.record(ToolStep(call=call, result=recorded, started_at=call_started_at))
                     msg = self._format_result(call, result, state)
                     if isinstance(msg, list):
                         state.messages.extend(msg)

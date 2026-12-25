@@ -20,6 +20,8 @@ from hud.capabilities.connection import Connection
 from hud.environment import load_environment
 from hud.graders import EvaluationResult
 from hud.graders.base import Grade, grade_problems
+from hud.telemetry.context import TraceGrant, set_current_trace
+from hud.telemetry.exporter import authorize
 from hud.types import PromptMessage
 from hud.utils.deprecation import warn_deprecated
 from hud.utils.process import run_until_terminated
@@ -471,12 +473,17 @@ class _Session:
         if not isinstance(raw_connections, list):
             await self._error(msg_id, -32602, "hello: 'connections' must be a list")
             return
+        raw_trace = params.get("trace")
         try:
             connections = [Connection.from_wire(connection) for connection in raw_connections]
+            trace = None if raw_trace is None else TraceGrant.from_wire(raw_trace)
         except ValueError as exc:
             await self._error(msg_id, -32602, f"hello: {exc}")
             return
         await self.env.bind_connections(connections, session=self.id)
+        if trace is not None:
+            authorize(trace.id, trace.token)
+            set_current_trace(trace.id)
         if requested is None:
             # Only a new session: a resume or a rebind must answer within its heartbeat.
             await self.env.open_session()

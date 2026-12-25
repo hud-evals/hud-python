@@ -65,7 +65,23 @@ class MCPClient(CapabilityClient):
             ),
             mcp_types.CallToolResult,
         )
-        return ToolResult.model_validate(raw.model_dump(mode="json", by_alias=True))
+        result = raw.model_dump(mode="json", by_alias=True)
+        result["content"] = [_video_block(block) for block in result["content"]]
+        return ToolResult.model_validate(result)
 
     async def close(self) -> None:
         await self._exit_stack.aclose()
+
+
+def _video_block(block: dict[str, Any]) -> dict[str, Any]:
+    """MCP has no video block, so a server sends a video as an embedded blob resource."""
+    resource = block.get("resource") or {}
+    mime_type = resource.get("mimeType") or ""
+    if block["type"] != "resource" or "blob" not in resource or not mime_type.startswith("video/"):
+        return block
+    return {
+        "type": "video",
+        "data": resource["blob"],
+        "mimeType": mime_type,
+        "_meta": block.get("_meta"),
+    }

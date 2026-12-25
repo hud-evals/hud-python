@@ -10,7 +10,7 @@ from google.genai import types as genai_types
 
 from hud.agents.tool_agent import RunState, ToolAgent
 from hud.agents.types import AgentStep, Citation, GeminiConfig, Usage
-from hud.types import ImageContent, PromptMessage, TextContent, ToolCall, ToolResult
+from hud.types import ImageContent, PromptMessage, TextContent, ToolCall, ToolResult, VideoContent
 from hud.utils import gateway
 
 if TYPE_CHECKING:
@@ -46,6 +46,7 @@ class GeminiAgent(ToolAgent[genai_types.Content, GeminiConfig]):
     """Gemini agent. Drives SSH (coding/filesystem), RFB (computer), and MCP capabilities."""
 
     config_cls = GeminiConfig
+    supports_video = True
     tool_catalog = (
         GeminiShellTool,
         GeminiEditTool,
@@ -130,6 +131,20 @@ class GeminiAgent(ToolAgent[genai_types.Content, GeminiConfig]):
                         parts=parts or None,
                     ),
                 ),
+                *(
+                    genai_types.Part(
+                        inline_data=genai_types.Blob(
+                            mime_type=block.mimeType, data=base64.b64decode(block.data)
+                        ),
+                        video_metadata=genai_types.VideoMetadata(
+                            fps=min(stamp["fps"], 24)
+                            if (stamp := (block.meta or {}).get("hud/video"))
+                            else None
+                        ),
+                    )
+                    for block in result.content
+                    if isinstance(block, VideoContent)
+                ),
             ],
         )
 
@@ -159,6 +174,9 @@ class GeminiAgent(ToolAgent[genai_types.Content, GeminiConfig]):
         for old_turn in screenshot_turns[self.max_recent_turn_with_screenshots :]:
             for fr in old_turn:
                 fr.parts = None
+        clip_turns = [c for c in reversed(messages) if any(p.video_metadata for p in c.parts or [])]
+        for content in clip_turns[self.max_recent_turn_with_screenshots :]:
+            content.parts = [p for p in content.parts or [] if p.video_metadata is None]
 
         provider_tools = cast("genai_types.ToolListUnion", list(state.params))
         if citations_enabled and not any(getattr(t, "google_search", None) for t in state.params):
