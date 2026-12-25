@@ -59,7 +59,7 @@ async def __call__(self, task):
 
 ```python
 runtime = DaytonaRuntime(snapshot_name(), image=Image.from_dockerfile("Dockerfile.hud"))
-job = await fix_calc().run(agent, runtime=runtime)
+job = await Taskset("calc", [fix_calc()]).run(agent, runtime=runtime)
 ```
 
 Same task, same agent, one argument changed. A fresh sandbox is usable in about 3 seconds at low concurrency and about 10 at 256 wide, and the full ladder to 256 ran 1,272 creates without a failure. For spin-up numbers, warm pools, and sizing rules, see [Daytona's guide](https://www.daytona.io/docs/guides/reinforcement-learning/hud-rl-cookbook).

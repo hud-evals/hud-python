@@ -127,7 +127,8 @@ from hud import Taskset
 # in code - the authoring case
 ts = Taskset("letters", [count_letter(word="strawberry"), count_letter(word="raspberry")])
 
-# from a Python source (.py file or directory) - scans it for Task / Taskset objects
+# from a Python source (.py file or directory) - put its tasks in a list named `tasks`,
+# the only name hud v0.7.0 reads
 ts = Taskset.from_file("tasks.py")
 
 # from a data file (.json / .jsonl) - portable rows, no source needed
@@ -149,12 +150,13 @@ collections:
 ## Running
 
 `taskset.run(agent, ...)` executes every task and returns a [`Job`](/v6/reference/types#job).
-`task.run(...)` is the same call over a taskset of one, with identical semantics.
+`task.run(...)` is the same call over a taskset of one. It is deprecated, and hud v0.7.0 removes it:
+use `Taskset(name, [task]).run(...)`.
 
 ```python
-from hud.runtime import LocalRuntime
+from hud.runtime import SubprocessRuntime
 
-job = await ts.run(agent, runtime=LocalRuntime("env.py"), group=8, max_concurrent=10)
+job = await ts.run(agent, runtime=SubprocessRuntime("env.py"), group=8, max_concurrent=10)
 ```
 
 | Parameter | Type | Description |
@@ -169,7 +171,7 @@ job = await ts.run(agent, runtime=LocalRuntime("env.py"), group=8, max_concurren
 `agent_config.timeout_seconds` bounds only the agent phase. If it expires, the
 run is marked as timed out but grading still runs against any completed work.
 `rollout_timeout` instead bounds submission, queueing, startup, the agent, and grading together.
-It is not a wall-clock bound on `Task.run` or `Taskset.run` returning: after expiry, local execution
+It is not a wall-clock bound on `Taskset.run` returning: after expiry, local execution
 may wait up to two seconds for cancellation and still reports the trace, and `Taskset.run` can spend
 up to 120 seconds flushing telemetry. Runtime cleanup may finish in the background. When both are
 set, the agent timeout must be less than the rollout timeout and any explicit actor

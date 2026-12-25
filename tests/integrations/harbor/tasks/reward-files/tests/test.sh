@@ -7,6 +7,8 @@ case "$SHAPE" in
   json-score) echo '{"score": 0.5}' > reward.json ;;
   json-number) echo '0.25' > reward.json ;;
   json-bool) echo 'true' > reward.json; echo 1 > reward.txt ;;
+  json-broken) echo '{' > reward.json ;;
+  json-named) echo '{"style": 1.0, "correctness": 0.5}' > reward.json ;;
   text) echo ' 0.5 ' > reward.txt ;;
   text-nan) echo nan > reward.txt ;;
   text-words) echo 'one point zero' > reward.txt ;;

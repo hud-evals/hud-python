@@ -1,0 +1,17 @@
+artifacts = [
+  { source = "/made.txt", service = "sidecar" },
+  { source = "/never-made.txt", service = "sidecar" },
+]
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 30
+
+[[verifier.collect]]
+service = "sidecar"
+command = "true"
+timeout_sec = 10
+
+[[verifier.collect]]
+command = "echo collected > /logs/artifacts/later.txt"
+timeout_sec = 10

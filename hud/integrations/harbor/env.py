@@ -9,6 +9,7 @@ import os
 import shlex
 import shutil
 import socket
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -20,7 +21,7 @@ from hud.environment.env import Environment, current_session_id
 from hud.environment.workspace import Mount, Workspace
 from hud.eval.solution import SOLUTION_ROOT
 from hud.graders.base import Grade
-from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
+from hud.integrations.harbor.config import Artifact, Collect, ControllerConfig, TaskSpec
 from hud.utils.env_templates import resolve_env_templates
 from hud.utils.process import ProcessResult, create_process_group_exec
 
@@ -257,6 +258,7 @@ async def docker(*args: str, max_wait: float = 60.0, check: bool = True) -> Proc
 
 
 async def compose_containers() -> dict[str, str]:
+    """Each Compose service's container id, stopped services included; a running one wins."""
     if not await asyncio.to_thread(DOCKER_SOCKET.exists):
         raise RuntimeError("Compose service access is unavailable in this runtime")
     project = await docker(
@@ -270,16 +272,15 @@ async def compose_containers() -> dict[str, str]:
         raise RuntimeError("the Harbor container has no Compose project label")
     listed = await docker(
         "ps",
+        "--all",
         "--filter",
         f"label=com.docker.compose.project={project_name}",
         "--format",
-        '{{.ID}} {{.Label "com.docker.compose.service"}}',
+        '{{.State}} {{.ID}} {{.Label "com.docker.compose.service"}}',
     )
-    return {
-        service: container_id
-        for line in listed.stdout.decode().splitlines()
-        for container_id, service in (line.split(maxsplit=1),)
-    }
+    rows = [line.split(maxsplit=2) for line in listed.stdout.decode().splitlines()]
+    rows.sort(key=lambda row: row[0] == "running")
+    return {service: container_id for _, container_id, service in rows}
 
 
 def exclude_artifact_paths(root: Path, patterns: list[str]) -> None:
@@ -305,17 +306,37 @@ def exclude_artifact_paths(root: Path, patterns: list[str]) -> None:
             entry.unlink()
 
 
+class UnusableArtifact(Exception):
+    """A collected file the verifier cannot use."""
+
+
+def copy_file(source: str | Path, target: str | Path) -> None:
+    """Copy a file; an empty named pipe stands in for a special file, whose data can't be read."""
+    if stat.S_ISREG(os.lstat(source).st_mode):
+        shutil.copy2(source, target, follow_symlinks=False)
+    else:
+        os.mkfifo(target)
+
+
 def copy_artifact(source: Path, target: Path, exclude: list[str], *, name: str) -> None:
     if source.is_symlink():
-        raise RuntimeError(f"artifact {name} is a symbolic link")
+        raise UnusableArtifact(f"artifact {name} is a symbolic link")
     if source.resolve(strict=False) != source.absolute():
-        raise RuntimeError(f"artifact {name} has a symbolic link in its path")
+        raise UnusableArtifact(f"artifact {name} has a symbolic link in its path")
     target.parent.mkdir(parents=True, exist_ok=True)
     if source.is_dir():
-        shutil.copytree(source, target, symlinks=True)
+        shutil.copytree(source, target, symlinks=True, copy_function=copy_file)
         exclude_artifact_paths(target, exclude)
-    elif source.exists() or source.is_symlink():
-        shutil.copy2(source, target, follow_symlinks=False)
+    elif source.exists():
+        copy_file(source, target)
+
+
+def check_artifact(target: Path, *, name: str) -> None:
+    for path in (target, *target.rglob("*")):
+        if path.is_symlink():
+            raise UnusableArtifact(f"artifact {name} contains a symbolic link")
+        if path.exists() and not path.is_file() and not path.is_dir():
+            raise UnusableArtifact(f"artifact {name} contains a special file")
 
 
 def task_path(guest: str) -> Path:
@@ -350,54 +371,71 @@ def compose_services() -> Callable[[str], Awaitable[str]]:
         try:
             return services[service]
         except KeyError as error:
-            raise RuntimeError(f"Compose service {service!r} is not running") from error
+            raise RuntimeError(f"Compose service {service!r} has no container") from error
 
     return container
 
 
-async def run_collect_hooks(task: TaskSpec, container: Callable[[str], Awaitable[str]]) -> None:
-    for hook in task.collect:
-        service = hook.service
-        container_id = await container(service)
-        if container_id:
-            await docker(
+async def run_collect_hook(hook: Collect, container: Callable[[str], Awaitable[str]]) -> str | None:
+    """Run ``hook`` and return why it failed, if it did; raises when Docker itself fails."""
+    timed_out = f"timed out after {hook.timeout_sec:g}s"
+    container_id = await container(hook.service)
+    if container_id:
+        try:
+            execution = await docker(
                 "exec",
                 container_id,
                 "sh",
                 "-c",
                 hook.command,
                 max_wait=hook.timeout_sec,
+                check=False,
             )
-        else:
-            execution = await workspace.run(
-                ["sh", "-c", hook.command],
-                mounts=task_mounts,
-                env=TASK_ENV,
-                identity=image_identity,
-                inherit_workspace_env=False,
-                allowed_hosts=None,
-                no_new_privs=False,
-                max_wait=hook.timeout_sec,
-            )
-            if execution.timed_out:
-                raise TimeoutError(
-                    f"collect hook on {service!r} timed out after {hook.timeout_sec:g}s"
-                )
-            if execution.returncode != 0:
-                detail = execution.stderr.decode("utf-8", "replace").strip()
-                raise RuntimeError(f"collect hook on {service!r} failed: {detail}")
+        except TimeoutError:
+            await docker("version")
+            return timed_out
+        if execution.returncode != 0:
+            await docker("version")
+    else:
+        execution = await workspace.run(
+            ["sh", "-c", hook.command],
+            mounts=task_mounts,
+            env=TASK_ENV,
+            identity=image_identity,
+            inherit_workspace_env=False,
+            allowed_hosts=None,
+            no_new_privs=False,
+            max_wait=hook.timeout_sec,
+        )
+        if execution.timed_out:
+            return timed_out
+    if execution.returncode == 0:
+        return None
+    detail = execution.stderr.decode("utf-8", "replace").strip()
+    return f"exited with {execution.returncode}: {detail}"
 
 
-async def collect(task: TaskSpec, session: Path) -> None:
+async def run_collect_hooks(
+    task: TaskSpec, container: Callable[[str], Awaitable[str]]
+) -> dict[str, Any]:
+    """Run every collect hook; the grade info that records the ones that failed."""
+    failures = [
+        {"service": hook.service, "command": hook.command, "error": error}
+        for hook in task.collect
+        if (error := await run_collect_hook(hook, container)) is not None
+    ]
+    return {"collect_hook_failures": failures} if failures else {}
+
+
+async def collect(
+    task: TaskSpec, session: Path, container: Callable[[str], Awaitable[str]]
+) -> None:
     artifacts = session / "artifacts"
     clear(artifacts)
-    container = compose_services()
-    await run_collect_hooks(task, container)
 
     logs_artifacts = session / "logs-artifacts"
     copy_artifact(ARTIFACTS, logs_artifacts, [], name=str(ARTIFACTS))
-    if any(path.is_symlink() for path in logs_artifacts.rglob("*")):
-        raise RuntimeError(f"artifact {ARTIFACTS} contains a symbolic link")
+    check_artifact(logs_artifacts, name=str(ARTIFACTS))
 
     for artifact in task.artifacts:
         source = artifact.source
@@ -419,8 +457,7 @@ async def collect(task: TaskSpec, session: Path) -> None:
             exclude_artifact_paths(target, exclude)
         else:
             copy_artifact(task_path(source), target, exclude, name=source)
-        if target.is_symlink() or any(path.is_symlink() for path in target.rglob("*")):
-            raise RuntimeError(f"artifact {source} contains a symbolic link")
+        check_artifact(target, name=source)
 
 
 solution_claimed = False
@@ -469,20 +506,27 @@ async def run(
             raise RuntimeError(
                 f"Harbor environment entrypoint exited with status {entrypoint.returncode}"
             )
+        container = compose_services()
         if task.separate_verifier:
             session_id = current_session_id.get()
             if session_id is None:
                 raise RuntimeError("Harbor actor is not running in an environment session")
             await workspace.terminate_sessions()
+            hook_info: dict[str, Any] = {}
             try:
-                await collect(task, SESSIONS / session_id)
+                hook_info = await run_collect_hooks(task, container)
+                await collect(task, SESSIONS / session_id, container)
+            except UnusableArtifact as error:
+                yield Grade(reward=0.0, content=str(error), info=hook_info)
             except Exception as error:
                 yield Grade(is_error=True, content=str(error))
             else:
-                yield Grade(info={"answer": "" if answer is None else str(answer)})
+                yield Grade(info={"answer": "" if answer is None else str(answer), **hook_info})
         else:
-            await run_collect_hooks(task, compose_services())
-            yield await grade(task.id, task.verifier_timeout, answer)
+            hook_info = await run_collect_hooks(task, container)
+            graded = await grade(task.id, task.verifier_timeout, answer)
+            graded.info.update(hook_info)
+            yield graded
     finally:
         try:
             clear_grading_files()
@@ -509,7 +553,13 @@ if CONFIG.verifier_root is not None:
         if not session.is_dir():
             raise ValueError("Harbor actor session files are unavailable in this runtime")
         try:
-            yield await grade_separate(task, session, actor.info["answer"])
+            answer = actor.info.pop("answer", None)
+            if answer is None:
+                yield Grade(reward=0.0, content=actor.content, info=actor.info)
+            else:
+                graded = await grade_separate(task, session, answer)
+                graded.info.update(actor.info)
+                yield graded
         finally:
             clear_grading_files()
             shutil.rmtree(session, ignore_errors=True)
@@ -522,10 +572,7 @@ def clear(path: Path) -> None:
         path.mkdir(parents=True)
         return
     for child in path.iterdir():
-        if child.is_symlink() or child.is_file():
-            child.unlink()
-        else:
-            shutil.rmtree(child)
+        remove_path(child)
 
 
 def clear_grading_files() -> None:
@@ -754,6 +801,7 @@ async def grade_separate(
 
 
 def evaluation(execution: ProcessResult, timeout_sec: float) -> Grade:
+    """The verifier's verdict, or a 0 saying why it ran without giving one."""
     info: dict[str, Any] = {
         "exit_code": execution.returncode,
         "stdout": execution.stdout.decode("utf-8", "replace"),
@@ -762,47 +810,56 @@ def evaluation(execution: ProcessResult, timeout_sec: float) -> Grade:
     if execution.timed_out:
         info["verifier_timeout_sec"] = timeout_sec
         return Grade(
-            is_error=True,
+            reward=0.0,
             content=f"Harbor verifier timed out after {timeout_sec:.0f}s",
             info=info,
         )
 
-    score, reward_info = reward()
+    score, reward_info, unchosen = reward()
     info.update(reward_info)
     if score is None:
         return Grade(
-            is_error=True,
+            reward=0.0,
+            is_error=unchosen,
             content="Harbor verifier did not write a numeric reward",
             info=info,
         )
     return Grade(reward=score, info=info)
 
 
-def reward() -> tuple[float | None, dict[str, Any]]:
+def finite_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def reward() -> tuple[float | None, dict[str, Any], bool]:
+    """The verifier's reward, what was read, and whether it named rewards without choosing one."""
     reward_json = VERIFIER_LOGS / "reward.json"
     if reward_json.is_file():
         try:
             data = json.loads(reward_json.read_text("utf-8"))
-        except json.JSONDecodeError:
-            return None, {"reward_parse_error": "reward.json is not valid JSON"}
+        except ValueError:
+            return None, {"reward_parse_error": "reward.json is not valid JSON"}, False
         candidates = [data]
         if isinstance(data, dict):
             candidates.extend((data.get("reward"), data.get("score")))
         for value in candidates:
-            if isinstance(value, int | float) and not isinstance(value, bool):
-                score = float(value)
-                if math.isfinite(score):
-                    return score, {"reward_file": str(reward_json)}
-        return None, {"reward_parse_error": "reward.json has no numeric reward"}
+            if finite_number(value):
+                return float(value), {"reward_file": str(reward_json)}, False
+        unchosen = (
+            isinstance(data, dict)
+            and data.keys().isdisjoint(("reward", "score"))
+            and any(finite_number(value) for value in data.values())
+        )
+        return None, {"reward_parse_error": "reward.json has no numeric reward"}, unchosen
 
     reward_text = VERIFIER_LOGS / "reward.txt"
     if reward_text.is_file():
-        text = reward_text.read_text("utf-8").strip()
+        text = reward_text.read_text("utf-8", errors="replace").strip()
         try:
             score = float(text)
         except ValueError:
             score = math.nan
         if math.isfinite(score):
-            return score, {"reward_file": str(reward_text)}
-        return None, {"reward_parse_error": text}
-    return None, {}
+            return score, {"reward_file": str(reward_text)}, False
+        return None, {"reward_parse_error": text}, False
+    return None, {}, False

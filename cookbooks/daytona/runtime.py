@@ -14,7 +14,7 @@ which is where the runtime tears its host down. This one, per rollout:
 and unwinds in reverse when the rollout ends, deleting the sandbox last.
 
     runtime = DaytonaRuntime(snapshot_name(), image=Image.from_dockerfile("Dockerfile.hud"))
-    job = await fix_calc().run(agent, runtime=runtime)
+    job = await Taskset("calc", [fix_calc()]).run(agent, runtime=runtime)
 
 The snapshot name is its identity: an existing snapshot is reused as is, so name
 it after what goes into it (``snapshot.py``). Credentials come from the

@@ -16,6 +16,7 @@ from hud.runtime.hosted import HostedRuntime
 from hud.runtime.hud import HUDRuntime
 from hud.runtime.local import LocalRuntime
 from hud.telemetry.exporter import flush
+from hud.utils.deprecation import warn_deprecated
 from hud.utils.exceptions import HudRequestError
 from hud.utils.modules import iter_modules
 from hud.utils.platform import PlatformClient
@@ -91,7 +92,18 @@ class Taskset:
     @classmethod
     def from_module(cls, source: str | Path) -> Taskset:
         path = Path(source).resolve()
-        found = {id(task): task for module in iter_modules(path) for task in module_tasks(module)}
+        modules = list(iter_modules(path))
+        found = {id(task): task for module in modules for task in module_tasks(module)}
+        unread = set(found)
+        for module in modules:
+            listed = getattr(module, "tasks", None)
+            if isinstance(listed, list | Taskset):
+                unread -= {id(task) for task in listed}
+        if unread:
+            warn_deprecated(
+                f"Reading tasks from outside the list `tasks` ({len(unread)} in {path})",
+                "put every task in the list `tasks`",
+            )
         return cls(path.stem if path.is_file() else path.name, found.values())
 
     @classmethod
@@ -234,7 +246,7 @@ class Taskset:
         if not rows or not all(placeable):
             raise ValueError(
                 "no placement: pass runtime= — "
-                'LocalRuntime("env.py") (a source file), LocalRuntime(env) (a live env), '
+                'SubprocessRuntime("env.py") (a source file), LocalRuntime(env) (a live env), '
                 "LocalRuntime(build) (a (task) -> Environment constructor), Runtime(url) "
                 "(a served host), or HUDRuntime() (your deployed env)"
             )

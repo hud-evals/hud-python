@@ -20,6 +20,7 @@ from hud.capabilities.connection import Connection
 from hud.environment import load_environment
 from hud.graders import EvaluationResult
 from hud.graders.base import Grade, grade_problems
+from hud.settings import accept_dotfiles
 from hud.types import PromptMessage
 from hud.utils.deprecation import warn_deprecated
 from hud.utils.process import run_until_terminated
@@ -648,6 +649,7 @@ def main() -> None:
     )
     parser.add_argument("--port", type=int, default=0, help="Port to bind (0 = ephemeral).")
     args = parser.parse_args()
+    accept_dotfiles()
     run_until_terminated(serve(load_environment(args.path, name=args.env), args.host, args.port))
 
 

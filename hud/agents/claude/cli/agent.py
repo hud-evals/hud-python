@@ -121,6 +121,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 "--verbose",
                 "--input-format=stream-json",
                 "--output-format=stream-json",
+                "--include-partial-messages",
                 "--print",
                 "--thinking-display=summarized",
                 f"--permission-mode={self.config.permission_mode}",
@@ -207,13 +208,16 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
 
                 logger.info("SSH exec claude CLI (%d chars)", len(command))
                 events = ClaudeEvents(run, started_at=now_iso())
-                returncode, stderr = await run_jsonl(
-                    ssh,
-                    command,
-                    events.consume,
-                    input_text=None if windows else input_text,
-                    connections=(connection,) if connection is not None else (),
-                )
+                try:
+                    returncode, stderr = await run_jsonl(
+                        ssh,
+                        command,
+                        events.consume,
+                        input_text=None if windows else input_text,
+                        connections=(connection,) if connection is not None else (),
+                    )
+                finally:
+                    events.end_response()
                 logger.info("exit=%s stderr=%d", returncode, len(stderr))
                 events.finish(returncode=returncode, stderr=stderr)
             finally:

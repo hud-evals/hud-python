@@ -137,11 +137,15 @@ class HUDRuntime:
         self, runtime_url: str, api_key: str, session_id: str
     ) -> None:
         async with httpx2.AsyncClient(timeout=15.0) as client:
-            with contextlib.suppress(Exception):
-                await client.delete(
+            try:
+                resp = await client.delete(
                     f"{runtime_url}/runtime/sessions/{session_id}",
                     headers={"Authorization": f"Bearer {api_key}"},
                 )
+                if resp.status_code != httpx2.codes.NOT_FOUND:
+                    resp.raise_for_status()
+            except Exception as error:
+                logger.warning("failed to delete runtime session %s: %r", session_id, error)
 
 
 def _runtime_tunnel_ws_url(runtime_url: str, session_id: str) -> str:

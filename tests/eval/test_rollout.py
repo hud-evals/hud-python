@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import mcp.types as mcp_types
 import pytest
 
-from hud import Environment, Task
+from hud import Environment, Task, Taskset
 from hud.agents import Agent
 from hud.agents.types import AgentConfig
 from hud.capabilities import Connection
@@ -125,8 +125,8 @@ async def test_an_agent_is_warned_where_it_reads_a_run_member_hud_v0_7_removes()
 
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
-        written = await ask().run(Writer())
-        read = await ask().run(Reader())
+        written = await Taskset("asks", [ask()]).run(Writer())
+        read = await Taskset("asks", [ask()]).run(Reader())
 
     warned = [
         (warning.filename, str(warning.message))

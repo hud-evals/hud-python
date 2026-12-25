@@ -32,7 +32,7 @@ from hud.cli.serve import serve_command
 from hud.cli.sync import sync_app
 from hud.cli.task import task_app
 from hud.cli.trace import trace_app
-from hud.settings import Settings
+from hud.settings import Settings, accept_dotfiles
 from hud.utils.deprecation import warn_deprecated
 from hud.utils.exceptions import HudDeprecationWarning
 from hud.utils.hud_console import HUDConsole
@@ -305,6 +305,7 @@ def main() -> None:
         if hasattr(sys.stderr, "buffer"):
             sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
+    accept_dotfiles()
     render_hud_warnings()
     notify_if_outdated(sys.argv)
 

@@ -12,6 +12,7 @@ import asyncio
 import time
 
 from daytona import Image
+from hud import Taskset
 from hud.agents import create_agent
 
 from env import fix_calc
@@ -31,7 +32,7 @@ async def main() -> None:
     )
 
     t0 = time.perf_counter()
-    job = await fix_calc().run(create_agent(MODEL), runtime=provider)
+    job = await Taskset("calc", [fix_calc()]).run(create_agent(MODEL), runtime=provider)
     total = time.perf_counter() - t0
 
     spin_up = provider.spin_ups[0] if provider.spin_ups else float("nan")

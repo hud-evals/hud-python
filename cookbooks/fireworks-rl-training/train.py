@@ -18,7 +18,7 @@ from fireworks.training.sdk import FiretitanServiceClient
 from hud import Run, Taskset, Trace
 from hud.agents import Agent
 from hud.agents.types import AgentStep, Sample, Usage
-from hud.runtime import HUDRuntime, LocalRuntime, Provider
+from hud.runtime import HUDRuntime, Provider, SubprocessRuntime
 from tinker_cookbook.renderers import get_renderer, get_text_content
 from tinker_cookbook.tokenizer_utils import get_tokenizer
 
@@ -170,7 +170,7 @@ def resolve_rollout_source(
             eval_count=eval_count,
             seed=args.seed,
         )
-        return train, evaluation, LocalRuntime(str(Path(args.env_path).resolve()))
+        return train, evaluation, SubprocessRuntime(args.env_path)
 
     source = make_taskset(
         count=args.tasks_per_step + eval_count,
@@ -184,7 +184,7 @@ def resolve_rollout_source(
         eval_count=eval_count,
         seed=args.seed,
     )
-    return train, evaluation, LocalRuntime(str(HERE / "env.py"))
+    return train, evaluation, SubprocessRuntime(HERE / "env.py")
 
 
 class FireworksAgent(Agent):

@@ -133,14 +133,19 @@ runtime, the phases remain isolated:
 
 - the actor works in the environment image's `Workspace` sandbox;
 - actor sessions are terminated before artifact collection;
-- declared `collect` hooks run against `main` or named Compose services;
+- declared `collect` hooks run against `main` or named Compose services. A hook that fails, times
+  out, or names a stopped service does not end the run: the other hooks and the verifier still run,
+  and the grade's `info["collect_hook_failures"]` lists each one's `service`, `command`, and `error`;
 - agent-produced state crosses into the verifier filesystem only through declared absolute
   artifact paths and Harbor's `/logs/artifacts` directory;
 - `/tests/test.sh` runs from the verifier image with its own user, workdir, environment, network
   mode, allowlist, and credentials directory; and
 - verifier output is read from `/logs/verifier/reward.json` (a number, or an object with a
-  `reward` or `score` number), else `/logs/verifier/reward.txt`. A boolean, non-finite, or
-  missing reward, or a verifier past its timeout, is an error result.
+  `reward` or `score` number), else `/logs/verifier/reward.txt`. A verifier that runs without
+  giving a verdict scores 0, with the reason in the grade: a boolean, non-finite, or missing
+  reward, or a verifier past its timeout. So does an artifact that is or contains a symbolic link
+  or a special file, such as a named pipe.
+  An object that names rewards without a `reward` or `score` is an error result.
 
 `RuntimeConfig.compose.service_access=True` mounts a Docker socket in the generated `main` service.
 

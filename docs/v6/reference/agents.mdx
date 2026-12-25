@@ -297,17 +297,17 @@ sends the registered agent type plus `dump()`. A subclass that overrides `__init
 
 ## Running an agent
 
-Run a task with an agent two ways. **Programmatically**, pass the agent to `Task.run` or `Taskset.run`
+Run a task with an agent two ways. **Programmatically**, pass the agent to `Taskset.run`
 with a [runtime](/v6/reference/runtime):
 
 ```python
 from hud import Taskset
 from hud.agents import create_agent
-from hud.runtime import LocalRuntime
+from hud.runtime import SubprocessRuntime
 
 agent = create_agent("claude_cli")
 taskset = Taskset.from_file("tasks.py")        # scaffolded tasks.py exports a list of tasks
-job = await taskset.run(agent, runtime=LocalRuntime("env.py"))
+job = await taskset.run(agent, runtime=SubprocessRuntime("env.py"))
 print(job.reward)
 ```
 

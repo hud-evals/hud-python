@@ -14,7 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from hud import Environment
+from hud import Environment, Taskset
 from hud.agents import ClaudeAgent
 from hud.runtime import LocalRuntime
 
@@ -76,7 +76,7 @@ async def fix_calc(variant: int = 0):
 
 
 async def test() -> None:
-    job = await fix_calc(variant=0).run(ClaudeAgent(), runtime=LocalRuntime(__file__))
+    job = await Taskset("calc", [fix_calc(variant=0)]).run(ClaudeAgent(), runtime=LocalRuntime(env))
     print("reward:", job.reward)
 
 

@@ -43,8 +43,16 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
             refusal = details["explanation"]
         elif details.get("category") is not None:
             refusal = f"This request was refused ({details['category']})."
-    usage = message["usage"]
-    cache_read = usage.get("cache_read_input_tokens")
+    usage = None
+    if (counts := message["usage"]) is not None:
+        cache_read = counts.get("cache_read_input_tokens")
+        usage = Usage(
+            prompt_tokens=counts["input_tokens"]
+            + (counts.get("cache_creation_input_tokens") or 0)
+            + (cache_read or 0),
+            completion_tokens=counts["output_tokens"] if stop_reason is not None else None,
+            cached_tokens=cache_read,
+        )
     return AgentStep(
         content="".join(block["text"] for block in blocks if block["type"] == "text"),
         reasoning="\n".join(
@@ -58,23 +66,26 @@ def agent_step(message: dict[str, Any]) -> AgentStep:
         model=message["model"],
         finish_reason=stop_reason,
         refusal=refusal,
-        usage=Usage(
-            prompt_tokens=usage["input_tokens"]
-            + (usage.get("cache_creation_input_tokens") or 0)
-            + (cache_read or 0),
-            completion_tokens=usage["output_tokens"],
-            cached_tokens=cache_read,
-        ),
+        usage=usage,
     )
 
 
 class ClaudeEvents:
-    """Translate Claude CLI stream messages into canonical HUD steps."""
+    """Translate Claude CLI stream messages into canonical HUD steps.
+
+    The CLI prints one ``assistant`` event per content block, before the response's token
+    counts and stop reason are known; those follow in its ``message_delta``. Events are held
+    until the response ends, so its last step carries them and its other steps carry none.
+    Subagent responses are not streamed: their first step carries the input count.
+    """
 
     def __init__(self, run: Run, *, started_at: str) -> None:
         self.run = run
         self.agent_started_at = started_at
         self.pending_calls: dict[str, tuple[ToolCall, str]] = {}
+        self.response_id: str | None = None
+        self.held: list[tuple[dict[str, Any], str]] = []
+        self.counted: set[str] = set()
         self.saw_result = False
         self.error: str | None = None
 
@@ -84,11 +95,54 @@ class ClaudeEvents:
             return
         message = json.loads(line)
         received_at = now_iso()
+        if message.get("type") == "stream_event":
+            if message.get("parent_tool_use_id") is None:
+                self.stream(message["event"])
+        elif self.response_id is not None:
+            self.held.append((message, received_at))
+        else:
+            self.translate(message, received_at)
+
+    def stream(self, event: dict[str, Any]) -> None:
+        match event["type"]:
+            case "message_start":
+                self.end_response()
+                self.response_id = event["message"]["id"]
+            case "message_delta" if blocks := self.response_blocks():
+                last = blocks[-1]
+                last.update(event["delta"])
+                counts = {key: n for key, n in event["usage"].items() if n is not None}
+                last["usage"] = {**last["usage"], **counts}
+            case "message_stop":
+                self.end_response()
+
+    def response_blocks(self) -> list[dict[str, Any]]:
+        """The held assistant messages of the response being streamed."""
+        return [
+            held["message"]
+            for held, _ in self.held
+            if held.get("type") == "assistant" and held["message"]["id"] == self.response_id
+        ]
+
+    def end_response(self) -> None:
+        """Record what was held for the response being streamed, whole or cut short."""
+        for block in self.response_blocks()[:-1]:
+            block["usage"] = None
+        held, self.held, self.response_id = self.held, [], None
+        for message, received_at in held:
+            self.translate(message, received_at)
+
+    def translate(self, message: dict[str, Any], received_at: str) -> None:
         match message.get("type"):
             case "system" if message.get("subtype") == "init":
                 self.agent_started_at = received_at
             case "assistant":
-                step = agent_step(message["message"])
+                response = message["message"]
+                if response["usage"] is not None:
+                    if response["id"] in self.counted:
+                        response["usage"] = None
+                    self.counted.add(response["id"])
+                step = agent_step(response)
                 step.started_at = self.agent_started_at
                 step.ended_at = received_at
                 if step.content:

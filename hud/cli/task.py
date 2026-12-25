@@ -29,7 +29,8 @@ task_app = CLI(
 )
 
 _SERVE_AND_EVAL = (
-    "serve the environment with `hud serve` and run `hud eval <source> --runtime tcp://host:port`"
+    "serve the environment with `hud serve` and run "
+    "`python -m hud.eval <source> <agent> --runtime tcp://host:port` there"
 )
 
 
@@ -96,7 +97,9 @@ def list_command(
         hud task list --json
         hud task list --quiet[/not dim]
     """
-    warn_deprecated("`hud task list`", "use `hud eval <source> --all --dry-run` there")
+    warn_deprecated(
+        "`hud task list`", "use `hud eval <source> --runtime hosted --all --dry-run` there"
+    )
     items = [
         {"slug": slug, "id": task.id, "args": task.args}
         for slug, task in Taskset.from_file(source).items()

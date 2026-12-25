@@ -130,8 +130,8 @@ def iter_modules(path: str | Path) -> Iterator[ModuleType]:
         if module is None or getattr(module, "__file__", None) != str(file):
             try:
                 module = load_module(file)
-            except ImportError:
-                LOGGER.debug("skipping %s (failed to import)", file.name)
+            except ImportError as error:
+                LOGGER.warning("skipping %s, which failed to import: %s", file, error)
                 continue
             sys.modules[name] = module
         yield module

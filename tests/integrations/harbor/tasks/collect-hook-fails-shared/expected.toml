@@ -1,0 +1,2 @@
+base = "collect-hook-fails"
+report = "exited with 3: broken"

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import TYPE_CHECKING
 
 import pytest
@@ -341,3 +342,15 @@ async def test_cancelling_a_run_cancels_every_rollout_and_stops_their_envs() -> 
     with pytest.raises(asyncio.CancelledError):
         await pending
     await eventually(lambda: events == ["stopped"] * 4)
+
+
+def test_a_directory_scan_names_the_file_it_skips_and_why(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "helper.py").write_text("import no_such_package\n")
+
+    assert list(Taskset.from_file(tmp_path)) == []
+
+    (warning,) = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert str(tmp_path / "helper.py") in warning.getMessage()
+    assert "no_such_package" in warning.getMessage()

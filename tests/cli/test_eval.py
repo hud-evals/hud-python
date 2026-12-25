@@ -107,6 +107,19 @@ def test_eval_reports_every_run_and_fails_when_none_was_graded(
     assert result.json["error_count"] == sum(errors)
 
 
+def test_a_local_eval_warns_once_that_it_moves_to_the_library(
+    hud: Hud, signed_in: FakeServices, tasks: Path
+) -> None:
+    (hud.cwd / ".env").write_text("HUD_TRACE_DIR=traces\n")
+
+    result = hud("eval", "tasks.py", "noop", "--all", "--yes", "--json")
+
+    assert result.exit_code == 0, result
+    warned = " ".join(result.stderr.split())
+    assert warned.count("is deprecated") == 1, result
+    assert "`python -m hud.eval <source> <agent>`" in warned, result
+
+
 def test_eval_grades_a_run_whose_model_failed_and_reports_the_failure(
     hud: Hud, models: Models, signed_in: FakeServices, tasks: Path
 ) -> None:
@@ -337,8 +350,10 @@ def test_eval_runs_each_row_where_its_placement_says(
     signed_in.route("api", "GET", "/v2/trace/{id}", json={"status": "completed", "reward": 0.5})
     (hud.cwd / ".hud_eval.toml").write_text(config)
 
-    document = run(hud, argv[0], *SCRIPTED, *argv[1:])
+    result = hud("eval", argv[0], *SCRIPTED, *argv[1:], "--yes", "--json")
+    document = result.json
 
+    assert ("on this machine" in result.stderr) == (not hosted), result
     assert document["mean_reward"] == (0.5 if hosted else 1.0)
     assert len(signed_in.requests("api", "POST", "/v2/rollouts/submit")) == hosted
     assert [request.prompt for request in gateway.requests()] == ([] if hosted else ["solve 0"])

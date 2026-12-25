@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 from hud import Grade, Taskset, Trace
 from hud.agents.types import AgentStep, Sample
-from hud.runtime import HUDRuntime, LocalRuntime
+from hud.runtime import HUDRuntime, SubprocessRuntime
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast
 
@@ -144,7 +144,7 @@ def test_resolve_rollout_source_supports_hosted_and_local_tasks(
     )
 
     assert isinstance(hosted_runtime, HUDRuntime)
-    assert isinstance(local_runtime, LocalRuntime)
+    assert isinstance(local_runtime, SubprocessRuntime)
 
 
 def test_default_rollout_source_has_disjoint_evaluation_tasks() -> None:
@@ -165,7 +165,7 @@ def test_default_rollout_source_has_disjoint_evaluation_tasks() -> None:
     )
 
     assert {task.slug for task in train}.isdisjoint(task.slug for task in evaluation)
-    assert isinstance(runtime, LocalRuntime)
+    assert isinstance(runtime, SubprocessRuntime)
 
 
 @pytest.fixture
@@ -634,6 +634,7 @@ def test_grades_integer_on_last_nonempty_line(a, b, answer, reward, tokenizer, f
         timeout=10,
         max_seq_len=8192,
     )
-    job = asyncio.run(multiply(a=a, b=b).run(agent, runtime=LocalRuntime(training.HERE / "env.py")))
+    taskset = Taskset("multiply", [multiply(a=a, b=b)])
+    job = asyncio.run(taskset.run(agent, runtime=SubprocessRuntime(training.HERE / "env.py")))
     assert job.traces[0].status == "completed"
     assert job.traces[0].reward == reward
