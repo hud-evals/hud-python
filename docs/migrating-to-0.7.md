@@ -1,0 +1,193 @@
+# Migrating to hud 0.7
+
+What changes for code written against hud 0.6, and what to use instead.
+
+An environment image and the SDK that drives it must be on the same line: a 0.6 SDK cannot run a 0.7
+image, and a 0.7 SDK cannot run a 0.6 image. Rebuild your images when you upgrade.
+
+## Running tasks
+
+```python
+# 0.6
+job = await task.run(agent)
+
+# 0.7
+trace = await hud.rollout(task, agent, runtime=LocalRuntime(env))
+```
+
+| 0.6 | 0.7 |
+|---|---|
+| `Task(env=..., id=..., args=...)` | `hud.HudTask(env=..., id=..., args=...)`; `Task` is the base class of every task format |
+| `task.run(agent, runtime=...)` | `hud.rollout(task, agent, runtime=...)`, which returns the `Trace`, or `Taskset.run` |
+| `taskset.run(agent)` | `taskset.run(agent, runtime=...)`; `runtime=` is required |
+| `Taskset.from_module(path)` | `Taskset.from_file(path)` |
+| `task.columns` | `task.metadata` |
+| `task.validation` | `task.solution`, a `Solution(files=..., actions=..., answer=...)` |
+| Changing a task's fields after it is built | Tasks are frozen; use `task.model_copy(update={...})` |
+| `timeout_seconds` in an agent's config or a task's `agent_config` | `Task.timeout`, `agent_timeout=` or `hud eval --agent-timeout` |
+| `agent_config={"model": ...}` on a task, applied only in hosted runs | `agent_config=LLMConfig(model=...)`, applied in every run |
+| `rollout(..., connections=...)` | Removed |
+| `Job.start(...)` | `Job(name=...)`, passed as `job=` |
+
+## Agents
+
+The built-in agents run a coding CLI inside the environment's `ssh` workspace. An environment without
+a workspace needs an agent of your own.
+
+| 0.6 | 0.7 |
+|---|---|
+| `ClaudeAgent`, `ClaudeConfig` (agent type `claude`) | `ClaudeCLIAgent`, `ClaudeCLIConfig`; `claude` runs Claude Code |
+| `OpenAIAgent`, `OpenAIConfig` (`openai`) | `CodexCLIAgent`, `CodexCLIConfig`; `openai` runs Codex |
+| `OpenAIChatAgent`, `OpenAIChatConfig` (`openai_compatible`) | `PiAgent`, `PiConfig`; `openai_compatible` runs Pi. `base_url` and `api_key` move to `OPENAI_BASE_URL` and `OPENAI_API_KEY` |
+| `GeminiAgent`, `GeminiConfig` (`gemini`) | Removed; `gemini` is refused |
+| `ToolAgent`, `ToolAgentConfig`, `hud.agents.tools` | An `Agent` subclass that records its steps with `run.record(step)` |
+| `max_steps`, `hud eval --max-steps` | A time limit: `Task.timeout`, `agent_timeout=` or `--agent-timeout` |
+| `hud eval --auto-respond` | Removed; each CLI runs its own loop |
+| `checkpoint_name` in an agent's config | `model` |
+| A setting a built-in agent does not have is ignored | It is refused by name, in a task's `agent_config` too |
+| `system_prompt="..."` replaces Claude Code's own prompt | It is added to it; `SystemPrompt(text="...", replace=True)` replaces it |
+| `build_model_client`, `build_gateway_client(provider)` | `build_gateway_client()` |
+| The `bedrock` extra, `GEMINI_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Removed with the agents that read them |
+
+### Your own agent
+
+`__call__` declares the prompt and the capabilities it takes, instead of reading them from `run`:
+
+```python
+# 0.6
+class MyAgent(Agent):
+    async def __call__(self, run: Run) -> None:
+        shell = await run.client.open("ssh")
+        run.trace.content = await solve(run.prompt_text, shell)
+
+
+# 0.7
+class MyAgent(Agent):
+    async def __call__(self, run: Run, prompt: str, shell: SSH) -> None:
+        async with shell.open() as ssh:
+            run.trace.content = await solve(prompt, ssh)
+```
+
+A task that cannot supply a parameter ends as an error before the agent runs.
+
+| 0.6 | 0.7 |
+|---|---|
+| `Agent` from `hud.agents` | `Agent` from `hud` |
+| `run.prompt_text` | A `str` parameter |
+| `run.prompt_messages` | A `list[PromptMessage]` parameter |
+| `run.client.open(protocol)` | A parameter typed `SSH`, `MCP` or `RFB`, opened with its `open()`; `list[MCP]` takes any number |
+| `run.client.binding(protocol)` | The same parameter's `url` |
+| `register_client` | A `Capability` subclass for your protocol, with its own `open()` |
+| `config_cls = MyConfig` | `class MyAgent(Agent[MyConfig])` |
+| `AgentConfig` has `model`, `model_name` and `gateway` | `LLMConfig` from `hud.agents.types` has them; `AgentConfig` moves to `hud.types` |
+
+## Grading
+
+| 0.6 | 0.7 |
+|---|---|
+| `EvaluationResult(...)` | `hud.Grade(...)` |
+| Yielding a grade with `isError=True` or `is_error=True` | Raise; the run ends as an error with no grade |
+| A template that ends without yielding a reward scores 0.0 | The run ends as an error with no grade |
+| `combine_any`, `combine_all` | `SubScore(name=..., value=max(...), children=subscores)`, or `min(...)` |
+| `Grade.evaluation`, `Trace.evaluation` | `grade.to_summary()` |
+| Subscores that do not add up to the grade's reward | An error, where 0.6 warned |
+| `combine` with positive weights that do not sum to 1.0 | `ValueError`, where 0.6 warned |
+| `LLMJudgeGrader` with a negative weight | `ValueError`, where 0.6 warned |
+| A Harbor verifier that times out or writes no numeric reward leaves the run ungraded | It scores 0, with the reason in the grade |
+
+## Results and traces
+
+A run that was never graded is no longer reported as a run that scored 0.
+
+| 0.6 | 0.7 |
+|---|---|
+| `trace.reward` is 0.0 on an ungraded run | `trace.reward` and `trace.grade` are `None` |
+| `Grade.is_error`, `Grade.ungraded()` | `trace.grade is None` |
+| `Job.reward` is 0.0 when nothing was graded | `ValueError` |
+| `hud eval --json` reports 0.0 for `reward` and `mean_reward` when nothing was graded | `null` |
+| `trace.stop_reason == "timeout"` | `trace.status == "timeout"` |
+| `trace.is_truncated`, `AgentStep.stop_reason` | The step's `finish_reason`: `stop`, `length`, `tool_calls`, `refusal` or `error`, for every agent |
+| `len(trace)` | `len(trace.steps)` |
+| `trace.record(step)`, `Step.emit`, `hud.instrument`, `hud.telemetry.instrument` | `run.record(step)` |
+| `Step(source="user", messages=...)`, `Step(source="task", task_call=...)` | `UserStep(messages=...)`, `TaskStep(task_call=...)`; an error is a `SystemStep(error=...)` |
+| Changing a step after it is built | Steps are frozen |
+| Timestamps are ISO strings | `datetime` values; their JSON is the same |
+| `ToolResult.call_id` | `ToolStep.call.id` |
+| `AgentStep.done`, `AgentStep.citations`, `Citation`, `SubagentStep`, `Trace.failed` | Removed |
+
+## Environments and capabilities
+
+| 0.6 | 0.7 |
+|---|---|
+| `Capability.ssh(...)`, `Capability.mcp(...)`, `Capability.rfb(...)` | `SSH(...)`, `MCP(...)`, `RFB(...)` from `hud.capabilities`; `name` is required, and `url` needs a host and a port |
+| `Capability.cdp(...)` | A `Capability` subclass, as the [browser-use cookbook](../cookbooks/browser-use) has |
+| `capability.params["shell"]` | `ssh.shell`; each setting is a field |
+| A version in a protocol id, such as `cdp/1.3` | The bare name, such as `cdp` |
+| MCP over websocket | Removed; use streamable HTTP or SSE |
+| `Connection(capability="ssh", ...)` | The capability's own name; a workspace is `shell` unless you name it |
+| A first yield that is a dict | `yield Setup(prompt, capabilities=[...])` |
+| `PromptArg`, `DataFileArg`, `DataFilesArg`, `GradingArg` | `Field(json_schema_extra={"x-hud-hint": ...})` on the argument |
+| A JSON string sent for a list or object argument is parsed | It is refused; send the value itself |
+| `Workspace(host_key_path=..., authorized_client_keys=...)` | Removed; the workspace generates its keys |
+| `HUD_FILE_TRACKING_ENABLED`, `HUD_FILE_TRACKING_INTERVAL` | `env.workspace(..., track_files=False)` turns tracking off |
+| A `Mount` option its kind does not use is ignored | `ValueError`: `optional` is for `ro` and `rw`, `mode` for `tmpfs` |
+| A `guest_path` is ignored where bubblewrap cannot run | An error at start; leave it unset to serve the root at its own path |
+| `RFBClient.screenshot(encoding)` | `RFBClient.screenshot(mime_type, quality=..., region=...)` |
+
+## Runtimes and clients
+
+| 0.6 | 0.7 |
+|---|---|
+| `LocalRuntime("env.py")` | `LocalRuntime(env)` with the environment imported, or `SubprocessRuntime("env.py")` |
+| `SubprocessRuntime(env)` | `SubprocessRuntime("env.py")`; add the environment's name when the file has several |
+| `HUDRuntime()` | `HUDRuntime(name)` |
+| `HUDRuntime(runtime_url=...)` | The `HUD_RUNTIME_URL` variable |
+| `Shared` keeps one host per environment and runtime config | One host per runtime config; use one `Shared` per environment |
+| `Runtime(url, params)` | `Runtime(url, headers=...)` |
+| `Runtime.snapshot_session`, `Runtime.restore_session` | `Runtime.sessions`, with `snapshot` and `restore` |
+| Changing a `RuntimeConfig` after it is built | It is frozen; use `with_overrides(...)` |
+| `ComposeConfig.from_file(path)` | `load_compose(path)` from `hud.runtimes.compose` |
+| `hud.connect`, `hud.clients` | `connect(runtime, run_id)` from `hud.environment.client`; `HudProtocolError` from `hud.environment` |
+| `client.start_task(...)`, `client.grade(payload)` | `client.setup(task_id, args)`, `client.grade(task_id, args, rollouts)` |
+| `hud.settings.settings` | `PlatformClient.from_settings()` from `hud.utils.platform` |
+
+## Import paths
+
+| Name | 0.6 | 0.7 |
+|---|---|---|
+| `Grade`, `Job`, `Run`, `Task`, `Taskset`, `Trace` | `hud.eval` | `hud` |
+| `rollout` | `hud.eval`, `hud.eval.run` | `hud` |
+| `LocalRuntime`, `DockerRuntime` and the other runtimes | `hud.runtime`, `hud`, `hud.eval` | `hud.runtimes` |
+| `Runtime`, `Provider`, `RuntimeConfig` and its parts, `ComposeProject`, `Volume` | `hud.runtime` | `hud.types` |
+| `Capability` | `hud.capabilities`, `hud.environment` | `hud.types` |
+| `Connection` | `hud` | `hud.capabilities` |
+| `SubScore` | `hud.graders` | `hud.types` |
+| `Tool` | `hud.types` | `hud.capabilities` |
+| `AgentType` | `hud.types` | `hud.agents` |
+| `Peer` | `hud.environment` | `hud.environment.egress` |
+| `DEFAULT_SYSTEM_MOUNTS`, `MountKind` | `hud.environment` | `hud.environment.workspace` |
+| `SyncPlan` | `hud`, `hud.eval`, `hud.eval.sync` | `hud.cli.tasksets` |
+
+## Training
+
+`hud.train`, `TrainingClient`, the `train` extra, `HUD_RL_URL` and `hud models fork`, `checkpoints` and
+`head` are removed. Train with your own trainer on HUD rollouts, as the
+[Fireworks cookbook](../cookbooks/fireworks-rl-training) does.
+
+## Command line
+
+| 0.6 | 0.7 |
+|---|---|
+| `hud eval --remote` | `--runtime hosted` |
+| `hud eval --full` | `--all` |
+| `hud eval --group-size` | `--group` |
+| `.hud_eval.toml` | `hud eval` flags and `--config key=<json>` |
+| `hud init --preset`, `-p` | `--template`, `-t` |
+| `hud task list` | `hud eval <source> --all --dry-run` |
+| `hud task start`, `hud task grade` | `hud eval <source> --runtime tcp://host:port` |
+| `hud jobs <id>`, `hud trace <id>` | `hud jobs get <id>`, `hud trace get <id>` |
+| `hud jobs`, `hud qa`, `hud sync` on their own | `hud jobs list`, `hud qa list`, `hud sync tasks` |
+| `hud project create -C <dir>`, `hud project use -C <dir>` | `hud project -C <dir> create`, `hud project -C <dir> use` |
+| `hud cancel` | `hud jobs cancel` |
+| `hud --version` | `hud version` |
+| A `.hud/config.json` written by hud 0.6.17 or earlier | Refused; delete it and link the directory again |

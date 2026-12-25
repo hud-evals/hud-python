@@ -58,6 +58,10 @@ jobs:
               echo "::error::Release version $RELEASE must be newer than $latest."
               exit 1
             fi
+            if [ ! -f docs/docs.json ]; then
+              echo "::error::Release $RELEASE has no docs/docs.json, which docs.hud.ai is built from; write its docs first."
+              exit 1
+            fi
             echo "version=${RELEASE}" >> "$GITHUB_OUTPUT"
             if newer "v$RELEASE" "$(stable 'v*')"; then
               echo "newest=true" >> "$GITHUB_OUTPUT"

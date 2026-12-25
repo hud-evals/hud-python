@@ -146,9 +146,12 @@ uv run ty check
 - `tests/` mirrors the SDK's subsystems; `tests/fixtures` holds fixture
   environments and fakes for what CI cannot reach.
 - `cookbooks/` holds standalone runnable examples, each its own uv project.
-- `README.md` covers the protocol and product concepts, `docs/v6/` the live SDK
-  docs, and `pyproject.toml` supported Pythons, extras, and tool config.
-  Source and tests beat stale prose.
+- `docs/migrating-to-0.7.md` lists what 0.7 breaks. A change that breaks a
+  released interface adds its row in the same pull request.
+- docs.hud.ai describes the released 0.6 line, whose pages live on `release/0.6`.
+  Source and tests are the reference for `main`.
+- `README.md` introduces the product, and `pyproject.toml` holds supported
+  Pythons, extras, and tool config.
 
 ## Debugging
 
