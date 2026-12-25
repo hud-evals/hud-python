@@ -847,6 +847,8 @@ class Workspace:
                     process_factory=self._handle_process,
                     line_editor=False,
                     keepalive_interval=30,
+                    max_startups=None,
+                    max_sessions=None,
                     encoding=None,
                 )
             if self._track_files and self._ft_server is None:
