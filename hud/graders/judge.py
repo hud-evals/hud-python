@@ -90,6 +90,7 @@ class LLMJudgeGrader(Grader):
                 name=requirement,
                 value=1.0 if met else 0.0,
                 weight=weight,
+                content=reason,
                 info={"reason": reason},
             )
 

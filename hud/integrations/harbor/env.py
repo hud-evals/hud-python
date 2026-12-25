@@ -21,6 +21,7 @@ from hud.environment.env import Environment
 from hud.environment.session import session_state_dir
 from hud.environment.workspace import Mount, Workspace
 from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
+from hud.integrations.harbor.rewardkit import read_subscores
 from hud.types.grade import Grade
 from hud.utils.process import (
     ProcessResult,
@@ -761,7 +762,12 @@ def evaluation(execution: ProcessResult, timeout_sec: float) -> Grade:
             content="Harbor verifier did not write a numeric reward",
             info=info,
         )
-    return Grade(reward=score, info=info)
+    try:
+        subscores = read_subscores(VERIFIER_LOGS / "reward-details.json", score)
+    except ValueError as error:
+        info["reward_details_error"] = str(error)
+        subscores = None
+    return Grade(reward=score, info=info, subscores=subscores)
 
 
 def reward() -> tuple[float | None, dict[str, Any]]:

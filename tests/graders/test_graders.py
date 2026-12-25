@@ -21,7 +21,7 @@ ANSWER = "Paris is the capital."
 
 
 def leaf(name: str, weight: float, value: float) -> dict[str, Any]:
-    return {"name": name, "weight": weight, "value": value, "children": None}
+    return {"name": name, "weight": weight, "value": value, "content": None, "children": None}
 
 
 async def test_repeated_graders_are_named_apart_and_weighted_into_the_reward() -> None:
@@ -259,10 +259,9 @@ async def test_the_judge_asks_once_per_criterion_and_weighs_each_verdict(
 
     assert (trace.reward, trace.grade.is_error) == (pytest.approx(reward), children is None)
     if children is not None:
-        assert trace.grade.subscores is not None
-        (judge,) = trace.grade.subscores
+        (judge,) = trace.grade.to_summary()["subscores"]
         assert [
-            (c.name, c.weight, c.value, (c.info or {})["reason"]) for c in judge.children or []
+            (c["name"], c["weight"], c["value"], c["content"]) for c in judge["children"]
         ] == children
     assert [request.credential for request in models.requests()] == ["k"] * len(criteria)
 

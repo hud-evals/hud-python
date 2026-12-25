@@ -1,0 +1,63 @@
+{
+  "correctness": {
+    "kind": "group",
+    "score": 0.875,
+    "aggregation": "weighted-mean",
+    "components": [
+      {
+        "name": "files",
+        "weight": 1.0,
+        "detail": {
+          "score": 0.75,
+          "criteria": [
+            {
+              "name": "file_exists:a.txt",
+              "value": 1.0,
+              "raw": true,
+              "weight": 3.0,
+              "description": "Check that a.txt exists in the workspace"
+            },
+            {
+              "name": "file_exists:b.txt",
+              "value": 0.0,
+              "raw": false,
+              "weight": 1.0,
+              "description": "Check that b.txt exists in the workspace"
+            }
+          ],
+          "kind": "programmatic"
+        }
+      },
+      {
+        "name": "more",
+        "weight": 1.0,
+        "detail": {
+          "score": 1.0,
+          "criteria": [
+            {
+              "name": "file_contains:a.txt",
+              "value": 1.0,
+              "raw": true,
+              "weight": 1.0,
+              "description": "Check that a.txt contains the text 'hi'"
+            }
+          ],
+          "kind": "programmatic"
+        }
+      }
+    ]
+  },
+  "structure": {
+    "score": 1.0,
+    "criteria": [
+      {
+        "name": "file_contains:a.txt",
+        "value": 1.0,
+        "raw": true,
+        "weight": 1.0,
+        "description": "Check that a.txt contains the text 'hi'"
+      }
+    ],
+    "kind": "programmatic"
+  }
+}

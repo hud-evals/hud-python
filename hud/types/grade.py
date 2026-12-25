@@ -20,7 +20,10 @@ class SubScore(BaseModel):
         description="Weight of this subscore (for weighted average). "
         "Negative weights represent penalties.",
     )
-    value: float = Field(..., ge=0.0, le=1.0, description="Value of this subscore, 0.0 to 1.0")
+    value: float = Field(
+        ..., allow_inf_nan=False, description="Value of this subscore, usually 0.0 to 1.0"
+    )
+    content: str | None = Field(default=None, description="Why this subscore has its value")
     children: list[SubScore] | None = Field(
         default=None,
         description="Input subscores this node was combined from",
