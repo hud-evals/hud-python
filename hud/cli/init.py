@@ -12,7 +12,7 @@ import typer
 from packaging.version import Version
 
 from hud.cli import CliError, CLISettings
-from hud.utils.hud_console import HUDConsole
+from hud.cli.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
 
@@ -64,7 +64,7 @@ def init_command(
         if not dry_run and sys.stdin.isatty() and sys.stdout.isatty():
             preset = hud_console.select(
                 "Choose an example environment",
-                [{"name": label, "value": example} for example, label in EXAMPLES.items()],
+                {label: example for example, label in EXAMPLES.items()},
                 default=0,
                 spaced=True,
             )

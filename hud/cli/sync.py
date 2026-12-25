@@ -4,7 +4,7 @@ import csv
 import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID
 
 import typer
@@ -18,11 +18,11 @@ from hud.cli import (
     DirectoryState,
 )
 from hud.cli.deploy import RegistryEnvironment
+from hud.cli.hud_console import HUDConsole
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.cli.tasksets import diff, find_taskset, upload_taskset
 from hud.eval.taskset import Taskset, hud_rows
 from hud.utils.exceptions import HudRequestError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import Page, PlatformClient
 
 if TYPE_CHECKING:
@@ -306,20 +306,14 @@ def sync_env_command(
                 )
         if not envs:
             raise CliError("not_found", "No environments found. Deploy one with 'hud deploy'.")
-        selected = cast(
-            "RegistryEnvironment",
-            hud_console.select(
-                "Select an environment",
-                [
-                    {
-                        "name": f"{env.name} ({env.id})"
-                        + (" (currently linked)" if env.id == link.registry_id else ""),
-                        "value": env,
-                    }
-                    for env in envs
-                ],
-                default=0,
-            ),
+        selected = hud_console.select(
+            "Select an environment",
+            {
+                f"{env.name} ({env.id})"
+                + (" (currently linked)" if env.id == link.registry_id else ""): env
+                for env in envs
+            },
+            default=0,
         )
     else:
         selected = RegistryEnvironment.resolve(platform, name)

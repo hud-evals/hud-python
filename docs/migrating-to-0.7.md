@@ -162,7 +162,6 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `client.start_task(...)`, `client.grade(payload)` | `client.setup(task_id, args)`, `client.grade(task_id, args, rollouts)` |
 | `DockerBindMount(source, target, False)` | `DockerBindMount(source, target, read_only=False)` |
 | `hud.settings.settings` | `PlatformClient.from_settings()` from `hud.utils.platform` |
-| `HUDConsole` flags by position, such as `console.info("done", False)` | By name: `console.info("done", stderr=False)` |
 
 ## Import paths
 
@@ -180,6 +179,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `Peer` | `hud.environment` | `hud.environment.egress` |
 | `DEFAULT_SYSTEM_MOUNTS`, `MountKind` | `hud.environment` | `hud.environment.workspace` |
 | `SyncPlan` | `hud`, `hud.eval`, `hud.eval.sync` | `hud.cli.tasksets` |
+| `HUDConsole` | `hud.utils.hud_console` | `hud.cli.hud_console`; flags go by name, `console.info("done", stderr=False)`, `select` takes a dictionary of labels to values, and `debug`, `logger=` and the shared `hud_console` are removed |
 
 ## Python
 
