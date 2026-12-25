@@ -102,8 +102,16 @@ class Result:
 
 
 class Hud:
-    def __init__(self, cwd: Path, *, python: Path | None = None, columns: int = 120) -> None:
+    def __init__(
+        self,
+        cwd: Path,
+        *,
+        python: Path | None = None,
+        module: str = "hud.cli",
+        columns: int = 120,
+    ) -> None:
         self.cwd = cwd
+        self.module = module
         self.python = str(python) if python is not None else sys.executable
         self.columns = columns
         cwd.mkdir(parents=True, exist_ok=True)
@@ -117,7 +125,7 @@ class Hud:
         timeout: float = 120,
     ) -> Result:
         completed = subprocess.run(
-            [self.python, "-m", "hud.cli", *args],
+            [self.python, "-m", self.module, *args],
             cwd=cwd or self.cwd,
             env=self._env(env),
             input=input,
@@ -132,7 +140,7 @@ class Hud:
         self, *args: str, cwd: Path | None = None, env: dict[str, str] | None = None
     ) -> subprocess.Popen[str]:
         return subprocess.Popen(
-            [self.python, "-m", "hud.cli", *args],
+            [self.python, "-m", self.module, *args],
             cwd=cwd or self.cwd,
             env=self._env(env),
             stdin=subprocess.DEVNULL,

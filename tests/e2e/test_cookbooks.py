@@ -9,14 +9,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.conftest import ROOT, steps
+from tests.conftest import ROOT, Hud, steps
 
 from .lifecycle import assert_clean_lifecycle, evaluated, scripted
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.conftest import Hud, HudEnv
+    from tests.conftest import HudEnv
     from tests.fixtures.models import Models
     from tests.fixtures.services import FakeServices
 
@@ -119,12 +119,12 @@ def test_a_cookbook_module_imports(path: Path) -> None:
 )
 @pytest.mark.parametrize(("cookbook", "source"), LOCAL_RUNS, ids=[run[0] for run in LOCAL_RUNS])
 def test_a_cookbook_completes_its_local_run(
-    cookbook: str, source: str, models: Models, services: FakeServices, hud_env: HudEnv, hud: Hud
+    cookbook: str, source: str, models: Models, services: FakeServices, hud_env: HudEnv
 ) -> None:
     hud_env.set(HUD_API_KEY="k")
     models.respond(scripted)
 
-    result = hud("eval", source, "claude", "-y", "--json", cwd=COOKBOOKS / cookbook)
+    result = Hud(COOKBOOKS / cookbook, module="hud.eval")(source, "claude", "--json")
 
     run = evaluated(result)
     assert_clean_lifecycle(steps(run["trace_id"]))

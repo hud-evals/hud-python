@@ -42,8 +42,6 @@ test/
 .ck/
 
 .hud/
-.hud_eval.toml
-!environments/*/.hud_eval.toml
 
 docs/internal
 

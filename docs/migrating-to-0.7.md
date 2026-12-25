@@ -54,6 +54,7 @@ a workspace needs an agent of your own.
 | `checkpoint_name` in an agent's config | `model` |
 | A setting a built-in agent does not have is ignored | It is refused by name, in a task's `agent_config` too |
 | `system_prompt="..."` replaces Claude Code's own prompt | It is added to it; `SystemPrompt(text="...", replace=True)` replaces it |
+| `AgentType.config_cls` | `AgentType.cls.config_cls` |
 | `build_model_client`, `build_gateway_client(provider)` | `build_gateway_client()` |
 | The `bedrock` extra, `GEMINI_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Removed with the agents that read them |
 
@@ -191,8 +192,8 @@ A run that was never graded is no longer reported as a run that scored 0.
 
 Only the `hud` command reads the current directory's `.env` and `~/.hud/.env`, where `hud set` saves,
 and it takes only the names that start with `HUD_`.
-A script that imports `hud` reads the process environment alone, so without `HUD_API_KEY` there it
-runs signed out. Export the variables, or start with
+A script that imports `hud`, and `python -m hud.eval`, read the process environment alone, so without
+`HUD_API_KEY` there they run signed out. Export the variables, or start with
 `uv run --env-file .env`.
 
 | 0.6 | 0.7 |
@@ -215,15 +216,36 @@ need their value: `isinstance(block, ContentBlock.__value__)`.
 
 ## Command line
 
+`hud eval` starts runs only on the HUD platform. A command in the library runs them on your machine:
+
+```bash
+# 0.6
+hud eval tasks.py claude
+
+# 0.7
+python -m hud.eval tasks.py claude                # on this machine
+hud eval tasks.py claude --runtime hosted         # on the platform
+```
+
+`hud eval` refuses a tasks file without `--runtime hosted`, so an old command never starts a paid run.
+A platform taskset still runs hosted by default.
+
 | 0.6 | 0.7 |
 |---|---|
-| `hud eval --remote` | `--runtime hosted` |
+| `hud eval --runtime local`, `docker`, `modal`, `hud` or a `tcp://` url | `python -m hud.eval` with the same `--runtime`; `local` is the default. It takes a file, so export a platform taskset first with `hud sync tasks <name> --export tasks.json` |
+| `hud eval` with no source picks a JSON file | Name the source; `python -m hud.eval claude` runs the current directory |
+| `hud eval --remote` | `hud eval --runtime hosted` |
 | `hud eval --full` | `--all` |
 | `hud eval --group-size` | `--group` |
-| `.hud_eval.toml` | `hud eval` flags and `--config key=<json>` |
+| `hud eval --verbose` shows the agent's log, `--very-verbose` more of it | `--verbose` shows everything `hud` logs |
+| `hud eval --yes`, `--dry-run` on a local run | `python -m hud.eval` asks nothing; `hud eval <source> --runtime hosted --all --dry-run` lists the rows |
+| `hud eval` prints each run's prompt and answer | It prints each run's task and reward; `hud trace get <id>` prints the rest |
+| `--model` wins over a model name given as the agent, and the last `--config` value for a key wins | Two different values are refused; the same one twice is fine |
+| `--task-ids` leaves out an id that matches no task | The command is refused, and the error names the id |
+| `.hud_eval.toml` | Flags and `--config key=<json>` |
 | `hud init --preset`, `-p` | `--template`, `-t` |
-| `hud task list` | `hud eval <source> --all --dry-run` |
-| `hud task start`, `hud task grade` | `hud eval <source> --runtime tcp://host:port` |
+| `hud task list` | `hud eval <source> --runtime hosted --all --dry-run` |
+| `hud task start`, `hud task grade` | `hud serve`, then `python -m hud.eval <source> <agent> --runtime tcp://host:port` |
 | `hud jobs <id>`, `hud trace <id>` | `hud jobs get <id>`, `hud trace get <id>` |
 | `hud jobs`, `hud qa`, `hud sync` on their own | `hud jobs list`, `hud qa list`, `hud sync tasks` |
 | `hud project create -C <dir>`, `hud project use -C <dir>` | `hud project -C <dir> create`, `hud project -C <dir> use` |

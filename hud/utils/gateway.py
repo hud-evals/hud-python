@@ -91,5 +91,5 @@ def resolve_gateway_model(model: str, platform: PlatformClient | None = None) ->
         if name.lower() == model.lower():
             return entry
     near = difflib.get_close_matches(model, [name for name, _ in names], n=3, cutoff=0.5)
-    hint = f" Did you mean: {', '.join(near)}?" if near else " Run `hud models` to list them."
+    hint = f" Did you mean: {', '.join(near)}?" if near else " Run `hud models list` to list them."
     raise ValueError(f"Model {model!r} not found in the HUD gateway registry.{hint}")

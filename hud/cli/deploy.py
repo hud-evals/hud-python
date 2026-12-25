@@ -30,13 +30,13 @@ from hud.cli import (
     DirectoryLink,
     DirectoryState,
     Result,
-    parse_key_value,
 )
 from hud.cli.hud_console import HUDConsole
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.eval.platform_row import stored_config
 from hud.runtimes.compose import with_paths
 from hud.types.runtime import RuntimeConfig
+from hud.utils.arguments import key_values
 from hud.utils.exceptions import HudRequestError
 from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import Page, PlatformClient
@@ -339,12 +339,7 @@ def deploy_command(
         )
         if not resolved_runtime_config:
             raise ValueError("--runtime-config must set at least one field.")
-    parsed_build_args: dict[str, str] = {}
-    for flag in build_args or []:
-        parsed = parse_key_value(flag)
-        if parsed is None:
-            raise ValueError(f"Invalid --build-arg format: {flag} (expected KEY=VALUE)")
-        parsed_build_args[parsed[0]] = parsed[1]
+    parsed_build_args = dict(key_values(build_args or [], option="--build-arg"))
 
     hud_console.info(f"Environment name: {name}")
     if env_file:
@@ -371,11 +366,7 @@ def deploy_command(
             for key, value in dotenv_values(env_file_path, interpolate=False).items()
             if value is not None
         }
-    for flag in env or []:
-        parsed = parse_key_value(flag)
-        if parsed is None:
-            raise ValueError(f"Invalid --env format: {flag} (expected KEY=VALUE)")
-        env_vars[parsed[0]] = parsed[1]
+    env_vars.update(key_values(env or [], option="--env"))
 
     build_secrets: dict[str, str] = {}
     for secret_spec in secrets or []:

@@ -21,7 +21,7 @@ condensed HUD-side walkthrough is
 | `env.py` | The environment: a workspace, one task, a grader |
 | `runtime.py` | `DaytonaRuntime`: the provider that places each rollout in a sandbox |
 | `bugs.py` | 24 deterministic bug variants (4/5/6 broken functions); no function calls another, so each bug fails only its own tests |
-| `tasks.py` | Task list for `hud eval` |
+| `tasks.py` | Task list for `python -m hud.eval` |
 | `pool.py` | Warm-pool helpers (create, wait until really full, drop) over Daytona's generated `WarmPoolsApi` client, since the `daytona` SDK has no warm pools; used by `bench/warmpool.py` |
 | `snapshot.py` | Content-addressed snapshot naming |
 | `bench/` | Repro receipts behind the guide's numbers |
@@ -29,20 +29,18 @@ condensed HUD-side walkthrough is
 ## Setup
 
 ```bash
-uv sync
-hud set HUD_API_KEY=...        # https://hud.ai/project/api-keys
+uv sync --upgrade-package hud
+export HUD_API_KEY=...         # https://hud.ai/project/api-keys
 export DAYTONA_API_KEY=...     # https://app.daytona.io
 ```
 
-`DAYTONA_API_KEY` has to be a real `export`: the Daytona SDK reads the process
-environment, not `~/.hud/.env`. `runtime.py` also accepts `DAYTONA_JWT_TOKEN`
-with `DAYTONA_ORGANIZATION_ID` in its place; the warm-pool scripts need
-`DAYTONA_API_KEY`.
+`runtime.py` also accepts `DAYTONA_JWT_TOKEN` with `DAYTONA_ORGANIZATION_ID` in
+place of `DAYTONA_API_KEY`; the warm-pool scripts need `DAYTONA_API_KEY`.
 
 ## Run
 
 ```bash
-hud eval tasks.py claude                                   # one local rollout, no Daytona
+uv run python -m hud.eval tasks.py claude                  # one local rollout, no Daytona
 PYTHONPATH=. uv run bench/baseline.py --max-concurrent 24  # every variant on Daytona
 PYTHONPATH=. uv run bench/reap.py --delete                 # clean up stray sandboxes
 ```
@@ -52,8 +50,8 @@ The agent is Claude Code: the local rollout needs `claude` on your `PATH`, and
 
 `DaytonaRuntime` builds the snapshot from `Dockerfile.hud` on first run and
 reuses it after. Daytona does not run the image's `CMD` and starts sessions in
-`~` rather than its `WORKDIR`, so the runtime starts `hud serve` itself, from
-`/app`. Size it with `resources=Resources(cpu=..., memory=...)`; a task
+`~` rather than its `WORKDIR`, so the runtime starts the environment's server
+itself, from `/app`. Size it with `resources=Resources(cpu=..., memory=...)`; a task
 that sets `runtime_config` is refused rather than run without it. Sandboxes
 auto-stop after 10 minutes without activity and are deleted when they stop; the
 runtime refreshes each one while its rollout runs, so a killed run cannot leave

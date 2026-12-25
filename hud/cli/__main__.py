@@ -15,7 +15,7 @@ import typer
 from dotenv import dotenv_values
 from packaging.version import parse as parse_version
 
-from hud.cli import CLI, CliError, CLISettings, Identity, parse_key_value, set_env_values
+from hud.cli import CLI, CLISettings, Identity, set_env_values
 from hud.cli.deploy import DEPLOY_HELP, deploy_command
 from hud.cli.eval import EVAL_HELP, eval_command
 from hud.cli.harbor import harbor_app
@@ -28,6 +28,7 @@ from hud.cli.qa import qa_app
 from hud.cli.serve import SERVE_HELP, serve_command
 from hud.cli.sync import sync_app
 from hud.cli.trace import trace_app
+from hud.utils.arguments import key_values
 from hud.utils.exceptions import HudDeprecationWarning
 from hud.utils.platform import PlatformClient
 from hud.utils.process import export_environment, inherit_environment
@@ -59,19 +60,7 @@ def set_command(
 ) -> dict[str, object]:
     hud_console = HUDConsole()
 
-    updates: dict[str, str] = {}
-    for item in assignments:
-        parsed = parse_key_value(item)
-        if parsed is None:
-            raise CliError(
-                error="usage",
-                message=f"Invalid assignment (expected KEY=VALUE): {item}",
-                input={"assignment": item},
-                suggestion="Pass one or more KEY=VALUE pairs.",
-            )
-        key, value = parsed
-        updates[key] = value
-
+    updates = dict(key_values(assignments, option="hud set"))
     result = {"path": str(set_env_values(updates)), "keys": list(updates)}
     hud_console.success("Saved credentials to user config")
     hud_console.info(f"Location: {result['path']}")
