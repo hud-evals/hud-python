@@ -29,10 +29,10 @@ from hud.cli.harbor_bundle import (
     TaskStatus,
     pack_bundle,
 )
+from hud.cli.hud_console import HUDConsole
 from hud.cli.project import Placement, Project
 from hud.cli.tasksets import TasksetRecord, find_taskset
 from hud.utils.exceptions import HudRequestError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import PlatformClient
 

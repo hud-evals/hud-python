@@ -32,12 +32,12 @@ from hud.cli import (
     Result,
     parse_key_value,
 )
+from hud.cli.hud_console import HUDConsole
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.eval.platform_row import stored_config
 from hud.runtimes.compose import with_paths
 from hud.types.runtime import RuntimeConfig
 from hud.utils.exceptions import HudRequestError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import Page, PlatformClient
 from hud.utils.process import inherit_environment, run_until_terminated

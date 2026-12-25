@@ -18,6 +18,7 @@ from hud.cli import (
     CLI,
     CliError,
 )
+from hud.cli.hud_console import HUDConsole
 from hud.telemetry import trace_dir
 from hud.telemetry.span import (
     PAYLOAD_ATTRIBUTE,
@@ -28,7 +29,6 @@ from hud.telemetry.span import (
 from hud.types.content import TextContent
 from hud.types.trace import Step, TaskStep, UserStep
 from hud.utils.exceptions import HudRequestError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:

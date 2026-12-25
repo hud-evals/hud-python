@@ -17,9 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from typer._click.exceptions import UsageError
 from typer.core import TyperCommand, TyperGroup
 
+from hud.cli.hud_console import HUDConsole
 from hud.settings import HudSettings
 from hud.utils.exceptions import HudAuthenticationError, HudRequestError, HudTimeoutError
-from hud.utils.hud_console import HUDConsole
 
 if TYPE_CHECKING:
     from hud.utils.platform import PlatformClient

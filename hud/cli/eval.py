@@ -15,6 +15,7 @@ from rich.table import Table
 
 from hud.agents import AgentType
 from hud.cli import CLI, CliError, Result, parse_key_value
+from hud.cli.hud_console import HUDConsole
 from hud.eval.taskset import Taskset, hud_rows
 from hud.runtimes.docker import DockerRuntime
 from hud.runtimes.hosted import HostedRuntime
@@ -26,7 +27,6 @@ from hud.types.content import TextContent
 from hud.types.runtime import Runtime
 from hud.types.trace import UserStep
 from hud.utils.gateway import list_gateway_models, resolve_gateway_model
-from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
 from hud.utils.process import run_until_terminated
 
@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from hud.environment.task import HudTask
     from hud.eval.job import Job
     from hud.types.runtime import Provider
-    from hud.utils.gateway import GatewayModelInfo
 
 hud_console = HUDConsole()
 
@@ -83,10 +82,8 @@ def _load(source: str, task_ids: list[str] | None, *, every: bool) -> Taskset:
 
 
 def _pick_agent(model: str | None) -> tuple[AgentType, dict[str, Any]]:
-    agent_type = AgentType(
-        hud_console.select(
-            "Select an agent:", choices=[agent.value for agent in _RUNNABLE_AGENTS], default=0
-        )
+    agent_type = hud_console.select(
+        "Select an agent:", {agent.value: agent for agent in _RUNNABLE_AGENTS}, default=0
     )
     if model is not None or not agent_type.calls_model:
         return agent_type, {}
@@ -110,11 +107,10 @@ def _pick_agent(model: str | None) -> tuple[AgentType, dict[str, Any]]:
     )
     if not models:
         raise ValueError(f"The model catalog has no {agent_type.value} models.")
-    choices: list[str | dict[str, Any]] = [
-        {"name": f"{m.name or m.model_name} ({m.model_name})", "value": m} for m in models
-    ]
-    picked = cast(
-        "GatewayModelInfo", hud_console.select("Select a model:", choices=choices, default=0)
+    picked = hud_console.select(
+        "Select a model:",
+        {f"{entry.name or entry.model_name} ({entry.model_name})": entry for entry in models},
+        default=0,
     )
     return agent_type, {
         "model": picked.model_name,
@@ -304,8 +300,11 @@ def eval_command(
         )
         if not names:
             raise FileNotFoundError("No task JSON or JSONL files found in current directory")
-        chosen = names[0] if len(names) == 1 else hud_console.select("Select a tasks file", names)
-        source = str(chosen)
+        source = (
+            names[0]
+            if len(names) == 1
+            else hud_console.select("Select a tasks file", {name: name for name in names})
+        )
         hud_console.success(f"Selected: {source}")
     if runtime is None:
         runtime = Placement.LOCAL if Path(source).exists() else Placement.HOSTED

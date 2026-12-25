@@ -16,8 +16,8 @@ from hud.cli import (
     DirectoryLink,
     DirectoryState,
 )
+from hud.cli.hud_console import HUDConsole
 from hud.utils.exceptions import HudRequestError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import Page, PlatformClient
 

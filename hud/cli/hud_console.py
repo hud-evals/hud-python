@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import logging
 import traceback
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
 from rich.console import Console
@@ -10,6 +9,9 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Confirm, IntPrompt
 from rich.table import Table
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 GOLD = "rgb(192,150,12)"
 RED = "rgb(205,92,92)"
@@ -27,10 +29,9 @@ class Symbols:
 class HUDConsole:
     sym = Symbols
 
-    def __init__(self, logger: logging.Logger | None = None) -> None:
+    def __init__(self) -> None:
         self._stdout_console = Console(stderr=False)
         self._stderr_console = Console(stderr=True)
-        self._logger = logger or logging.getLogger()
 
     def header(self, title: str, icon: str = "🚀", *, stderr: bool = True) -> None:
         console = self._stderr_console if stderr else self._stdout_console
@@ -150,45 +151,32 @@ class HUDConsole:
     def console(self) -> Console:
         return self._stderr_console
 
-    def debug(self, message: str, *, stderr: bool = True) -> None:
-        """Print a debug message only if DEBUG logging is enabled."""
-        if self._logger.isEnabledFor(logging.DEBUG):
-            self.dim_info(message, "", stderr=stderr)
-
-    def select(
+    def select[T](
         self,
         message: str,
-        choices: list[str | dict[str, Any]] | list[str],
+        choices: Mapping[str, T],
         default: int | None = None,
         *,
         spaced: bool = False,
-    ) -> str:
-        """Print ``choices`` numbered and return the value of the one whose number is read."""
-        options: list[tuple[str, Any]] = []
-        for choice in choices:
-            if isinstance(choice, dict):
-                name = choice.get("name", str(choice.get("value", "")))
-                options.append((name, choice.get("value", name)))
-            else:
-                options.append((choice, choice))
-
+    ) -> T:
+        """Print the labels in ``choices`` numbered and return what the one picked maps to."""
         console = self._stderr_console
         console.print(f"[bold]{escape(message)}[/bold]")
-        for number, (name, _) in enumerate(options, start=1):
+        for number, label in enumerate(choices, start=1):
             if spaced and number > 1:
                 console.print()
-            console.print(f"  [{GOLD}]{number}[/{GOLD}] {escape(name)}")
+            console.print(f"  [{GOLD}]{number}[/{GOLD}] {escape(label)}")
         prompt = IntPrompt(
             "Number",
             console=console,
-            choices=[str(number) for number in range(1, len(options) + 1)],
+            choices=[str(number) for number in range(1, len(choices) + 1)],
             show_choices=False,
         )
         try:
             number = prompt() if default is None else prompt(default=default + 1)
         except (KeyboardInterrupt, EOFError):
             raise typer.Exit(1) from None
-        return options[number - 1][1]
+        return list(choices.values())[number - 1]
 
     def confirm(self, message: str, *, default: bool = True) -> bool:
         """Prompt for a yes/no confirmation; Ctrl+C / EOF answers no."""
@@ -196,6 +184,3 @@ class HUDConsole:
             return Confirm.ask(message, console=self._stderr_console, default=default)
         except (KeyboardInterrupt, EOFError):
             return False
-
-
-hud_console = HUDConsole()

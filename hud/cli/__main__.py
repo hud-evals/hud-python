@@ -19,6 +19,7 @@ from hud.cli import CLI, CliError, CLISettings, Identity, parse_key_value, set_e
 from hud.cli.deploy import DEPLOY_HELP, deploy_command
 from hud.cli.eval import EVAL_HELP, eval_command
 from hud.cli.harbor import harbor_app
+from hud.cli.hud_console import HUDConsole
 from hud.cli.init import INIT_HELP, init_command
 from hud.cli.jobs import jobs_app
 from hud.cli.models import models_app
@@ -28,7 +29,6 @@ from hud.cli.serve import SERVE_HELP, serve_command
 from hud.cli.sync import sync_app
 from hud.cli.trace import trace_app
 from hud.utils.exceptions import HudDeprecationWarning
-from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
 from hud.version import __version__
 
