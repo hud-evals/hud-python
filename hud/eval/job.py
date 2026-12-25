@@ -6,7 +6,7 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from hud.telemetry import is_reporting
 from hud.telemetry.context import parent_trace, set_trace_context
@@ -71,8 +71,8 @@ async def job_enter(job_id: str, *, name: str, group: int, taskset_id: str | Non
 @contextlib.asynccontextmanager
 async def reporting(trace: Trace, *, model: str | None) -> AsyncGenerator[None]:
     """Run ``trace`` in its own trace context, reporting its start and its end to the platform."""
-    assert trace.trace_id is not None
-    parent = parent_trace(trace.trace_id)
+    trace_id = cast("str", trace.trace_id)
+    parent = parent_trace(trace_id)
     parent_trace_id = parent.hex if parent is not None else None
     identity: dict[str, JsonValue] = {
         "job_id": trace.job_id,
@@ -82,7 +82,7 @@ async def reporting(trace: Trace, *, model: str | None) -> AsyncGenerator[None]:
         "parent_trace_id": parent_trace_id,
     }
     started_at = datetime.now(UTC)
-    with set_trace_context(trace.trace_id, parent_trace_id=parent_trace_id):
+    with set_trace_context(trace_id, parent_trace_id=parent_trace_id):
         if is_reporting():
             await _report(f"/trace/{trace.trace_id}/enter", identity)
         try:
@@ -98,7 +98,6 @@ async def reporting(trace: Trace, *, model: str | None) -> AsyncGenerator[None]:
 async def _report_end(
     trace: Trace, identity: dict[str, JsonValue], started_at: AwareDatetime
 ) -> None:
-    assert trace.trace_id is not None
     error = trace.error if trace.is_error else None
     outcome: dict[str, JsonValue] = {
         "status": trace.status or "completed",
@@ -114,7 +113,7 @@ async def _report_end(
         started_at=started_at,
         error=error,
     )
-    export(trace.trace_id, root)
+    export(cast("str", trace.trace_id), root)
     if is_reporting():
         await _report(f"/trace/{trace.trace_id}/exit", outcome)
 

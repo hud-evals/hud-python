@@ -5,7 +5,7 @@ import shutil
 import sys
 import tarfile
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any, cast
 
 import httpx2
 import typer
@@ -137,8 +137,7 @@ def init_command(
                         destination.mkdir(parents=True, exist_ok=True)
                     elif member.isfile():
                         destination.parent.mkdir(parents=True, exist_ok=True)
-                        source_file = archive.extractfile(member)
-                        assert source_file is not None
+                        source_file = cast("IO[bytes]", archive.extractfile(member))
                         destination.write_bytes(source_file.read())
                         if member.mode & 0o111:
                             destination.chmod(destination.stat().st_mode | (member.mode & 0o111))

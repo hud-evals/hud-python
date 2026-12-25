@@ -20,7 +20,7 @@ import urllib.parse
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, cast
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -393,14 +393,12 @@ class _Proxy(BaseHTTPRequestHandler):
                 if key.lower() not in _HOP_BY_HOP and key.lower() != "content-length"
             ]
             length = response.getheader("Content-Length")
-            framed = length is not None and length.strip().isdigit()
             _field("Reason", response.reason or "")
             response_started = True
             self.send_response(response.status, response.reason)
             for key, value in relayed:
                 self.send_header(key, value)
-            if framed:
-                assert length is not None
+            if length is not None and length.strip().isdigit():
                 self.send_header("Content-Length", length.strip())
             else:
                 self.send_header("Connection", "close")
@@ -454,9 +452,8 @@ class _Severable(socketserver.TCPServer):
         return request, address
 
     def shutdown_request(self, request: socket.socket | tuple[bytes, socket.socket]) -> None:
-        assert isinstance(request, socket.socket)
         with self._open_lock:
-            self._open.discard(request)
+            self._open.discard(cast("socket.socket", request))
             super().shutdown_request(request)
 
     def server_close(self) -> None:
@@ -589,14 +586,12 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
                 if key.casefold() not in _HOP_BY_HOP and key.casefold() != "content-length"
             ]
             length = response.getheader("Content-Length")
-            framed = length is not None and length.strip().isdigit()
             _field("Reason", response.reason or "")
             response_started = True
             self.send_response(response.status, response.reason)
             for key, value in relayed:
                 self.send_header(key, value)
-            if framed:
-                assert length is not None
+            if length is not None and length.strip().isdigit():
                 self.send_header("Content-Length", length.strip())
             else:
                 self.send_header("Connection", "close")

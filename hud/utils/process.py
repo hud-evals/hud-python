@@ -383,8 +383,7 @@ def run_until_terminated(main: Coroutine[Any, Any, T]) -> T:
     terminated = False
 
     async def run() -> T:
-        task = asyncio.current_task()
-        assert task is not None
+        task = cast("asyncio.Task[T]", asyncio.current_task())
         loop = asyncio.get_running_loop()
 
         def terminate() -> None:

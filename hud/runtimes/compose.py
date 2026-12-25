@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 import yaml
 from dotenv import dotenv_values
@@ -313,8 +313,7 @@ def stage(
     archive: bool = False,
 ) -> Generator[Path]:
     """The files that launch ``config``'s project; ``archive`` adds it as ``project.tar.gz``."""
-    project = config.compose
-    assert project is not None
+    project = cast("ComposeProject", config.compose)
     compose = local_compose(project)
     document = load_compose(compose)
     port_service = document.network_owner("main")

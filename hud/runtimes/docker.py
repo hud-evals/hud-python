@@ -10,7 +10,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from hud.types.runtime import (
@@ -100,13 +100,13 @@ async def _wait_serving(container: str, name: str, seconds: float) -> None:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    assert logs.stdout is not None
+    logs_stdout = cast("asyncio.StreamReader", logs.stdout)
     tail: deque[str] = deque(maxlen=40)
     try:
         async with asyncio.timeout(seconds):
             while True:
                 try:
-                    line = await logs.stdout.readline()
+                    line = await logs_stdout.readline()
                 except ValueError:
                     # Longer than the reader's limit, so not the announcement.
                     continue
@@ -133,11 +133,11 @@ async def _docker_output(*args: str) -> AsyncGenerator[None]:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    assert process.stdout is not None
-    assert process.stderr is not None
+    stdout = cast("asyncio.StreamReader", process.stdout)
+    stderr = cast("asyncio.StreamReader", process.stderr)
     tasks = (
-        asyncio.create_task(stream_output(process.stdout, sys.stdout)),
-        asyncio.create_task(stream_output(process.stderr, sys.stderr)),
+        asyncio.create_task(stream_output(stdout, sys.stdout)),
+        asyncio.create_task(stream_output(stderr, sys.stderr)),
     )
     try:
         yield

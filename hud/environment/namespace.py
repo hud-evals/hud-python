@@ -13,7 +13,7 @@ import struct
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import asyncssh
 
@@ -159,8 +159,8 @@ async def start_holder(
             await asyncio.to_thread(os.write, block_write, b"\n")
             os.close(block_write)
             block_write = -1
-        assert holder.stdout is not None
-        if await asyncio.wait_for(holder.stdout.readline(), 30.0) != b"ready\n":
+        holder_stdout = cast("asyncio.StreamReader", holder.stdout)
+        if await asyncio.wait_for(holder_stdout.readline(), 30.0) != b"ready\n":
             raise RuntimeError(await _holder_error(holder))
         return holder, pid
     except BaseException as exc:
@@ -277,12 +277,17 @@ class NamespaceProcess:
             result = await self._process.wait(timeout=max_wait)
         except asyncssh.TimeoutError as exc:
             await self.terminate()
-            stdout, stderr = exc.stdout or b"", exc.stderr or b""
-            assert isinstance(stdout, bytes) and isinstance(stderr, bytes)
-            return ProcessResult(exc.returncode, stdout, stderr, True)
-        stdout, stderr = result.stdout or b"", result.stderr or b""
-        assert isinstance(stdout, bytes) and isinstance(stderr, bytes)
-        return ProcessResult(result.returncode, stdout, stderr)
+            return ProcessResult(
+                exc.returncode,
+                cast("bytes", exc.stdout or b""),
+                cast("bytes", exc.stderr or b""),
+                timed_out=True,
+            )
+        return ProcessResult(
+            result.returncode,
+            cast("bytes", result.stdout or b""),
+            cast("bytes", result.stderr or b""),
+        )
 
     async def resize(self, width: int, height: int, pixwidth: int, pixheight: int) -> None:
         self._process.change_terminal_size(width, height, pixwidth, pixheight)
@@ -411,8 +416,7 @@ class NamespaceHostClient:
             connection.close()
             await connection.wait_closed()
         if result.returncode != 0:
-            stderr = result.stderr or b""
-            assert isinstance(stderr, bytes)
+            stderr = cast("bytes", result.stderr or b"")
             detail = stderr.decode("utf-8", "replace").strip()
             raise RuntimeError(detail or "failed to terminate workspace sessions")
 
@@ -689,8 +693,8 @@ class _NamespaceHost:
                 os.close(stderr_write)
                 stderr_write = -1
 
-                assert process.process.stdin is not None
-                stdin_task = asyncio.create_task(_relay_stdin(channel.stdin, process.process.stdin))
+                stdin = cast("asyncio.StreamWriter", process.process.stdin)
+                stdin_task = asyncio.create_task(_relay_stdin(channel.stdin, stdin))
                 outputs = [
                     ProcessOutput(stdout_read),
                     ProcessOutput(stderr_read),
@@ -722,7 +726,6 @@ class _NamespaceHost:
                 ):
                     if descriptor != -1:
                         os.close(descriptor)
-        assert process is not None
         if request["session_owned"]:
             self.sessions.append(process)
         wait_task = asyncio.create_task(process.wait())

@@ -98,6 +98,7 @@ target-version = "py311"
 line-length = 100
 lint.select = [
     "BLE001",
+    "PGH004",
     "PLW0603",
     "TID251",
     "I",
@@ -127,10 +128,6 @@ lint.select = [
 ]
 lint.ignore = [
     "ANN401",
-    "W293",
-    "S101",
-    "S603",
-    "E731",
 ]
 
 [tool.ruff.lint.extend-per-file-ignores]

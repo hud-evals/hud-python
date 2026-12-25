@@ -77,8 +77,7 @@ class _Report(
 @dataclass(frozen=True)
 class _Target:
     name: str
-    id: str | None
-    placement: Placement | None = None
+    destination: str | Placement
 
 
 @harbor_app.command(
@@ -160,8 +159,13 @@ def import_command(
                     "runs link to tasks imported earlier."
                 ),
             )
+        existing_id = target.destination if isinstance(target.destination, str) else None
         plan = {
-            "taskset": {"id": target.id, "name": target.name, "created": target.id is None},
+            "taskset": {
+                "id": existing_id,
+                "name": target.name,
+                "created": existing_id is None,
+            },
             "bundle": {"filename": bundle.name, "files": file_count, "size_bytes": size},
         }
         _print_plan(target, bundle, file_count, size)
@@ -170,17 +174,19 @@ def import_command(
             return {**plan, "dry_run": True}
 
         CLI.confirm_or_abort("Start the import?", yes=yes, default=False)
-        if target.id is None:
-            target = _create_taskset(platform, target)
-            plan["taskset"]["id"] = target.id
-            hud_console.success(f"Created taskset {target.name}")
-        assert target.id is not None
+        if isinstance(target.destination, str):
+            taskset_id = target.destination
+        else:
+            created = _create_taskset(platform, target.name, target.destination)
+            taskset_id = str(created.id)
+            plan["taskset"]["id"] = taskset_id
+            hud_console.success(f"Created taskset {created.name}")
         if link_target:
-            state.update(DirectoryLink(taskset_id=uuid.UUID(target.id)))
+            state.update(DirectoryLink(taskset_id=uuid.UUID(taskset_id)))
         file_id = _upload(platform, bundle)
 
     imported = imports.start_import(
-        platform, format=IMPORT_FORMAT, file_id=file_id, taskset_id=target.id
+        platform, format=IMPORT_FORMAT, file_id=file_id, taskset_id=taskset_id
     )
     hud_console.success(f"Started import {imported.id}")
     if not wait:
@@ -372,7 +378,7 @@ def _resolve_target(
             )
         placement = Placement.resolve(platform, link, flag=project)
         placement.require_writable()
-        return _Target(name=ref, id=None, placement=placement)
+        return _Target(name=ref, destination=placement)
 
     if not record.can_edit:
         raise CliError(
@@ -387,26 +393,24 @@ def _resolve_target(
             "taskset this command creates.",
             input={"taskset": given, "project": project},
         )
-    return _Target(name=record.name, id=str(record.id))
+    return _Target(name=record.name, destination=str(record.id))
 
 
 def _print_plan(target: _Target, bundle: Path, file_count: int | None, size: int) -> None:
-    if target.placement is not None:
-        taskset = f"{target.name} (new, in {target.placement.label})"
+    if isinstance(target.destination, str):
+        taskset = f"{target.name} ({target.destination})"
     else:
-        taskset = f"{target.name} ({target.id})"
+        taskset = f"{target.name} (new, in {target.destination.label})"
     contents = f"{file_count} files, {decimal(size)}" if file_count is not None else decimal(size)
     hud_console.key_value_table({"Taskset": taskset, "Bundle": f"{bundle.name} ({contents})"})
 
 
-def _create_taskset(platform: PlatformClient, target: _Target) -> _Target:
-    assert target.placement is not None
-    record = platform.post(
+def _create_taskset(platform: PlatformClient, name: str, placement: Placement) -> TasksetRecord:
+    return platform.post(
         "/tasksets",
         TasksetRecord,
-        json={"name": target.name, "project_id": target.placement.project_id},
+        json={"name": name, "project_id": placement.project_id},
     )
-    return _Target(name=record.name, id=str(record.id))
 
 
 def _upload(platform: PlatformClient, bundle: Path) -> str:

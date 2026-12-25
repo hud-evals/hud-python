@@ -47,7 +47,8 @@ def _continue_as_child() -> None:
 
 
 def main() -> None:
-    assert sys.platform == "linux"
+    if sys.platform != "linux":
+        raise RuntimeError("entering a sandbox requires Linux")
     separator = sys.argv.index("--")
     options, argv = sys.argv[1:separator], sys.argv[separator + 1 :]
     libc = ctypes.CDLL(None, use_errno=True)

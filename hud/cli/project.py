@@ -204,10 +204,8 @@ def use_command(
     platform = PlatformClient.from_settings()
     state = DirectoryState(AuthScope.resolve(platform), ctx.meta["hud_project_directory"] or ".")
     state.load()
-    placement = Placement(Project.resolve(platform, ref), "--project")
-    placement.require_writable()
-    project = placement.project
-    assert project is not None
+    project = Project.resolve(platform, ref)
+    Placement(project, "--project").require_writable()
     if not dry_run:
         state.update(DirectoryLink(project_id=project.id))
     HUDConsole().success(

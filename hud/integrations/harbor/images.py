@@ -32,7 +32,7 @@ def docker(*args: str, timeout: float | None = None) -> str:
     if executable is None:
         raise RuntimeError("Harbor adaptation requires Docker to resolve authored images")
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603
             [executable, *args],
             check=False,
             capture_output=True,

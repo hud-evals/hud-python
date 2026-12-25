@@ -414,17 +414,15 @@ def _inspect_task(task_dir: Path) -> tuple[HarborTask | None, tuple[AdaptFinding
     if findings:
         return None, tuple(findings)
 
-    assert compose is not None
-    assert base_image is not None
     return (
         HarborTask(
             path=task_dir,
             config=config,
             instruction=instruction.read_text("utf-8"),
             environment_hash=environment_hash,
-            compose=compose,
+            compose=cast("HarborCompose", compose),
             dockerfile=dockerfile,
-            base_image=base_image,
+            base_image=cast("str", base_image),
             resources=resources,
         ),
         (),

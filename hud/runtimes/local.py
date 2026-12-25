@@ -90,10 +90,8 @@ class SubprocessRuntime:
             stderr=asyncio.subprocess.PIPE,
             cwd=self.source if self.source.is_dir() else self.source.parent,
         )
-        output = proc.stdout
-        error = proc.stderr
-        assert output is not None
-        assert error is not None
+        output = cast("asyncio.StreamReader", proc.stdout)
+        error = cast("asyncio.StreamReader", proc.stderr)
         output_tail: deque[str] = deque(maxlen=50)
         error_tail: deque[str] = deque(maxlen=50)
         stdout_drain: asyncio.Task[None] | None = None

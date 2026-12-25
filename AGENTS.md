@@ -96,8 +96,8 @@ Before calling a change done, check its diff:
 
 - Type public APIs and cross-module contracts with Pydantic models or typed
   structures, not ad-hoc dictionaries. Keep `Any` to genuinely dynamic
-  payloads such as provider JSON. `cast(...)` and `assert` are fine for real
-  narrowing; broad `# type: ignore` is not.
+  payloads such as provider JSON. `cast(...)` is fine for real narrowing in
+  `hud`, where ruff refuses `assert`; broad `# type: ignore` is not.
 - Imports at the top of the module, except an existing lazy
   optional-dependency pattern or a documented import cycle. Use
   `TYPE_CHECKING` for type-only imports that would add runtime cost or cycles.

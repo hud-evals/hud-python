@@ -13,7 +13,7 @@ import socket
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from hud.capabilities import MCP
 from hud.environment.egress import ANY_HOST
@@ -660,9 +660,8 @@ async def grade_separate(
     session: Path,
     answer: str,
 ) -> Grade:
-    assert CONFIG.verifier_root is not None
     async with verifier_lock:
-        verifier_root = Path(CONFIG.verifier_root)
+        verifier_root = Path(cast("str", CONFIG.verifier_root))
         test_script = verifier_root / "tests/test.sh"
         test_mode = (await asyncio.to_thread(test_script.stat)).st_mode
         await asyncio.to_thread(test_script.chmod, test_mode | 0o111)
