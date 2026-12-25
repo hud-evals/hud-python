@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from hud import Agent, Environment
 from hud.agents import AgentType, ClaudeCLIAgent, CodexCLIAgent, PiAgent
-from hud.agents.types import AgentStep, CLIConfig, PiConfig, ToolStep
+from hud.agents.types import AgentStep, CLIConfig, PiConfig, ToolStep, Usage
 from hud.capabilities import MCP, RFB, SSH
 from hud.environment.egress import ANY_HOST
 from hud.environment.workspace import usable_bwrap
@@ -112,14 +112,14 @@ async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_li
     assert (trace.status, exited) == ("timeout", True)
 
 
-WRITE = clis.claude_assistant(
+WRITE = clis.claude_response(
     {"type": "text", "text": "editing"},
     {"type": "tool_use", "id": "tool-1", "name": "Write", "input": {"file_path": "a.txt"}},
     stop="tool_use",
 )
 
 
-DONE = clis.claude_assistant({"type": "text", "text": "done"})
+DONE = clis.claude_response({"type": "text", "text": "done"})
 
 
 @pytest.mark.parametrize(
@@ -128,9 +128,10 @@ DONE = clis.claude_assistant({"type": "text", "text": "done"})
         ("", "boom", 1, "error", None, "boom"),
         (clis.answer("claude", "done"), "transport failed", 1, "error", "done", "transport failed"),
         (clis.answer("claude", "done"), "", 1, "completed", "done", None),
-        (clis.jsonl(DONE), "", 0, "error", "done", "claude CLI exited without a result event"),
+        (clis.jsonl(*DONE), "", 0, "error", "done", "claude CLI exited without a result event"),
+        (clis.jsonl(*DONE[:2]), "boom", 1, "error", "done", "boom"),
         (
-            clis.jsonl(DONE, clis.claude_result("rate limited upstream", is_error=True)),
+            clis.jsonl(*DONE, clis.claude_result("rate limited upstream", is_error=True)),
             "",
             0,
             "error",
@@ -138,7 +139,7 @@ DONE = clis.claude_assistant({"type": "text", "text": "done"})
             "rate limited upstream",
         ),
         (
-            clis.jsonl(WRITE, clis.claude_result()),
+            clis.jsonl(*WRITE, clis.claude_result()),
             "",
             0,
             "error",
@@ -151,6 +152,7 @@ DONE = clis.claude_assistant({"type": "text", "text": "done"})
         "a-nonzero-exit-after-a-result-with-stderr",
         "a-nonzero-exit-after-a-result-without-stderr",
         "a-zero-exit-without-a-result",
+        "a-nonzero-exit-in-the-middle-of-a-response",
         "a-result-reporting-an-error",
         "a-tool-call-left-without-a-result",
     ],
@@ -834,8 +836,8 @@ async def test_claude_code_records_why_a_model_call_ended_and_the_tool_call_it_c
     read = {"type": "tool_use", "id": "tool-2", "name": "Read", "input": {"file_path": "a.txt"}}
     cut = {"type": "tool_use", "id": "tool-3", "name": "Write", "input": {"file_path": "b"}}
     stdout = clis.jsonl(
-        WRITE,
-        clis.claude_assistant({"type": "text", "text": "par"}, read, cut, stop="max_tokens"),
+        *WRITE,
+        *clis.claude_response({"type": "text", "text": "par"}, read, cut, stop="max_tokens"),
         clis.claude_result("par"),
     )
     stub = clis.Stub(tmp_path / "ws" / ".stub", "claude", stdout=stdout)
@@ -849,6 +851,40 @@ async def test_claude_code_records_why_a_model_call_ended_and_the_tool_call_it_c
     assert [step.finish_reason for step in steps] == ["tool_calls", "length"]
     assert finished == [{"file_path": "a.txt"}, {"file_path": "a.txt"}]
     assert isinstance(cut_off, str) and json.loads(cut_off) == {"file_path": "b"}
+
+
+async def test_claude_code_records_one_step_per_response_with_its_final_token_counts(
+    tmp_path: Path,
+) -> None:
+    calls = [{"type": "tool_use", "id": f"tool-{n}", "name": "Read", "input": {}} for n in (1, 2)]
+    started, first, second, *ended = clis.claude_response(*calls, stop="tool_use", output=250)
+    _, said, *_ = clis.claude_response({"type": "text", "text": "looking"}, response_id="msg-sub")
+    stdout = clis.jsonl(
+        started,
+        first,
+        clis.claude_tool_result("tool-1", "one"),
+        {**said, "parent_tool_use_id": "tool-1"},
+        second,
+        *ended,
+        clis.claude_tool_result("tool-2", "two"),
+        *clis.claude_response({"type": "text", "text": "done"}, output=7),
+        clis.claude_result(),
+    )
+    stub = clis.Stub(tmp_path / "ws" / ".stub", "claude", stdout=stdout)
+    stub.install()
+
+    task = workspace_task(tmp_path / "ws", env=stub.shell_env())
+    trace = await rollout(task(), ClaudeCLIAgent(), runtime=LocalRuntime(task.env))
+
+    assert trace.status == "completed", trace.error
+    steps = [step for step in trace.steps if isinstance(step, AgentStep | ToolStep)]
+    assert [step.source for step in steps] == ["agent", "tool", "agent", "tool", "agent"]
+    assert [step.usage for step in steps if isinstance(step, AgentStep)] == [
+        Usage(prompt_tokens=1120, completion_tokens=250, cached_tokens=1000),
+        None,
+        Usage(prompt_tokens=1120, completion_tokens=7, cached_tokens=1000),
+    ]
+    assert all(s.started_at and s.ended_at and s.started_at <= s.ended_at for s in steps)
 
 
 async def test_a_pi_answer_cut_off_at_the_output_limit_stops_for_length(tmp_path: Path) -> None:
