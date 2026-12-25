@@ -130,6 +130,10 @@ uv run ruff check .
 uv run ty check
 ```
 
+`main` holds the next minor version, and `release/X.Y` maintains a released one.
+A change to `.github` lands on both, except where it depends on code only one of
+them has.
+
 ## Repository map
 
 - Core flow: `hud/environment/` (spec: capabilities, tasks, serving) →
