@@ -78,7 +78,7 @@ modal = [
 
 [dependency-groups]
 dev = [
-    "ruff==0.17.6",
+    "ruff==0.17.8",
     "pytest>=8.1.1",
     "pytest-asyncio",
     "pytest-xdist",
