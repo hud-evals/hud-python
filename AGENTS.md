@@ -135,9 +135,9 @@ uv run ruff check .
 uv run ty check
 ```
 
-`main` holds the next minor version, and `release/X.Y` maintains a released one.
-A change to `.github` lands on both, except where it depends on code only one of
-them has.
+`main` holds the next minor version, and `release/X.Y` maintains a released one
+with fixes and deprecation warnings only. A new feature lands on `main`. A change
+to `.github` lands on both, except where it depends on code only one of them has.
 
 ## Repository map
 
