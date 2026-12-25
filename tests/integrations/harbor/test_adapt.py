@@ -205,7 +205,7 @@ def main_image(dataset: Path, requirement: str) -> str:
     ],
 )
 def test_the_environment_image_identity_follows_only_what_the_image_contains(
-    relative: str, content: str, rebuilds: bool, tmp_path: Path, hud_env: HudEnv
+    relative: str, content: str, *, rebuilds: bool, tmp_path: Path, hud_env: HudEnv
 ) -> None:
     dataset = load_case("plain-image", tmp_path, hud_env)
     task = dataset / "task-a"

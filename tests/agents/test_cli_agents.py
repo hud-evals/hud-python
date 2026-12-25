@@ -515,7 +515,7 @@ async def test_a_cli_refuses_config_variables_the_agent_sets(
     ],
 )
 async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
-    item: dict[str, Any], name: str, is_error: bool, texts: list[str], tmp_path: Path
+    item: dict[str, Any], name: str, *, is_error: bool, texts: list[str], tmp_path: Path
 ) -> None:
     stdout = clis.jsonl(clis.CODEX_STARTED, item, clis.CODEX_COMPLETED)
     stub = clis.Stub(tmp_path / "ws" / ".stub", "codex", stdout=stdout)
@@ -655,7 +655,7 @@ PI_WRITE_CALL = {
     ids=["a-tool-that-succeeded", "a-tool-that-failed"],
 )
 async def test_each_tool_pi_ran_lands_on_the_trace_as_a_tool_step(
-    result: dict[str, Any], is_error: bool, tmp_path: Path
+    result: dict[str, Any], *, is_error: bool, tmp_path: Path
 ) -> None:
     stdout = clis.jsonl(
         clis.PI_STARTED,

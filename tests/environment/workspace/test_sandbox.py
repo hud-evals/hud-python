@@ -313,7 +313,7 @@ async def test_discarding_the_sandbox_ends_its_detached_processes(tmp_path: Path
     ],
 )
 async def test_sessions_get_a_network_of_their_own_exactly_when_the_task_bounds_it(
-    tmp_path: Path, allowed_hosts: set[str] | None, network: bool, own_network: bool
+    tmp_path: Path, allowed_hosts: set[str] | None, *, network: bool, own_network: bool
 ) -> None:
     async with shell(
         tmp_path / "root", allowed_hosts=allowed_hosts, network=network, require_isolation=True
@@ -554,7 +554,7 @@ asyncio.run(main())
     ],
 )
 def test_a_workspace_publishes_bwrap_isolation_only_when_bubblewrap_works(
-    tmp_path: Path, refused: str, isolation: str, staged: bool
+    tmp_path: Path, refused: str, isolation: str, *, staged: bool
 ) -> None:
     tools = tmp_path / "bin"
     tools.mkdir()

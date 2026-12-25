@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import typer
@@ -297,9 +297,13 @@ qa_app = CLI(
         hud qa list --quiet[/not dim]""",
 )
 def list_command(
-    quiet: bool = typer.Option(
-        False, "--quiet", "-q", help="Print one check key per line, with no headers (for piping)."
-    ),
+    *,
+    quiet: Annotated[
+        bool,
+        typer.Option(
+            "--quiet", "-q", help="Print one check key per line, with no headers (for piping)."
+        ),
+    ] = False,
     level: Level | None = typer.Option(
         None, "--level", case_sensitive=False, help="Only the checks that run at this level."
     ),
@@ -358,31 +362,38 @@ def run_checks(
             "task-level checks (at most 100)."
         ),
     ),
-    overwrite: bool = typer.Option(
-        False,
-        "--overwrite",
-        help="Run again even where a check's current result is completed or in flight.",
-    ),
-    wait: bool = typer.Option(
-        True,
-        "--wait/--no-wait",
-        help="Wait for every check to finish on every trace or task.",
-    ),
+    *,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite",
+            help="Run again even where a check's current result is completed or in flight.",
+        ),
+    ] = False,
+    wait: Annotated[
+        bool,
+        typer.Option(
+            "--wait/--no-wait",
+            help="Wait for every check to finish on every trace or task.",
+        ),
+    ] = True,
     timeout: float = typer.Option(
         900,
         "--timeout",
         min=1,
         help="Maximum seconds to wait for QA execution.",
     ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip confirmation prompts (required in non-interactive terminals).",
-    ),
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Skip confirmation prompts (required in non-interactive terminals).",
+        ),
+    ] = False,
 ) -> Any:
     check_keys = list(dict.fromkeys(key.strip() for key in checks.split(",") if key.strip()))
     if not check_keys:
@@ -462,14 +473,17 @@ def list_results(
     level: Level = typer.Option(
         Level.trace, "--level", case_sensitive=False, help="Whether the IDs are traces or tasks."
     ),
-    history: bool = typer.Option(
-        False,
-        "--history",
-        help=(
-            "Every result, newest first, instead of the one in effect per check. "
-            "For tasks this includes results on earlier versions."
+    *,
+    history: Annotated[
+        bool,
+        typer.Option(
+            "--history",
+            help=(
+                "Every result, newest first, instead of the one in effect per check. "
+                "For tasks this includes results on earlier versions."
+            ),
         ),
-    ),
+    ] = False,
 ) -> Any:
     results = _results(
         PlatformClient.from_settings(),

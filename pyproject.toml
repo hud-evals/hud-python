@@ -98,6 +98,7 @@ target-version = "py311"
 line-length = 100
 lint.select = [
     "BLE001",
+    "FBT",
     "PGH004",
     "PLW0603",
     "TID251",

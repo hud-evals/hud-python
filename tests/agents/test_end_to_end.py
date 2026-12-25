@@ -25,7 +25,7 @@ EVERY_MODEL_AGENT = pytest.mark.parametrize(
 @EVERY_MODEL_AGENT
 @pytest.mark.parametrize("replace", [False, True], ids=["adds", "replaces"])
 async def test_every_agent_follows_the_system_prompt_its_row_sets(
-    replace: bool, kind: AgentType, live: HudEnv
+    *, replace: bool, kind: AgentType, live: HudEnv
 ) -> None:
     (row,) = Taskset.from_file(source("workspace"))
     system = SystemPrompt(

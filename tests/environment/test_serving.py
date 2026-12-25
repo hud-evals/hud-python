@@ -84,6 +84,7 @@ async def test_a_serving_process_announces_its_port_and_runs_shutdown_hooks_on_a
     command: list[str],
     served_name: str,
     stop: signal.Signals,
+    *,
     grading: bool,
     exit_code: int,
 ) -> None:

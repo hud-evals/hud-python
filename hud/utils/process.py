@@ -165,7 +165,7 @@ class ProcessOutput:
         transport.pause_reading()
         try:
             available = array.array("i", [0])
-            fcntl.ioctl(self.file.fileno(), termios.FIONREAD, available, True)
+            fcntl.ioctl(self.file.fileno(), termios.FIONREAD, available)
             remaining = available[0]
             while remaining:
                 chunk = os.read(self.file.fileno(), min(remaining, 65536))

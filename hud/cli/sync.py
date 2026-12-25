@@ -4,7 +4,7 @@ import csv
 import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 from uuid import UUID
 
 import typer
@@ -64,11 +64,14 @@ def sync_tasks_command(
         ".",
         help="Source: Python file, directory, or JSON/JSONL (default: current directory)",
     ),
-    link_target: bool = typer.Option(
-        False,
-        "--link",
-        help="Save this taskset as the directory's default after syncing",
-    ),
+    *,
+    link_target: Annotated[
+        bool,
+        typer.Option(
+            "--link",
+            help="Save this taskset as the directory's default after syncing",
+        ),
+    ] = False,
     project: str | None = typer.Option(
         None,
         "--project",
@@ -79,20 +82,24 @@ def sync_tasks_command(
         "--task",
         help="Only sync tasks matching this slug",
     ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip confirmation prompts (required in non-interactive terminals).",
-    ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
-    force: bool = typer.Option(
-        False,
-        "--force",
-        help="Upload every task, including those whose content matches the remote taskset",
-    ),
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Skip confirmation prompts (required in non-interactive terminals).",
+        ),
+    ] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Upload every task, including those whose content matches the remote taskset",
+        ),
+    ] = False,
     export: str | None = typer.Option(
         None,
         "--export",
@@ -256,15 +263,18 @@ def sync_env_command(
         ".",
         help="Local directory to link",
     ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip confirmation prompts (required in non-interactive terminals).",
-    ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
+    *,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Skip confirmation prompts (required in non-interactive terminals).",
+        ),
+    ] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
 ) -> Any:
     hud_console = HUDConsole()
     hud_console.header("Sync Environment", icon="")

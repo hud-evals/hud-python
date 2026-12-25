@@ -234,7 +234,7 @@ class _WindowsJob:
                 if entry.owner_process_id == process.pid:
                     thread_handle = self._kernel32.OpenThread(
                         _THREAD_SUSPEND_RESUME,
-                        False,
+                        0,
                         entry.thread_id,
                     )
                     if not thread_handle:

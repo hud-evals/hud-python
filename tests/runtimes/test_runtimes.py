@@ -264,7 +264,7 @@ async def test_cancelling_a_rollout_propagates_and_leaves_nothing_behind(
 @pytest.mark.parametrize("runtime", [CONTAINER, MODAL])
 @pytest.mark.parametrize(("link", "reward"), [(False, 1.0), (True, None)], ids=["files", "a-link"])
 async def test_a_verifier_in_its_own_sandbox_receives_the_actors_session_files(
-    link: bool, reward: float, runtime: str, request: pytest.FixtureRequest
+    *, link: bool, reward: float, runtime: str, request: pytest.FixtureRequest
 ) -> None:
     row = HudTask.model_validate(
         {

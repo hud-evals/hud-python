@@ -41,6 +41,7 @@ def within(seconds: int) -> RuntimeConfig:
 
 @pytest.mark.parametrize("immediately", [True, False], ids=["on-accept", "during-hello"])
 async def test_connect_retries_an_env_that_hangs_up_until_it_answers_hello(
+    *,
     immediately: bool,
 ) -> None:
     not_ready = [Action("hang_up", immediately=immediately)]

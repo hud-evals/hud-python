@@ -470,7 +470,7 @@ async def test_a_tunneled_stream_its_client_resets_ends_at_the_daemon() -> None:
 @pytest.mark.parametrize("frame", [b"\n", b"\xff\n", b"[]\n"], ids=["json", "encoding", "shape"])
 @pytest.mark.parametrize("after_hello", [False, True], ids=["first-frame", "session-frame"])
 async def test_malformed_frames_close_only_their_connection_without_a_traceback(
-    frame: bytes, after_hello: bool, caplog: pytest.LogCaptureFixture
+    frame: bytes, *, after_hello: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     env = Environment("malformed")
     async with serving(env) as runtime:

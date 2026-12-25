@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Annotated
 
 import typer
 from rich.markup import escape
@@ -39,7 +40,8 @@ def serve_command(
     arg: list[str] | None = typer.Option(
         None, "--arg", help="key=value passed to a factory target (repeatable)."
     ),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show detailed logs."),
+    *,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show detailed logs.")] = False,
 ) -> None:
     if verbose:
         logging.basicConfig(level=logging.INFO)

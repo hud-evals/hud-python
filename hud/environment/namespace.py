@@ -121,13 +121,11 @@ async def start_holder(
     block_read = block_write = -1
     holder: ProcessGroup | None = None
     try:
-        os.set_inheritable(write_fd, True)
         argv = list(argv)
         index = argv.index(bwrap) + 1
         argv[index:index] = ["--info-fd", str(write_fd)]
         if map_identities:
             block_read, block_write = os.pipe()
-            os.set_inheritable(block_read, True)
             user_index = argv.index("--unshare-user-try")
             argv[user_index] = "--unshare-user"
             argv[user_index + 1 : user_index + 1] = [
@@ -318,7 +316,7 @@ class NamespaceHostClient:
 
     async def _open_connection(self) -> asyncssh.SSHClientConnection:
         sock = socket.socket(socket.AF_UNIX)
-        sock.setblocking(False)
+        sock.settimeout(0)
         try:
             await asyncio.get_running_loop().sock_connect(sock, str(self.socket_path))
             return await asyncssh.connect(
@@ -503,7 +501,7 @@ class _NamespaceHost:
             listener = socket.socket(socket.AF_UNIX)
             listener.bind(str(self.socket_path))
             listener.listen()
-            listener.setblocking(False)
+            listener.settimeout(0)
             self.socket_path.chmod(0o600)
             for port in sorted(self.ports):
                 path = _port_socket(self.socket_path, port)

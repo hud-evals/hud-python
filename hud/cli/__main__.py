@@ -8,7 +8,7 @@ import time
 import uuid
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TextIO
+from typing import TYPE_CHECKING, Annotated, Any, TextIO
 
 import httpx2
 import typer
@@ -102,7 +102,8 @@ def version() -> dict[str, str]:
 @app.callback(invoke_without_command=True)
 def root_command(
     ctx: typer.Context,
-    show_help: bool = typer.Option(False, "--help", help="Show help."),
+    *,
+    show_help: Annotated[bool, typer.Option("--help", help="Show help.")] = False,
 ) -> None:
     if show_help:
         typer.echo(ctx.get_help())

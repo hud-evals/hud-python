@@ -305,6 +305,7 @@ def _json_option() -> Any:
 
     @app.command()
     def command(
+        *,
         json: Annotated[
             bool, typer.Option("--json", is_eager=True, help="Write JSON to stdout.")
         ] = False,

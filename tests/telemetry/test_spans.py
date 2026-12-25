@@ -58,6 +58,7 @@ async def test_spans_are_written_where_the_configuration_says(
     uploads: str,
     local_dir: str | None,
     written_to: str | None,
+    *,
     uploaded: bool,
 ) -> None:
     hud_env.set(
@@ -111,7 +112,7 @@ def upload_env() -> Environment:
     env = Environment("upload")
 
     @env.template()
-    async def answer(broken: bool = False):
+    async def answer(*, broken: bool = False):
         reply = yield "Reply with ok."
         if broken:
             raise RuntimeError("grader broke")
@@ -124,7 +125,7 @@ def upload_env() -> Environment:
     ("broken", "reward"), [(False, 1.0), (True, None)], ids=["graded", "grading-error"]
 )
 async def test_every_rollout_step_is_uploaded_to_its_own_trace(
-    reporting: FakeServices, broken: bool, reward: float | None
+    reporting: FakeServices, *, broken: bool, reward: float | None
 ) -> None:
     agent = ScriptedAgent("ok")
     task = HudTask(env="upload", id="answer", args={"broken": broken})

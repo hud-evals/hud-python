@@ -149,7 +149,9 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `ComposeConfig.from_file(path)` | `load_compose(path)` from `hud.runtimes.compose` |
 | `hud.connect`, `hud.clients` | `connect(runtime, run_id)` from `hud.environment.client`; `HudProtocolError` from `hud.environment` |
 | `client.start_task(...)`, `client.grade(payload)` | `client.setup(task_id, args)`, `client.grade(task_id, args, rollouts)` |
+| `DockerBindMount(source, target, False)` | `DockerBindMount(source, target, read_only=False)` |
 | `hud.settings.settings` | `PlatformClient.from_settings()` from `hud.utils.platform` |
+| `HUDConsole` flags by position, such as `console.info("done", False)` | By name: `console.info("done", stderr=False)` |
 
 ## Import paths
 

@@ -62,6 +62,7 @@ async def test_a_rejected_report_is_retried_intact_and_never_fails_the_run(
     service: str,
     path: str,
     statuses: list[int],
+    *,
     gave_up: bool,
     reporting: FakeServices,
     caplog: pytest.LogCaptureFixture,

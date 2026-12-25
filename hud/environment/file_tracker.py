@@ -449,7 +449,7 @@ class FileTracker:
                     rel = os.path.relpath(entry.path, root_str).replace(os.sep, "/")
                     is_dir = entry.is_dir(follow_symlinks=False)
 
-                    if self._matches(rel, is_dir, exclude_patterns):
+                    if self._matches(rel, exclude_patterns, is_dir=is_dir):
                         continue
 
                     if is_dir:
@@ -483,7 +483,7 @@ class FileTracker:
                 redacted=prev.redacted,
             )
 
-        if self._matches(rel, False, self._secret_deny_patterns):
+        if self._matches(rel, self._secret_deny_patterns, is_dir=False):
             return FileEntry(
                 rel_path=rel,
                 size=stat.st_size,
@@ -512,7 +512,7 @@ class FileTracker:
         )
 
     @staticmethod
-    def _matches(rel: str, is_dir: bool, patterns: tuple[str, ...]) -> bool:
+    def _matches(rel: str, patterns: tuple[str, ...], *, is_dir: bool) -> bool:
         path = f"/{rel}"
         name = PurePosixPath(path).name
         for pattern in patterns:

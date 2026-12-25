@@ -7,7 +7,7 @@ import time
 from collections import defaultdict
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 import typer
 from rich import box
@@ -220,7 +220,10 @@ def eval_command(
         None,
         help=f"Model name (e.g. claude-sonnet-4-6) or agent type ({', '.join(_RUNNABLE_AGENTS)})",
     ),
-    all: bool = typer.Option(False, "--all", help="Run every task instead of only the first."),
+    *,
+    all: Annotated[
+        bool, typer.Option("--all", help="Run every task instead of only the first.")
+    ] = False,
     model: str | None = typer.Option(None, "--model", "-m", help="Model name"),
     config: list[str] | None = typer.Option(
         None,
@@ -234,26 +237,28 @@ def eval_command(
         None, "--agent-timeout", help="Seconds the agent gets on a task that sets no timeout"
     ),
     max_concurrent: int = typer.Option(30, "--max-concurrent", help="Max concurrent tasks"),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
-    very_verbose: bool = typer.Option(False, "--very-verbose", "-vv", help="Debug logs"),
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Verbose output")] = False,
+    very_verbose: Annotated[bool, typer.Option("--very-verbose", "-vv", help="Debug logs")] = False,
     group_size: int = typer.Option(1, "--group", help="Runs per task"),
     task_ids: str | None = typer.Option(
         None,
         "--task-ids",
         help="Comma-separated task slugs (or 0-based indices) to run",
     ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip confirmation prompts (required in non-interactive terminals).",
-    ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
-    gateway: bool = typer.Option(
-        False, "--gateway", "-g", help="Route LLM API calls through HUD Gateway"
-    ),
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Skip confirmation prompts (required in non-interactive terminals).",
+        ),
+    ] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
+    gateway: Annotated[
+        bool, typer.Option("--gateway", "-g", help="Route LLM API calls through HUD Gateway")
+    ] = False,
     runtime: str | None = typer.Option(
         None,
         "--runtime",

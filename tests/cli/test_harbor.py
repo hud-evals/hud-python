@@ -105,7 +105,7 @@ def test_folders_are_zipped_by_their_own_paths_and_imported_into_the_new_taskset
     ("flags", "linked"), [([], False), (["--link"], True)], ids=["kept", "linked"]
 )
 def test_an_import_into_an_existing_taskset_creates_none_and_links_only_when_asked(
-    flags: list[str], linked: bool, importer: FakeServices, hud: Hud
+    flags: list[str], *, linked: bool, importer: FakeServices, hud: Hud
 ) -> None:
     importer.route(
         "api",

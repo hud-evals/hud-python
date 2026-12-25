@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Annotated, Any
 
 import typer
 from pydantic import AliasPath, BaseModel, ConfigDict, Field
@@ -120,9 +120,13 @@ project_app = CLI(
 
 @project_app.command("list", help="List all visible Projects and their canonical IDs.")
 def list_command(
-    quiet: bool = typer.Option(
-        False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
-    ),
+    *,
+    quiet: Annotated[
+        bool,
+        typer.Option(
+            "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
+        ),
+    ] = False,
 ) -> Any:
     platform = PlatformClient.from_settings()
     projects: list[Project] = []
@@ -157,16 +161,21 @@ def create_command(
     ctx: typer.Context,
     name: str = typer.Argument(..., help="Name for the new Project"),
     description: str | None = typer.Option(None, "--description"),
-    no_use: bool = typer.Option(False, "--no-use", help="Create without linking this directory"),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip confirmation prompts (required in non-interactive terminals).",
-    ),
+    *,
+    no_use: Annotated[
+        bool, typer.Option("--no-use", help="Create without linking this directory")
+    ] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Skip confirmation prompts (required in non-interactive terminals).",
+        ),
+    ] = False,
 ) -> Any:
     platform = PlatformClient.from_settings()
     payload = {"name": name}
@@ -197,9 +206,10 @@ def create_command(
 def use_command(
     ctx: typer.Context,
     ref: str = typer.Argument(..., help="Project name or ID (see hud project list)"),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
+    *,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
 ) -> Any:
     platform = PlatformClient.from_settings()
     state = DirectoryState(AuthScope.resolve(platform), ctx.meta["hud_project_directory"] or ".")

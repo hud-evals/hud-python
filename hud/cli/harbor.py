@@ -117,21 +117,27 @@ def import_command(
             "directory's saved project, HUD_DEFAULT_PROJECT, then your team default."
         ),
     ),
-    link_target: bool = typer.Option(
-        False, "--link", help="Save the taskset as the directory's default"
-    ),
-    wait: bool = typer.Option(
-        True, "--wait/--no-wait", help="Follow the import until it ends and show its report"
-    ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip confirmation prompts (required in non-interactive terminals).",
-    ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
+    *,
+    link_target: Annotated[
+        bool, typer.Option("--link", help="Save the taskset as the directory's default")
+    ] = False,
+    wait: Annotated[
+        bool,
+        typer.Option(
+            "--wait/--no-wait", help="Follow the import until it ends and show its report"
+        ),
+    ] = True,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Skip confirmation prompts (required in non-interactive terminals).",
+        ),
+    ] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
 ) -> Any:
     archive = _given_archive(paths)
     platform = PlatformClient.from_settings()
@@ -209,9 +215,13 @@ def imports_command(
         None, "--taskset", "-t", help="Only imports into this taskset (name or ID)"
     ),
     limit: int = typer.Option(20, "--limit", "-n", min=1, max=100, help="Max rows to show"),
-    quiet: bool = typer.Option(
-        False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
-    ),
+    *,
+    quiet: Annotated[
+        bool,
+        typer.Option(
+            "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
+        ),
+    ] = False,
 ) -> Any:
     platform = PlatformClient.from_settings()
     taskset_id = None
@@ -260,7 +270,10 @@ def imports_command(
 )
 def report_command(
     import_id: str = typer.Argument(..., help="Import ID (see hud harbor imports)"),
-    wait: bool = typer.Option(False, "--wait", help="Follow a running import until it ends"),
+    *,
+    wait: Annotated[
+        bool, typer.Option("--wait", help="Follow a running import until it ends")
+    ] = False,
 ) -> Any:
     platform = PlatformClient.from_settings()
     imported = _get_import(platform, import_id)
@@ -285,15 +298,18 @@ def report_command(
 )
 def cancel_command(
     import_id: str = typer.Argument(..., help="Import ID (see hud harbor imports)"),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip confirmation prompts (required in non-interactive terminals).",
-    ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
+    *,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Skip confirmation prompts (required in non-interactive terminals).",
+        ),
+    ] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
 ) -> Any:
     platform = PlatformClient.from_settings()
     imported = _get_import(platform, import_id)

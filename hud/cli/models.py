@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 import typer
 from rich.panel import Panel
@@ -35,9 +35,13 @@ models_app = CLI(
         hud models list --quiet[/not dim]""",
 )
 def list_models(
-    quiet: bool = typer.Option(
-        False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
-    ),
+    *,
+    quiet: Annotated[
+        bool,
+        typer.Option(
+            "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
+        ),
+    ] = False,
 ) -> Any:
     models = sorted(list_gateway_models(), key=lambda m: (m.name or m.id).lower())
     rows = [model.model_dump() for model in models]

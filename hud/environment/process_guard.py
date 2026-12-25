@@ -306,9 +306,10 @@ def _destination(raw: bytes) -> tuple[str, int] | None:
 
 def _refused(
     target: tuple[str, int] | None,
-    trusted: bool,
     protected: Collection[tuple[str, int]],
     allowed: Collection[tuple[str, int]],
+    *,
+    trusted: bool,
 ) -> bool:
     if target is None:
         return False
@@ -382,7 +383,7 @@ def _complete_traced_connect(
         try:
             address = _read_process(pid, int(registers.rsi), length)
             target = _destination(address)
-            if _refused(target, process_tgid == trusted_tgid, protected, allowed):
+            if _refused(target, protected, allowed, trusted=process_tgid == trusted_tgid):
                 result = -errno.EPERM
             else:
                 result = _emulate_connect(process_tgid, int(registers.rdi), address)
@@ -694,7 +695,9 @@ class ProcessConnectionGuard:
                         address_length,
                     )
                     target = _destination(address)
-                    if _refused(target, process_tgid == trusted_tgid, self.protected, self.allowed):
+                    if _refused(
+                        target, self.protected, self.allowed, trusted=process_tgid == trusted_tgid
+                    ):
                         response.error = -errno.EPERM
                     else:
                         result = _emulate_connect(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 import typer
@@ -69,9 +69,13 @@ jobs_app = CLI(
         hud jobs list -n 50[/not dim]""",
 )
 def list_command(
-    quiet: bool = typer.Option(
-        False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
-    ),
+    *,
+    quiet: Annotated[
+        bool,
+        typer.Option(
+            "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
+        ),
+    ] = False,
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
     items = PlatformClient.from_settings().get("/jobs", Page[_Row], params={"limit": limit}).items
@@ -116,9 +120,13 @@ def list_command(
 )
 def get_command(
     job_id: str = typer.Argument(..., help="Job ID"),
-    quiet: bool = typer.Option(
-        False, "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
-    ),
+    *,
+    quiet: Annotated[
+        bool,
+        typer.Option(
+            "--quiet", "-q", help="Print one identifier per line, with no headers (for piping)."
+        ),
+    ] = False,
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
     client = PlatformClient.from_settings()
@@ -181,18 +189,21 @@ def cancel_job_command(
     trace_id: str | None = typer.Option(
         None, "--trace-id", "-t", help="Specific trace ID within the job to cancel."
     ),
-    all_jobs: bool = typer.Option(
-        False, "--all", "-a", help="Cancel every active job on your account."
-    ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip confirmation prompts (required in non-interactive terminals).",
-    ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
+    *,
+    all_jobs: Annotated[
+        bool, typer.Option("--all", "-a", help="Cancel every active job on your account.")
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Skip confirmation prompts (required in non-interactive terminals).",
+        ),
+    ] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
 ) -> Any:
     if not job_id and not all_jobs:
         raise CliError(
