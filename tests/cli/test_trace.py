@@ -31,7 +31,12 @@ EVENTS: list[dict[str, Any]] = [
     },
     {"kind": "tool_call", "tool_name": "bash", "result_text": "a.txt\nb.txt"},
     {"kind": "tool_call", "tool_name": "bash", "error": "exit status 1"},
-    {"kind": "agent_message", "text": "done", "error": "max steps reached"},
+    {
+        "kind": "agent_message",
+        "text": "done",
+        "tool_calls": [{"name": "write", "arguments": '{"path": "REPO'}],
+        "error": "max steps reached",
+    },
 ]
 
 
