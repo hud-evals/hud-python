@@ -54,7 +54,6 @@ class FakeScreen:
     connections: int = 0
     port: int = 0
     password: str | None = None
-    sessions: set[asyncio.Task[None]] = field(default_factory=set)
 
     @property
     def url(self) -> str:
@@ -68,9 +67,6 @@ class FakeScreen:
 
     async def session(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self.connections += 1
-        session = asyncio.current_task()
-        assert session is not None
-        self.sessions.add(session)
         try:
             writer.write(b"RFB 003.008\n")
             await reader.readexactly(12)
@@ -131,7 +127,6 @@ class FakeScreen:
             pass
         finally:
             writer.close()
-            self.sessions.discard(session)
 
 
 @asynccontextmanager
@@ -147,4 +142,3 @@ async def fake_screen(
     screen.port = server.sockets[0].getsockname()[1]
     async with server:
         yield screen
-        await asyncio.gather(*screen.sessions)

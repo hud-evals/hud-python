@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, TypeVar, final
+from typing import TYPE_CHECKING, Any, final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -117,9 +117,6 @@ class ObservationReply(BaseModel):
     records: list[Observation]
 
 
-Result = TypeVar("Result", bound=BaseModel)
-
-
 async def send_frame(
     writer: asyncio.StreamWriter, msg: dict[str, Any], *, max_bytes: int | None = None
 ) -> None:
@@ -185,7 +182,7 @@ def error(msg_id: int | str | None, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
 
 
-async def call(
+async def call[Result: BaseModel](
     streams: Streams,
     method: Method,
     params: BaseModel,

@@ -44,8 +44,6 @@ if TYPE_CHECKING:
     from hud.types.runtime import Runtime
     from hud.types.trace import Observation
 
-    from .wire import Result
-
 LOGGER = logging.getLogger("hud.environment.client")
 
 
@@ -189,7 +187,7 @@ class HudClient:
             Method.HELLO, Hello(run_id=self._run_id), Opened, reply_timeout=reply_timeout
         )
 
-    async def _call(
+    async def _call[Result: BaseModel](
         self,
         method: Method,
         params: BaseModel,
@@ -217,7 +215,7 @@ class HudClient:
                 raise
 
 
-async def _open(
+async def _open[Result: BaseModel](
     dial: Callable[[], Awaitable[Streams]],
     method: Method,
     params: BaseModel,

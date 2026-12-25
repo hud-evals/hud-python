@@ -112,7 +112,7 @@ async def _final_state(
         if task is not None and task.cancelling():
             raise asyncio.CancelledError
         state = await platform.aget(f"/trace/{trace_id}", _TraceState)
-        if state["status"] in get_args(TraceStatus):
+        if state["status"] in get_args(TraceStatus.__value__):
             return state
         await asyncio.sleep(poll_interval)
 

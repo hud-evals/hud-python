@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Literal, TypeAlias
+from typing import Literal
 
 from pydantic import AnyUrl, BaseModel, ConfigDict, Field, JsonValue
 
@@ -50,9 +50,7 @@ class EmbeddedResource(BaseModel):
     resource: TextResourceContents | BlobResourceContents
 
 
-ContentBlock: TypeAlias = (
-    TextContent | ImageContent | AudioContent | ResourceLink | EmbeddedResource
-)
+type ContentBlock = TextContent | ImageContent | AudioContent | ResourceLink | EmbeddedResource
 
 
 class PromptMessage(BaseModel):

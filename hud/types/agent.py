@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import get_original_bases
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -14,7 +15,7 @@ from typing import (
 )
 
 from pydantic import BaseModel
-from typing_extensions import TypeVar, get_original_bases
+from typing_extensions import TypeVar
 
 from .trace import Observation
 

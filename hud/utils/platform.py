@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Generic, TypeVar, final, overload
+from typing import Any, final, overload
 from urllib.parse import urlencode
 
 from pydantic import BaseModel, Field
@@ -10,10 +10,8 @@ from hud.settings import HudSettings
 from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.requests import make_request, make_request_sync
 
-T = TypeVar("T")
 
-
-class Page(BaseModel, Generic[T]):
+class Page[T](BaseModel):
     items: list[T]
     total: int
 
@@ -90,12 +88,12 @@ class PlatformClient:
         return url
 
     @overload
-    def get(self, path: str, reply: type[T], *, params: dict[str, Any] | None = None) -> T: ...
+    def get[T](self, path: str, reply: type[T], *, params: dict[str, Any] | None = None) -> T: ...
     @overload
     def get(
         self, path: str, reply: None = None, *, params: dict[str, Any] | None = None
     ) -> Any: ...
-    def get(
+    def get[T](
         self, path: str, reply: type[T] | None = None, *, params: dict[str, Any] | None = None
     ) -> Any:
         return make_request_sync(
@@ -103,10 +101,10 @@ class PlatformClient:
         )
 
     @overload
-    def post(self, path: str, reply: type[T], *, json: Any | None = None) -> T: ...
+    def post[T](self, path: str, reply: type[T], *, json: Any | None = None) -> T: ...
     @overload
     def post(self, path: str, reply: None = None, *, json: Any | None = None) -> Any: ...
-    def post(self, path: str, reply: type[T] | None = None, *, json: Any | None = None) -> Any:
+    def post[T](self, path: str, reply: type[T] | None = None, *, json: Any | None = None) -> Any:
         return make_request_sync(
             "POST", self.url(path), json=json, api_key=self.require_key(), reply=reply
         )
@@ -115,14 +113,14 @@ class PlatformClient:
         return make_request_sync("DELETE", self.url(path), api_key=self.require_key())
 
     @overload
-    async def aget(
+    async def aget[T](
         self, path: str, reply: type[T], *, params: dict[str, Any] | None = None
     ) -> T: ...
     @overload
     async def aget(
         self, path: str, reply: None = None, *, params: dict[str, Any] | None = None
     ) -> Any: ...
-    async def aget(
+    async def aget[T](
         self, path: str, reply: type[T] | None = None, *, params: dict[str, Any] | None = None
     ) -> Any:
         return await make_request(
@@ -130,10 +128,10 @@ class PlatformClient:
         )
 
     @overload
-    async def apost(self, path: str, reply: type[T], *, json: Any | None = None) -> T: ...
+    async def apost[T](self, path: str, reply: type[T], *, json: Any | None = None) -> T: ...
     @overload
     async def apost(self, path: str, reply: None = None, *, json: Any | None = None) -> Any: ...
-    async def apost(
+    async def apost[T](
         self, path: str, reply: type[T] | None = None, *, json: Any | None = None
     ) -> Any:
         return await make_request(

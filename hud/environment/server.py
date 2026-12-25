@@ -32,7 +32,6 @@ from .wire import (
     ObservationReply,
     Observe,
     Opened,
-    Result,
     TaskGrade,
     TaskSetup,
     TunnelOpen,
@@ -87,7 +86,7 @@ async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
         raise InvalidFrameError(f"frame is not a request: {validation_problems(exc)}") from exc
 
 
-def _params(model: type[Result], request: _Request) -> Result:
+def _params[Result: BaseModel](model: type[Result], request: _Request) -> Result:
     try:
         return model.model_validate(request.params)
     except ValidationError as exc:

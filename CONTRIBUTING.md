@@ -86,7 +86,8 @@ uv run python scripts/check_prose.py               # No comments or long docstri
 ## Code Style
 
 [AGENTS.md](AGENTS.md) holds the rules for code, comments and tests, for people and coding agents
-alike, and [REVIEW.md](REVIEW.md) says what reviewers look for. Code must run on Python 3.11 and 3.12.
+alike, and [REVIEW.md](REVIEW.md) says what reviewers look for. Code must run on Python 3.12 to 3.15,
+and `hud/environment/process_guard.py` on 3.11 too, because the container's own Python runs it.
 
 ## Need Help?
 

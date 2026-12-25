@@ -174,6 +174,14 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `DEFAULT_SYSTEM_MOUNTS`, `MountKind` | `hud.environment` | `hud.environment.workspace` |
 | `SyncPlan` | `hud`, `hud.eval`, `hud.eval.sync` | `hud.cli.tasksets` |
 
+## Python
+
+hud 0.7 needs Python 3.12 to 3.15; 0.6 keeps 3.11. An image that runs `hud serve` on Python 3.11 needs a
+newer base image, such as `python:3.12-slim`.
+
+`ContentBlock` and `TraceStatus` in `hud.types` are now `type` aliases, so `isinstance` and `get_args`
+need their value: `isinstance(block, ContentBlock.__value__)`.
+
 ## Training
 
 `hud.train`, `TrainingClient`, the `train` extra, `HUD_RL_URL` and `hud models fork`, `checkpoints` and

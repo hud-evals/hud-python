@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx2
 from pydantic import AliasPath, BaseModel, ConfigDict, Field
@@ -16,7 +16,6 @@ if TYPE_CHECKING:
 
     from hud.utils.platform import PlatformClient
 
-T = TypeVar("T")
 
 _TRANSFER_TIMEOUT = httpx2.Timeout(30.0, read=600.0, write=600.0)
 _CHUNK_BYTES = 1024 * 1024
@@ -165,7 +164,7 @@ def cancel_import(platform: PlatformClient, import_id: str) -> Import:
     return platform.post(f"/imports/{import_id}/cancel", Import)
 
 
-def get_report(platform: PlatformClient, import_id: str, reply: type[T]) -> T | None:
+def get_report[T](platform: PlatformClient, import_id: str, reply: type[T]) -> T | None:
     """The report an import published, parsed as ``reply``; None when it published none."""
     try:
         return platform.get(f"/imports/{import_id}/report", reply)

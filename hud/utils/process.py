@@ -10,7 +10,7 @@ import os
 import signal
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, cast
 
 if sys.platform != "win32":
     import fcntl
@@ -20,7 +20,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterable, Callable, Coroutine, Mapping
     from typing import TextIO
 
-T = TypeVar("T")
 
 _PROCESS_EXIT_POLL_INTERVAL = 0.05
 
@@ -375,7 +374,7 @@ async def _wait_for_process_group_exit(process_group: int, max_wait: float) -> b
         await asyncio.sleep(min(_PROCESS_EXIT_POLL_INTERVAL, deadline - loop.time()))
 
 
-def run_until_terminated(main: Coroutine[Any, Any, T]) -> T:
+def run_until_terminated[T](main: Coroutine[Any, Any, T]) -> T:
     """``asyncio.run(main)``, where SIGTERM cancels ``main`` like Ctrl-C and exits 143."""
     terminated = False
 

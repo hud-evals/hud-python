@@ -11,12 +11,12 @@ import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal, TypeAlias
+from typing import Any, Literal
 
 LOGGER = logging.getLogger("hud.environment.file_tracker")
 
 
-ObservationCall: TypeAlias = Literal["open", "poll", "close"]
+type ObservationCall = Literal["open", "poll", "close"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,7 +136,7 @@ class Snapshot:
     scan_duration_ms: float = 0.0
 
 
-ChangeStatus: TypeAlias = Literal["added", "modified", "deleted"]
+type ChangeStatus = Literal["added", "modified", "deleted"]
 
 
 @dataclass

@@ -3,7 +3,7 @@ name = "hud"
 dynamic = ["version"]
 description = "SDK for the HUD platform."
 readme = "README.md"
-requires-python = ">=3.11, <3.13"
+requires-python = ">=3.12, <3.16"
 authors = [
 { name = "HUD", email = "founders@hud.ai" },
 ]
@@ -30,8 +30,10 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 
 [project.urls]
@@ -95,7 +97,8 @@ exclude-newer = "1 day"
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
+per-file-target-version = { "hud/environment/process_guard.py" = "py311" }
 line-length = 100
 lint.select = [
     "BLE001",

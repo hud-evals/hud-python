@@ -6,7 +6,7 @@ import inspect
 import logging
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Generic, TypeVar, final
+from typing import TYPE_CHECKING, Any, final
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
@@ -31,12 +31,10 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("hud.environment.session")
 
-T = TypeVar("T")
-
 current_session_id: ContextVar[str | None] = ContextVar("hud_current_session_id", default=None)
 
 
-class Answer(BaseModel, Generic[T]):
+class Answer[T](BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     content: T = Field(description="The parsed structured answer")
