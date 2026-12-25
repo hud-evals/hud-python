@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import AnyUrl
@@ -15,11 +15,8 @@ if TYPE_CHECKING:
     from tests.fixtures.relay import FlakyRelay
 
 
-CapabilityT = TypeVar("CapabilityT", bound=Capability)
-
-
 @asynccontextmanager
-async def relayed(
+async def relayed[CapabilityT: Capability](
     binding: CapabilityT,
 ) -> AsyncGenerator[tuple[CapabilityT, FlakyRelay]]:
     parts = urlsplit(str(binding.url))

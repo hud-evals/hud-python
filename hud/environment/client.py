@@ -6,7 +6,7 @@ import itertools
 import logging
 from contextlib import asynccontextmanager
 from functools import partial
-from typing import TYPE_CHECKING, Any, final
+from typing import TYPE_CHECKING, Any, cast, final
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import AnyUrl
@@ -43,8 +43,6 @@ if TYPE_CHECKING:
     from hud.types.capability import Capability
     from hud.types.runtime import Runtime
     from hud.types.trace import Observation
-
-    from .wire import Result
 
 LOGGER = logging.getLogger("hud.environment.client")
 
@@ -159,8 +157,7 @@ class HudClient:
     async def _forward(
         self, name: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        task = asyncio.current_task()
-        assert task is not None
+        task = cast("asyncio.Task[None]", asyncio.current_task())
         self._tunnels.add(task)
         try:
             try:
@@ -190,7 +187,7 @@ class HudClient:
             Method.HELLO, Hello(run_id=self._run_id), Opened, reply_timeout=reply_timeout
         )
 
-    async def _call(
+    async def _call[Result: BaseModel](
         self,
         method: Method,
         params: BaseModel,
@@ -218,7 +215,7 @@ class HudClient:
                 raise
 
 
-async def _open(
+async def _open[Result: BaseModel](
     dial: Callable[[], Awaitable[Streams]],
     method: Method,
     params: BaseModel,
@@ -251,8 +248,7 @@ async def connect(runtime: Runtime, run_id: str) -> AsyncGenerator[HudClient]:
             await asyncio.sleep(0.5)
     client = HudClient(streams, run_id, dial=dial)
 
-    owner = asyncio.current_task()
-    assert owner is not None
+    owner = cast("asyncio.Task[Any]", asyncio.current_task())
     heartbeat_error: Exception | None = None
 
     async def heartbeat() -> None:

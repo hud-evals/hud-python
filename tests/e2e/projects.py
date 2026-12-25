@@ -26,10 +26,9 @@ EXPORT_TASKS = "from hud import Taskset; Taskset.from_file('tasks.py').to_file('
 
 
 def system_python() -> str:
-    for version in ("3.12", "3.11"):
-        if found := shutil.which(f"python{version}", path="/usr/local/bin:/usr/bin"):
-            return found
-    raise RuntimeError("needs Python 3.11 or 3.12 under /usr/local/bin or /usr/bin")
+    if found := shutil.which("python3.12", path="/usr/local/bin:/usr/bin"):
+        return found
+    raise RuntimeError("needs Python 3.12 under /usr/local/bin or /usr/bin")
 
 
 @dataclass(frozen=True)

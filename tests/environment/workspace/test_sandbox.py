@@ -29,7 +29,7 @@ CAP_NET_ADMIN, CAP_NET_RAW, CAP_SYS_ADMIN = 12, 13, 21
 
 def traversable_tempdir() -> Path:
     parent = Path(tempfile.mkdtemp(dir="/tmp"))
-    os.chmod(parent, 0o755)
+    parent.chmod(0o755)
     return parent
 
 
@@ -46,7 +46,7 @@ def test_a_mount_refuses_an_option_its_kind_ignores(
 
 
 def namespace(kind: str) -> str:
-    return os.readlink(f"/proc/self/ns/{kind}")
+    return str(Path(f"/proc/self/ns/{kind}").readlink())
 
 
 @pytest.mark.parametrize(
@@ -259,6 +259,24 @@ async def test_concurrent_sessions_share_one_sandbox(tmp_path: Path) -> None:
 
 @pytest.mark.e2e
 @pytest.mark.sandbox
+async def test_commands_arriving_while_the_sandbox_starts_wait_for_it(tmp_path: Path) -> None:
+    workspace = Workspace(tmp_path / "root", require_isolation=True)
+
+    async def arrive(delay: float) -> int | None:
+        await asyncio.sleep(delay)
+        return (await workspace.run(["true"])).returncode
+
+    await workspace.start()
+    try:
+        returncodes = await asyncio.gather(*(arrive(index * 0.02) for index in range(8)))
+    finally:
+        await workspace.stop()
+
+    assert returncodes == [0] * 8
+
+
+@pytest.mark.e2e
+@pytest.mark.sandbox
 async def test_discarding_the_sandbox_ends_its_detached_processes(tmp_path: Path) -> None:
     marker = str(tmp_path / "detached")
 
@@ -295,7 +313,7 @@ async def test_discarding_the_sandbox_ends_its_detached_processes(tmp_path: Path
     ],
 )
 async def test_sessions_get_a_network_of_their_own_exactly_when_the_task_bounds_it(
-    tmp_path: Path, allowed_hosts: set[str] | None, network: bool, own_network: bool
+    tmp_path: Path, allowed_hosts: set[str] | None, *, network: bool, own_network: bool
 ) -> None:
     async with shell(
         tmp_path / "root", allowed_hosts=allowed_hosts, network=network, require_isolation=True
@@ -536,7 +554,7 @@ asyncio.run(main())
     ],
 )
 def test_a_workspace_publishes_bwrap_isolation_only_when_bubblewrap_works(
-    tmp_path: Path, refused: str, isolation: str, staged: bool
+    tmp_path: Path, refused: str, isolation: str, *, staged: bool
 ) -> None:
     tools = tmp_path / "bin"
     tools.mkdir()

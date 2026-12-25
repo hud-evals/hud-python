@@ -11,12 +11,12 @@ import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal, TypeAlias
+from typing import Any, Literal
 
 LOGGER = logging.getLogger("hud.environment.file_tracker")
 
 
-ObservationCall: TypeAlias = Literal["open", "poll", "close"]
+type ObservationCall = Literal["open", "poll", "close"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,7 +136,7 @@ class Snapshot:
     scan_duration_ms: float = 0.0
 
 
-ChangeStatus: TypeAlias = Literal["added", "modified", "deleted"]
+type ChangeStatus = Literal["added", "modified", "deleted"]
 
 
 @dataclass
@@ -168,8 +168,6 @@ class FileTracker:
 
     _MAX_DIFF_FILE_BYTES: int = 1 * 1024 * 1024
 
-    # Captured artifacts ship base64 in telemetry: the raw total stays well under the
-    # default 25 MB span request limit after base64 overhead.
     _MAX_CAPTURE_FILES: int = 20
     _MAX_CAPTURE_FILE_BYTES: int = 5 * 1024 * 1024
     _MAX_CAPTURE_TOTAL_BYTES: int = 15 * 1024 * 1024
@@ -449,7 +447,7 @@ class FileTracker:
                     rel = os.path.relpath(entry.path, root_str).replace(os.sep, "/")
                     is_dir = entry.is_dir(follow_symlinks=False)
 
-                    if self._matches(rel, is_dir, exclude_patterns):
+                    if self._matches(rel, exclude_patterns, is_dir=is_dir):
                         continue
 
                     if is_dir:
@@ -483,7 +481,7 @@ class FileTracker:
                 redacted=prev.redacted,
             )
 
-        if self._matches(rel, False, self._secret_deny_patterns):
+        if self._matches(rel, self._secret_deny_patterns, is_dir=False):
             return FileEntry(
                 rel_path=rel,
                 size=stat.st_size,
@@ -512,7 +510,7 @@ class FileTracker:
         )
 
     @staticmethod
-    def _matches(rel: str, is_dir: bool, patterns: tuple[str, ...]) -> bool:
+    def _matches(rel: str, patterns: tuple[str, ...], *, is_dir: bool) -> bool:
         path = f"/{rel}"
         name = PurePosixPath(path).name
         for pattern in patterns:
@@ -545,7 +543,7 @@ class FileTracker:
     @staticmethod
     def _read_lines(path: str) -> tuple[str, ...] | None:
         try:
-            with open(path, encoding="utf-8", errors="strict") as f:
+            with Path(path).open(encoding="utf-8", errors="strict") as f:
                 return tuple(f.read().splitlines())
         except UnicodeDecodeError:
             return None
@@ -556,7 +554,7 @@ class FileTracker:
     def _hash_file(path: str, size: int) -> str:
         h = hashlib.sha256()
         try:
-            with open(path, "rb") as f:
+            with Path(path).open("rb") as f:
                 while chunk := f.read(65536):
                     h.update(chunk)
         except (PermissionError, OSError):

@@ -5,12 +5,15 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import typer
+from mcp.types import CallToolResult
+from mcp.types import PromptMessage as MCPPromptMessage
 from pydantic import BaseModel
 from rich.panel import Panel
 from rich.rule import Rule
 from rich.text import Text
 
 from hud.agents.types import AgentStep, ToolStep
+from hud.capabilities.mcp import tool_result
 from hud.cli import (
     CLI,
     CliError,
@@ -162,6 +165,14 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
                 payload.pop(unread, None)
             if payload.get("source") != "user":
                 payload.pop("messages", None)
+            if schema == "hud.step.v1":
+                if result := payload.get("result"):
+                    payload["result"] = tool_result(CallToolResult.model_validate(result))
+                if messages := payload.get("messages"):
+                    payload["messages"] = [
+                        MCPPromptMessage.model_validate(message).model_dump(mode="json")
+                        for message in messages
+                    ]
             event = _step_event(payload)
             if event is None:
                 continue
@@ -202,7 +213,7 @@ def _step_event(payload: dict[str, Any]) -> dict[str, Any] | None:
             call, result = tool.call, tool.result
             blocks = result.content if result else []
             text = "\n".join(block.text for block in blocks if isinstance(block, TextContent))
-            failed = bool(result and result.isError)
+            failed = bool(result and result.is_error)
             return {
                 "kind": "tool_call",
                 "method": "tools/call",

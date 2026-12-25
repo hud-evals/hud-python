@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import math
-import os
 import shutil
 import tomllib
 from dataclasses import dataclass
@@ -229,7 +228,7 @@ def _tree_hash(root: Path) -> str:
     for entry in sorted(root.rglob("*")):
         relative_path = entry.relative_to(root).as_posix().encode()
         if entry.is_symlink():
-            digest.update(relative_path + b"\0symlink\0" + os.readlink(entry).encode())
+            digest.update(relative_path + b"\0symlink\0" + bytes(entry.readlink()))
         elif entry.is_file():
             digest.update(relative_path + b"\0" + entry.read_bytes())
     return digest.hexdigest()[:16]
@@ -414,17 +413,15 @@ def _inspect_task(task_dir: Path) -> tuple[HarborTask | None, tuple[AdaptFinding
     if findings:
         return None, tuple(findings)
 
-    assert compose is not None
-    assert base_image is not None
     return (
         HarborTask(
             path=task_dir,
             config=config,
             instruction=instruction.read_text("utf-8"),
             environment_hash=environment_hash,
-            compose=compose,
+            compose=cast("HarborCompose", compose),
             dockerfile=dockerfile,
-            base_image=base_image,
+            base_image=cast("str", base_image),
             resources=resources,
         ),
         (),
@@ -692,7 +689,7 @@ def adapt(
             "serve",
             CONTROLLER_MODULE,
             "--host",
-            "0.0.0.0",  # noqa: S104 - container control channel
+            "0.0.0.0",  # noqa: S104
             "--port",
             str(CONTROL_PORT),
         ]
@@ -716,8 +713,6 @@ def adapt(
             base_build = {"context": f"./{PROJECT}/environment"}
         additional_contexts: dict[str, str] = {}
         if base_build is not None:
-            # scale: 0 keeps build-only services in the Compose model so
-            # service: additional contexts resolve, without starting them.
             compose_project.services["hud-base"] = HarborService(
                 image=base_image,
                 build=base_build,

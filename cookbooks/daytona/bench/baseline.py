@@ -24,7 +24,8 @@ async def main(*, variants: int, group: int, max_concurrent: int, start: int, mo
     runtime = DaytonaRuntime(snapshot_name(), image=Image.from_dockerfile("Dockerfile.hud"))
 
     print(
-        f"model={model} variants={variant_ids} group={group} rollouts={len(variant_ids) * group} tests={bugs.test_count()}"
+        f"model={model} variants={variant_ids} group={group} "
+        f"rollouts={len(variant_ids) * group} tests={bugs.test_count()}"
     )
     session = Job(name=f"calc-baseline-{start}-{start + variants - 1}", group=group)
     t0 = time.perf_counter()

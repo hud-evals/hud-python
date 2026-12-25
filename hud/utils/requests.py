@@ -6,7 +6,7 @@ import math
 import ssl
 import time
 import warnings
-from typing import Any, TypeVar, overload
+from typing import Any, overload
 
 import httpx2
 from pydantic import TypeAdapter
@@ -18,8 +18,6 @@ from hud.utils.exceptions import (
     HudRequestError,
     HudTimeoutError,
 )
-
-T = TypeVar("T")
 
 logger = logging.getLogger("hud.http")
 logger.setLevel(logging.INFO)
@@ -126,7 +124,7 @@ def _warn_if_deprecated(method: str, response: httpx2.Response) -> None:
     )
 
 
-def _parse_reply(response: httpx2.Response, reply: type[T] | None) -> Any:
+def _parse_reply[T](response: httpx2.Response, reply: type[T] | None) -> Any:
     try:
         payload = {} if response.status_code == 204 or not response.content else response.json()
         return payload if reply is None else TypeAdapter(reply).validate_python(payload)
@@ -139,7 +137,7 @@ def _parse_reply(response: httpx2.Response, reply: type[T] | None) -> Any:
 
 
 @overload
-async def make_request(
+async def make_request[T](
     method: str,
     url: str,
     *,
@@ -162,7 +160,7 @@ async def make_request(
     client: httpx2.AsyncClient | None = None,
     reply: None = None,
 ) -> Any: ...
-async def make_request(
+async def make_request[T](
     method: str,
     url: str,
     *,
@@ -217,7 +215,7 @@ async def make_request(
 
 
 @overload
-def make_request_sync(
+def make_request_sync[T](
     method: str,
     url: str,
     *,
@@ -240,7 +238,7 @@ def make_request_sync(
     client: httpx2.Client | None = None,
     reply: None = None,
 ) -> Any: ...
-def make_request_sync(
+def make_request_sync[T](
     method: str,
     url: str,
     *,

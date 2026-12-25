@@ -10,7 +10,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from hud.types.runtime import (
@@ -23,7 +23,13 @@ from hud.types.runtime import (
 from hud.utils.docker import docker as _docker
 from hud.utils.process import create_process_group_exec, finish_output, stream_output
 
-from .compose import SECCOMP_PROFILE, DockerBindMount, load_compose, local_compose, stage
+from .compose import (
+    SECCOMP_PROFILE,
+    DockerBindMount,
+    load_compose,
+    local_compose,
+    stage,
+)
 from .resources import require_support
 from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
 
@@ -37,8 +43,6 @@ logger = logging.getLogger("hud.runtimes")
 _DOCKER_SECURITY_ARGS = (
     "--security-opt",
     f"seccomp={SECCOMP_PROFILE}",
-    # Docker exposes system-path masking only as an all-or-nothing option;
-    # bwrap replaces the container's proc and dev mounts while building a wall.
     "--security-opt",
     "systempaths=unconfined",
     "--security-opt",
@@ -100,15 +104,14 @@ async def _wait_serving(container: str, name: str, seconds: float) -> None:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    assert logs.stdout is not None
+    logs_stdout = cast("asyncio.StreamReader", logs.stdout)
     tail: deque[str] = deque(maxlen=40)
     try:
         async with asyncio.timeout(seconds):
             while True:
                 try:
-                    line = await logs.stdout.readline()
+                    line = await logs_stdout.readline()
                 except ValueError:
-                    # Longer than the reader's limit, so not the announcement.
                     continue
                 if not line:
                     break
@@ -133,11 +136,11 @@ async def _docker_output(*args: str) -> AsyncGenerator[None]:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    assert process.stdout is not None
-    assert process.stderr is not None
+    stdout = cast("asyncio.StreamReader", process.stdout)
+    stderr = cast("asyncio.StreamReader", process.stderr)
     tasks = (
-        asyncio.create_task(stream_output(process.stdout, sys.stdout)),
-        asyncio.create_task(stream_output(process.stderr, sys.stderr)),
+        asyncio.create_task(stream_output(stdout, sys.stdout)),
+        asyncio.create_task(stream_output(stderr, sys.stderr)),
     )
     try:
         yield
@@ -194,7 +197,6 @@ class DockerRuntime:
             if compose_project.service_access:
                 service_socket = self.compose_service_socket
                 if service_socket is None:
-                    # Docker resolves DOCKER_HOST and the current context into this endpoint.
                     endpoint, _ = await _docker(
                         "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
                     )
@@ -350,8 +352,6 @@ class DockerRuntime:
                         container=container,
                     )
         finally:
-            # check=False: teardown must not shadow the run's own error, and
-            # rm -f only fails when the daemon itself is broken.
             if container:
                 await _docker("rm", "--force", container, check=False)
             await _docker("volume", "rm", "--force", session_volume, check=False)

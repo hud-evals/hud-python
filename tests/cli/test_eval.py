@@ -313,6 +313,7 @@ def test_eval_runs_each_row_where_its_placement_says(
     signed_in: FakeServices,
     tasks: Path,
     argv: list[str],
+    *,
     hosted: bool,
 ) -> None:
     taskset_id = "eeeeeeee-0000-4000-8000-000000000001"
@@ -418,6 +419,7 @@ def test_eval_prints_its_job_link_once_before_hosted_execution_finishes(
     signed_in: FakeServices,
     tasks: Path,
     verbosity: list[str],
+    *,
     reporting: bool,
 ) -> None:
     hud_env.set(HUD_TELEMETRY_ENABLED=str(int(reporting)), HUD_WEB_URL="https://hud.test")

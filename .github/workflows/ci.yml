@@ -5,6 +5,7 @@ on:
     branches: [main, "release/*"]
     paths: &code
       - "hud/**"
+      - "scripts/**"
       - "tests/**"
       - "environments/**"
       - "cookbooks/**"
@@ -25,9 +26,10 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7
 
@@ -55,6 +57,9 @@ jobs:
           uv run --locked ruff format . --check
           uv run --locked ruff check .
 
+      - name: Check for comments and long docstrings
+        run: uv run --locked python scripts/check_prose.py
+
   lint-ty:
     runs-on: ubuntu-latest
     steps:
@@ -66,6 +71,25 @@ jobs:
         run: >-
           uv run --locked --all-extras
           ty check --error-on-warning
+
+  lint-design:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+
+      - name: Check the import contracts
+        run: uv run --locked lint-imports
+
+      - name: Check for interfaces with one implementation
+        run: uv run --locked python scripts/check_interfaces.py
+
+      - name: List the names the change adds and removes
+        if: github.event_name == 'pull_request'
+        run: uv run --locked python scripts/report_names.py HEAD^1 >> "$GITHUB_STEP_SUMMARY"
 
   docker:
     name: Docker

@@ -2,7 +2,7 @@
 name = "fireworks-rl-training"
 version = "0.1.0"
 description = "Train on HUD rewards with Fireworks Serverless RL"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "fireworks-ai[training]>=1.2.11",
     "hud",
@@ -26,3 +26,10 @@ addopts = "-m 'not integration'"
 markers = [
     "integration: requires network access to download the model tokenizer",
 ]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "I", "C4", "UP"]

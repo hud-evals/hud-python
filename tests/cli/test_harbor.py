@@ -85,6 +85,7 @@ def importer(signed_in: FakeServices, hud: Hud) -> FakeServices:
 
 def bundle(services: FakeServices) -> dict[str, bytes]:
     (upload,) = services.requests("api", "PUT", "/uploads/{id}")
+    assert upload.headers["content-length"] == str(len(upload.body))
     with zipfile.ZipFile(io.BytesIO(upload.body)) as archive:
         return {name: archive.read(name) for name in archive.namelist()}
 
@@ -105,7 +106,7 @@ def test_folders_are_zipped_by_their_own_paths_and_imported_into_the_new_taskset
     ("flags", "linked"), [([], False), (["--link"], True)], ids=["kept", "linked"]
 )
 def test_an_import_into_an_existing_taskset_creates_none_and_links_only_when_asked(
-    flags: list[str], linked: bool, importer: FakeServices, hud: Hud
+    flags: list[str], *, linked: bool, importer: FakeServices, hud: Hud
 ) -> None:
     importer.route(
         "api",
@@ -171,3 +172,18 @@ def test_an_import_record_the_platform_garbles_is_reported_as_a_platform_failure
     result = hud("harbor", "report", IMPORT_ID, "--json")
 
     assert (result.exit_code, result.json["error"]) == (1, "failure"), result
+
+
+def test_a_report_stored_in_the_previous_schema_still_reads(
+    importer: FakeServices, hud: Hud
+) -> None:
+    importer.route("api", "GET", f"/v2/imports/{IMPORT_ID}", json=record("completed"))
+    stored = {**REPORT, "schema_version": "harbor_import_report.v4"}
+    importer.route("api", "GET", f"/v2/imports/{IMPORT_ID}/report", json=stored)
+
+    result = hud("harbor", "report", IMPORT_ID, "--json")
+
+    assert (result.exit_code, result.json["report"]["schema_version"]) == (
+        0,
+        "harbor_import_report.v4",
+    ), result

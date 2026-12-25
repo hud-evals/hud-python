@@ -12,7 +12,6 @@ async def combine(*items: SubScore | Awaitable[SubScore]) -> Grade:
     for item in items:
         if not isinstance(item, SubScore | Awaitable):
             raise TypeError(f"Expected SubScore or Awaitable[SubScore], got {type(item).__name__}")
-    # gather awaits a coroutine passed more than once a single time and reuses its result.
     graded = iter(await asyncio.gather(*(item for item in items if not isinstance(item, SubScore))))
     subscores = [item if isinstance(item, SubScore) else next(graded) for item in items]
     if not subscores:

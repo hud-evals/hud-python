@@ -8,7 +8,7 @@ import time
 import uuid
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TextIO
+from typing import TYPE_CHECKING, Annotated, Any, TextIO
 
 import httpx2
 import typer
@@ -102,7 +102,8 @@ def version() -> dict[str, str]:
 @app.callback(invoke_without_command=True)
 def root_command(
     ctx: typer.Context,
-    show_help: bool = typer.Option(False, "--help", help="Show help."),
+    *,
+    show_help: Annotated[bool, typer.Option("--help", help="Show help.")] = False,
 ) -> None:
     if show_help:
         typer.echo(ctx.get_help())
@@ -242,13 +243,10 @@ def render_hud_warnings() -> None:
         else:
             show_default(message, category, filename, lineno, file, line)
 
-    # Python documents replacing showwarning; ty rejects assigning to a module function.
     warnings.showwarning = show  # ty: ignore[invalid-assignment]
 
 
 def main() -> None:
-    # cmd.exe's code page (e.g. cp1252) can't encode Rich's emoji; UTF-8 streams
-    # keep Rich's legacy Windows renderer from hitting charmap errors.
     if sys.platform == "win32":
         if hasattr(sys.stdout, "buffer"):
             sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")

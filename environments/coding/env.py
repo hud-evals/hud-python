@@ -130,7 +130,7 @@ async def _grade(
     elif target.is_dir():
         shutil.rmtree(target)
     if source.is_symlink():
-        target.symlink_to(os.readlink(source))
+        target.symlink_to(source.readlink())
     elif source.is_file():
         shutil.copy2(source, target)
     elif source.is_dir():

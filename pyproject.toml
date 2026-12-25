@@ -3,7 +3,7 @@ name = "hud"
 dynamic = ["version"]
 description = "SDK for the HUD platform."
 readme = "README.md"
-requires-python = ">=3.11, <3.13"
+requires-python = ">=3.12, <3.16"
 authors = [
 { name = "HUD", email = "founders@hud.ai" },
 ]
@@ -30,8 +30,10 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 
 [project.urls]
@@ -86,6 +88,7 @@ dev = [
     "pytest-timeout",
     "dirty-equals",
     "ty==1.5.0",
+    "import-linter",
 ]
 
 [tool.uv]
@@ -94,11 +97,17 @@ exclude-newer = "1 day"
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
+per-file-target-version = { "hud/environment/process_guard.py" = "py311" }
 line-length = 100
 lint.select = [
     "BLE001",
+    "C4",
+    "FBT",
+    "N",
+    "PGH004",
     "PLW0603",
+    "PTH",
     "TID251",
     "I",
     "F",
@@ -127,10 +136,6 @@ lint.select = [
 ]
 lint.ignore = [
     "ANN401",
-    "W293",
-    "S101",
-    "S603",
-    "E731",
 ]
 
 [tool.ruff.lint.extend-per-file-ignores]
@@ -144,7 +149,6 @@ lint.ignore = [
 "hud/environment/workspace.py" = ["PLC0415"]
 "hud/utils/process.py" = ["TID251"]
 "*.ipynb" = ["ALL"]
-"**/cookbooks/**/*.py" = ["ALL"]
 
 
 [tool.ruff.format]
@@ -162,8 +166,31 @@ exempt-modules = ["typing", "hud.types", "hud.capabilities"]
 runtime-evaluated-base-classes = ["pydantic.BaseModel", "hud.settings.HudSettings", "hud.types.agent.AgentConfig", "hud.types.capability.Capability", "hud.agents.types.LLMConfig", "fastmcp.tools.Tool"]
 runtime-evaluated-decorators = ["pydantic.dataclasses.dataclass"]
 
+[tool.importlinter]
+root_package = "hud"
+
+[[tool.importlinter.contracts]]
+id = "run"
+name = "hud.eval.run imports no provider, task format or agent"
+type = "forbidden"
+source_modules = ["hud.eval.run"]
+forbidden_modules = ["hud.agents", "hud.environment", "hud.integrations", "hud.runtimes"]
+
+[[tool.importlinter.contracts]]
+id = "layers"
+name = "Only hud.__main__ imports hud.cli, and hud.types imports nothing else in hud"
+type = "layers"
+containers = ["hud"]
+layers = [
+    "__main__",
+    "cli",
+    "agents : capabilities : environment : eval : graders : integrations : runtimes : settings : telemetry : utils : version",
+    "types",
+]
+exhaustive = true
+
 [tool.ty.src]
-include = ["hud", "tests"]
+include = ["hud", "scripts", "tests"]
 
 [tool.ty.rules]
 blanket-ignore-comment = "error"

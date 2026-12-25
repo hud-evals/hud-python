@@ -103,10 +103,9 @@ class HealthcheckConfig(BaseModel):
 
     @classmethod
     def from_compose(cls, value: ComposeHealthcheck) -> HealthcheckConfig | None:
-        if value.disable or value.test in (None, ["NONE"]):
-            return None
         test = value.test
-        assert test
+        if value.disable or test is None or test == ["NONE"]:
+            return None
         if test[0] == "CMD" and len(test) > 1:
             command = shlex.join(str(part) for part in test[1:])
         elif test[0] == "CMD-SHELL" and len(test) == 2:

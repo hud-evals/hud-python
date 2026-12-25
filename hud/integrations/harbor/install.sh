@@ -32,7 +32,7 @@ fi
 requirement="${1:-hud}"
 
 python="$(command -v python3)"
-if ! "$python" -c 'import sys; raise SystemExit(not ((3, 11) <= sys.version_info[:2] < (3, 13)))'; then
+if ! "$python" -c 'import sys; raise SystemExit(not ((3, 12) <= sys.version_info[:2] < (3, 16)))'; then
   uv python install "$python_version"
   python="$root/bin/python$python_version"
 fi

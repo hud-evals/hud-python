@@ -274,7 +274,7 @@ def test_the_proxy_normalizes_http_framing_in_both_directions(
     ],
 )
 def test_the_proxy_relays_an_upstream_header_only_as_the_upstream_sent_it(
-    monkeypatch: pytest.MonkeyPatch, header: bytes, relayed: bool
+    monkeypatch: pytest.MonkeyPatch, header: bytes, *, relayed: bool
 ) -> None:
     with raw_upstream(b"HTTP/1.1 200 OK\r\n" + header + b"\r\nContent-Length: 2\r\n\r\nok") as port:
         internet(monkeypatch, servers={"upstream.example": port})

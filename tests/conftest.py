@@ -43,9 +43,6 @@ SERVICE_URL_VARIABLES = (
 )
 
 
-# Every service the SDK calls points at a closed local port until a test opts into
-# the fake services, so nothing a test does can reach a real HUD deployment. The
-# web app is only ever printed as a link, so it keeps its default.
 CLOSED_PORT = "http://127.0.0.1:9"
 
 ISOLATED = {
@@ -70,8 +67,6 @@ class HudEnv:
         self._monkeypatch = monkeypatch
         self.home = home
         home.mkdir(parents=True, exist_ok=True)
-        # The Docker CLI finds its plugins (compose) and current context under its
-        # config directory; keep the real one so a real daemon stays reachable.
         monkeypatch.setenv(
             "DOCKER_CONFIG", REAL_ENVIRONMENT.get("DOCKER_CONFIG") or str(Path.home() / ".docker")
         )

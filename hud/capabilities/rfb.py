@@ -91,14 +91,28 @@ async def _open(capability: RFB) -> _Session:
         width, height = struct.unpack(">HH", await reader.readexactly(4))
         await reader.readexactly(16)
         await _read_text(reader)
-        # SetPixelFormat: 32 bits per pixel, depth 24, little-endian true colour with red,
-        # green and blue in the low three bytes, so each pixel arrives as R, G, B, unused.
+        set_pixel_format = 0
+        bits_per_pixel, depth, big_endian, true_colour = 32, 24, 0, 1
+        red_max, green_max, blue_max = 255, 255, 255
+        red_shift, green_shift, blue_shift = 0, 8, 16
         writer.write(
-            b"\x00\x00\x00\x00"
-            + struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 0, 8, 16)
+            struct.pack(
+                ">B3xBBBBHHHBBB3x",
+                set_pixel_format,
+                bits_per_pixel,
+                depth,
+                big_endian,
+                true_colour,
+                red_max,
+                green_max,
+                blue_max,
+                red_shift,
+                green_shift,
+                blue_shift,
+            )
         )
-        # SetEncodings: ZLib (6); Raw is always allowed.
-        writer.write(struct.pack(">BxHi", 2, 1, 6))
+        set_encodings, zlib_encoding = 2, 6
+        writer.write(struct.pack(">BxHi", set_encodings, 1, zlib_encoding))
         await writer.drain()
     except BaseException:
         writer.close()
@@ -131,7 +145,6 @@ class RFBClient:
     async def connect(cls, cap: RFB) -> Self:
         client = cls(cap, await _open(cap))
         try:
-            # Warm up: the first full refresh gives later captures real content.
             await client._capture()
         except BaseException:
             await client.close()
@@ -169,32 +182,28 @@ class RFBClient:
 
     async def _read_message(self, frame: Image.Image, covered: Image.Image) -> None:
         reader = self._session.reader
+        framebuffer_update, bell, server_cut_text = 0, 2, 3
+        raw_encoding, zlib_encoding = 0, 6
         (kind,) = await reader.readexactly(1)
-        match kind:
-            case 0:
-                _, rectangles = struct.unpack(">BH", await reader.readexactly(3))
-                for _ in range(rectangles):
-                    x, y, w, h, encoding = struct.unpack(">HHHHi", await reader.readexactly(12))
-                    match encoding:
-                        case 0:  # Raw
-                            pixels = await reader.readexactly(w * h * 4)
-                        case 6:
-                            (length,) = struct.unpack(">I", await reader.readexactly(4))
-                            pixels = self._session.inflate(await reader.readexactly(length))
-                        case _:
-                            raise ConnectionError(
-                                f"the VNC server sent unrequested encoding {encoding}"
-                            )
-                    frame.paste(Image.frombytes("RGB", (w, h), pixels, "raw", "RGBX"), (x, y))
-                    covered.paste(255, (x, y, x + w, y + h))
-            case 2:  # Bell
-                pass
-            case 3:  # ServerCutText
-                await reader.readexactly(3)
-                (length,) = struct.unpack(">I", await reader.readexactly(4))
-                await reader.readexactly(length)
-            case _:
-                raise ConnectionError(f"the VNC server sent unknown message type {kind}")
+        if kind == framebuffer_update:
+            _, rectangles = struct.unpack(">BH", await reader.readexactly(3))
+            for _ in range(rectangles):
+                x, y, w, h, encoding = struct.unpack(">HHHHi", await reader.readexactly(12))
+                if encoding == raw_encoding:
+                    pixels = await reader.readexactly(w * h * 4)
+                elif encoding == zlib_encoding:
+                    (length,) = struct.unpack(">I", await reader.readexactly(4))
+                    pixels = self._session.inflate(await reader.readexactly(length))
+                else:
+                    raise ConnectionError(f"the VNC server sent unrequested encoding {encoding}")
+                frame.paste(Image.frombytes("RGB", (w, h), pixels, "raw", "RGBX"), (x, y))
+                covered.paste(255, (x, y, x + w, y + h))
+        elif kind == server_cut_text:
+            await reader.readexactly(3)
+            (length,) = struct.unpack(">I", await reader.readexactly(4))
+            await reader.readexactly(length)
+        elif kind != bell:
+            raise ConnectionError(f"the VNC server sent unknown message type {kind}")
 
     async def screenshot(
         self,

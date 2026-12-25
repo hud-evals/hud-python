@@ -4,6 +4,7 @@ from .hosted import HostedRuntime
 from .hud import HUDRuntime
 from .local import LocalRuntime, SubprocessRuntime
 from .modal import ModalEndpoint, ModalRuntime
+from .serve import Servable
 from .shared import Shared
 
 __all__ = [
@@ -15,6 +16,7 @@ __all__ = [
     "LocalRuntime",
     "ModalEndpoint",
     "ModalRuntime",
+    "Servable",
     "Shared",
     "SubprocessRuntime",
 ]

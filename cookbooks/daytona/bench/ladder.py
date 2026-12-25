@@ -11,11 +11,11 @@ from pathlib import Path
 from daytona import Image
 from hud import rollout
 from hud.agents import ClaudeCLIAgent
+from timing import TimedProvider
 
 from env import fix_calc
 from runtime import DaytonaRuntime
 from snapshot import snapshot_name
-from timing import TimedProvider
 
 SNAPSHOT = snapshot_name()
 OUT_CSV = Path("ladder.csv")

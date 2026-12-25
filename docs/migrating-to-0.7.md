@@ -113,6 +113,9 @@ A run that was never graded is no longer reported as a run that scored 0.
 | Changing a step after it is built | Steps are frozen |
 | Timestamps are ISO strings | `datetime` values; their JSON is the same |
 | `ToolResult.call_id` | `ToolStep.call.id` |
+| `ToolResult.isError`, `ToolResult.structuredContent` | `is_error`, `structured_content`, in Python and in JSON |
+| `mimeType` on `ImageContent`, `AudioContent`, `ResourceLink` and an embedded resource's contents | `mime_type`, in Python and in JSON |
+| `HudException` | `HudError`, in `hud.utils.exceptions` |
 | `AgentStep.done`, `AgentStep.citations`, `Citation`, `SubagentStep`, `Trace.failed` | Removed |
 
 ## Environments and capabilities
@@ -123,6 +126,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `Capability.cdp(...)` | A `Capability` subclass, as the [browser-use cookbook](../cookbooks/browser-use) has |
 | `capability.params["shell"]` | `ssh.shell`; each setting is a field |
 | A version in a protocol id, such as `cdp/1.3` | The bare name, such as `cdp` |
+| `Tool.inputSchema` | `Tool.input_schema`, in Python and in JSON |
 | MCP over websocket | Removed; use streamable HTTP or SSE |
 | `Connection(capability="ssh", ...)` | The capability's own name; a workspace is `shell` unless you name it |
 | A first yield that is a dict | `yield Setup(prompt, capabilities=[...])` |
@@ -149,7 +153,9 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `ComposeConfig.from_file(path)` | `load_compose(path)` from `hud.runtimes.compose` |
 | `hud.connect`, `hud.clients` | `connect(runtime, run_id)` from `hud.environment.client`; `HudProtocolError` from `hud.environment` |
 | `client.start_task(...)`, `client.grade(payload)` | `client.setup(task_id, args)`, `client.grade(task_id, args, rollouts)` |
+| `DockerBindMount(source, target, False)` | `DockerBindMount(source, target, read_only=False)` |
 | `hud.settings.settings` | `PlatformClient.from_settings()` from `hud.utils.platform` |
+| `HUDConsole` flags by position, such as `console.info("done", False)` | By name: `console.info("done", stderr=False)` |
 
 ## Import paths
 
@@ -167,6 +173,14 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `Peer` | `hud.environment` | `hud.environment.egress` |
 | `DEFAULT_SYSTEM_MOUNTS`, `MountKind` | `hud.environment` | `hud.environment.workspace` |
 | `SyncPlan` | `hud`, `hud.eval`, `hud.eval.sync` | `hud.cli.tasksets` |
+
+## Python
+
+hud 0.7 needs Python 3.12 to 3.15; 0.6 keeps 3.11. An image that runs `hud serve` on Python 3.11 needs a
+newer base image, such as `python:3.12-slim`.
+
+`ContentBlock` and `TraceStatus` in `hud.types` are now `type` aliases, so `isinstance` and `get_args`
+need their value: `isinstance(block, ContentBlock.__value__)`.
 
 ## Training
 

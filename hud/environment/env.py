@@ -8,7 +8,7 @@ import logging
 import types
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Generic, ParamSpec, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from hud.types.capability import Capability
 from hud.utils.modules import iter_modules
@@ -25,10 +25,8 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("hud.environment")
 
-P = ParamSpec("P")
 
-
-class _TaskFunction(Protocol[P]):
+class _TaskFunction[**P](Protocol):
     __name__: str
     __doc__: str | None
 
@@ -46,7 +44,7 @@ def _parameter_signature(func: types.FunctionType) -> inspect.Signature:
     return inspect.signature(params_only, eval_str=True)
 
 
-class TaskTemplate(Generic[P]):
+class TaskTemplate[**P]:
     """A registered ``@env.template``; calling it with args returns a runnable ``HudTask``."""
 
     def __init__(
@@ -98,7 +96,7 @@ class Environment:
         self._on_task_teardown: list[Callable[[], Awaitable[None]]] = []
         self._workspaces: dict[str, Workspace] = {}
 
-    def template(
+    def template[**P](
         self,
         *,
         id: str | None = None,

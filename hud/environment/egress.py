@@ -8,7 +8,6 @@ import http.client
 import ipaddress
 import json
 import logging
-import os
 import re
 import select
 import shutil
@@ -20,7 +19,7 @@ import urllib.parse
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, cast
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -52,15 +51,15 @@ _FIELD_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 _FIELD_VALUE = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
 
 
-class _Unrelayable(ValueError): ...
+class _UnrelayableHeaderError(ValueError): ...
 
 
-class _BlockedAddress(OSError): ...
+class _BlockedAddressError(OSError): ...
 
 
 def _field(name: str, value: str) -> tuple[str, str]:
     if not _FIELD_NAME.fullmatch(name) or not _FIELD_VALUE.fullmatch(value):
-        raise _Unrelayable(f"header {name[:32]!r} is not relayable")
+        raise _UnrelayableHeaderError(f"header {name[:32]!r} is not relayable")
     return name, value
 
 
@@ -68,9 +67,6 @@ BRIDGE_PORT = 3128
 
 VISITOR_PORT = 3129
 
-# Runs in the workspace's network namespace, one listener per route out. Each stdin line
-# is ``[[host, port, socket], ...]``; it answers ``ready`` once all are bound (a session
-# starting in between would find its port refused), or ``error`` and the cause.
 _BRIDGE = """
 import asyncio, json, sys
 
@@ -238,7 +234,7 @@ def _connect_public(host: str, port: int, timeout: float) -> socket.socket:
     if last_error is not None:
         raise last_error
     if blocked:
-        raise _BlockedAddress(f"{host} does not resolve to a public address")
+        raise _BlockedAddressError(f"{host} does not resolve to a public address")
     raise OSError(f"{host} has no reachable address")
 
 
@@ -265,7 +261,33 @@ def _relay(one: socket.socket, other: socket.socket, timeout: float = 300.0) -> 
                 return
 
 
-class _Proxy(BaseHTTPRequestHandler):
+class _ForwardingHandler(BaseHTTPRequestHandler):
+    def _forward(self) -> None:
+        raise NotImplementedError
+
+    def do_GET(self) -> None:
+        self._forward()
+
+    def do_HEAD(self) -> None:
+        self._forward()
+
+    def do_POST(self) -> None:
+        self._forward()
+
+    def do_PUT(self) -> None:
+        self._forward()
+
+    def do_DELETE(self) -> None:
+        self._forward()
+
+    def do_PATCH(self) -> None:
+        self._forward()
+
+    def do_OPTIONS(self) -> None:
+        self._forward()
+
+
+class _Proxy(_ForwardingHandler):
     protocol_version = "HTTP/1.1"
     allowed: Collection[str] = ()
     token: str | None = None
@@ -345,7 +367,7 @@ class _Proxy(BaseHTTPRequestHandler):
             return
         try:
             upstream = _connect_public(host or "", target.port or 443, timeout=15)
-        except _BlockedAddress:
+        except _BlockedAddressError:
             self._fail(403, "blocked-by-address")
             return
         except (OSError, ValueError):
@@ -393,24 +415,22 @@ class _Proxy(BaseHTTPRequestHandler):
                 if key.lower() not in _HOP_BY_HOP and key.lower() != "content-length"
             ]
             length = response.getheader("Content-Length")
-            framed = length is not None and length.strip().isdigit()
             _field("Reason", response.reason or "")
             response_started = True
             self.send_response(response.status, response.reason)
             for key, value in relayed:
                 self.send_header(key, value)
-            if framed:
-                assert length is not None
+            if length is not None and length.strip().isdigit():
                 self.send_header("Content-Length", length.strip())
             else:
                 self.send_header("Connection", "close")
                 self.close_connection = True
             self.end_headers()
             shutil.copyfileobj(response, self.wfile)
-        except _Unrelayable as error:
+        except _UnrelayableHeaderError as error:
             LOGGER.warning("refusing to relay %s: %s", parts.hostname, error)
             self._fail(502, "unrelayable-upstream-header")
-        except _BlockedAddress:
+        except _BlockedAddressError:
             self._fail(403, "blocked-by-address")
         except (OSError, http.client.HTTPException):
             if response_started:
@@ -419,14 +439,6 @@ class _Proxy(BaseHTTPRequestHandler):
                 self._fail(502, "upstream-failure")
         finally:
             connection.close()
-
-    do_GET = _forward
-    do_HEAD = _forward
-    do_POST = _forward
-    do_PUT = _forward
-    do_DELETE = _forward
-    do_PATCH = _forward
-    do_OPTIONS = _forward
 
 
 class _Forward(socketserver.BaseRequestHandler):
@@ -454,9 +466,8 @@ class _Severable(socketserver.TCPServer):
         return request, address
 
     def shutdown_request(self, request: socket.socket | tuple[bytes, socket.socket]) -> None:
-        assert isinstance(request, socket.socket)
         with self._open_lock:
-            self._open.discard(request)
+            self._open.discard(cast("socket.socket", request))
             super().shutdown_request(request)
 
     def server_close(self) -> None:
@@ -485,7 +496,7 @@ def _is_canonical_path(path: str) -> bool:
     return not any(segment in {".", ".."} for segment in path.split("/"))
 
 
-class _ConnectionProxy(BaseHTTPRequestHandler):
+class _ConnectionProxy(_ForwardingHandler):
     protocol_version = "HTTP/1.1"
     target: Connection
 
@@ -589,14 +600,12 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
                 if key.casefold() not in _HOP_BY_HOP and key.casefold() != "content-length"
             ]
             length = response.getheader("Content-Length")
-            framed = length is not None and length.strip().isdigit()
             _field("Reason", response.reason or "")
             response_started = True
             self.send_response(response.status, response.reason)
             for key, value in relayed:
                 self.send_header(key, value)
-            if framed:
-                assert length is not None
+            if length is not None and length.strip().isdigit():
                 self.send_header("Content-Length", length.strip())
             else:
                 self.send_header("Connection", "close")
@@ -605,7 +614,7 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
             while chunk := response.read1(65536):
                 self.wfile.write(chunk)
                 self.wfile.flush()
-        except _Unrelayable as error:
+        except _UnrelayableHeaderError as error:
             LOGGER.warning("refusing to relay connection response: %s", error)
             self._fail(502, "unrelayable-upstream-header")
         except (OSError, http.client.HTTPException):
@@ -615,14 +624,6 @@ class _ConnectionProxy(BaseHTTPRequestHandler):
                 self._fail(502, "upstream-failure")
         finally:
             connection.close()
-
-    do_GET = _forward
-    do_HEAD = _forward
-    do_POST = _forward
-    do_PUT = _forward
-    do_DELETE = _forward
-    do_PATCH = _forward
-    do_OPTIONS = _forward
 
 
 class ConnectionRelay:
@@ -731,9 +732,9 @@ class Egress:
         self, path: Path, handler: type[socketserver.BaseRequestHandler]
     ) -> tuple[_UnixServer, Path]:
         with contextlib.suppress(FileNotFoundError):
-            os.unlink(path)
+            path.unlink()
         server = _UnixServer(str(path), handler)
-        os.chmod(path, 0o600)
+        path.chmod(0o600)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self._servers.append((server, path))
         return server, path
@@ -785,4 +786,4 @@ def _close(server: _UnixServer, path: Path) -> None:
     server.shutdown()
     server.server_close()
     with contextlib.suppress(FileNotFoundError):
-        os.unlink(path)
+        path.unlink()

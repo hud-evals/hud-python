@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
-from typing import TYPE_CHECKING, Any, Literal, final
+from typing import TYPE_CHECKING, Any, Literal, cast, final
 
 from pydantic import (
     BaseModel,
@@ -32,7 +32,6 @@ from .wire import (
     ObservationReply,
     Observe,
     Opened,
-    Result,
     TaskGrade,
     TaskSetup,
     TunnelOpen,
@@ -87,7 +86,7 @@ async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
         raise InvalidFrameError(f"frame is not a request: {validation_problems(exc)}") from exc
 
 
-def _params(model: type[Result], request: _Request) -> Result:
+def _params[Result: BaseModel](model: type[Result], request: _Request) -> Result:
     try:
         return model.model_validate(request.params)
     except ValidationError as exc:
@@ -295,8 +294,7 @@ async def bind(
     handlers: set[asyncio.Task[None]] = set()
 
     async def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        task = asyncio.current_task()
-        assert task is not None
+        task = cast("asyncio.Task[None]", asyncio.current_task())
         handlers.add(task)
         task.add_done_callback(handlers.discard)
         try:
@@ -336,5 +334,5 @@ async def bind(
 async def serve(env: Environment, host: str = "127.0.0.1", port: int = 0) -> None:
     """Start ``env``'s daemons and serve its control channel until cancelled."""
     async with env.serve(host=host, port=port) as bound:
-        print(f"{PORT_ANNOUNCEMENT}{bound}", flush=True)  # noqa: T201 - SubprocessRuntime reads this from stdout
+        print(f"{PORT_ANNOUNCEMENT}{bound}", flush=True)  # noqa: T201
         await asyncio.Event().wait()

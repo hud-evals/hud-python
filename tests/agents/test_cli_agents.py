@@ -515,7 +515,7 @@ async def test_a_cli_refuses_config_variables_the_agent_sets(
     ],
 )
 async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
-    item: dict[str, Any], name: str, is_error: bool, texts: list[str], tmp_path: Path
+    item: dict[str, Any], name: str, *, is_error: bool, texts: list[str], tmp_path: Path
 ) -> None:
     stdout = clis.jsonl(clis.CODEX_STARTED, item, clis.CODEX_COMPLETED)
     stub = clis.Stub(tmp_path / "ws" / ".stub", "codex", stdout=stdout)
@@ -527,7 +527,7 @@ async def test_each_item_codex_ran_lands_on_the_trace_as_a_tool_step(
     (recorded,) = [step for step in trace.steps if isinstance(step, ToolStep)]
     assert recorded.call is not None and recorded.result is not None
     sent = [getattr(block, "text", None) for block in recorded.result.content]
-    assert (recorded.call.name, recorded.result.isError, sent) == (name, is_error, texts)
+    assert (recorded.call.name, recorded.result.is_error, sent) == (name, is_error, texts)
 
 
 @pytest.mark.parametrize(
@@ -655,7 +655,7 @@ PI_WRITE_CALL = {
     ids=["a-tool-that-succeeded", "a-tool-that-failed"],
 )
 async def test_each_tool_pi_ran_lands_on_the_trace_as_a_tool_step(
-    result: dict[str, Any], is_error: bool, tmp_path: Path
+    result: dict[str, Any], *, is_error: bool, tmp_path: Path
 ) -> None:
     stdout = clis.jsonl(
         clis.PI_STARTED,
@@ -675,7 +675,7 @@ async def test_each_tool_pi_ran_lands_on_the_trace_as_a_tool_step(
     sent = [getattr(block, "text", None) for block in recorded.result.content]
     assert (trace.status, trace.content) == ("completed", "done")
     assert (recorded.call.name, recorded.call.arguments) == ("write", PI_WRITE_CALL["arguments"])
-    assert (recorded.result.isError, sent) == (is_error, [result["message"]["content"][0]["text"]])
+    assert (recorded.result.is_error, sent) == (is_error, [result["message"]["content"][0]["text"]])
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, Generic, Literal, TypeAlias, final
+from typing import TYPE_CHECKING, ClassVar, Generic, Literal, final
 
 from pydantic import (
     AwareDatetime,
@@ -58,7 +58,7 @@ class SystemStep(Step):
 StepT = TypeVar("StepT", bound=Step, default=Step)
 
 
-TraceStatus: TypeAlias = Literal["completed", "error", "cancelled", "timeout"]
+type TraceStatus = Literal["completed", "error", "cancelled", "timeout"]
 
 
 @final

@@ -183,7 +183,7 @@ def test_syncing_tasks_without_a_taskset_uses_the_linked_one_by_its_remote_name(
     ("options", "relinked"), [([], False), (["--link"], True)], ids=["kept", "relinked"]
 )
 def test_syncing_another_taskset_moves_the_link_only_when_asked(
-    options: list[str], relinked: bool, platform: FakeServices, hud: Hud
+    options: list[str], *, relinked: bool, platform: FakeServices, hud: Hud
 ) -> None:
     holding(platform, OTHER_ID, "other", [])
     platform.route(

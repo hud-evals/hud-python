@@ -22,7 +22,6 @@ AGENT_VARIABLES = (
     "PI_",
 )
 
-# Execs the session's python3: a sandbox shows /usr, not the interpreter running the tests.
 LAUNCHER = r"""
 #include <unistd.h>
 int main(int argc, char **argv) {

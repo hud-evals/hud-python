@@ -52,8 +52,6 @@ _SECCOMP_IOCTL_NOTIF_SEND = 0xC0182101
 _PIDFD_OPEN_SYSCALL = 434
 _PIDFD_GETFD_SYSCALL = 438
 _REGISTER_ADDRESS = b"\0process-connection-register"
-# Outside /tmp, which every session of the sandbox shares; the guard's directory is bound
-# read-only into the guarded session's own view.
 _SANDBOX_DIR = "/.process-connection"
 _SANDBOX_SOCKET = f"{_SANDBOX_DIR}/control.sock"
 _SANDBOX_HELPER = f"{_SANDBOX_DIR}/process_guard.py"
@@ -180,7 +178,6 @@ def _connect_filter(connect_action: int) -> tuple[_SockFprog, object]:
         _SockFilter(_BPF_JMP_JEQ_K, 1, 0, arch.audit_arch),
         _SockFilter(_BPF_RET_K, 0, 0, _SECCOMP_RET_KILL_PROCESS),
         _SockFilter(_BPF_LD_W_ABS, 0, 0, 0),
-        # x32 syscalls share x86_64's audit arch; only this bit tells them apart.
         _SockFilter(_BPF_JMP_JGE_K, 0, 1, _X32_SYSCALL_BIT),
         _SockFilter(_BPF_RET_K, 0, 0, _SECCOMP_RET_ERRNO | errno.ENOSYS),
         _SockFilter(_BPF_JMP_JEQ_K, 0, 1, arch.connect),
@@ -237,7 +234,7 @@ def _detected_backend() -> GuardBackend | None:
     if sys.platform != "linux":
         return None
     try:
-        probe = subprocess.run(
+        probe = subprocess.run(  # noqa: S603
             [sys.executable, str(Path(__file__).resolve()), "--probe"],
             check=False,
             capture_output=True,
@@ -306,9 +303,10 @@ def _destination(raw: bytes) -> tuple[str, int] | None:
 
 def _refused(
     target: tuple[str, int] | None,
-    trusted: bool,
     protected: Collection[tuple[str, int]],
     allowed: Collection[tuple[str, int]],
+    *,
+    trusted: bool,
 ) -> bool:
     if target is None:
         return False
@@ -382,7 +380,7 @@ def _complete_traced_connect(
         try:
             address = _read_process(pid, int(registers.rsi), length)
             target = _destination(address)
-            if _refused(target, process_tgid == trusted_tgid, protected, allowed):
+            if _refused(target, protected, allowed, trusted=process_tgid == trusted_tgid):
                 result = -errno.EPERM
             else:
                 result = _emulate_connect(process_tgid, int(registers.rdi), address)
@@ -438,7 +436,8 @@ def _forward_signals(original: int) -> None:
 def _drop_to(identity: tuple[int, int] | None) -> None:
     if identity is None:
         return
-    assert sys.platform == "linux"
+    if sys.platform != "linux":
+        raise RuntimeError("dropping to another identity requires Linux")
     uid, gid = identity
     os.setgroups([])
     os.setresgid(gid, gid, gid)
@@ -471,7 +470,7 @@ def _trace_exec(
             os.kill(os.getpid(), signal.SIGSTOP)
             _install_connect_trace()
             _drop_to(identity)
-            os.execvp(argv[0], list(argv))  # noqa: S606 - exact controller-built argv
+            os.execvp(argv[0], list(argv))  # noqa: S606
         finally:
             os._exit(127)
     try:
@@ -582,11 +581,11 @@ class ProcessConnectionGuard:
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         shutil.copyfile(Path(__file__), self.helper_path)
         self.helper_path.chmod(0o500)
-        self._server = socket.socket(socket.AF_UNIX)
-        self._server.bind(str(self.socket_path))
-        self._server.listen(1)
+        server = self._server = socket.socket(socket.AF_UNIX)
+        server.bind(str(self.socket_path))
+        server.listen(1)
         self.socket_path.chmod(0o600)
-        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread = threading.Thread(target=self._serve, args=(server,), daemon=True)
         self._thread.start()
 
     async def wait_ready(self) -> None:
@@ -625,21 +624,21 @@ class ProcessConnectionGuard:
         with contextlib.suppress(OSError):
             self.directory.rmdir()
 
-    def _serve(self) -> None:
+    def _serve(self, server: socket.socket) -> None:
         try:
-            assert self._server is not None
             poller = select.poll()
-            poller.register(self._server, select.POLLIN)
+            poller.register(server, select.POLLIN)
             poller.register(self._stop_read, select.POLLIN)
             ready = {descriptor for descriptor, _ in poller.poll()}
             if self._stop_read in ready:
                 return
-            channel, _ = self._server.accept()
-            self._server.close()
+            channel, _ = server.accept()
+            server.close()
             self._server = None
+            listener: int | None = None
             with channel:
                 if self.backend == "notify":
-                    self._listener = _receive_fd(channel)
+                    listener = self._listener = _receive_fd(channel)
                 else:
                     policy = {
                         "protected": sorted([host, port] for host, port in self.protected),
@@ -650,20 +649,19 @@ class ProcessConnectionGuard:
                         raise RuntimeError("ptrace guard did not acknowledge its policy")
             with contextlib.suppress(FileNotFoundError):
                 self.socket_path.unlink()
-            if self.backend == "notify":
-                self._broker()
-            else:
+            if listener is None:
                 self._ready.set()
+            else:
+                self._broker(listener)
         except BaseException as exc:
             if self._ready.is_set():
                 _LOGGER.exception("process connection guard failed")
             self._error = exc
             self._ready.set()
 
-    def _broker(self) -> None:
-        assert self._listener is not None
+    def _broker(self, listener: int) -> None:
         poller = select.poll()
-        poller.register(self._listener, select.POLLIN)
+        poller.register(listener, select.POLLIN)
         poller.register(self._stop_read, select.POLLIN)
         trusted_tgid: int | None = None
         while True:
@@ -672,7 +670,7 @@ class ProcessConnectionGuard:
                 return
             notification = _SeccompNotif()
             try:
-                fcntl.ioctl(self._listener, _SECCOMP_IOCTL_NOTIF_RECV, notification)
+                fcntl.ioctl(listener, _SECCOMP_IOCTL_NOTIF_RECV, notification)
             except OSError as exc:
                 if exc.errno in {errno.EINTR, errno.ENOENT}:
                     continue
@@ -694,7 +692,9 @@ class ProcessConnectionGuard:
                         address_length,
                     )
                     target = _destination(address)
-                    if _refused(target, process_tgid == trusted_tgid, self.protected, self.allowed):
+                    if _refused(
+                        target, self.protected, self.allowed, trusted=process_tgid == trusted_tgid
+                    ):
                         response.error = -errno.EPERM
                     else:
                         result = _emulate_connect(
@@ -707,7 +707,7 @@ class ProcessConnectionGuard:
             except (OSError, RuntimeError):
                 response.error = -errno.EPERM
             try:
-                fcntl.ioctl(self._listener, _SECCOMP_IOCTL_NOTIF_SEND, response)
+                fcntl.ioctl(listener, _SECCOMP_IOCTL_NOTIF_SEND, response)
             except OSError as exc:
                 if exc.errno != errno.ENOENT:
                     raise
@@ -741,7 +741,7 @@ def guarded_exec(
     finally:
         registration.close()
     _drop_to(identity)
-    os.execvp(argv[0], list(argv))  # noqa: S606 - exact controller-built argv
+    os.execvp(argv[0], list(argv))  # noqa: S606
 
 
 def main() -> None:

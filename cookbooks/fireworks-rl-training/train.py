@@ -14,9 +14,9 @@ import tinker
 from dotenv import load_dotenv
 from fireworks.training.sdk import FiretitanServiceClient
 from hud import Agent, Run, Taskset, Trace
+from hud.agents.types import AgentStep, Sample, Usage
 from hud.environment import load_environment
 from hud.runtimes import HUDRuntime, LocalRuntime
-from hud.agents.types import AgentStep, Sample, Usage
 from hud.types import PromptMessage, Provider, TextContent, UserStep
 from tinker_cookbook.renderers import get_renderer, get_text_content
 from tinker_cookbook.tokenizer_utils import get_tokenizer

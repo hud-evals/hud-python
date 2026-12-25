@@ -10,7 +10,7 @@ import os
 import signal
 import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, cast
 
 if sys.platform != "win32":
     import fcntl
@@ -20,7 +20,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterable, Callable, Coroutine, Mapping
     from typing import TextIO
 
-T = TypeVar("T")
 
 _PROCESS_EXIT_POLL_INTERVAL = 0.05
 
@@ -165,7 +164,7 @@ class ProcessOutput:
         transport.pause_reading()
         try:
             available = array.array("i", [0])
-            fcntl.ioctl(self.file.fileno(), termios.FIONREAD, available, True)
+            fcntl.ioctl(self.file.fileno(), termios.FIONREAD, available)
             remaining = available[0]
             while remaining:
                 chunk = os.read(self.file.fileno(), min(remaining, 65536))
@@ -270,8 +269,6 @@ class ProcessGroup:
                     for reader in pending:
                         reader.cancel()
                     if pending:
-                        # A child that left the group still holds the pipes, and asyncio
-                        # has no public way to close a subprocess's pipes.
                         cast("Any", self.process)._transport.close()  # noqa: SLF001
                     await asyncio.gather(*pending, return_exceptions=True)
                     for reader in done:
@@ -336,7 +333,6 @@ async def _terminate_process_group(
     term_deadline = loop.time() + term_timeout + settle_time
     try:
         os.killpg(proc.pid, signal.SIGTERM)
-    # macOS answers EPERM, not ESRCH, for a group whose leader exited but is not yet reaped.
     except (ProcessLookupError, PermissionError):
         if proc.returncode is None:
             with contextlib.suppress(TimeoutError):
@@ -378,13 +374,12 @@ async def _wait_for_process_group_exit(process_group: int, max_wait: float) -> b
         await asyncio.sleep(min(_PROCESS_EXIT_POLL_INTERVAL, deadline - loop.time()))
 
 
-def run_until_terminated(main: Coroutine[Any, Any, T]) -> T:
+def run_until_terminated[T](main: Coroutine[Any, Any, T]) -> T:
     """``asyncio.run(main)``, where SIGTERM cancels ``main`` like Ctrl-C and exits 143."""
     terminated = False
 
     async def run() -> T:
-        task = asyncio.current_task()
-        assert task is not None
+        task = cast("asyncio.Task[T]", asyncio.current_task())
         loop = asyncio.get_running_loop()
 
         def terminate() -> None:
@@ -393,13 +388,12 @@ def run_until_terminated(main: Coroutine[Any, Any, T]) -> T:
                 terminated = True
                 task.cancel()
 
-        # Signal handlers are not available on Windows loops.
-        with contextlib.suppress(NotImplementedError):
+        if sys.platform != "win32":
             loop.add_signal_handler(signal.SIGTERM, terminate)
         try:
             return await main
         finally:
-            with contextlib.suppress(NotImplementedError):
+            if sys.platform != "win32":
                 loop.remove_signal_handler(signal.SIGTERM)
 
     try:

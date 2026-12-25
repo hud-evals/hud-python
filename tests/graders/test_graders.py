@@ -30,9 +30,10 @@ async def test_repeated_graders_are_named_apart_and_weighted_into_the_reward() -
     @env.template()
     async def check():
         yield "go"
+        repeated = BashGrader.grade(weight=0.3, command="true")
         yield await combine(
-            BashGrader.grade(weight=0.3, command="true"),
-            BashGrader.grade(weight=0.3, command="true"),
+            repeated,
+            repeated,
             SubScore(name="BashGrader-1", value=0.0, weight=0.4),
         )
 

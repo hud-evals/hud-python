@@ -44,7 +44,7 @@ async def test_the_agent_is_handed_the_prompt_as_turns() -> None:
     async def ask():
         yield [
             PromptMessage(role="assistant", content=TextContent(text="hi")),
-            PromptMessage(role="user", content=ImageContent(data="aW1n", mimeType="image/png")),
+            PromptMessage(role="user", content=ImageContent(data="aW1n", mime_type="image/png")),
         ]
         yield 1.0
 
@@ -158,7 +158,7 @@ async def test_an_agent_with_a_parameter_no_run_can_supply_is_refused_before_any
         pytest.param("go", 0, "needs exactly one openpi capability for 'robot'", id="no-robot"),
         pytest.param("go", 2, "needs exactly one openpi capability for 'robot'", id="two-robots"),
         pytest.param(
-            [{"role": "user", "content": {"type": "image", "data": "aW1n", "mimeType": "x"}}],
+            [{"role": "user", "content": {"type": "image", "data": "aW1n", "mime_type": "x"}}],
             1,
             "takes a prompt of one user text turn; this task's is not",
             id="an-image-prompt",

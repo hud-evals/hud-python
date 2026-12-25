@@ -17,8 +17,6 @@ if TYPE_CHECKING:
     from fastmcp import FastMCP
     from starlette.types import ASGIApp
 
-# sse-starlette ends every event stream in the process once it sees a uvicorn server
-# stop, and these servers stop while the process goes on serving others.
 AppStatus.disable_automatic_graceful_drain()
 
 

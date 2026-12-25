@@ -9,7 +9,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from hud.types.runtime import (
     SESSION_STATE_ROOT,
@@ -172,7 +172,7 @@ class ModalRuntime:
                 "ModalRuntime sandbox secrets require an image runtime; attaching them to "
                 "the outer Docker-in-Docker sandbox would not expose them to main"
             )
-        compose_config = load_compose(compose) if compose is not None else None
+        awaited = load_compose(compose).healthchecked_services() if compose is not None else []
         if compose is not None:
             image = modal.Image.from_registry("docker:28.3.3-dind")
         elif config.image is not None:
@@ -195,13 +195,12 @@ class ModalRuntime:
         if app is None:
             app = await modal.App.lookup.aio(self.app_name, create_if_missing=True)
         if image is None:
-            assert self._image is not None
+            image = cast("modal.Image", self._image)
             if self._resolved is None:
                 async with self._image_lock:
                     if self._resolved is None:
-                        await self._image.build.aio(app=app)
-                        self._resolved = self._image
-            image = self._image
+                        await image.build.aio(app=app)
+                        self._resolved = image
 
         sandbox_kwargs: dict[str, Any] = {}
         if compose is not None:
@@ -242,7 +241,6 @@ class ModalRuntime:
             workdir=None if compose is not None else self.workdir,
             unencrypted_ports=[self.port],
             readiness_probe=(None if compose is not None else modal.Probe.with_tcp(self.port)),
-            # Modal types both timeouts as int seconds; floats raise at proto encode.
             timeout=run_timeout,
             runtime="vm" if compose is not None else None,
             **sandbox_kwargs,
@@ -255,10 +253,9 @@ class ModalRuntime:
             )
         compose_command: str | None = None
         try:
-            if project is None:
+            if project is None or compose is None:
                 await sb.wait_until_ready.aio(timeout=startup_timeout)
             else:
-                assert compose is not None
                 project_root = compose.parent if project.root is None else project.root
                 compose_path = (
                     PurePosixPath("/hud/project")
@@ -282,8 +279,6 @@ class ModalRuntime:
                     await sb.filesystem.copy_from_local.aio(
                         SECCOMP_PROFILE, "/hud/docker-seccomp.json"
                     )
-                assert compose_config is not None
-                awaited = compose_config.healthchecked_services()
                 command = (
                     "mkdir -p /hud/project /runtime && "
                     "tar -xzf /hud/project.tar.gz -C /hud/project && "

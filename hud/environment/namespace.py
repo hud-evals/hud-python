@@ -13,7 +13,7 @@ import struct
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import asyncssh
 
@@ -121,13 +121,11 @@ async def start_holder(
     block_read = block_write = -1
     holder: ProcessGroup | None = None
     try:
-        os.set_inheritable(write_fd, True)
         argv = list(argv)
         index = argv.index(bwrap) + 1
         argv[index:index] = ["--info-fd", str(write_fd)]
         if map_identities:
             block_read, block_write = os.pipe()
-            os.set_inheritable(block_read, True)
             user_index = argv.index("--unshare-user-try")
             argv[user_index] = "--unshare-user"
             argv[user_index + 1 : user_index + 1] = [
@@ -159,8 +157,8 @@ async def start_holder(
             await asyncio.to_thread(os.write, block_write, b"\n")
             os.close(block_write)
             block_write = -1
-        assert holder.stdout is not None
-        if await asyncio.wait_for(holder.stdout.readline(), 30.0) != b"ready\n":
+        holder_stdout = cast("asyncio.StreamReader", holder.stdout)
+        if await asyncio.wait_for(holder_stdout.readline(), 30.0) != b"ready\n":
             raise RuntimeError(await _holder_error(holder))
         return holder, pid
     except BaseException as exc:
@@ -277,12 +275,17 @@ class NamespaceProcess:
             result = await self._process.wait(timeout=max_wait)
         except asyncssh.TimeoutError as exc:
             await self.terminate()
-            stdout, stderr = exc.stdout or b"", exc.stderr or b""
-            assert isinstance(stdout, bytes) and isinstance(stderr, bytes)
-            return ProcessResult(exc.returncode, stdout, stderr, True)
-        stdout, stderr = result.stdout or b"", result.stderr or b""
-        assert isinstance(stdout, bytes) and isinstance(stderr, bytes)
-        return ProcessResult(result.returncode, stdout, stderr)
+            return ProcessResult(
+                exc.returncode,
+                cast("bytes", exc.stdout or b""),
+                cast("bytes", exc.stderr or b""),
+                timed_out=True,
+            )
+        return ProcessResult(
+            result.returncode,
+            cast("bytes", result.stdout or b""),
+            cast("bytes", result.stderr or b""),
+        )
 
     async def resize(self, width: int, height: int, pixwidth: int, pixheight: int) -> None:
         self._process.change_terminal_size(width, height, pixwidth, pixheight)
@@ -313,7 +316,7 @@ class NamespaceHostClient:
 
     async def _open_connection(self) -> asyncssh.SSHClientConnection:
         sock = socket.socket(socket.AF_UNIX)
-        sock.setblocking(False)
+        sock.settimeout(0)
         try:
             await asyncio.get_running_loop().sock_connect(sock, str(self.socket_path))
             return await asyncssh.connect(
@@ -355,7 +358,7 @@ class NamespaceHostClient:
         self._listeners.append(
             await asyncio.start_server(
                 accept,
-                "0.0.0.0",  # noqa: S104 - publish into the host network
+                "0.0.0.0",  # noqa: S104
                 port,
             )
         )
@@ -411,8 +414,7 @@ class NamespaceHostClient:
             connection.close()
             await connection.wait_closed()
         if result.returncode != 0:
-            stderr = result.stderr or b""
-            assert isinstance(stderr, bytes)
+            stderr = cast("bytes", result.stderr or b"")
             detail = stderr.decode("utf-8", "replace").strip()
             raise RuntimeError(detail or "failed to terminate workspace sessions")
 
@@ -499,7 +501,7 @@ class _NamespaceHost:
             listener = socket.socket(socket.AF_UNIX)
             listener.bind(str(self.socket_path))
             listener.listen()
-            listener.setblocking(False)
+            listener.settimeout(0)
             self.socket_path.chmod(0o600)
             for port in sorted(self.ports):
                 path = _port_socket(self.socket_path, port)
@@ -689,8 +691,8 @@ class _NamespaceHost:
                 os.close(stderr_write)
                 stderr_write = -1
 
-                assert process.process.stdin is not None
-                stdin_task = asyncio.create_task(_relay_stdin(channel.stdin, process.process.stdin))
+                stdin = cast("asyncio.StreamWriter", process.process.stdin)
+                stdin_task = asyncio.create_task(_relay_stdin(channel.stdin, stdin))
                 outputs = [
                     ProcessOutput(stdout_read),
                     ProcessOutput(stderr_read),
@@ -722,7 +724,6 @@ class _NamespaceHost:
                 ):
                     if descriptor != -1:
                         os.close(descriptor)
-        assert process is not None
         if request["session_owned"]:
             self.sessions.append(process)
         wait_task = asyncio.create_task(process.wait())

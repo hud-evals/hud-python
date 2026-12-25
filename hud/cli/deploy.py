@@ -11,7 +11,7 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NotRequired
+from typing import Annotated, Any, NotRequired
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
@@ -189,11 +189,14 @@ def deploy_command(
         "--env-file",
         help="Upsert registry secrets from this file. Keys omitted from the file are kept.",
     ),
-    no_env: bool = typer.Option(
-        False,
-        "--no-env",
-        help="Skip seeding registry secrets from a local .env on first deploy.",
-    ),
+    *,
+    no_env: Annotated[
+        bool,
+        typer.Option(
+            "--no-env",
+            help="Skip seeding registry secrets from a local .env on first deploy.",
+        ),
+    ] = False,
     build_args: list[str] | None = typer.Option(
         None,
         "--build-arg",
@@ -204,11 +207,13 @@ def deploy_command(
         "--secret",
         help="Docker build secret, e.g. --secret id=GITHUB_TOKEN,env=GITHUB_TOKEN",
     ),
-    no_cache: bool = typer.Option(
-        False,
-        "--no-cache",
-        help="Disable build cache",
-    ),
+    no_cache: Annotated[
+        bool,
+        typer.Option(
+            "--no-cache",
+            help="Disable build cache",
+        ),
+    ] = False,
     registry_id: str | None = typer.Option(
         None,
         "--registry-id",
@@ -230,15 +235,17 @@ def deploy_command(
         "--runtime-config",
         help="Path to a JSON RuntimeConfig for hosted runs",
     ),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
-    yes: bool = typer.Option(
-        False,
-        "--yes",
-        "-y",
-        help="Skip confirmation prompts (required in non-interactive terminals).",
-    ),
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Skip confirmation prompts (required in non-interactive terminals).",
+        ),
+    ] = False,
 ) -> Any:
     platform = PlatformClient.from_settings()
     source = Path(directory).expanduser().resolve()

@@ -77,12 +77,17 @@ Fake only what CI cannot run; the fakes and fixture environments live in
 uv run ruff format . --check   # Formatting
 uv run ruff check .            # Linting
 uv run ty check                # Type checking
+uv run lint-imports            # Which hud packages may import which
+uv run python scripts/report_names.py origin/main   # Names the change adds and removes
+uv run python scripts/check_interfaces.py          # No interface with one implementation
+uv run python scripts/check_prose.py               # No comments or long docstrings
 ```
 
 ## Code Style
 
 [AGENTS.md](AGENTS.md) holds the rules for code, comments and tests, for people and coding agents
-alike, and [REVIEW.md](REVIEW.md) says what reviewers look for. Code must run on Python 3.11 and 3.12.
+alike, and [REVIEW.md](REVIEW.md) says what reviewers look for. Code must run on Python 3.12 to 3.15,
+and `hud/environment/process_guard.py` on 3.11 too, because the container's own Python runs it.
 
 ## Need Help?
 

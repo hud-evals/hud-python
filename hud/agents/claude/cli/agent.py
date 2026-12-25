@@ -3,9 +3,7 @@ from __future__ import annotations
 import json
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, ClassVar
-
-from typing_extensions import override
+from typing import TYPE_CHECKING, Any, ClassVar, override
 
 from hud.agents.cli import CLIAgent, CLILaunch, ModelEndpoint
 from hud.agents.computer import bridge_computer_mcp

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Protocol, TypeVar
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -14,11 +14,10 @@ class _Closable(Protocol):
     async def close(self) -> None: ...
 
 
-ClientT = TypeVar("ClientT", bound=_Closable)
-
-
 @asynccontextmanager
-async def opened(connect: Callable[[], Awaitable[ClientT]]) -> AsyncGenerator[ClientT]:
+async def opened[ClientT: _Closable](
+    connect: Callable[[], Awaitable[ClientT]],
+) -> AsyncGenerator[ClientT]:
     """The client ``connect`` returns, closed on exit without hiding the block's own error."""
     client = await connect()
     try:

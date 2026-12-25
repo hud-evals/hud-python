@@ -6,7 +6,7 @@ services:
 
   mcp-server:
     build:
-      context: ./mcp-server
+      context: ./mcp_server
     expose:
       - "8000"
     healthcheck:

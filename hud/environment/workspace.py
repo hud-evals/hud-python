@@ -18,7 +18,7 @@ import tempfile
 import weakref
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import asyncssh
 from pydantic import TypeAdapter
@@ -234,7 +234,7 @@ class _WindowsJob:
                 if entry.owner_process_id == process.pid:
                     thread_handle = self._kernel32.OpenThread(
                         _THREAD_SUSPEND_RESUME,
-                        False,
+                        0,
                         entry.thread_id,
                     )
                     if not thread_handle:
@@ -332,7 +332,7 @@ def _probe_bwrap() -> Bubblewrap | str:
     for launch, argv in launches:
         mode = "staged" if launch.pid_launcher else "direct"
         try:
-            probe = subprocess.run(
+            probe = subprocess.run(  # noqa: S603
                 argv,
                 capture_output=True,
                 timeout=15,
@@ -341,7 +341,7 @@ def _probe_bwrap() -> Bubblewrap | str:
             if probe.returncode == 0:
                 separator = argv.index("--")
                 mode_probe = [*argv[:separator], "--perms", "1777", "--tmpfs", _SANDBOX_TMP]
-                modes = subprocess.run(
+                modes = subprocess.run(  # noqa: S603
                     [*mode_probe, *argv[separator:]],
                     capture_output=True,
                     timeout=15,
@@ -410,8 +410,6 @@ class Mount:
                 return ["--dev", self.dst]
 
 
-# Merged-/usr distros make ``/bin``, ``/sbin``, ``/lib`` and ``/lib64`` links into ``/usr``;
-# the sandbox mirrors those links.
 DEFAULT_SYSTEM_MOUNTS: tuple[Mount, ...] = (
     Mount("ro", src="/usr", dst="/usr"),
     Mount("ro", src="/etc", dst="/etc"),
@@ -427,17 +425,6 @@ DEFAULT_SYSTEM_MOUNTS: tuple[Mount, ...] = (
 
 _DEFAULT_USER = "agent"
 
-# What the sandbox runs so it stays alive between sessions. It must outlast
-# every rollout without waking (a sandbox is discarded, never expired) and
-# come from the task's own image, since the serving venv is masked inside.
-# bwrap's reaper is pid 1 above it, so processes the agent orphans are reaped
-# rather than accumulating for the life of the sandbox.
-#
-# The line it prints first is the readiness signal, and it has to come from
-# in here: bwrap reports the child pid before that child has finished
-# building its mount namespace, so a session joining on the strength of the
-# pid alone can land in a root that is still half-assembled. The payload runs
-# only once setup is done, so its own output is the proof.
 _SANDBOX_HOLDER = ["sh", "-c", "echo ready; exec sleep 2147483647"]
 
 
@@ -654,7 +641,6 @@ class Workspace:
                     )
                 relay = installed.enter_context(ConnectionRelay(connection))
                 peer = Peer(connection.host, connection.port, target=("127.0.0.1", relay.port))
-                # Claimed before the await, so a concurrent process cannot take the name.
                 self._process_connections[connection.name] = peer
                 installed.callback(self._process_connections.pop, connection.name)
                 installed.callback(self.remove_peer, peer)
@@ -712,12 +698,9 @@ class Workspace:
         try:
             self._prepare_runtime()
             if self._acceptor is None:
-                assert self._sock is not None
-                assert self._host_key is not None
-                assert self._authorized_keys_path is not None
                 self._acceptor = await asyncssh.listen(
                     sock=self._sock,
-                    server_host_keys=[self._host_key],
+                    server_host_keys=[cast("asyncssh.SSHKey", self._host_key)],
                     authorized_client_keys=str(self._authorized_keys_path),
                     server_factory=functools.partial(_TrackedServer, self._connections),
                     process_factory=self._handle_process,
@@ -765,22 +748,18 @@ class Workspace:
     def ssh_url(self) -> str:
         """``ssh://host:port`` — prepared lazily on first access."""
         self._prepare_runtime()
-        assert self._bound_host is not None
-        assert self._bound_port is not None
         return f"ssh://{self._bound_host}:{self._bound_port}"
 
     @property
     def ssh_host_pubkey(self) -> str:
         """OpenSSH-format public host key (for harness ``known_hosts``)."""
         self._prepare_runtime()
-        assert self._host_pubkey_str is not None
-        return self._host_pubkey_str
+        return cast("str", self._host_pubkey_str)
 
     @property
     def ssh_client_key_path(self) -> Path:
         self._prepare_runtime()
-        assert self._client_key_path is not None
-        return self._client_key_path
+        return cast("Path", self._client_key_path)
 
     @property
     def ssh_user(self) -> str:
@@ -919,9 +898,8 @@ class Workspace:
         scope: Literal["session", "environment"] = "session",
     ) -> NamespaceProcess:
         """Launch a process in the workspace network and selected process scope."""
-        if await self.sandbox_pid() is None:
+        if await self.sandbox_pid() is None or self._namespace is None:
             raise RuntimeError("workspace commands require a live sandbox")
-        assert self._namespace is not None
         process_env = dict(env or {})
         return await self._namespace.spawn(
             _payload_argv(
@@ -963,14 +941,14 @@ class Workspace:
             raise RuntimeError("bwrap not available on this host")
         target_cwd = cwd if cwd is not None else self._guest_path
         owns_netns = self.owns_netns if network is None else not network
-        staged_pid = isolate_processes and self._bwrap.pid_launcher is not None
+        pid_launcher = self._bwrap.pid_launcher if isolate_processes else None
         argv: list[str] = [self._bwrap.path, "--die-with-parent"]
         if isolate_users:
             argv.append("--unshare-user-try")
         if isolate_processes:
             argv.extend(
                 [
-                    *(("--unshare-pid",) if not staged_pid else ()),
+                    *(("--unshare-pid",) if pid_launcher is None else ()),
                     "--unshare-ipc",
                     "--unshare-uts",
                     "--unshare-cgroup-try",
@@ -987,7 +965,6 @@ class Workspace:
             argv.extend(
                 mount.to_bwrap_args(bind_devices=bind_host_devices, tmpfs_modes=tmpfs_modes)
             )
-        # Implicit bind-mount parents are root-only in bubblewrap.
         argv.extend(["--dir", str(PurePosixPath(self._guest_path).parent)])
         argv.extend(["--bind", str(self.root), self._guest_path])
         selected_mounts = self.mounts if mounts is None else mounts
@@ -1000,9 +977,8 @@ class Workspace:
         ):
             argv.extend(Mount("ro", src=str(self._hosts_path), dst="/etc/hosts").to_bwrap_args())
         argv.extend(["--chdir", target_cwd, "--", *_SANDBOX_HOLDER])
-        if staged_pid:
-            assert self._bwrap.pid_launcher is not None
-            argv = [*self._bwrap.pid_launcher, *argv]
+        if pid_launcher is not None:
+            argv = [*pid_launcher, *argv]
         return argv
 
     def _command_env(
@@ -1041,7 +1017,8 @@ class Workspace:
 
     async def sandbox_pid(self) -> int | None:
         """The live sandbox's init pid, starting one if none is running."""
-        if self._bwrap is None:
+        bwrap = self._bwrap
+        if bwrap is None:
             return None
         if (live := self._live_sandbox_pid()) is not None:
             return live
@@ -1049,17 +1026,14 @@ class Workspace:
             if (live := self._live_sandbox_pid()) is not None:
                 return live
             await self.discard_sandbox()
-            return await self._start_sandbox()
+            return await self._start_sandbox(bwrap)
 
     def _live_sandbox_pid(self) -> int | None:
         if self._sandbox is None or self._sandbox.returncode is not None:
             return None
-        assert self._sandbox_init is not None
         return self._sandbox_init
 
-    async def _start_sandbox(self) -> int:
-        bwrap = self._bwrap
-        assert bwrap is not None
+    async def _start_sandbox(self, bwrap: Bubblewrap) -> int:
         try:
             if self.owns_netns:
                 self._egress = Egress(
@@ -1087,8 +1061,6 @@ class Workspace:
                 host_argv = [unshare(), "--net", *host_argv]
             view_fds: list[int] = []
             if not staged:
-                # Only the staged owner already holds the privilege to build the
-                # sandbox; this one joins a user namespace of its own, as root.
                 view, view_fds = await hold_view(
                     [
                         bwrap.path,
@@ -1119,8 +1091,9 @@ class Workspace:
             finally:
                 for descriptor in view_fds:
                     os.close(descriptor)
-            assert self._sandbox.stdin is not None and self._sandbox.stdout is not None
-            self._sandbox.stdin.write(
+            sandbox_stdin = cast("asyncio.StreamWriter", self._sandbox.stdin)
+            sandbox_stdout = cast("asyncio.StreamReader", self._sandbox.stdout)
+            sandbox_stdin.write(
                 json.dumps(
                     {
                         "holder_argv": holder_argv,
@@ -1131,8 +1104,8 @@ class Workspace:
                 ).encode()
                 + b"\n"
             )
-            await self._sandbox.stdin.drain()
-            ready = await asyncio.wait_for(self._sandbox.stdout.readline(), 30.0)
+            await sandbox_stdin.drain()
+            ready = await asyncio.wait_for(sandbox_stdout.readline(), 30.0)
             if not ready:
                 raise RuntimeError(f"the sandbox never became ready: {await self._sandbox_error()}")
             pid = int(json.loads(ready)["holder_pid"])
@@ -1159,14 +1132,14 @@ class Workspace:
             raise
 
     async def _route_out(self, routes: bytes) -> None:
-        assert self._bridge is not None
-        self._bridge.stdin.write(routes)
-        await self._bridge.stdin.drain()
-        reply = await asyncio.wait_for(self._bridge.stdout.readline(), 30.0)
+        bridge = cast("NamespaceProcess", self._bridge)
+        bridge.stdin.write(routes)
+        await bridge.stdin.drain()
+        reply = await asyncio.wait_for(bridge.stdout.readline(), 30.0)
         if reply != b"ready\n":
             detail = reply.decode(errors="replace").strip()
             if not detail:
-                detail = (await self._bridge.stderr.read(2048)).decode(errors="replace").strip()
+                detail = (await bridge.stderr.read(2048)).decode(errors="replace").strip()
             raise RuntimeError(detail or "workspace bridge did not become ready")
         self._listening.update((host, port) for host, port, _path in json.loads(routes))
 
@@ -1308,14 +1281,6 @@ class Workspace:
     async def _run_windows_session(
         self, process: asyncssh.SSHServerProcess[bytes], env: dict[str, str]
     ) -> None:
-        # A blocking Popen in a worker thread, not asyncio.create_subprocess_exec:
-        # the ProactorEventLoop's IOCP exit notification can fire after the
-        # subprocess coroutine returned, corrupting asyncssh's IOCP state and
-        # breaking the SSH session. The worker's blocking wait drains the exit
-        # before the Future resolves, so no IOCP event is left pending.
-        #
-        # cmd.exe started via CreateProcess looks up batch files on PATH, not in
-        # the cwd, so relative .bat arguments are made absolute.
         if process.command:
             try:
                 win_argv: list[str] = shlex.split(process.command, posix=False)
@@ -1324,7 +1289,7 @@ class Workspace:
             if win_argv and win_argv[0].lower() in ("cmd", "cmd.exe"):
                 win_argv = [
                     str(self.root / arg)
-                    if (arg.lower().endswith(".bat") and not os.path.isabs(arg))
+                    if (arg.lower().endswith(".bat") and not Path(arg).is_absolute())
                     else arg
                     for arg in win_argv
                 ]
@@ -1334,7 +1299,7 @@ class Workspace:
         def spawn() -> tuple[subprocess.Popen[bytes], _WindowsJob]:
             job = _WindowsJob()
             try:
-                child = subprocess.Popen(
+                child = subprocess.Popen(  # noqa: S603
                     win_argv,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
@@ -1405,8 +1370,7 @@ class Workspace:
             process.stdout.write(stdout)
         if stderr:
             process.stderr.write(stderr)
-        assert child.returncode is not None
-        process.exit(child.returncode)
+        process.exit(child.wait())
 
     async def _handle_process(self, process: asyncssh.SSHServerProcess[bytes]) -> None:
         async with contextlib.AsyncExitStack() as scope:
@@ -1473,8 +1437,6 @@ class Workspace:
                     session=True,
                 )
             else:
-                # The session env reaches the shell only after any drop: an LD_PRELOAD
-                # in it must never be in the environment of the root-run drop.
                 argv = _payload_argv(process.command, self._full_env(session_env), ctty=wants_tty)
                 if pid is not None:
                     privileges = self._privileges("workspace", no_new_privs=True)
@@ -1535,8 +1497,7 @@ class Workspace:
                         env=proc_env,
                     )
             else:
-                assert self._namespace is not None
-                sub = await self._namespace.spawn(
+                sub = await cast("NamespaceHostClient", self._namespace).spawn(
                     argv,
                     cwd=self.root,
                     env=proc_env,
@@ -1569,7 +1530,6 @@ class Workspace:
                 return
             raise
 
-        assert sub is not None
         if pty_pair is not None:
             os.close(pty_pair[1])
             stdin_writer, output = await _pty_streams(pty_pair[0])
@@ -1581,11 +1541,9 @@ class Workspace:
             stdout_reader = sub.stdout
             stderr_reader = sub.stderr
         else:
-            stdin_writer = sub.process.stdin
+            stdin_writer = cast("asyncio.StreamWriter", sub.process.stdin)
             stdout_reader = local_outputs[0].reader
             stderr_reader = local_outputs[1].reader
-        assert stdin_writer is not None
-        assert stdout_reader is not None
 
         async def relay_stdin() -> None:
             try:
@@ -1593,8 +1551,6 @@ class Workspace:
                     try:
                         chunk = await process.stdin.read(65536)
                     except asyncssh.TerminalSizeChanged as resized:
-                        # asyncssh raises a terminal resize from the read
-                        # instead of returning data.
                         if pty_pair is not None:
                             _set_winsize(
                                 pty_pair[0],
@@ -1634,7 +1590,6 @@ class Workspace:
             sub.wait_status() if isinstance(sub, NamespaceProcess) else sub.wait()
         )
         channel_closed_task = asyncio.create_task(process.channel.wait_closed())
-        returncode: int | None = None
         try:
             done, _ = await asyncio.wait(
                 (wait_task, channel_closed_task),
@@ -1669,5 +1624,4 @@ class Workspace:
 
         if process.channel.is_closing():
             return
-        assert returncode is not None
         process.exit(returncode)

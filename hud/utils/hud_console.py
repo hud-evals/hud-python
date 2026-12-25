@@ -32,20 +32,20 @@ class HUDConsole:
         self._stderr_console = Console(stderr=True)
         self._logger = logger or logging.getLogger()
 
-    def header(self, title: str, icon: str = "🚀", stderr: bool = True) -> None:
+    def header(self, title: str, icon: str = "🚀", *, stderr: bool = True) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         label = f"{icon} [bold]{title}[/bold]" if icon else f"[bold]{title}[/bold]"
         console.print(Panel.fit(label, border_style=GOLD))
 
-    def section_title(self, title: str, stderr: bool = True) -> None:
+    def section_title(self, title: str, *, stderr: bool = True) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         console.print(f"\n[bold {GOLD}]{title}[/bold {GOLD}]")
 
-    def success(self, message: str, stderr: bool = True) -> None:
+    def success(self, message: str, *, stderr: bool = True) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         console.print(f"[{GREEN}]\u2714 {escape(message)}[/{GREEN}]")
 
-    def error(self, message: str, stderr: bool = True) -> None:
+    def error(self, message: str, *, stderr: bool = True) -> None:
         """Print an error message, followed by the traceback of any exception being handled."""
         console = self._stderr_console if stderr else self._stdout_console
         tb = traceback.format_exc()
@@ -58,30 +58,30 @@ class HUDConsole:
         else:
             console.print(f"[{RED} not bold]\u2716 {escaped_message}[/{RED} not bold]")
 
-    def warning(self, message: str, stderr: bool = True) -> None:
+    def warning(self, message: str, *, stderr: bool = True) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         console.print(f"[{YELLOW} not bold]\u26a0 {escape(message)}[/{YELLOW} not bold]")
 
-    def info(self, message: str, stderr: bool = True) -> None:
+    def info(self, message: str, *, stderr: bool = True) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         console.print(f"[{TEXT} not bold]{escape(message)}[/{TEXT} not bold]")
 
-    def print(self, message: Any = "", stderr: bool = True, **kwargs: Any) -> None:
+    def print(self, message: Any = "", *, stderr: bool = True, **kwargs: Any) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         console.print(message, **kwargs)
 
-    def dim_info(self, label: str, value: str, stderr: bool = True) -> None:
+    def dim_info(self, label: str, value: str, *, stderr: bool = True) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         console.print(
             f"[{DIM} not bold]{escape(label)}[/{DIM} not bold] [default]{escape(value)}[/default]"
         )
 
-    def link(self, url: str, stderr: bool = True) -> None:
+    def link(self, url: str, *, stderr: bool = True) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         console.print(f"[{SECONDARY} underline]{escape(url)}[/{SECONDARY} underline]")
 
     def key_value_table(
-        self, data: dict[str, str | int | float], show_header: bool = False, stderr: bool = True
+        self, data: dict[str, str | int | float], *, show_header: bool = False, stderr: bool = True
     ) -> None:
         table = Table(show_header=show_header, box=None, padding=(0, 1))
         table.add_column("Key", style=DIM, no_wrap=True)
@@ -93,11 +93,11 @@ class HUDConsole:
         console = self._stderr_console if stderr else self._stdout_console
         console.print(table)
 
-    def progress_message(self, message: str, stderr: bool = True) -> None:
+    def progress_message(self, message: str, *, stderr: bool = True) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         console.print(f"[{DIM}]{escape(message)}[/{DIM}]")
 
-    def hint(self, hint: str, stderr: bool = True) -> None:
+    def hint(self, hint: str, *, stderr: bool = True) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         console.print(f"[rgb(181,137,0)]💡 Hint: {escape(hint)}[/rgb(181,137,0)]")
 
@@ -106,6 +106,7 @@ class HUDConsole:
         label: str,
         value: str,
         status: str = "success",
+        *,
         primary: bool = False,
         stderr: bool = True,
     ) -> None:
@@ -130,7 +131,7 @@ class HUDConsole:
             console.print(f"{indicator} {escaped_label}: [{TEXT}]{escaped_value}[/{TEXT}]")
 
     def command_example(
-        self, command: str, description: str | None = None, stderr: bool = True
+        self, command: str, description: str | None = None, *, stderr: bool = True
     ) -> None:
         console = self._stderr_console if stderr else self._stdout_console
         if description:
@@ -149,7 +150,7 @@ class HUDConsole:
     def console(self) -> Console:
         return self._stderr_console
 
-    def debug(self, message: str, stderr: bool = True) -> None:
+    def debug(self, message: str, *, stderr: bool = True) -> None:
         """Print a debug message only if DEBUG logging is enabled."""
         if self._logger.isEnabledFor(logging.DEBUG):
             self.dim_info(message, "", stderr=stderr)
@@ -159,6 +160,7 @@ class HUDConsole:
         message: str,
         choices: list[str | dict[str, Any]] | list[str],
         default: int | None = None,
+        *,
         spaced: bool = False,
     ) -> str:
         """Print ``choices`` numbered and return the value of the one whose number is read."""
@@ -188,7 +190,7 @@ class HUDConsole:
             raise typer.Exit(1) from None
         return options[number - 1][1]
 
-    def confirm(self, message: str, default: bool = True) -> bool:
+    def confirm(self, message: str, *, default: bool = True) -> bool:
         """Prompt for a yes/no confirmation; Ctrl+C / EOF answers no."""
         try:
             return Confirm.ask(message, console=self._stderr_console, default=default)

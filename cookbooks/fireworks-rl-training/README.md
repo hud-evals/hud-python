@@ -14,7 +14,7 @@ training service.
 
 ## Setup
 
-Install Git, Python 3.11 or 3.12, and
+Install Git, Python 3.12, and
 [`uv`](https://docs.astral.sh/uv/getting-started/installation/). Run all
 commands in this README from `cookbooks/fireworks-rl-training`.
 

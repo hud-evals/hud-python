@@ -58,6 +58,7 @@ async def test_spans_are_written_where_the_configuration_says(
     uploads: str,
     local_dir: str | None,
     written_to: str | None,
+    *,
     uploaded: bool,
 ) -> None:
     hud_env.set(
@@ -85,12 +86,12 @@ async def test_the_old_trace_directory_setting_still_places_local_files(
     assert spans(trace.trace_id, tmp_path / "old") != []
 
 
-async def test_a_recorded_tool_result_keeps_mcps_camel_case_field_names(
+async def test_a_recorded_tool_result_has_snake_case_field_names(
     hud_env: HudEnv, tmp_path: Path
 ) -> None:
     class Looker(Agent):
         async def __call__(self, run: Run) -> None:
-            image = ImageContent(type="image", data="aW1n", mimeType="image/png")
+            image = ImageContent(type="image", data="aW1n", mime_type="image/png")
             run.record(ToolStep(call=ToolCall(name="look"), result=ToolResult(content=[image])))
             run.trace.content = "ok"
 
@@ -103,15 +104,15 @@ async def test_a_recorded_tool_result_keeps_mcps_camel_case_field_names(
         for span in spans(trace.trace_id, tmp_path / "spans")
         if span["name"] == "step.tool"
     ]
-    assert result["isError"] is False
-    assert result["content"][0]["mimeType"] == "image/png"
+    assert result["is_error"] is False
+    assert result["content"][0]["mime_type"] == "image/png"
 
 
 def upload_env() -> Environment:
     env = Environment("upload")
 
     @env.template()
-    async def answer(broken: bool = False):
+    async def answer(*, broken: bool = False):
         reply = yield "Reply with ok."
         if broken:
             raise RuntimeError("grader broke")
@@ -124,7 +125,7 @@ def upload_env() -> Environment:
     ("broken", "reward"), [(False, 1.0), (True, None)], ids=["graded", "grading-error"]
 )
 async def test_every_rollout_step_is_uploaded_to_its_own_trace(
-    reporting: FakeServices, broken: bool, reward: float | None
+    reporting: FakeServices, *, broken: bool, reward: float | None
 ) -> None:
     agent = ScriptedAgent("ok")
     task = HudTask(env="upload", id="answer", args={"broken": broken})

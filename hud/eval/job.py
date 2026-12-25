@@ -6,14 +6,14 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from hud.telemetry import is_reporting
 from hud.telemetry.context import parent_trace, set_trace_context
 from hud.telemetry.exporter import export
 from hud.telemetry.span import TRACE_ROOT_SCHEMA
 from hud.types.trace import Observation
-from hud.utils.exceptions import HudException
+from hud.utils.exceptions import HudError
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
@@ -69,26 +69,24 @@ async def job_enter(job_id: str, *, name: str, group: int, taskset_id: str | Non
 
 
 @contextlib.asynccontextmanager
-async def reporting(trace: Trace, *, model: str | None) -> AsyncGenerator[None]:
+async def reporting(trace: Trace) -> AsyncGenerator[None]:
     """Run ``trace`` in its own trace context, reporting its start and its end to the platform."""
-    assert trace.trace_id is not None
-    parent = parent_trace(trace.trace_id)
+    trace_id = cast("str", trace.trace_id)
+    parent = parent_trace(trace_id)
     parent_trace_id = parent.hex if parent is not None else None
     identity: dict[str, JsonValue] = {
         "job_id": trace.job_id,
         "group_id": trace.group_id,
         "task_slug": trace.slug,
-        "model": model,
         "parent_trace_id": parent_trace_id,
     }
     started_at = datetime.now(UTC)
-    with set_trace_context(trace.trace_id, parent_trace_id=parent_trace_id):
+    with set_trace_context(trace_id, parent_trace_id=parent_trace_id):
         if is_reporting():
             await _report(f"/trace/{trace.trace_id}/enter", identity)
         try:
             yield
         except asyncio.CancelledError:
-            # The platform still closes the trace; a hung report must not hold the cancel.
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(_report_end(trace, identity, started_at), timeout=5.0)
             raise
@@ -98,7 +96,6 @@ async def reporting(trace: Trace, *, model: str | None) -> AsyncGenerator[None]:
 async def _report_end(
     trace: Trace, identity: dict[str, JsonValue], started_at: AwareDatetime
 ) -> None:
-    assert trace.trace_id is not None
     error = trace.error if trace.is_error else None
     outcome: dict[str, JsonValue] = {
         "status": trace.status or "completed",
@@ -114,7 +111,7 @@ async def _report_end(
         started_at=started_at,
         error=error,
     )
-    export(trace.trace_id, root)
+    export(cast("str", trace.trace_id), root)
     if is_reporting():
         await _report(f"/trace/{trace.trace_id}/exit", outcome)
 
@@ -125,7 +122,7 @@ async def _report(path: str, payload: dict[str, Any]) -> None:
         try:
             await PlatformClient.from_settings().apost(path, json=body)
             return
-        except HudException as exc:
+        except HudError as exc:
             if attempt == 2:
                 logger.warning("platform report %s failed: %s", path, exc)
             else:

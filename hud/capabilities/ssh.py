@@ -255,7 +255,6 @@ class SSHClient:
             return
         run_kwargs: dict[str, Any] = {"input": content}
         if not content:
-            # AsyncSSH treats empty input as absent; DEVNULL still delivers EOF.
             run_kwargs["stdin"] = asyncssh.DEVNULL
         await self.run(f"cat > {shlex.quote(path)}", check=True, timeout=timeout_s, **run_kwargs)
 

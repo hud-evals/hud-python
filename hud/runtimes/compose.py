@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 import yaml
 from dotenv import dotenv_values
@@ -22,8 +22,6 @@ if TYPE_CHECKING:
 
     from hud.types.runtime import ComposeProject, RuntimeConfig
 
-# Applied to every HUD environment, and default-allow on purpose: Workspace's bwrap
-# sessions need the namespace and mount syscalls; unrelated kernel interfaces stay denied.
 SECCOMP_PROFILE = Path(__file__).parent / "docker-seccomp.json"
 
 _COMPOSE_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -282,6 +280,7 @@ class DockerBindMount:
         self,
         source: str | Path,
         target: str | PurePosixPath,
+        *,
         read_only: bool = True,
     ) -> None:
         resolved_source = Path(source)
@@ -313,8 +312,7 @@ def stage(
     archive: bool = False,
 ) -> Generator[Path]:
     """The files that launch ``config``'s project; ``archive`` adds it as ``project.tar.gz``."""
-    project = config.compose
-    assert project is not None
+    project = cast("ComposeProject", config.compose)
     compose = local_compose(project)
     document = load_compose(compose)
     port_service = document.network_owner("main")

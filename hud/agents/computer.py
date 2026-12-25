@@ -8,7 +8,7 @@ import re
 import shlex
 import sys
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any, Literal, final
+from typing import TYPE_CHECKING, Any, Literal, cast, final
 
 import asyncssh
 import fastmcp
@@ -267,14 +267,14 @@ async def bridge_computer_mcp(
                 }
             ),
         )
-        assert local.stdin is not None
-        assert local.stdout is not None
-        assert local.stderr is not None
+        local_stdin = cast("asyncio.StreamWriter", local.stdin)
+        local_stdout = cast("asyncio.StreamReader", local.stdout)
+        local_stderr = cast("asyncio.StreamReader", local.stderr)
         tasks = [
-            asyncio.create_task(_copy_stream(bridge.stdout, local.stdin)),
-            asyncio.create_task(_copy_stream(local.stdout, bridge.stdin)),
+            asyncio.create_task(_copy_stream(bridge.stdout, local_stdin)),
+            asyncio.create_task(_copy_stream(local_stdout, bridge.stdin)),
             asyncio.create_task(_log_stream(bridge.stderr, "SSH bridge")),
-            asyncio.create_task(_log_stream(local.stderr, "computer MCP")),
+            asyncio.create_task(_log_stream(local_stderr, "computer MCP")),
         ]
         relay = f"cat {response} & reader=$!; cat > {request}; wait $reader"
         yield {"type": "stdio", "command": "sh", "args": ["-c", relay]}
@@ -287,8 +287,7 @@ async def bridge_computer_mcp(
         with contextlib.suppress(OSError, TimeoutError, asyncssh.Error):
             await asyncio.wait_for(bridge.wait_closed(), PROCESS_CLOSE_TIMEOUT_S)
         if local is not None:
-            assert local.stdin is not None
-            local.stdin.close()
+            cast("asyncio.StreamWriter", local.stdin).close()
             if local.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
                     local.terminate()

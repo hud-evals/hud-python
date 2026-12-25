@@ -5,7 +5,7 @@ import shutil
 import sys
 import tarfile
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Annotated, Any, cast
 
 import httpx2
 import typer
@@ -45,10 +45,11 @@ def init_command(
         help="Environment name (directory to create). Omit to choose an example interactively.",
     ),
     directory: str = typer.Option(".", "--dir", "-d", help="Parent directory"),
-    force: bool = typer.Option(False, "--force", "-f", help="Overwrite existing files"),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Print the planned action without making changes."
-    ),
+    *,
+    force: Annotated[bool, typer.Option("--force", "-f", help="Overwrite existing files")] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
+    ] = False,
     preset: str | None = typer.Option(
         None,
         "--template",
@@ -137,8 +138,7 @@ def init_command(
                         destination.mkdir(parents=True, exist_ok=True)
                     elif member.isfile():
                         destination.parent.mkdir(parents=True, exist_ok=True)
-                        source_file = archive.extractfile(member)
-                        assert source_file is not None
+                        source_file = cast("IO[bytes]", archive.extractfile(member))
                         destination.write_bytes(source_file.read())
                         if member.mode & 0o111:
                             destination.chmod(destination.stat().st_mode | (member.mode & 0o111))

@@ -13,7 +13,7 @@ def session() -> Path:
 
 
 @env.template()
-async def solve(link: bool = False):
+async def solve(*, link: bool = False):
     answer = yield "Reply with: secret"
     directory = session()
     directory.mkdir(parents=True, exist_ok=True)

@@ -67,7 +67,7 @@ async def drop(snapshot: str) -> None:
 
 
 async def wait_full(snapshot: str, size: int, timeout_s: float = 1800, poll_s: float = 5) -> int:
-    """Block until ``size`` unclaimed sandboxes exist or ``timeout_s`` passes; returns the last count."""
+    """The unclaimed count once it reaches ``size`` or ``timeout_s`` passes."""
     started = time.perf_counter()
     last = -1
     while time.perf_counter() - started < timeout_s:
