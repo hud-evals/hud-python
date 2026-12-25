@@ -237,7 +237,7 @@ async def rollout(task, agent, *, runtime, job_id=None, group_id=None, ...):
             trace.runtime = actor.url
             async with type(task).session(actor) as session:         # 2. the row opens a session
                 async with session.setup(task) as setup:             # 3. tasks.setup
-                    arguments = call_arguments(agent, setup)
+                    arguments = _call_arguments(agent, setup)
                     phase = "agent loop"
                     await agent(run, **arguments)                    # agent fills run.trace
                 # leaving the setup block ends the agent's access
@@ -484,7 +484,7 @@ credentials. Leaving the block cuts the routes.
 async with session.setup(task) as setup:   # tasks.setup
     run.record(Step(source="task", task_call=TaskCall(phase="setup", result=recorded, ...)))  # params dropped
     run.record(Step(source="user", messages=setup.prompt))
-    arguments = call_arguments(agent, setup)
+    arguments = _call_arguments(agent, setup)
     ...
 ```
 
@@ -544,7 +544,8 @@ capability declares an observation, such as a tracked workspace's `filetracking`
 ## Driving the agent
 
 `rollout` hands the run to the agent. The agent contract is one method, `async __call__`, whose
-parameters after `run` say what the agent takes; `rollout` resolves them before the agent runs.
+parameters after `run` say what the agent takes. `rollout` checks their types before it starts
+anything, and fills them from the `Setup` before the agent runs.
 
 ```python hud/eval/run.py · rollout (around the agent)
 async with session.setup(task, observe=run.export) as setup:

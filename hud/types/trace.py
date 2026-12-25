@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, ClassVar, Generic, Literal, TypeAlias, final
 
 from pydantic import (
@@ -29,8 +28,6 @@ SourceT_co = TypeVar("SourceT_co", covariant=True, default=StepSource)
 
 
 class TaskCall(BaseModel):
-    """The task call a ``task`` step records: ``setup`` or ``evaluate`` (``tasks.grade``)."""
-
     phase: Literal["setup", "evaluate"]
     name: str
     arguments: JsonValue = None
@@ -38,8 +35,6 @@ class TaskCall(BaseModel):
 
 
 class Step(BaseModel, Generic[SourceT_co]):
-    """One ordered interaction unit in a task run — the shared skeleton."""
-
     # The platform's serializer registry dispatches on this tag.
     schema_tag: ClassVar[str] = "hud.step.v2"
 
@@ -61,8 +56,6 @@ FinishReason: TypeAlias = Literal["stop", "length", "tool_calls", "refusal", "er
 
 
 class Sample(BaseModel):
-    """One generation's prompt and output tokens, recorded only by trainable backends."""
-
     prompt_token_ids: list[int] = Field(default_factory=list[int])
     output_token_ids: list[int] = Field(default_factory=list[int])
     output_logprobs: list[float] = Field(default_factory=list[float])
@@ -76,8 +69,6 @@ class Usage(BaseModel):
 
 
 class AgentStep(Step[StepSource]):
-    """One model output: one LLM call, or one streamed item from a CLI agent."""
-
     source: StepSource = "agent"
 
     content: str | None = None
@@ -93,8 +84,6 @@ class AgentStep(Step[StepSource]):
 
 
 class ToolStep(Step[StepSource]):
-    """One tool call and its result."""
-
     source: StepSource = "tool"
     call: ToolCall | None = None
     result: ToolResult | None = None
@@ -106,8 +95,6 @@ TraceStatus: TypeAlias = Literal["completed", "error", "cancelled", "timeout"]
 @final
 @dataclass(frozen=True, slots=True)
 class Observation:
-    """One schema-tagged record of a run; exported as a span named ``name``."""
-
     name: str
     schema: str
     payload: dict[str, JsonValue]
@@ -161,32 +148,3 @@ class Trace(BaseModel):
         for index, step in enumerate(self.steps, start=1):
             step.step_id = index
         return self
-
-    def record(self, step: Step) -> None:
-        """Number and append one step; callers stamp its ``started_at``."""
-        step.step_id = len(self.steps) + 1
-        if step.ended_at is None:
-            step.ended_at = datetime.now(UTC)
-        self.steps.append(step)
-
-
-@dataclass
-class Run:
-    """What an agent sees of one task besides its ``__call__`` arguments: the trace it writes."""
-
-    trace: Trace
-    export: Callable[[Observation], None]
-
-    def record(self, step: Step) -> None:
-        """Append ``step`` to the trace and export it."""
-        self.trace.record(step)
-        self.export(
-            Observation(
-                name=f"step.{step.source}",
-                schema=step.schema_tag,
-                payload=step.model_dump(mode="json", exclude_none=True),
-                started_at=step.started_at or datetime.now(UTC),
-                ended_at=step.ended_at,
-                error=step.error,
-            )
-        )

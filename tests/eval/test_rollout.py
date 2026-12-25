@@ -128,21 +128,30 @@ async def test_a_run_capability_replaces_the_environments_for_that_run() -> None
     assert recorded.capabilities == [robot]
 
 
-def test_an_agent_with_a_parameter_no_run_can_supply_is_refused_when_it_is_defined() -> None:
+async def test_an_agent_with_a_parameter_no_run_can_supply_is_refused_before_anything_starts(
+    reporting: FakeServices,
+) -> None:
+    placed: list[Task] = []
+
+    @asynccontextmanager
+    async def placing(task: Task) -> AsyncGenerator[Runtime]:
+        placed.append(task)
+        async with LocalRuntime(checked())(task) as runtime:
+            yield runtime
+
+    class Counter(Agent):
+        async def __call__(self, run: Run, attempts: int) -> None: ...
+
+    class Forwarder(Agent):
+        async def __call__(self, run: Run, **kwargs: Any) -> None: ...
+
+    row = HudTask(env="checked", id="check", slug="plain")
     with pytest.raises(TypeError, match=r"Counter\.__call__: 'attempts' is <class 'int'>"):
+        await rollout(row, Counter(), runtime=placing)
+    with pytest.raises(TypeError, match=r"Forwarder\.__call__: 'kwargs' is typing\.Any"):
+        await Taskset("rows", [row]).run(Forwarder(), runtime=placing)
 
-        class Counter(Agent):
-            async def __call__(self, run: Run, attempts: int) -> None: ...
-
-    with pytest.raises(TypeError, match=r"Collector\.__call__: 'prompts' is variadic keyword"):
-
-        class Collector(Agent):
-            async def __call__(self, run: Run, **prompts: str) -> None: ...
-
-    with pytest.raises(TypeError, match=r"Gatherer\.__call__: 'prompts' is variadic positional"):
-
-        class Gatherer(Agent):
-            async def __call__(self, run: Run, *prompts: str) -> None: ...
+    assert (placed, reporting.requests()) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -153,7 +162,7 @@ def test_an_agent_with_a_parameter_no_run_can_supply_is_refused_when_it_is_defin
         pytest.param(
             [{"role": "user", "content": {"type": "image", "data": "aW1n", "mimeType": "x"}}],
             1,
-            "takes one user text turn; the task's prompt is user image",
+            "takes a prompt of one user text turn; this task's is not",
             id="an-image-prompt",
         ),
     ],
@@ -369,6 +378,17 @@ async def test_the_agent_timeout_stops_the_agent_and_still_grades(
     assert given == [0.3]
 
 
+def test_an_agent_has_the_settings_its_base_names() -> None:
+    class PolicyConfig(AgentConfig):
+        checkpoint: str = "step-0"
+
+    class Policy(Agent[PolicyConfig]):
+        async def __call__(self, run: Run) -> None: ...
+
+    assert Policy().config == PolicyConfig(checkpoint="step-0")
+    assert Policy.load({"checkpoint": "step-9"}).config == PolicyConfig(checkpoint="step-9")
+
+
 async def test_a_saved_rows_settings_go_over_the_agents_for_that_row_only(tmp_path: Path) -> None:
     class PolicyConfig(AgentConfig):
         checkpoint: str
@@ -377,8 +397,6 @@ async def test_a_saved_rows_settings_go_over_the_agents_for_that_row_only(tmp_pa
     seen: dict[str, PolicyConfig] = {}
 
     class Policy(Agent[PolicyConfig]):
-        config_cls = PolicyConfig
-
         async def __call__(self, run: Run) -> None:
             seen[run.trace.slug or ""] = self.config
 
@@ -428,13 +446,30 @@ async def test_a_rows_system_prompt_adds_to_the_agents_unless_it_replaces(
     assert seen == [used]
 
 
+async def test_an_agent_without_a_config_of_its_own_takes_whatever_a_row_sets() -> None:
+    seen: list[dict[str, JsonValue]] = []
+
+    class Scripted(Agent):
+        async def __call__(self, run: Run) -> None:
+            seen.append(self.config.model_dump())
+
+    config = AgentConfig.model_validate({"checkpoint": "step-9"})
+    row = HudTask(env="checked", id="check", agent_config=config)
+    await rollout(row, Scripted(), runtime=LocalRuntime(checked()))
+
+    assert seen == [{"checkpoint": "step-9"}]
+
+
 @pytest.mark.parametrize("named", ["model", "system_prompt"])
 async def test_a_row_setting_the_agent_does_not_have_is_refused_before_anything_runs(
     named: str,
 ) -> None:
     ran: list[str | None] = []
 
-    class Scripted(Agent):
+    class PolicyConfig(AgentConfig, extra="forbid"):
+        checkpoint: str = "step-0"
+
+    class Policy(Agent[PolicyConfig]):
         async def __call__(self, run: Run) -> None:
             ran.append(run.trace.slug)
 
@@ -444,8 +479,8 @@ async def test_a_row_setting_the_agent_does_not_have_is_refused_before_anything_
         "rows", [plain, plain.model_copy(update={"slug": "led", "agent_config": config})]
     )
 
-    with pytest.raises(ValueError, match=f"'led'.*{named}"):
-        await rows.run(Scripted(), runtime=LocalRuntime(checked()))
+    with pytest.raises(ValueError, match=f"(?s)'led'.*{named}"):
+        await rows.run(Policy(), runtime=LocalRuntime(checked()))
 
     assert ran == []
     job = await rows.run(NoopAgent(), runtime=LocalRuntime(checked()))

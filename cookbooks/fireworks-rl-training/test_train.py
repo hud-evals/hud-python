@@ -59,18 +59,15 @@ def resolved(value: object) -> Future:
 
 
 def rollout(*, group: str, reward: float) -> Trace:
-    trace = Trace(group_id=group, grade=Grade(reward=reward))
-    trace.record(
-        AgentStep(
-            content="42",
-            sample=Sample(
-                prompt_token_ids=[1, 2],
-                output_token_ids=[3, 4],
-                output_logprobs=[-0.2, -0.1],
-            ),
-        )
+    step = AgentStep(
+        content="42",
+        sample=Sample(
+            prompt_token_ids=[1, 2],
+            output_token_ids=[3, 4],
+            output_logprobs=[-0.2, -0.1],
+        ),
     )
-    return trace
+    return Trace(group_id=group, grade=Grade(reward=reward), steps=[step])
 
 
 def test_serverless_url_accepts_root_and_complete_endpoint() -> None:

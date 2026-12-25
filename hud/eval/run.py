@@ -4,19 +4,22 @@ import asyncio
 import contextlib
 import copy
 import functools
+import inspect
 import logging
 import math
 import traceback
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args, get_origin, get_type_hints
 
 from hud.agents.types import LLMConfig
 from hud.telemetry.exporter import export
-from hud.types.agent import call_arguments
+from hud.types.agent import Run
+from hud.types.capability import Capability
+from hud.types.content import PromptMessage, TextContent
 from hud.types.grade import Grade
 from hud.types.task import Task
-from hud.types.trace import Run, Step, TaskCall, Trace
+from hud.types.trace import Step, TaskCall, Trace
 from hud.utils.futures import report_failure
 
 from .job import job_enter, reporting
@@ -25,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from hud.types.agent import Agent
-    from hud.types.environment import EnvironmentSession
+    from hud.types.environment import EnvironmentSession, Setup
     from hud.types.runtime import Provider, Runtime, RuntimeConfig
 
 logger = logging.getLogger("hud.eval.run")
@@ -88,7 +91,8 @@ async def _placed(runtime: Provider, task: Task) -> AsyncGenerator[Runtime]:
 
 
 def configured(agent: Agent, task: Task) -> Agent:
-    """``agent`` with the settings ``task``'s row carries on top of its own."""
+    """``agent`` with ``task``'s settings on top of its own, refused if no run can call it."""
+    _parameters(agent)
     if task.agent_config is None:
         return agent
     try:
@@ -98,6 +102,51 @@ def configured(agent: Agent, task: Task) -> Agent:
     agent = copy.copy(agent)
     agent.config = config
     return agent
+
+
+def _parameters(agent: Agent) -> dict[str, object]:
+    call = type(agent).__call__
+    hints = get_type_hints(call, localns={"Run": Run})
+    parameters: dict[str, object] = {}
+    for name in list(inspect.signature(call).parameters)[2:]:
+        hint = hints.get(name)
+        item = get_args(hint)[0] if get_origin(hint) is list else hint
+        if hint not in (str, list[PromptMessage]) and get_origin(item) is not Capability:
+            raise TypeError(
+                f"{type(agent).__name__}.__call__: {name!r} is {hint!r}; a parameter takes str, "
+                "list[PromptMessage], Capability[Client] or list[Capability[Client]]"
+            )
+        parameters[name] = hint
+    return parameters
+
+
+def _call_arguments(agent: Agent, setup: Setup) -> dict[str, object]:
+    owner = type(agent).__name__
+    arguments: dict[str, object] = {}
+    for name, hint in _parameters(agent).items():
+        if hint == list[PromptMessage]:
+            arguments[name] = setup.prompt
+        elif hint is str:
+            match setup.prompt:
+                case [PromptMessage(role="user", content=TextContent(text=text))]:
+                    arguments[name] = text
+                case _:
+                    raise ValueError(
+                        f"{owner} takes a prompt of one user text turn; this task's is not"
+                    )
+        else:
+            many = get_origin(hint) is list
+            wanted = get_args(hint)[0] if many else hint
+            protocol = get_args(wanted)[0].protocol
+            matches = [c for c in setup.capabilities if c.protocol == protocol]
+            if not many and len(matches) != 1:
+                published = ", ".join(f"{c.name} ({c.protocol})" for c in setup.capabilities)
+                raise ValueError(
+                    f"{owner} needs exactly one {protocol} capability for {name!r}; "
+                    f"the environment publishes {published or 'nothing'}"
+                )
+            arguments[name] = matches if many else matches[0]
+    return arguments
 
 
 async def rollout(
@@ -160,7 +209,7 @@ async def rollout(
                         )
                         run.record(Step(source="task", task_call=call, started_at=started_at))
                         run.record(Step(source="user", messages=setup.prompt))
-                        arguments = call_arguments(agent, setup)
+                        arguments = _call_arguments(agent, setup)
                         phase = "agent loop"
                         deadline = asyncio.timeout(task.timeout)
                         try:

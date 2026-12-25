@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -141,6 +142,9 @@ async def test_every_rollout_step_is_uploaded_to_its_own_trace(
         assert {span["attributes"]["hud.task_run_id"].replace("-", "") for span in sent} == {
             trace_id
         }
+        for span in sent:
+            started, ended = (datetime.fromisoformat(span[k]) for k in ("start_time", "end_time"))
+            assert started <= ended, span["name"]
         step_statuses = {
             span["status_code"]
             for span in sent

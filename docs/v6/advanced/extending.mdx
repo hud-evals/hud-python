@@ -41,20 +41,22 @@ class MyHarness(Agent):
         run.trace.content = "the final answer"
 ```
 
-These annotations are read when the class is defined, and one that is not in the tables below raises
-a `TypeError` there. Every type they name other than `Run` must be imported at runtime in the agent's
-module, not only under `if TYPE_CHECKING:`.
+`rollout` and `Taskset.run` read these annotations before they start anything, and one that is not in
+the tables below raises a `TypeError`. Every type they name other than `Run` must be imported at
+runtime in the agent's module, not only under `if TYPE_CHECKING:`.
 
 The rollout supplies those arguments before `__call__`. A task that cannot - no `ssh`
 capability, two of them, or a prompt the agent cannot take - ends as an error naming the agent and
 what it was missing, and the agent never runs. An agent keeps no per-run
 state - everything comes from its arguments - so one instance drives many concurrent rollouts.
-Every agent carries a config (`agent.config`). The default, `AgentConfig`, has no settings;
-subclass it to add your own. An agent that calls a language model subclasses
-`Agent[LLMConfig]`, sets `config_cls = LLMConfig`, and follows `model`, `gateway` and `system_prompt`:
-the prompt's `text` goes after the agent's own prompt, or in its place when `replace` is true. Raise a
-`ValueError` for a setting your agent cannot honor. A task can set any of your config's fields
-too, and one that sets something else is refused before anything runs. If you override `__init__`, call
+Every agent carries a config (`agent.config`). The default, `AgentConfig`, takes any setting. Subclass
+it to name your own, with `extra="forbid"` to refuse the rest, and name it in the base:
+`class MyHarness(Agent[MyConfig])`. A task can set any of these too, and an agent whose config has
+`extra="forbid"` refuses a task that sets something else before anything runs.
+
+An agent that calls a language model subclasses `Agent[LLMConfig]` and follows `model`, `gateway` and
+`system_prompt`: the prompt's `text` goes after the agent's own prompt, or in its place when `replace`
+is true. Raise a `ValueError` for a setting your agent cannot honor. If you override `__init__`, call
 `super().__init__()` (or pass your own config).
 
 ### The Run you drive
@@ -69,7 +71,7 @@ The prompt and capabilities arrive as arguments; the `run` holds the rest.
 | `list[PromptMessage]` (`hud.types`) | the turns; a string task is one user text turn | none |
 
 **Take capabilities** - a parameter typed `Capability[Client]` receives the capability that client's
-protocol names: `Capability[SSHClient]` exactly one, `Capability[SSHClient] | None` at most one,
+protocol names: `Capability[SSHClient]` exactly one,
 `list[Capability[SSHClient]]` every one the environment publishes. The SDK ships `SSHClient`,
 `MCPClient` and `RFBClient`. Each capability's `url` is where your process reaches it; `env_url`
 is where code running inside the environment does.

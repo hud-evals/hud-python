@@ -20,8 +20,8 @@ if TYPE_CHECKING:
     from pydantic import AwareDatetime
 
     from hud.capabilities import MCPClient, RFBClient, SSHClient
+    from hud.types.agent import Run
     from hud.types.capability import Capability
-    from hud.types.trace import Run
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +200,6 @@ class CodexEvents:
 
 
 class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
-    config_cls = CodexCLIConfig
     provider = "openai"
     executable = "codex"
     managed_paths: ClassVar[dict[str, str]] = {

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NotRequired, cast, get_args
 
 from typing_extensions import TypedDict
@@ -47,6 +48,7 @@ async def hosted_rollout(
     trace_id = uuid.uuid4()
     trace = Trace(trace_id=trace_id.hex, job_id=job_id, group_id=group_id, slug=task.slug)
     platform = PlatformClient.from_settings()
+    error: str | None = None
     try:
         async with asyncio.timeout(rollout_timeout):
             await platform.apost("/rollouts/submit", json=_submission(task, agent, trace))
@@ -57,19 +59,20 @@ async def hosted_rollout(
         raise
     except TimeoutError:
         await _cancel(platform, trace_id)
-        detail = f"hosted rollout {trace_id.hex} did not finish within {rollout_timeout:g}s"
-        logger.warning(detail)
+        error = f"hosted rollout {trace_id.hex} did not finish within {rollout_timeout:g}s"
+        logger.warning(error)
         trace.status = "timeout"
-        trace.record(Step(source="system", error=detail))
     except (HudException, ValueError) as exc:
         logger.warning("hosted rollout failed: %s", exc)
         trace.status = "error"
-        trace.record(Step(source="system", error=str(exc)))
+        error = str(exc)
     else:
         trace.status = cast("TraceStatus", state["status"])
         trace.runtime = f"hud://trace/{trace_id.hex}"
-        if error := state.get("error"):
-            trace.record(Step(source="system", error=error))
+        error = state.get("error")
+    if error:
+        now = datetime.now(UTC)
+        trace.steps.append(Step(step_id=1, source="system", error=error, ended_at=now))
     return trace
 
 

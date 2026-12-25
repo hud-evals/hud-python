@@ -36,8 +36,6 @@ class BrowserUseConfig(LLMConfig):
 
 
 class BrowserUseAgent(Agent[BrowserUseConfig]):
-    config_cls = BrowserUseConfig
-
     async def __call__(self, run: Run, task: str, browser: Capability[BrowserCDP]) -> None:
         system = self.config.system_prompt
         if system and system.replace:
@@ -59,7 +57,6 @@ class BrowserUseAgent(Agent[BrowserUseConfig]):
             {
                 "is_successful": history.is_successful(),
                 "steps": history.number_of_steps(),
-                "urls": history.urls(),
             }
         )
         run.record(AgentStep(content=run.trace.content))

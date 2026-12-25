@@ -22,6 +22,7 @@ graded [`Trace`](#trace) the rollout returns.
 | Member | Type | Description |
 |--------|------|-------------|
 | `run.trace` | `Trace` | The trajectory the agent fills. **The answer is `run.trace.content`.** |
+| `run.record(step)` | `None` | Append a step to the trace, and export it as it happens. |
 
 ## `Grade`
 
@@ -101,7 +102,7 @@ setup and prompt once started, partial steps mid-run.
 
 `hud.types.Step` is the shared skeleton (source, timing, error, plus the harness payloads: prompt
 `messages` and `task_call` lifecycle RPCs). Its `step_id` is its 1-based position in the trace, set
-when the trace records it. A family of steps subclasses it with its own payload fields and
+when the run records it. A family of steps subclasses it with its own payload fields and
 parametrizes it with its own `source` values (a bare `Step` takes `StepSource`); a family with a new
 wire schema also sets its own `schema_tag`. An agent's steps are flat on the skeleton:
 

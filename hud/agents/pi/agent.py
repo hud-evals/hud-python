@@ -22,8 +22,8 @@ if TYPE_CHECKING:
     from pydantic import AwareDatetime
 
     from hud.capabilities import MCPClient, RFBClient, SSHClient
+    from hud.types.agent import Run
     from hud.types.capability import Capability
-    from hud.types.trace import Run
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +162,6 @@ class PiEvents:
 class PiAgent(CLIAgent[PiConfig]):
     """Runs ``pi --mode json`` in the environment's workspace over SSH."""
 
-    config_cls = PiConfig
     provider = "openai"
     executable = "pi"
     managed_paths: ClassVar[dict[str, str]] = {"linux-x64": "/usr/local/lib/agents/pi/pi"}

@@ -20,7 +20,7 @@ from hud.types.trace import AgentStep, FinishReason, ToolStep, Usage
 if TYPE_CHECKING:
     from pydantic import AwareDatetime
 
-    from hud.types.trace import Run
+    from hud.types.agent import Run
 
 logger = logging.getLogger(__name__)
 

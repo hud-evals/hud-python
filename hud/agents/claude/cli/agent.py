@@ -18,15 +18,14 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from hud.capabilities import MCPClient, RFBClient, SSHClient
+    from hud.types.agent import Run
     from hud.types.capability import Capability
-    from hud.types.trace import Run
 
 
 _MCP_SERVER_TYPES = {"streamable-http": "http", "sse": "sse", "websocket": "ws"}
 
 
 class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
-    config_cls = ClaudeCLIConfig
     provider = "anthropic"
     executable = "claude"
     managed_paths: ClassVar[dict[str, str]] = {
