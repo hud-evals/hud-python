@@ -251,6 +251,8 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             "danger-full-access" if connection is not None else self.config.sandbox,
             "--model",
             self.config.model,
+            "-c",
+            'approval_policy="never"',
         ]
         if self.config.reasoning_effort is not None:
             args.extend(
@@ -271,6 +273,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                     "use letters, digits, '_' and '-'"
                 )
             args.extend(["-c", f"mcp_servers.{cap.name}.url={json.dumps(cap.url)}"])
+            args.extend(["-c", f'mcp_servers.{cap.name}.default_tools_approval_mode="approve"'])
             if trace_headers := get_trace_headers():
                 args.extend(
                     ["-c", f"mcp_servers.{cap.name}.http_headers={_toml_table(trace_headers)}"]
