@@ -330,7 +330,7 @@ async def test_a_separate_verifier_where_sessions_cannot_move_never_runs_the_age
 
     assert (trace.status, prompts) == ("error", [])
     assert trace.error is not None
-    assert trace.error.startswith("[provisioning] ValueError: Runtime cannot move the actor's")
+    assert f"{trace.runtime} cannot move the actor's session files" in trace.error
 
 
 def test_a_verifier_from_another_environment_needs_a_runtime_of_its_own() -> None:

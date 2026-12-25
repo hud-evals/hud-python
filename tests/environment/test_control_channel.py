@@ -508,7 +508,7 @@ async def test_a_capability_a_run_adds_is_reachable_only_inside_its_setup(echo_p
         with pytest.raises(OSError):
             await round_trip(*slot.address, b"ping")
 
-    assert (echoed, str(slot.env_url)) == (b"ping", f"rfb://127.0.0.1:{echo_port}")
+    assert (echoed, str(slot.env_url)) == (b"ping", f"tcp://127.0.0.1:{echo_port}")
 
 
 async def test_a_template_that_yields_a_frame_dict_is_told_to_yield_a_setup() -> None:

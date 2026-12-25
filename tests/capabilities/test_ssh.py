@@ -117,12 +117,10 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
         served = next(cap for cap in setup.capabilities if cap.name == "shell")
         async with relay(*served.address) as flaky:
             published = {**to_jsonable_python(served), "url": "ssh://agent@environment:22"}
+            reply = {**to_jsonable_python(setup), "capabilities": [published]}
             row = HudTask(env="peer", id="task")
             async with control_peer(
-                [
-                    Action("answer", result={}),
-                    Action("answer", result={"prompt": "go", "capabilities": [published]}),
-                ],
+                [Action("answer", result={}), Action("answer", result=reply)],
                 upstreams={"shell": ("127.0.0.1", flaky.port)},
             ) as peer:
                 async with (
