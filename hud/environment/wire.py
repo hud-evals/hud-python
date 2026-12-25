@@ -52,8 +52,17 @@ class FrameTooLargeError(ValueError): ...
 
 
 @final
-class HelloResult(BaseModel):
-    session_id: str
+class Hello(BaseModel):
+    """``hello`` params: the id its caller chose for the run this connection serves."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str = Field(pattern=r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+
+
+@final
+class Opened(BaseModel):
+    """The empty reply to ``hello`` and ``tunnel.open``."""
 
 
 @final
@@ -79,10 +88,6 @@ class TunnelOpen(BaseModel):
 
     capability: str
     session_id: str | None = None
-
-
-@final
-class TunnelOpened(BaseModel): ...
 
 
 @final
@@ -170,7 +175,7 @@ def error(msg_id: int | str | None, code: int, message: str) -> dict[str, Any]:
 async def call(
     streams: Streams,
     method: Method,
-    params: BaseModel | None,
+    params: BaseModel,
     result: type[Result],
     *,
     msg_id: int,
@@ -183,7 +188,7 @@ async def call(
         "jsonrpc": "2.0",
         "id": msg_id,
         "method": name,
-        "params": params.model_dump(mode="json") if params is not None else {},
+        "params": params.model_dump(mode="json"),
     }
     await send_frame(writer, request, max_bytes=CONTROL_FRAME_LIMIT_BYTES)
     answer = await read_frame(reader, max_bytes=max_bytes)

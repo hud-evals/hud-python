@@ -11,7 +11,6 @@ import pytest
 
 from hud import Environment
 from hud.environment import Workspace
-from hud.environment.client import connect
 from hud.runtimes import LocalRuntime
 from tests.fixtures.environments import scenario
 
@@ -27,11 +26,11 @@ async def test_a_workspace_lives_exactly_while_its_environment_serves(tmp_path: 
 
     task = scenario(env)
     async with LocalRuntime(env)(task) as runtime:
-        async with connect(runtime) as client, client.setup(task) as setup:
+        async with task.session(runtime, "first") as client, task.setup(client) as setup:
             first = next(cap for cap in setup.capabilities if cap.name == "shell").params[
                 "host_pubkey"
             ]
-        async with connect(runtime) as client, client.setup(task) as setup:
+        async with task.session(runtime, "again") as client, task.setup(client) as setup:
             again = next(cap for cap in setup.capabilities if cap.name == "shell").params[
                 "host_pubkey"
             ]

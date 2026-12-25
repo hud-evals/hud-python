@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 from hud import HudTask, Trace
 from hud.environment import HudProtocolError
-from hud.environment.client import connect
 from hud.runtimes import SubprocessRuntime
 
 from env import cua_task
@@ -17,13 +16,13 @@ PASS = {"name": "ok", "command": "true", "weight": 1.0}
 
 @asynccontextmanager
 async def served(row: HudTask):
-    async with SubprocessRuntime(ENV_SOURCE)(row) as runtime, connect(runtime) as client:
+    async with SubprocessRuntime(ENV_SOURCE)(row) as runtime, row.session(runtime, "run") as client:
         yield client
 
 
 async def test_the_run_gets_the_screen(desktop):
     row = cua_task(prompt="p", bash_checks=[PASS])
-    async with served(row) as client, client.setup(row) as setup:
+    async with served(row) as client, row.setup(client) as setup:
         screens = [cap.env_url for cap in setup.capabilities if cap.name == "screen"]
 
     assert screens == [f"rfb://127.0.0.1:{desktop}"]
@@ -45,7 +44,7 @@ async def test_a_misconfigured_task_fails_before_the_agent_sees_a_prompt(argumen
     row = cua_task(prompt="p", **arguments)
     async with served(row) as client:
         with pytest.raises(HudProtocolError) as failure:
-            async with client.setup(row):
+            async with row.setup(client):
                 pass
 
     assert message in failure.value.message
@@ -82,9 +81,9 @@ async def test_the_grade_weighs_named_checks_and_the_judge(arguments, score, wei
     monkeypatch.setenv("HUD_API_KEY", "runtime-key")
     row = cua_task(prompt="Say hello.", **arguments)
     async with served(row) as client:
-        async with client.setup(row) as setup:
+        async with row.setup(client) as setup:
             (prompt,) = setup.prompt
-        (grade,) = await client.grade(row, [Trace(content="hello")])
+        (grade,) = await row.grade(client, [Trace(content="hello")])
 
     assert prompt.content.text.endswith("Say hello.")
     assert grade.reward == pytest.approx(score)
@@ -95,9 +94,9 @@ async def test_the_grade_weighs_named_checks_and_the_judge(arguments, score, wei
 async def test_a_desktop_serves_one_task():
     row = cua_task(prompt="first", bash_checks=[PASS])
     async with served(row) as client:
-        async with client.setup(row):
+        async with row.setup(client):
             with pytest.raises(HudProtocolError) as failure:
-                async with client.setup(row.model_copy(update={"args": {**row.args, "prompt": "second"}})):
+                async with row.model_copy(update={"args": {**row.args, "prompt": "second"}}).setup(client):
                     pass
 
     assert "one task per host" in failure.value.message

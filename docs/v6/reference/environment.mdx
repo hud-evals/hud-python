@@ -13,8 +13,8 @@ page is the object and its serving API.
 ## The `Environment` object
 
 `hud.Environment` is the lightweight control object the whole file hangs off. When
-served, it acts as the *server* an agent harness connects to: it answers `hello` with its
-capabilities and runs its tasks on request.
+served, it acts as the *server* an agent harness connects to: it opens a session
+for each run that says `hello` and runs its tasks on request.
 
 ```python
 from hud import Environment

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import uuid
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
@@ -17,29 +16,19 @@ class Quiz(Task, frozen=True):
     question: str
     expected: str
 
-    @classmethod
     @asynccontextmanager
-    async def session(cls, runtime: Runtime, /) -> AsyncGenerator[QuizSession]:
-        yield QuizSession()
-
-
-class QuizSession:
-    def __init__(self) -> None:
-        self.id = uuid.uuid4().hex
-        self.asked: list[str] = []
+    async def session(self, runtime: Runtime, run_id: str, /) -> AsyncGenerator[list[str]]:
+        yield []
 
     @asynccontextmanager
     async def setup(
-        self, task: Quiz, *, observe: Callable[[Observation], None] | None = None
+        self, session: list[str], /, *, observe: Callable[[Observation], None] | None = None
     ) -> AsyncGenerator[Setup]:
-        self.asked.append(task.question)
-        yield Setup(task.question)
+        session.append(self.question)
+        yield Setup(self.question)
 
-    async def grade(self, task: Quiz, rollouts: Sequence[Trace]) -> list[Grade]:
+    async def grade(self, session: list[str], rollouts: Sequence[Trace], /) -> list[Grade]:
         return [
-            Grade(
-                reward=float(rollout.content == task.expected),
-                info={"asked": list(self.asked)},
-            )
+            Grade(reward=float(rollout.content == self.expected), info={"asked": list(session)})
             for rollout in rollouts
         ]

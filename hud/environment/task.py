@@ -11,9 +11,13 @@ from hud.types.task import Task
 from .client import HudClient, connect
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
     from contextlib import AbstractAsyncContextManager
 
+    from hud.types.grade import Grade
     from hud.types.runtime import Runtime
+    from hud.types.task import Setup
+    from hud.types.trace import Observation, Trace
 
     from .env import Environment
 
@@ -46,10 +50,21 @@ class HudTask(Task, frozen=True):
                 return {**row, "slug": id}
         return row
 
-    @classmethod
-    def session(cls, runtime: Runtime, /) -> AbstractAsyncContextManager[HudClient]:
+    def session(self, runtime: Runtime, run_id: str, /) -> AbstractAsyncContextManager[HudClient]:
         """Open a session on the HUD environment ``runtime`` serves."""
-        return connect(runtime)
+        return connect(runtime, run_id)
+
+    def setup(
+        self, session: HudClient, /, *, observe: Callable[[Observation], None] | None = None
+    ) -> AbstractAsyncContextManager[Setup]:
+        """Set up this row's template; its capabilities are reachable until the block ends."""
+        return session.setup(self.id, self.args, observe=observe)
+
+    async def grade(self, session: HudClient, rollouts: Sequence[Trace], /) -> list[Grade]:
+        """Grade one rollout, setting the template up first unless ``session`` holds it."""
+        if len(rollouts) != 1:
+            raise ValueError(f"a HUD task grades one rollout at a time, got {len(rollouts)}")
+        return [await session.grade(self.id, self.args, rollouts[0].content)]
 
     @model_validator(mode="after")
     def _foreign_verifier_needs_a_runtime(self) -> Self:

@@ -35,7 +35,7 @@ between them at rest. At run time they connect over a TCP control channel, a loo
 | `hud/environment/session.py` | One session of an environment: the task it holds suspended from setup to grade. |
 | `hud/environment/server.py` | Puts one declaration on the wire: the JSON-RPC control channel over its sessions. |
 | `hud/environment/client.py` | `HudClient` - a session on a served environment: the client side of the control channel, plus capability tunneling. |
-| `hud/types/` | The nouns: the `Task` row base, the `EnvironmentSession` contract its class opens, the `Provider` contract and the `Runtime` it yields, the `Run` handle, and the trace types. |
+| `hud/types/` | The nouns: the `Task` base every row format implements, the `Provider` contract and the `Runtime` it yields, the `Run` handle, and the trace types. |
 | `hud/environment/task.py` | `HudTask`, the row of a HUD environment - an env name, a task id, bound args. A frozen pydantic model. |
 | `hud/runtimes/` | Placement: every built-in provider (`LocalRuntime`, `DockerRuntime`, hosted, ...) and the serve contract they start environments with. |
 | `hud/eval/run.py` | The `rollout` atom - one task driven to a graded result. |

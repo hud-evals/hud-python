@@ -7,7 +7,6 @@ import pytest
 
 from hud import Environment
 from hud.capabilities import Connection, SSHClient
-from hud.environment.client import connect
 from hud.environment.process_guard import process_connections_supported
 from hud.runtimes import LocalRuntime
 from hud.utils.process import inherit_environment
@@ -71,8 +70,8 @@ async def bound_connection_session(root: Path) -> dict[str, str]:
     task = scenario(env)
     async with (
         LocalRuntime(env)(task) as runtime,
-        connect(runtime) as client,
-        client.setup(task) as setup,
+        task.session(runtime, "run") as client,
+        task.setup(client) as setup,
         SSHClient.open(next(cap for cap in setup.capabilities if cap.name == "shell")) as ssh,
     ):
         process = await ssh.create_process(SHELL_ENV, connections=(connection,))

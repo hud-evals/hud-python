@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 
 from hud import Environment
 from hud.capabilities import SSHClient
-from hud.environment.client import connect
 from hud.runtimes import LocalRuntime
 from tests.fixtures.environments import scenario
 
@@ -27,8 +26,8 @@ async def shell(root: Path, **options: Any) -> AsyncGenerator[tuple[Workspace, S
     task = scenario(env)
     async with (
         LocalRuntime(env)(task) as runtime,
-        connect(runtime) as client,
-        client.setup(task) as setup,
+        task.session(runtime, "run") as client,
+        task.setup(client) as setup,
         SSHClient.open(next(cap for cap in setup.capabilities if cap.name == "shell")) as ssh,
     ):
         yield workspace, ssh

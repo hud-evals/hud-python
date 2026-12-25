@@ -98,7 +98,8 @@ Parameterize across difficulties, inputs, or seeds and one definition becomes an
 ## Task
 
 A `Task` is a frozen Pydantic model - one portable, validated row of data. `Task` is the base every
-task format shares; its class is the row's format and opens the row's sessions. A template mints a
+task format shares; its class is the row's format, which opens a session on a runtime, sets the row up
+on it and grades it. A template mints a
 `HudTask`, the row of a HUD environment. Its `env` is a *name*, the join key between the row and
 whatever brings that environment up at run time. So a task runs anywhere without an env object
 in-process - the prompt and reward arrive over the wire from the host that placement brings up. A

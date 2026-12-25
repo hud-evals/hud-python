@@ -12,7 +12,6 @@ from pydantic_core import to_jsonable_python
 
 from hud import Environment, HudTask
 from hud.capabilities import SSHClient
-from hud.environment.client import connect
 from hud.runtimes import LocalRuntime
 from hud.types import Runtime
 from tests.capabilities.conftest import relayed
@@ -38,8 +37,8 @@ async def shell(tmp_path: Path) -> AsyncGenerator[tuple[SSHClient, FlakyRelay, P
     task = scenario(environment)
     async with (
         LocalRuntime(environment)(task) as runtime,
-        connect(runtime) as control,
-        control.setup(task) as setup,
+        task.session(runtime, "run") as control,
+        task.setup(control) as setup,
         relayed(next(cap for cap in setup.capabilities if cap.name == "shell")) as (
             capability,
             flaky,
@@ -116,24 +115,25 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
     task = scenario(env)
     async with (
         LocalRuntime(env)(task) as runtime,
-        connect(runtime) as workspace,
-        workspace.setup(task) as setup,
+        task.session(runtime, "run") as workspace,
+        task.setup(workspace) as setup,
     ):
         served = next(cap for cap in setup.capabilities if cap.name == "shell")
         address = urlsplit(served.url)
         assert address.hostname is not None and address.port is not None
         async with relay(address.hostname, address.port) as flaky:
             published = {**to_jsonable_python(served), "url": "ssh://agent@environment:22"}
+            row = HudTask(env="peer", id="task")
             async with control_peer(
                 [
-                    Action("answer", result={"session_id": "s-1"}),
+                    Action("answer", result={}),
                     Action("answer", result={"prompt": "go", "capabilities": [published]}),
                 ],
                 upstreams={"shell": ("127.0.0.1", flaky.port)},
             ) as peer:
                 async with (
-                    connect(Runtime(peer.url)) as client,
-                    client.setup(HudTask(env="peer", id="task")) as tunneled,
+                    row.session(Runtime(peer.url), "run") as client,
+                    row.setup(client) as tunneled,
                     SSHClient.open(
                         next(cap for cap in tunneled.capabilities if cap.name == "shell")
                     ) as opened,

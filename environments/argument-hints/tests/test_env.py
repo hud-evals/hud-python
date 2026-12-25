@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from hud import HudTask, Trace
 from hud.environment import HudProtocolError
-from hud.environment.client import connect
 from hud.runtimes import SubprocessRuntime
 
 from env import review_files
@@ -30,7 +29,7 @@ def row(attachments: list[dict] | None = None, criteria: list[dict] | None = Non
 
 @asynccontextmanager
 async def served(task: HudTask):
-    async with SubprocessRuntime(ENV_SOURCE)(task) as runtime, connect(runtime) as client:
+    async with SubprocessRuntime(ENV_SOURCE)(task) as runtime, task.session(runtime, "run") as client:
         yield client
 
 
@@ -40,7 +39,7 @@ async def test_attachments_are_staged_with_the_runtime_key_and_declared(platform
     task = row(attachments=[{"file_id": "notes", "path": "reading/notes.md"}, {"file_id": "report"}])
 
     async with served(task) as client:
-        async with client.setup(task) as setup:
+        async with task.setup(client) as setup:
             (prompt,) = setup.prompt
 
     assert "- files/reading/notes.md\n- files/report.pdf" in prompt.content.text
@@ -60,7 +59,7 @@ async def test_a_mounted_attachment_is_staged_without_the_platform(monkeypatch, 
     task = row(attachments=[{"file_id": "notes", "path": "reading/notes.md"}, {"file_id": "notes"}])
 
     async with served(task) as client:
-        async with client.setup(task) as setup:
+        async with task.setup(client) as setup:
             (prompt,) = setup.prompt
 
     assert "- files/reading/notes.md\n- files/notes.txt" in prompt.content.text
@@ -108,7 +107,7 @@ async def test_a_file_that_cannot_be_staged_fails_the_start_before_anything_is_w
 
     async with served(task) as client:
         with pytest.raises(HudProtocolError) as failure:
-            async with client.setup(task):
+            async with task.setup(client):
                 pass
 
     assert message in failure.value.message
@@ -124,7 +123,7 @@ async def test_staging_without_a_hud_key_fails_the_start(monkeypatch, platform):
 
     async with served(task) as client:
         with pytest.raises(HudProtocolError) as failure:
-            async with client.setup(task):
+            async with task.setup(client):
                 pass
 
     assert "HUD_API_KEY is unset" in failure.value.message
@@ -138,7 +137,7 @@ async def test_a_previous_task_leaves_nothing_in_the_files_directory(workspace):
     task = row()
 
     async with served(task) as client:
-        async with client.setup(task) as setup:
+        async with task.setup(client) as setup:
             (prompt,) = setup.prompt
 
     assert "- (none)" in prompt.content.text
@@ -149,9 +148,9 @@ async def test_the_criteria_reach_the_judge_unchanged(platform):
     task = row()
 
     async with served(task) as client:
-        async with client.setup(task):
+        async with task.setup(client):
             pass
-        (grade,) = await client.grade(task, [Trace(content="2, 3 and 5")])
+        (grade,) = await task.grade(client, [Trace(content="2, 3 and 5")])
 
     assert grade.reward == pytest.approx(1.0)
     prompts = [item.body["messages"][-1]["content"] for item in platform.requests("POST", "/")]
@@ -166,10 +165,10 @@ async def test_a_row_without_criteria_is_a_grading_error(platform):
     task = row(criteria=[])
 
     async with served(task) as client:
-        async with client.setup(task):
+        async with task.setup(client):
             pass
         with pytest.raises(HudProtocolError, match="at least one criterion"):
-            await client.grade(task, [Trace(content="2, 3 and 5")])
+            await task.grade(client, [Trace(content="2, 3 and 5")])
 
     assert platform.requests("POST", "/") == []
 
@@ -183,16 +182,16 @@ async def test_concurrent_sessions_grade_with_the_runtime_key(rejected, platform
 
     async with (
         SubprocessRuntime(ENV_SOURCE)(first) as runtime,
-        connect(runtime) as one,
-        connect(runtime) as two,
+        first.session(runtime, "first") as one,
+        second.session(runtime, "second") as two,
     ):
-        async with one.setup(first):
+        async with first.setup(one):
             pass
-        async with two.setup(second):
+        async with second.setup(two):
             pass
         grades = await asyncio.gather(
-            one.grade(first, [Trace(content="first")]),
-            two.grade(second, [Trace(content="second")]),
+            first.grade(one, [Trace(content="first")]),
+            second.grade(two, [Trace(content="second")]),
             return_exceptions=True,
         )
 

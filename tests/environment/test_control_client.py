@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from urllib.parse import urlsplit
 
 import pytest
 
-from hud import HudTask, Setup
+from hud import HudTask, Setup, rollout
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
 from hud.types import Runtime
 from tests.conftest import eventually
+from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.control_peer import Action, control_peer
+from tests.fixtures.environments import checked
+from tests.serving import serving
 
-HELLO = {"session_id": "s-1"}
+HELLO: dict[str, str] = {}
 CAPABILITIES = [
     {"name": "shell", "protocol": "ssh", "url": "ssh://agent@environment:22"},
     {"name": "screen-0", "protocol": "rfb", "url": "rfb://environment:5900"},
@@ -36,9 +38,9 @@ async def test_connect_retries_an_env_that_hangs_up_until_it_answers_hello(
 
     async with (
         control_peer(not_ready, not_ready, [Action("answer", result=HELLO)]) as peer,
-        connect(Runtime(peer.url, ready_timeout=10)) as client,
+        connect(Runtime(peer.url, ready_timeout=10), "run"),
     ):
-        assert client.id == "s-1"
+        pass
 
     assert peer.accepted == 3
 
@@ -49,25 +51,20 @@ async def test_connect_retries_a_port_that_refuses_until_the_env_starts_listenin
     probe.close()
     await probe.wait_closed()
 
-    async def hello(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        request = json.loads(await reader.readline())
-        writer.write(
-            json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": HELLO}).encode() + b"\n"
-        )
-        await writer.drain()
-        await reader.read()
-
-    async def listen_later() -> asyncio.Server:
+    async def serve_later() -> None:
         await asyncio.sleep(1)
-        return await asyncio.start_server(hello, "127.0.0.1", port)
+        async with serving(checked(), port=port):
+            await asyncio.Event().wait()
 
-    later = asyncio.create_task(listen_later())
-    async with connect(Runtime(f"tcp://127.0.0.1:{port}", ready_timeout=10)) as client:
-        session_id = client.id
-    server = await later
-    server.close()
+    later = asyncio.create_task(serve_later())
+    trace = await rollout(
+        HudTask(env="checked", id="check"),
+        ScriptedAgent("yes"),
+        runtime=Runtime(f"tcp://127.0.0.1:{port}", ready_timeout=10),
+    )
+    later.cancel()
 
-    assert session_id == "s-1"
+    assert trace.reward == 1.0
 
 
 async def test_an_env_that_keeps_hanging_up_is_given_up_on_at_the_runtimes_ready_timeout() -> None:
@@ -76,7 +73,7 @@ async def test_an_env_that_keeps_hanging_up_is_given_up_on_at_the_runtimes_ready
     async with control_peer([Action("hang_up")]) as peer:
         started = loop.time()
         with pytest.raises(EOFError, match="the peer closed the stream during 'hello'"):
-            async with connect(Runtime(peer.url, ready_timeout=0.3)):
+            async with connect(Runtime(peer.url, ready_timeout=0.3), "run"):
                 pass
 
     assert loop.time() - started < 5
@@ -87,7 +84,7 @@ async def test_a_hello_the_env_refuses_closes_the_connection_it_was_sent_on() ->
 
     async with control_peer([refused]) as peer:
         with pytest.raises(HudProtocolError) as refusal:
-            async with connect(Runtime(peer.url, ready_timeout=10)):
+            async with connect(Runtime(peer.url, ready_timeout=10), "run"):
                 pass
         await eventually(lambda: not peer.handlers, within=5)
 
@@ -118,8 +115,8 @@ async def test_each_capability_resolves_to_its_own_local_tunnel(name: str, schem
                     for name, server in upstreams.items()
                 },
             ) as peer,
-            connect(Runtime(peer.url)) as client,
-            client.setup(HudTask(env="peer", id="task")) as setup,
+            connect(Runtime(peer.url), "run") as client,
+            HudTask(env="peer", id="task").setup(client) as setup,
         ):
             url = urlsplit(next(cap for cap in setup.capabilities if cap.name == name).url)
             reader, writer = await asyncio.open_connection(url.hostname, url.port)
@@ -135,8 +132,8 @@ async def test_each_capability_resolves_to_its_own_local_tunnel(name: str, schem
 async def test_a_stream_the_env_refuses_ends_the_local_connection() -> None:
     async with (
         control_peer([Action("answer", result=HELLO), started(CAPABILITIES[:1])]) as peer,
-        connect(Runtime(peer.url)) as client,
-        client.setup(HudTask(env="peer", id="task")) as setup,
+        connect(Runtime(peer.url), "run") as client,
+        HudTask(env="peer", id="task").setup(client) as setup,
     ):
         local = urlsplit(next(cap for cap in setup.capabilities if cap.name == "shell").url)
         reader, writer = await asyncio.open_connection(local.hostname, local.port)

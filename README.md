@@ -58,7 +58,7 @@ sequenceDiagram
     participant Caps as Capabilities (ssh · mcp · cdp · rfb)
     Note over Env,Caps: environment holds & serves these
     Agent->>Env: hello
-    Env-->>Agent: session id
+    Env-->>Agent: ready
     Agent->>Env: tasks.setup
     Env-->>Agent: prompt + capabilities
     rect rgb(238,238,238)

@@ -19,12 +19,13 @@ from .wire import (
     CONTROL_FRAME_LIMIT_BYTES,
     OBSERVATION_FRAME_LIMIT_BYTES,
     FrameTooLargeError,
-    HelloResult,
+    Hello,
     HudProtocolError,
     InvalidFrameError,
     Method,
     ObservationReply,
     Observe,
+    Opened,
     Result,
     TaskGrade,
     TaskSetup,
@@ -39,8 +40,8 @@ from .wire import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Coroutine
 
-    from hud.types.environment import Setup
     from hud.types.grade import Grade
+    from hud.types.task import Setup
 
     from .env import Environment, TaskTemplate
 
@@ -112,7 +113,8 @@ class _Connection:
         if (session := self.session) is None:
             return
         self.session = None
-        del self.sessions[session.session_id]
+        if self.sessions.get(session.session_id) is session:
+            del self.sessions[session.session_id]
         if (call := self._call) is not None:
             self._call = None
             call.cancel()
@@ -161,15 +163,16 @@ class _Connection:
             result: BaseModel
             match request.method:
                 case Method.HELLO:
-                    if request.params:
-                        raise HudProtocolError(
-                            f"hello takes no params, got {sorted(request.params)}"
-                        )
+                    run_id = _params(Hello, request).run_id
                     if self.session is None:
                         await self.env.open_session()
-                        self.session = Session(self.env)
-                        self.sessions[self.session.session_id] = self.session
-                    result = HelloResult(session_id=self.session.session_id)
+                        self.session = Session(self.env, run_id)
+                    elif run_id != self.session.session_id:
+                        raise HudProtocolError(
+                            f"hello: this connection serves run {self.session.session_id!r}, "
+                            f"not {run_id!r}"
+                        )
+                    result = Opened()
                 case Method.MANIFEST:
                     result = _Manifest(
                         tasks=[_task_entry(task) for task in self.env.tasks.values()],
@@ -181,6 +184,11 @@ class _Connection:
                     call: Coroutine[Any, Any, Setup | Grade]
                     if request.method == Method.TASKS_SETUP:
                         params = _params(TaskSetup, request)
+                        run_id = session.session_id
+                        if self.sessions.setdefault(run_id, session) is not session:
+                            raise HudProtocolError(
+                                f"tasks.setup: run {run_id!r} is set up on another connection"
+                            )
                         call = session.setup(params.id, params.args)
                     else:
                         call = session.grade(_params(TaskGrade, request).answer)

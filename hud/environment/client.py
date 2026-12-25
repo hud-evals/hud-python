@@ -11,37 +11,36 @@ from typing import TYPE_CHECKING, Any, final
 from urllib.parse import urlsplit, urlunsplit
 
 from hud.runtimes.dial import dialer
-from hud.types.environment import Setup
 from hud.types.grade import Grade
+from hud.types.task import Setup
 from hud.utils.futures import settle
 
 from .streams import splice
 from .wire import (
     CONTROL_FRAME_LIMIT_BYTES,
     OBSERVATION_FRAME_LIMIT_BYTES,
-    HelloResult,
+    Hello,
     HudProtocolError,
     Method,
     ObservationReply,
     Observe,
+    Opened,
     TaskGrade,
     TaskSetup,
     TunnelOpen,
-    TunnelOpened,
     call,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from pydantic import BaseModel
 
     from hud.runtimes.dial import Streams
     from hud.types.capability import Capability
     from hud.types.runtime import Runtime
-    from hud.types.trace import Observation, Trace
+    from hud.types.trace import Observation
 
-    from .task import HudTask
     from .wire import Result
 
 LOGGER = logging.getLogger("hud.environment.client")
@@ -52,10 +51,10 @@ class HudClient:
     """A served environment's session over its control channel; open one with ``connect``."""
 
     def __init__(
-        self, streams: Streams, session_id: str, *, dial: Callable[[], Awaitable[Streams]]
+        self, streams: Streams, run_id: str, *, dial: Callable[[], Awaitable[Streams]]
     ) -> None:
         self._streams = streams
-        self._session_id = session_id
+        self._run_id = run_id
         self._dial = dial
         self._ids = itertools.count(2)
         self._call_lock = asyncio.Lock()
@@ -63,11 +62,6 @@ class HudClient:
         self._forwarders: list[asyncio.Server] = []
         self._tunnels: set[asyncio.Task[None]] = set()
         self._task: tuple[str, dict[str, Any]] | None = None
-
-    @property
-    def id(self) -> str:
-        """The control-channel session this connection opened."""
-        return self._session_id
 
     async def close(self) -> None:
         if self._closed:
@@ -91,12 +85,13 @@ class HudClient:
     @asynccontextmanager
     async def setup(
         self,
-        task: HudTask,
+        task_id: str,
+        args: dict[str, Any],
         *,
         observe: Callable[[Observation], None] | None = None,
     ) -> AsyncGenerator[Setup]:
-        """Set up the row's template on this session; yields its prompt and routed capabilities."""
-        setup = await self._set_up(task.id, task.args)
+        """Set up the template ``task_id``; yields its prompt and routed capabilities."""
+        setup = await self._set_up(task_id, args)
         async with contextlib.AsyncExitStack() as scope:
             if observe is not None and any(c.observations for c in setup.capabilities):
                 await scope.enter_async_context(self._observing(observe))
@@ -169,8 +164,8 @@ class HudClient:
                 upstream, _ = await _open(
                     self._dial,
                     Method.TUNNEL_OPEN,
-                    TunnelOpen(capability=name, session_id=self.id),
-                    TunnelOpened,
+                    TunnelOpen(capability=name, session_id=self._run_id),
+                    Opened,
                 )
             except (OSError, EOFError, HudProtocolError) as exc:
                 LOGGER.warning("tunnel to capability %r failed: %s", name, exc)
@@ -180,22 +175,22 @@ class HudClient:
         finally:
             self._tunnels.discard(task)
 
-    async def grade(self, task: HudTask, rollouts: Sequence[Trace]) -> list[Grade]:
-        """Grade one rollout with the row, setting it up first unless this session holds it."""
-        if len(rollouts) != 1:
-            raise ValueError(f"a HUD task grades one rollout at a time, got {len(rollouts)}")
-        if self._task != (task.id, task.args):
-            await self._set_up(task.id, task.args)
+    async def grade(self, task_id: str, args: dict[str, Any], answer: str | None) -> Grade:
+        """Grade ``answer``, setting the template up first unless this session holds it."""
+        if self._task != (task_id, args):
+            await self._set_up(task_id, args)
         self._task = None
-        return [await self._call(Method.TASKS_GRADE, TaskGrade(answer=rollouts[0].content), Grade)]
+        return await self._call(Method.TASKS_GRADE, TaskGrade(answer=answer), Grade)
 
     async def ping(self, *, reply_timeout: float) -> None:
-        await self._call(Method.HELLO, None, HelloResult, reply_timeout=reply_timeout)
+        await self._call(
+            Method.HELLO, Hello(run_id=self._run_id), Opened, reply_timeout=reply_timeout
+        )
 
     async def _call(
         self,
         method: Method,
-        params: BaseModel | None,
+        params: BaseModel,
         result: type[Result],
         *,
         reply_timeout: float | None = None,
@@ -223,7 +218,7 @@ class HudClient:
 async def _open(
     dial: Callable[[], Awaitable[Streams]],
     method: Method,
-    params: BaseModel | None,
+    params: BaseModel,
     result: type[Result],
 ) -> tuple[Streams, Result]:
     streams = await dial()
@@ -237,20 +232,20 @@ async def _open(
 
 
 @asynccontextmanager
-async def connect(runtime: Runtime) -> AsyncGenerator[HudClient]:
-    """Open a session on the environment ``runtime`` places."""
+async def connect(runtime: Runtime, run_id: str) -> AsyncGenerator[HudClient]:
+    """Open the session of the run ``run_id`` on the environment ``runtime`` places."""
     dial = dialer(runtime.url, runtime.headers)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + runtime.ready_timeout
     while True:
         try:
-            streams, hello = await _open(dial, Method.HELLO, None, HelloResult)
+            streams, _ = await _open(dial, Method.HELLO, Hello(run_id=run_id), Opened)
             break
         except (EOFError, OSError):
             if loop.time() >= deadline:
                 raise
             await asyncio.sleep(0.5)
-    client = HudClient(streams, hello.session_id, dial=dial)
+    client = HudClient(streams, run_id, dial=dial)
 
     owner = asyncio.current_task()
     assert owner is not None

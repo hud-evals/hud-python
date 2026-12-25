@@ -102,10 +102,10 @@ async def test_a_session_refuses_the_same_way_in_process_and_served(placement: s
         else serving(env)
     )
     refusals = []
-    async with host as runtime, connect(runtime) as environment:
+    async with host as runtime, connect(runtime, "run") as environment:
         for task_id in ("missing", "broken"):
             with pytest.raises(HudProtocolError) as refused:
-                async with environment.setup(HudTask(env="refuses", id=task_id)):
+                async with HudTask(env="refuses", id=task_id).setup(environment):
                     pass
             refusals.append((refused.value.code, refused.value.message))
 
@@ -289,25 +289,25 @@ def tagged() -> Environment:
 
 
 async def test_grading_other_args_than_the_held_run_grades_a_run_of_those_args() -> None:
-    async with serving(tagged()) as runtime, connect(runtime) as client:
-        async with client.setup(HudTask(env="sessions", id="echo", args={"tag": "a"})):
+    async with serving(tagged()) as runtime, connect(runtime, "run") as client:
+        async with HudTask(env="sessions", id="echo", args={"tag": "a"}).setup(client):
             pass
-        (grade,) = await client.grade(
-            HudTask(env="sessions", id="echo", args={"tag": "b"}), [Trace(content="x")]
+        (grade,) = await HudTask(env="sessions", id="echo", args={"tag": "b"}).grade(
+            client, [Trace(content="x")]
         )
 
     assert grade.model_extra == {"tag": "b"}
 
 
 async def test_grading_the_held_run_after_a_failed_setup_sets_it_up_again() -> None:
-    async with serving(tagged()) as runtime, connect(runtime) as client:
-        async with client.setup(HudTask(env="sessions", id="echo", args={"tag": "a"})):
+    async with serving(tagged()) as runtime, connect(runtime, "run") as client:
+        async with HudTask(env="sessions", id="echo", args={"tag": "a"}).setup(client):
             pass
         with pytest.raises(HudProtocolError, match="bad args"):
-            async with client.setup(HudTask(env="sessions", id="echo", args={"label": "a"})):
+            async with HudTask(env="sessions", id="echo", args={"label": "a"}).setup(client):
                 pass
-        (grade,) = await client.grade(
-            HudTask(env="sessions", id="echo", args={"tag": "a"}), [Trace(content="x")]
+        (grade,) = await HudTask(env="sessions", id="echo", args={"tag": "a"}).grade(
+            client, [Trace(content="x")]
         )
 
     assert grade.model_extra == {"tag": "a"}
@@ -328,18 +328,34 @@ async def test_concurrent_sessions_each_grade_their_own_task() -> None:
     assert graded == ["a", "b"]
 
 
-async def test_a_connection_cannot_name_another_connections_session() -> None:
+async def test_a_retried_hello_opens_its_run_while_the_dropped_connection_lingers() -> None:
+    async with (
+        serving(tagged()) as runtime,
+        wire(runtime.url) as dropped,
+        wire(runtime.url) as retried,
+    ):
+        await dropped.call("hello", {"run_id": "run"})
+        await retried.call("hello", {"run_id": "run"})
+        await retried.call("tasks.setup", {"id": "echo", "args": {"tag": "a"}})
+        await dropped.hang_up()
+        graded = await retried.call("tasks.grade", {"answer": "x"})
+
+    assert graded["result"]["tag"] == "a"
+
+
+async def test_a_connection_cannot_set_up_a_run_another_connection_holds() -> None:
     async with (
         serving(tagged()) as runtime,
         wire(runtime.url) as a,
         wire(runtime.url) as b,
     ):
-        session_id = (await a.call("hello", {}))["result"]["session_id"]
+        await a.call("hello", {"run_id": "run"})
         await a.call("tasks.setup", {"id": "echo", "args": {"tag": "a"}})
-        refused = await b.call("hello", {"session_id": session_id})
+        await b.call("hello", {"run_id": "run"})
+        refused = await b.call("tasks.setup", {"id": "echo", "args": {"tag": "b"}})
         graded = await a.call("tasks.grade", {"answer": "x"})
 
-    assert "hello takes no params" in refused["error"]["message"]
+    assert "run 'run' is set up on another connection" in refused["error"]["message"]
     assert graded["result"]["tag"] == "a"
 
 
@@ -390,8 +406,8 @@ async def test_concurrent_tunnel_streams_do_not_interleave(echo_port: int) -> No
     env = echo_env(echo_port)
     async with (
         serving(env) as runtime,
-        connect(runtime) as client,
-        client.setup(HudTask(env=env.name, id="echo")) as setup,
+        connect(runtime, "run") as client,
+        HudTask(env=env.name, id="echo").setup(client) as setup,
     ):
         binding = urlsplit(next(cap for cap in setup.capabilities if cap.name == "echo").url)
         echoed = await asyncio.gather(
@@ -461,12 +477,12 @@ async def test_malformed_frames_close_only_their_connection_without_a_traceback(
     async with serving(env) as runtime:
         async with wire(runtime.url) as peer:
             if after_hello:
-                await peer.call("hello")
+                await peer.call("hello", {"run_id": "malformed"})
             await peer.write(frame)
             assert await peer.read() is None
         async with wire(runtime.url) as healthy:
-            response = await healthy.call("hello")
-            assert "session_id" in response["result"]
+            response = await healthy.call("hello", {"run_id": "healthy"})
+            assert response["result"] == {}
 
     warnings = [
         record
@@ -486,8 +502,8 @@ async def test_a_capability_a_run_adds_is_reachable_only_inside_its_setup(echo_p
         yield Setup("go", capabilities=[slot])
         yield 1.0
 
-    async with serving(env) as runtime, connect(runtime) as client:
-        async with client.setup(HudTask(env=env.name, id="claim")) as setup:
+    async with serving(env) as runtime, connect(runtime, "run") as client:
+        async with HudTask(env=env.name, id="claim").setup(client) as setup:
             (slot,) = setup.capabilities
             address = urlsplit(slot.url)
             echoed = await round_trip(address.hostname, address.port, b"ping")
@@ -505,9 +521,9 @@ async def test_a_template_that_yields_a_frame_dict_is_told_to_yield_a_setup() ->
         yield {"prompt": "go", "data_files": []}
         yield 1.0
 
-    async with serving(env) as runtime, connect(runtime) as client:
+    async with serving(env) as runtime, connect(runtime, "run") as client:
         with pytest.raises(HudProtocolError, match=r"first yielded dict; yield a `hud.Setup`"):
-            async with client.setup(HudTask(env=env.name, id="framed")):
+            async with HudTask(env=env.name, id="framed").setup(client):
                 pass
 
 

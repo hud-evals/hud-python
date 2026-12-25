@@ -7,6 +7,7 @@ import functools
 import inspect
 import logging
 import math
+import secrets
 import traceback
 import uuid
 from datetime import UTC, datetime
@@ -18,7 +19,7 @@ from hud.types.agent import Run
 from hud.types.capability import Capability
 from hud.types.content import PromptMessage, TextContent
 from hud.types.grade import Grade
-from hud.types.task import Task
+from hud.types.task import Setup, Task
 from hud.types.trace import Step, TaskCall, Trace
 from hud.utils.futures import report_failure
 
@@ -28,7 +29,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from hud.types.agent import Agent
-    from hud.types.environment import EnvironmentSession, Setup
     from hud.types.runtime import Provider, Runtime, RuntimeConfig
 
 logger = logging.getLogger("hud.eval.run")
@@ -171,6 +171,7 @@ async def rollout(
     run = Run(trace, functools.partial(export, trace_id))
     verifier = task.verifier
     separate = verifier if verifier and verifier.runtime_config is not None else None
+    run_id = secrets.token_urlsafe(16)
     phase = "provisioning"
 
     async def run_task() -> None:
@@ -192,9 +193,9 @@ async def rollout(
                         "the verifier's runtime_config"
                     )
                 phase = "starting task"
-                async with type(task).session(actor) as session:
+                async with task.session(actor, run_id) as session:
                     started_at = datetime.now(UTC)
-                    async with session.setup(task, observe=run.export) as setup:
+                    async with task.setup(session, observe=run.export) as setup:
                         recorded = setup.model_dump(mode="json")
                         for capability in recorded["capabilities"]:
                             del capability["params"]
@@ -233,7 +234,7 @@ async def rollout(
                             await _grade(run, session, verifier, phase)
                 if separate is not None:
                     phase = "snapshotting actor"
-                    archive = await snapshot.enter_async_context(actor.snapshot_session(session.id))
+                    archive = await snapshot.enter_async_context(actor.snapshot_session(run_id))
                 phase = "actor cleanup"
             if separate is not None:
                 phase = "provisioning verifier"
@@ -244,9 +245,9 @@ async def rollout(
                         agent_timeout=None,
                         rollout_timeout=rollout_timeout,
                     )
-                    async with type(separate).session(placed) as session:
+                    async with separate.session(placed, run_id) as session:
                         if archive is not None:
-                            await placed.restore_session(session.id, archive)
+                            await placed.restore_session(run_id, archive)
                         phase = "verifying"
                         await _grade(run, session, separate, phase)
                     phase = "cleanup"
@@ -277,11 +278,11 @@ async def rollout(
     return trace
 
 
-async def _grade(run: Run, session: EnvironmentSession[Task], task: Task, phase: str) -> None:
+async def _grade(run: Run, session: object, task: Task, phase: str) -> None:
     trace = run.trace
     started_at = datetime.now(UTC)
     try:
-        (grade,) = await session.grade(task, [trace])
+        (grade,) = await task.grade(session, [trace])
     except Exception as exc:
         logger.warning("rollout failed (%s)", phase, exc_info=True)
         _fail(run, phase, exc)

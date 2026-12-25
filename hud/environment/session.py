@@ -4,16 +4,15 @@ import asyncio
 import contextlib
 import inspect
 import logging
-import secrets
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, final
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from hud.types.environment import Setup
 from hud.types.grade import Grade
 from hud.types.runtime import session_dir
+from hud.types.task import Setup
 from hud.types.trace import Observation
 
 from .wire import HudProtocolError, validation_problems
@@ -70,9 +69,9 @@ def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]
 
 @final
 class Session:
-    def __init__(self, env: Environment) -> None:
+    def __init__(self, env: Environment, session_id: str) -> None:
         self.env = env
-        self.session_id = "sess-" + secrets.token_hex(4)
+        self.session_id = session_id
         self._held: tuple[TaskTemplate[Any], AsyncGenerator[Any, Any], Setup] | None = None
         self._opened: set[tuple[str, str]] = set()
         self._dropped: set[tuple[str, str]] = set()

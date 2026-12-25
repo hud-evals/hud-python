@@ -16,7 +16,6 @@ from .content import (
     ToolCall,
     ToolResult,
 )
-from .environment import EnvironmentSession
 from .grade import SubScore
 from .runtime import (
     ComposeProject,
@@ -52,7 +51,6 @@ __all__ = [
     "ComposeProject",
     "ContentBlock",
     "EmbeddedResource",
-    "EnvironmentSession",
     "FinishReason",
     "ImageContent",
     "MCPStep",
