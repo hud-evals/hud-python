@@ -5,19 +5,12 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import typer
-from mcp.types import CallToolResult
-from mcp.types import PromptMessage as MCPPromptMessage
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, Field
 from rich.panel import Panel
 from rich.rule import Rule
 from rich.text import Text
 
-from hud.agents.types import AgentStep, ToolStep
-from hud.capabilities.mcp import tool_result
-from hud.cli import (
-    CLI,
-    CliError,
-)
+from hud.cli import CLI, CliError
 from hud.cli.hud_console import HUDConsole
 from hud.telemetry import trace_dir
 from hud.telemetry.span import (
@@ -26,8 +19,8 @@ from hud.telemetry.span import (
     TRACE_ROOT_SCHEMA,
     normalize_trace_id,
 )
-from hud.types.content import TextContent
-from hud.types.trace import Step, TaskStep, UserStep
+from hud.types.content import ToolCall
+from hud.types.trace import Step, TaskCall
 from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import PlatformClient
 
@@ -41,6 +34,86 @@ class _Events(BaseModel):
     events: list[dict[str, Any]]
     status: str
     reward: float | None = None
+
+
+class _Block(BaseModel):
+    text: str | None = None
+
+
+class _Message(BaseModel):
+    content: _Block
+
+
+class _UserStep(BaseModel):
+    messages: list[_Message]
+
+    def event(self) -> dict[str, Any]:
+        texts = [m.content.text for m in self.messages if m.content.text is not None]
+        return {"kind": "user_message", "text": "\n\n".join(texts)}
+
+
+class _AgentStep(BaseModel):
+    content: str | None = None
+    reasoning: str | None = None
+    finish_reason: str | None = None
+    refusal: str | None = None
+    tool_calls: list[ToolCall] = []
+
+    def event(self) -> dict[str, Any]:
+        return {
+            "kind": "agent_message",
+            "text": self.content,
+            "reasoning": self.reasoning,
+            "finish_reason": self.finish_reason,
+            "refusal": self.refusal,
+            "tool_calls": [
+                {"tool_call_id": call.id, "name": call.name, "arguments": call.arguments or {}}
+                for call in self.tool_calls
+            ],
+        }
+
+
+class _ToolResult(BaseModel):
+    content: list[_Block]
+    is_error: bool = Field(default=False, validation_alias=AliasChoices("is_error", "isError"))
+
+
+class _ToolStep(BaseModel):
+    call: ToolCall
+    result: _ToolResult | None = None
+    error: str | None = None
+
+    def event(self) -> dict[str, Any]:
+        blocks = self.result.content if self.result else []
+        text = "\n".join(block.text for block in blocks if block.text is not None)
+        failed = self.result is not None and self.result.is_error
+        return {
+            "kind": "tool_call",
+            "method": "tools/call",
+            "tool_call_id": self.call.id,
+            "tool_name": self.call.name,
+            "arguments": self.call.arguments or {},
+            "result_text": None if failed else text or None,
+            "error": self.error or ((text or "tool error (no message)") if failed else None),
+        }
+
+
+class _TaskStep(BaseModel):
+    task_call: TaskCall
+    error: str | None = None
+
+    def event(self) -> dict[str, Any]:
+        task = self.task_call
+        return {
+            "kind": f"scenario_{task.phase}",
+            "name": task.name,
+            "arguments": task.arguments,
+            "result": task.result,
+            "error": self.error,
+        }
+
+
+_STEPS = {"user": _UserStep, "agent": _AgentStep, "tool": _ToolStep, "task": _TaskStep}
 
 
 trace_app = CLI(
@@ -162,77 +235,15 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
                 "error": payload.get("error"),
             }
         elif schema in (Step.schema_tag, "hud.step.v1"):
-            finish_reason = payload.pop("finish_reason", None)
-            for unread in ("citations", "done", "step_id", "stop_reason"):
-                payload.pop(unread, None)
-            if payload.get("source") != "user":
-                payload.pop("messages", None)
-            if schema == "hud.step.v1":
-                if result := payload.get("result"):
-                    payload["result"] = tool_result(CallToolResult.model_validate(result))
-                if messages := payload.get("messages"):
-                    payload["messages"] = [
-                        MCPPromptMessage.model_validate(message).model_dump(mode="json")
-                        for message in messages
-                    ]
-            event = _step_event(payload)
-            if event is None:
+            step = _STEPS.get(payload["source"])
+            if step is None:
                 continue
-            if event["kind"] == "agent_message":
-                event["finish_reason"] = finish_reason
             events.append(
                 {
                     "id": span.get("span_id"),
                     "started_at": payload.get("started_at") or span.get("start_time"),
                     "ended_at": payload.get("ended_at") or span.get("end_time"),
-                    **event,
+                    **step.model_validate(payload).event(),
                 }
             )
     return [*events, outcome] if outcome is not None else events
-
-
-def _step_event(payload: dict[str, Any]) -> dict[str, Any] | None:
-    match payload.get("source"):
-        case "user":
-            messages = UserStep.model_validate(payload).messages
-            texts = [m.content.text for m in messages if isinstance(m.content, TextContent)]
-            return {"kind": "user_message", "text": "\n\n".join(texts)}
-        case "agent":
-            agent = AgentStep.model_validate(payload)
-            return {
-                "kind": "agent_message",
-                "text": agent.content,
-                "reasoning": agent.reasoning,
-                "finish_reason": None,
-                "refusal": agent.refusal,
-                "tool_calls": [
-                    {"tool_call_id": c.id, "name": c.name, "arguments": c.arguments or {}}
-                    for c in agent.tool_calls
-                ],
-            }
-        case "tool":
-            tool = ToolStep.model_validate(payload)
-            call, result = tool.call, tool.result
-            blocks = result.content if result else []
-            text = "\n".join(block.text for block in blocks if isinstance(block, TextContent))
-            failed = bool(result and result.is_error)
-            return {
-                "kind": "tool_call",
-                "method": "tools/call",
-                "tool_call_id": call.id,
-                "tool_name": call.name,
-                "arguments": call.arguments or {},
-                "result_text": None if failed else text or None,
-                "error": tool.error or ((text or "tool error (no message)") if failed else None),
-            }
-        case "task":
-            step = TaskStep.model_validate(payload)
-            task = step.task_call
-            return {
-                "kind": f"scenario_{task.phase}",
-                "name": task.name,
-                "arguments": task.arguments if isinstance(task.arguments, dict) else {},
-                "result": task.result,
-                "error": step.error,
-            }
-    return None

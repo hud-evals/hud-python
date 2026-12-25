@@ -121,7 +121,7 @@ class DirectoryState:
                 "failure",
                 f"{path} is in the hud 0.6.17 format (camelCase ids, no scope), which hud no "
                 "longer reads.",
-                suggestion="Delete the file, then link this directory again with hud sync env, "
+                suggestion="Delete the file, then link this directory again with hud deploy, "
                 "hud sync tasks or hud project use.",
             )
         if stored.scope != self.scope:

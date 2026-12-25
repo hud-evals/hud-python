@@ -9,7 +9,7 @@ from rich.markup import escape
 from hud.cli.hud_console import HUDConsole
 from hud.environment import load_environment
 from hud.environment.server import serve
-from hud.runtimes.serve import CONTROL_PORT
+from hud.types.runtime import CONTROL_PORT
 from hud.utils.arguments import key_values
 from hud.utils.process import run_until_terminated
 

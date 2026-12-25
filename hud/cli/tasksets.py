@@ -99,7 +99,7 @@ def task_upload_payload(task: HudTask) -> dict[str, Any]:
             f"task {task.slug!r} replaces the agent's system prompt, which the platform "
             "cannot store.",
             suggestion="Drop replace from the row's system_prompt to add to the agent's own, or "
-            "set the replacement on the agent with hud eval --config.",
+            "set the replacement on the agent you run.",
         )
     fields = row.model_dump(mode="json", exclude_none=True)
     return {

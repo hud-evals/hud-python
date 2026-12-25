@@ -120,6 +120,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `len(trace)` | `len(trace.steps)` |
 | `trace.record(step)`, `Step.emit`, `hud.instrument`, `hud.telemetry.instrument` | `run.record(step)` |
 | `Step(source="user", messages=...)`, `Step(source="task", task_call=...)` | `UserStep(messages=...)`, `TaskStep(task_call=...)`; an error is a `SystemStep(error=...)` |
+| `TaskCall.arguments` is any JSON value, `None` by default | A dictionary, and required |
 | Changing a step after it is built | Steps are frozen |
 | Timestamps are ISO strings | `datetime` values; their JSON is the same |
 | `ToolResult.call_id` | `ToolStep.call.id` |
@@ -247,6 +248,7 @@ A platform taskset still runs hosted by default.
 | `hud init --preset`, `-p` | `--template`, `-t` |
 | `hud task list` | `hud eval <source> --runtime hosted --all --dry-run` |
 | `hud task start`, `hud task grade` | `hud serve`, then `python -m hud.eval <source> <agent> --runtime tcp://host:port` |
+| `hud sync env` | Removed; `hud deploy` links the directory it deploys |
 | `hud jobs <id>`, `hud trace <id>` | `hud jobs get <id>`, `hud trace get <id>` |
 | `hud jobs`, `hud qa`, `hud sync` on their own | `hud jobs list`, `hud qa list`, `hud sync tasks` |
 | `hud project create -C <dir>`, `hud project use -C <dir>` | `hud project -C <dir> create`, `hud project -C <dir> use` |

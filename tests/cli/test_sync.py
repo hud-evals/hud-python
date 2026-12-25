@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 
 TASKSET_ID = "eeeeeeee-0000-4000-8000-000000000001"
 OTHER_ID = "eeeeeeee-0000-4000-8000-000000000002"
-ENV_ID = "bbbbbbbb-0000-4000-8000-000000000042"
 PROJECT_ID = "aaaaaaaa-0000-4000-8000-000000000002"
 TASKS_PY = """\
 from hud import Environment
@@ -331,23 +330,3 @@ def test_exporting_a_taskset_the_platform_does_not_hold_names_it_and_writes_noth
     assert (result.exit_code, result.json["error"]) == (2, "usage"), result
     assert ref in result.json["message"]
     assert not (hud.cwd / "tasks.json").exists()
-
-
-@pytest.mark.parametrize(
-    "ref", ["browser_anchor", ENV_ID], ids=["by-name-across-separators", "by-id"]
-)
-def test_sync_env_links_the_directory_to_the_environment_it_names(
-    ref: str, signed_in: FakeServices, hud: Hud
-) -> None:
-    envs = [
-        {"id": "bbbbbbbb-0000-4000-8000-000000000001", "name": "browser"},
-        {"id": ENV_ID, "name": "browser-anchor"},
-    ]
-    signed_in.route("api", "GET", "/v2/registry", json={"items": envs, "total": 2})
-    signed_in.route("api", "GET", f"/v2/registry/{ENV_ID}", json=envs[1])
-
-    first = hud("sync", "env", ref, "--json")
-    again = hud("sync", "env", ref, "--json")
-
-    assert (first.exit_code, first.json["changed"], again.json["changed"]) == (0, True, False)
-    assert linked(hud)["registry_id"] == ENV_ID

@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 from pydantic import ValidationError
 
 from hud.environment.task import HudTask
-from hud.runtimes.compose import with_paths
 from hud.runtimes.hosted import HostedRuntime
 from hud.telemetry import flush
 from hud.types.task import Task
@@ -39,7 +38,7 @@ logger = logging.getLogger("hud.eval.taskset")
 def _with_task_paths(task: Task, convert: Callable[[Path], Path]) -> Task:
     changes: dict[str, RuntimeConfig | Task] = {}
     if task.runtime_config is not None:
-        changes["runtime_config"] = with_paths(task.runtime_config, convert)
+        changes["runtime_config"] = task.runtime_config.with_paths(convert)
     if task.verifier is not None:
         changes["verifier"] = _with_task_paths(task.verifier, convert)
     return task.model_copy(update=changes)

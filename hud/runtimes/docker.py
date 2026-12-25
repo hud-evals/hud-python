@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from hud.types.runtime import (
+    CONTROL_PORT,
     SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
@@ -30,7 +31,7 @@ from .compose import (
     stage,
 )
 from .resources import require_support
-from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
+from .serve import PORT_ANNOUNCEMENT
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence

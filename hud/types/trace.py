@@ -37,7 +37,7 @@ class Step(BaseModel):
 class TaskCall(BaseModel):
     phase: Literal["setup", "evaluate"]
     name: str
-    arguments: JsonValue = None
+    arguments: dict[str, JsonValue]
     result: JsonValue = None
 
 
