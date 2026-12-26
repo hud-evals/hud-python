@@ -167,20 +167,6 @@ def _session_files(runtime: Runtime) -> SessionFiles:
     return runtime.sessions
 
 
-def _without_credentials(setup: Setup) -> Setup:
-    capabilities = [
-        Capability(
-            name=c.name,
-            protocol=c.protocol,
-            url=c.url,
-            env_url=c.env_url,
-            observations=c.observations,
-        )
-        for c in setup.capabilities
-    ]
-    return Setup(setup.prompt, capabilities=capabilities)
-
-
 async def rollout(
     task: Task,
     agent: Agent,
@@ -231,7 +217,15 @@ async def rollout(
                                 mode="json",
                                 include=set(type(task).model_fields) - set(Task.model_fields),
                             ),
-                            result=_without_credentials(setup).model_dump(mode="json"),
+                            result=setup.model_dump(
+                                mode="json",
+                                include={
+                                    "prompt": True,
+                                    "capabilities": {
+                                        "__all__": {"name", "protocol", "observations"}
+                                    },
+                                },
+                            ),
                         )
                         run.record(TaskStep(task_call=call, started_at=started_at))
                         run.record(UserStep(messages=setup.prompt))

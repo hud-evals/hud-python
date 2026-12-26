@@ -115,14 +115,13 @@ async def test_a_run_capability_replaces_the_environments_for_that_run() -> None
         trace = await rollout(claim(), Robot(), runtime=Runtime(served.url))
 
     (recorded,) = [
-        Setup.model_validate(step.task_call.result)
+        step.task_call.result
         for step in trace.steps
         if isinstance(step, TaskStep) and step.task_call.phase == "setup"
     ]
     assert read == [("pick up the cube", "slot-7")]
-    assert [(cap.name, cap.protocol, cap.env_url) for cap in recorded.capabilities] == [
-        ("robot", "openpi", robot.url)
-    ]
+    assert isinstance(recorded, dict)
+    assert recorded["capabilities"] == [{"name": "robot", "protocol": "openpi", "observations": {}}]
     assert "slot-7" not in trace.model_dump_json()
 
 
@@ -246,7 +245,8 @@ async def test_a_task_that_ends_without_a_reward_leaves_the_run_ungraded() -> No
 
 async def test_the_recorded_setup_holds_no_capability_credentials() -> None:
     env = Environment("credentialed")
-    env.add_capability(MCP(name="tools", url="http://127.0.0.1:9/mcp", auth_token="secret-token"))
+    url = "http://127.0.0.1:9/mcp?key=secret-in-url"
+    env.add_capability(MCP(name="tools", url=url, auth_token="secret-token"))
 
     @env.template()
     async def solve():
@@ -255,7 +255,7 @@ async def test_the_recorded_setup_holds_no_capability_credentials() -> None:
 
     trace = await rollout(solve(), ScriptedAgent("x"), runtime=LocalRuntime(env))
 
-    assert "secret-token" not in trace.model_dump_json()
+    assert "secret" not in trace.model_dump_json()
 
 
 async def test_an_agent_that_raises_before_answering_is_graded_on_no_answer() -> None:
