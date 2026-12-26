@@ -6,12 +6,12 @@ import secrets
 import shlex
 import subprocess
 from abc import abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar, Literal, cast, final
 
 import asyncssh
-from pydantic import Field, field_validator
+from pydantic import Field, JsonValue, field_validator
 from pydantic_core import PydanticUseDefault
 from typing_extensions import TypeVar
 
@@ -77,10 +77,11 @@ class ModelEndpoint:
 @final
 @dataclass(frozen=True, slots=True)
 class CLILaunch:
-    """One CLI run: what it runs, its stdin, and how its JSON-lines output becomes trace steps."""
+    """One CLI run: what it runs, the settings it fixes, and how its output becomes trace steps."""
 
     argv: list[str]
     env: dict[str, str]
+    own_settings: Collection[str]
     stdin: str
     consume: Callable[[str], None]
     finish: Callable[[int, str], None]
@@ -142,12 +143,15 @@ class CLIAgent(Agent[CLIConfigT_co]):
                 tools=tools,
                 screens=screens,
             ) as cli:
-                taken = {name.casefold() for name in cli.env}
-                if clash := sorted(name for name in self.config.env if name.casefold() in taken):
-                    raise ValueError(f"the agent sets {', '.join(clash)} itself")
+                if clash := [
+                    path for path in cli.own_settings if _sets(self.config.cli_settings, path)
+                ]:
+                    raise ValueError(
+                        f"cli_settings sets {', '.join(clash)}, which the agent sets itself"
+                    )
                 stdin_path = f"{run_dir}/stdin"
                 await ssh.write_text(stdin_path, cli.stdin)
-                command = cli_command(ssh, cli.argv, {**cli.env, **self.config.env}, stdin_path)
+                command = cli_command(ssh, cli.argv, cli.env, stdin_path)
                 logger.info("SSH exec %s CLI (%d chars)", self.executable, len(command))
                 returncode, stderr = await run_jsonl(
                     ssh,
@@ -172,6 +176,14 @@ class CLIAgent(Agent[CLIConfigT_co]):
         screens: list[RFB],
     ) -> contextlib.AbstractAsyncContextManager[CLILaunch]:
         """This CLI's run for one rollout, its files in place for the block."""
+
+
+def _sets(settings: JsonValue, path: str) -> bool:
+    name, _, rest = path.casefold().partition(".")
+    return isinstance(settings, dict) and any(
+        key.casefold() == name and (not rest or _sets(value, rest))
+        for key, value in settings.items()
+    )
 
 
 def resolve_model_endpoint(

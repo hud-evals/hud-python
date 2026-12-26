@@ -192,6 +192,11 @@ class PiAgent(CLIAgent[PiConfig]):
         if endpoint.headers:
             provider["headers"] = endpoint.headers
         files = {"models.json": json.dumps({"providers": {"inference": provider}})}
+        own = ["defaultProvider", "defaultModel"]
+        if self.config.reasoning_effort is not None:
+            own.append("defaultThinkingLevel")
+        if self.config.cli_settings:
+            files["settings.json"] = json.dumps(self.config.cli_settings, allow_nan=False)
 
         if screens and "image" not in model.get("input", ["text"]):
             raise ValueError(
@@ -253,4 +258,4 @@ class PiAgent(CLIAgent[PiConfig]):
             for name, body in files.items():
                 await ssh.write_text(f"{run_dir}/{name}", body)
             events = PiEvents(run, started_at=datetime.now(UTC))
-            yield CLILaunch(args, env, prompt, events.consume, events.finish)
+            yield CLILaunch(args, env, own, prompt, events.consume, events.finish)

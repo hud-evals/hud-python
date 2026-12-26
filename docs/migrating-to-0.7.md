@@ -49,6 +49,7 @@ a workspace needs an agent of your own.
 | `max_steps`, `hud eval --max-steps` | A time limit: `Task.timeout`, `agent_timeout=` or `--agent-timeout` |
 | `hud eval --auto-respond` | Removed; each CLI runs its own loop |
 | `checkpoint_name` in an agent's config | `model` |
+| `env` in a CLI agent's config | `cli_settings`, the CLI's own settings under its own names: Claude Code's `settings.json` (variables go in its `env`), Codex's `config.toml` or Pi's `settings.json`. One the agent sets itself, such as the model, is refused |
 | A setting a built-in agent does not have is ignored | It is refused by name, in a task's `agent_config` too |
 | `system_prompt="..."` replaces Claude Code's own prompt | It is added to it; `SystemPrompt(text="...", replace=True)` replaces it |
 | `build_model_client`, `build_gateway_client(provider)` | `build_gateway_client()` |

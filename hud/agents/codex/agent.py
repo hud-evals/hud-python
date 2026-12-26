@@ -17,7 +17,7 @@ from hud.types.content import TextContent, ToolCall, ToolResult
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from pydantic import AwareDatetime
+    from pydantic import AwareDatetime, JsonValue
 
     from hud.capabilities import MCP, RFB, SSHClient
     from hud.types.agent import Run
@@ -25,8 +25,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _toml_table(values: dict[str, str]) -> str:
-    return "{" + ",".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in values.items()) + "}"
+def _toml(value: JsonValue | dict[str, str]) -> str:
+    match value:
+        case dict():
+            pairs = (f"{json.dumps(k, ensure_ascii=False)}={_toml(v)}" for k, v in value.items())
+            return "{" + ",".join(pairs) + "}"
+        case list():
+            return "[" + ",".join(_toml(item) for item in value) + "]"
+        case None:
+            raise ValueError("a Codex setting cannot be null: leave it out of cli_settings")
+        case _:
+            return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
 class CodexEvents:
@@ -216,31 +225,19 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
     ) -> AsyncGenerator[CLILaunch]:
         connection = endpoint.connection if endpoint is not None else None
         env: dict[str, str] = {}
-        args = [
-            executable,
-            "exec",
-            "--json",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "--color",
-            "never",
-            "--sandbox",
-            "danger-full-access" if connection is not None else self.config.sandbox,
-            "--model",
-            self.config.model,
-            "-c",
-            'approval_policy="never"',
-        ]
+        own: dict[str, str | dict[str, str]] = {
+            "model": self.config.model,
+            "sandbox_mode": "danger-full-access" if connection is not None else self.config.sandbox,
+            "approval_policy": "never",
+        }
         if self.config.reasoning_effort is not None:
-            args.extend(
-                ["-c", f"model_reasoning_effort={json.dumps(self.config.reasoning_effort)}"]
-            )
+            own["model_reasoning_effort"] = self.config.reasoning_effort
         if system := self.config.system_prompt:
-            key, value = "developer_instructions", system.text
             if system.replace:
-                key, value = "model_instructions_file", f"{run_dir}/system.md"
-                await ssh.write_text(value, system.text)
-            args.extend(["-c", f"{key}={json.dumps(value, ensure_ascii=False)}"])
+                own["model_instructions_file"] = f"{run_dir}/system.md"
+                await ssh.write_text(f"{run_dir}/system.md", system.text)
+            else:
+                own["developer_instructions"] = system.text
         for index, capability in enumerate(tools):
             if capability.transport != "streamable-http":
                 raise ValueError(
@@ -253,46 +250,39 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                     f"MCP server name {capability.name!r} cannot be a codex config key; "
                     "use letters, digits, '_' and '-'"
                 )
-            args.extend(
-                [
-                    "-c",
-                    f"mcp_servers.{capability.name}.url={json.dumps(str(capability.env_url))}",
-                    "-c",
-                    f'mcp_servers.{capability.name}.default_tools_approval_mode="approve"',
-                ]
-            )
+            server = f"mcp_servers.{capability.name}"
+            own[f"{server}.url"] = str(capability.env_url)
+            own[f"{server}.default_tools_approval_mode"] = "approve"
             if trace_headers := get_trace_headers():
-                args.extend(
-                    [
-                        "-c",
-                        f"mcp_servers.{capability.name}.http_headers={_toml_table(trace_headers)}",
-                    ]
-                )
+                own[f"{server}.http_headers"] = trace_headers
             if capability.auth_token:
                 env[f"MCP_TOKEN_{index}"] = capability.auth_token
-                args.extend(
-                    [
-                        "-c",
-                        f'mcp_servers.{capability.name}.bearer_token_env_var="MCP_TOKEN_{index}"',
-                    ]
-                )
+                own[f"{server}.bearer_token_env_var"] = f"MCP_TOKEN_{index}"
 
         if endpoint is not None:
             env["CODEX_HOME"] = run_dir
             env["INFERENCE_API_KEY"] = endpoint.key
-            overrides = {
+            own |= {
                 "model_provider": "inference",
                 "model_providers.inference.name": "Inference",
                 "model_providers.inference.base_url": endpoint.url,
                 "model_providers.inference.env_key": "INFERENCE_API_KEY",
                 "model_providers.inference.wire_api": "responses",
             }
-            for name, value in overrides.items():
-                args.extend(["-c", f"{name}={json.dumps(value)}"])
             if endpoint.headers:
-                headers = _toml_table(endpoint.headers)
-                args.extend(["-c", f"model_providers.inference.http_headers={headers}"])
+                own["model_providers.inference.http_headers"] = endpoint.headers
 
+        args = [
+            executable,
+            "exec",
+            "--json",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--color",
+            "never",
+        ]
+        for name, value in (*self.config.cli_settings.items(), *own.items()):
+            args.extend(["-c", f"{name}={_toml(value)}"])
         args.append("-")
         events = CodexEvents(run, model=self.config.model, started_at=datetime.now(UTC))
-        yield CLILaunch(args, env, prompt, events.consume, events.finish)
+        yield CLILaunch(args, env, own, prompt, events.consume, events.finish)
