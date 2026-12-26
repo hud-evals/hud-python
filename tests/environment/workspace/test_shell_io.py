@@ -226,12 +226,13 @@ async def output_split_mid_character_is_replaced(
 async def a_channel_closed_while_a_trapped_child_runs(
     workspace: Workspace, client: SSHClient, root: Path
 ) -> None:
+    stay = "; wait" if workspace.bwrap_available else ""
     remote = await client.conn.create_process(
         "sh -c 'trap \"echo started > teardown-started; "
         'while :; do sleep 1; done" TERM; '
         "echo $$ > close-race-child.pid; while :; do sleep 1; done' & "
         "while [ ! -s close-race-child.pid ]; do sleep 0.01; done; "
-        "printf output"
+        f"printf output{stay}"
     )
     pid = 0
     try:
