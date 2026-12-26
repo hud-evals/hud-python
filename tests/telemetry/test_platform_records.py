@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import uuid
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
@@ -10,12 +11,14 @@ import pytest
 from fastmcp import FastMCP
 
 from hud import Agent, Environment, HudTask, Job, Task, Taskset
+from hud.agents import AgentType, ClaudeCLIAgent, NoneAgent
+from hud.agents.types import ClaudeCLIConfig, LLMConfig
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime
 from hud.telemetry import flush
 from hud.telemetry.context import set_trace_context
-from hud.types import Runtime
+from hud.types import AgentConfig, Runtime
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import checked
@@ -88,6 +91,95 @@ async def test_runs_given_one_job_report_under_it_in_one_process_or_many(
     }
     assert {e["job_id"] for e in reporting.bodies("api", "POST", TRACE_ENTER)} == {known}
     assert (len(first.traces), len(second.traces)) == (4, 2)
+
+
+async def test_a_trace_starts_with_the_agent_it_runs(reporting: FakeServices) -> None:
+    config = ClaudeCLIConfig(
+        model="claude-sonnet-5-6",
+        reasoning_effort="high",
+        cli_settings={"env": {"API_TIMEOUT_MS": "600000"}},
+    )
+    row = HudTask(env="checked", id="check", agent_config=LLMConfig(model="claude-opus-5-6"))
+
+    trace = await rollout(row, ClaudeCLIAgent(config), runtime=LocalRuntime(checked()))
+
+    (entered,) = reporting.bodies("api", "POST", TRACE_ENTER)
+    recorded = entered["metadata"]["agent_config"]
+    rebuilt = AgentType(recorded["type"]).cls.load(recorded["config"])
+    assert type(rebuilt) is ClaudeCLIAgent
+    assert rebuilt.config == config.model_copy(update={"model": "claude-opus-5-6"})
+    assert trace.agent is not None
+    assert trace.agent.model_dump() == recorded
+    assert flush(timeout=10)
+    (root,) = [
+        span["attributes"]["hud.payload"]
+        for request in reporting.requests("telemetry", "POST", "/trace/{id}/telemetry-upload")
+        for span in request.json["telemetry"]
+        if span["attributes"].get("hud.schema") == "hud.trace.v2"
+    ]
+    assert root["agent"] == recorded
+
+
+async def test_an_agent_that_reads_no_settings_is_recorded_without_its_tasks(
+    reporting: FakeServices,
+) -> None:
+    row = HudTask(env="checked", id="check", agent_config=LLMConfig(model="claude-opus-5-6"))
+
+    await rollout(row, NoneAgent(), runtime=LocalRuntime(checked()))
+
+    (entered,) = reporting.bodies("api", "POST", TRACE_ENTER)
+    assert entered["metadata"]["agent_config"] == {"type": "none", "config": {}}
+
+
+class _Budget(AgentConfig):
+    model: str = "my-model"
+    budget: float = math.inf
+
+
+async def test_a_setting_that_is_not_a_finite_number_is_reported_as_null(
+    reporting: FakeServices,
+) -> None:
+    class Budgeted(Agent[_Budget]):
+        async def __call__(self, run: Run) -> None:
+            run.trace.content = "yes"
+
+    trace = await rollout(
+        HudTask(env="checked", id="check"), Budgeted(), runtime=LocalRuntime(checked())
+    )
+
+    (entered,) = reporting.bodies("api", "POST", TRACE_ENTER)
+    assert (trace.status, entered["metadata"]["agent_config"]) == (
+        "completed",
+        {"type": None, "config": {"model": "my-model", "budget": None}},
+    )
+
+
+class _Unsaved(Agent):
+    async def __call__(self, run: Run) -> None:
+        run.trace.content = "yes"
+
+
+class _WithoutConfig(_Unsaved):
+    def __init__(self) -> None:
+        self.calls = 0
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [_Unsaved(AgentConfig.model_validate({"client": object()})), _WithoutConfig()],
+    ids=["a-setting-json-cannot-hold", "no-config"],
+)
+async def test_an_agent_whose_settings_cannot_be_saved_still_runs(
+    agent: Agent, reporting: FakeServices, caplog: pytest.LogCaptureFixture
+) -> None:
+    trace = await rollout(
+        HudTask(env="checked", id="check"), agent, runtime=LocalRuntime(checked())
+    )
+
+    (entered,) = reporting.bodies("api", "POST", TRACE_ENTER)
+    assert (trace.status, trace.reward, trace.agent) == ("completed", 1.0, None)
+    assert "metadata" not in entered
+    assert f"trace {trace.trace_id} does not hold its agent's settings" in caplog.messages
 
 
 async def test_a_graded_rollout_reports_its_reward_evaluation_and_metadata(

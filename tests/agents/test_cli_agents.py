@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from hud import Agent, Environment
 from hud.agents import AgentType, ClaudeCLIAgent, CodexCLIAgent, PiAgent
-from hud.agents.types import AgentStep, CLIConfig, PiConfig, ToolStep, Usage
+from hud.agents.types import AgentStep, CodexCLIConfig, PiConfig, ToolStep, Usage
 from hud.capabilities import MCP, RFB, SSH
 from hud.environment.egress import ANY_HOST
 from hud.environment.workspace import usable_bwrap
@@ -26,6 +26,8 @@ from tests.fixtures.environments import workspace_task
 from tests.fixtures.screen import fake_screen
 
 if TYPE_CHECKING:
+    from pydantic import JsonValue
+
     from tests.conftest import HudEnv
 
 UNSANDBOXED = pytest.mark.skipif(
@@ -399,49 +401,47 @@ async def test_a_sandboxed_workspace_that_cannot_relay_is_refused_the_model_key(
     assert "isn't given the agent's model key" in trace.error
 
 
-@EVERY_CLI
-async def test_every_cli_runs_with_the_variables_its_task_adds(
-    agent_type: str, cli: str, tmp_path: Path
-) -> None:
-    stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
-    stub.install()
-    task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    row = task().model_copy(update={"agent_config": CLIConfig(env={"HUD_FLAVOR": "mint"})})
-
-    await rollout(row, AgentType(agent_type).cls(), runtime=LocalRuntime(task.env))
-
-    (capture,) = stub.captures()
-    assert capture["env"]["HUD_FLAVOR"] == "mint"
-
-
-def test_a_cli_config_refuses_a_variable_name_no_shell_can_assign() -> None:
-    with pytest.raises(ValidationError, match="HTTP-PROXY"):
-        CLIConfig(env={"HTTP-PROXY": "http://proxy"})
-
-
 @pytest.mark.parametrize(
-    ("agent_type", "cli", "variable"),
+    ("agent_type", "cli", "cli_settings", "setting"),
     [
-        ("claude_cli", "claude", "ANTHROPIC_API_KEY"),
-        ("claude_cli", "claude", "anthropic_api_key"),
-        ("codex_cli", "codex", "INFERENCE_API_KEY"),
-        ("pi", "pi", "INFERENCE_API_KEY"),
+        ("claude_cli", "claude", {"env": {"ANTHROPIC_API_KEY": "key"}}, "env.ANTHROPIC_API_KEY"),
+        ("claude_cli", "claude", {"env": {"anthropic_api_key": "key"}}, "env.ANTHROPIC_API_KEY"),
+        (
+            "claude_cli",
+            "claude",
+            {"env": {"ANTHROPIC_API_KEY": "key"}, "ENV": {}},
+            "env.ANTHROPIC_API_KEY",
+        ),
+        ("claude_cli", "claude", {"model": "other"}, "model"),
+        ("claude_cli", "claude", {"model": None}, "model"),
+        ("codex_cli", "codex", {"model": "other"}, "model"),
+        (
+            "codex_cli",
+            "codex",
+            {"model_providers": {"inference": {"base_url": "http://elsewhere"}}},
+            "model_providers.inference.base_url",
+        ),
+        ("pi", "pi", {"defaultModel": "other"}, "defaultModel"),
     ],
 )
-async def test_a_cli_refuses_config_variables_the_agent_sets(
-    agent_type: str, cli: str, variable: str, tmp_path: Path
+async def test_a_cli_refuses_settings_the_agent_sets_itself(
+    agent_type: str, cli: str, cli_settings: dict[str, JsonValue], setting: str, tmp_path: Path
 ) -> None:
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    kind = AgentType(agent_type).cls
-    agent = kind.load({"env": {variable: "key"}})
+    agent = AgentType(agent_type).cls.load({"cli_settings": cli_settings})
 
     trace = await rollout(task(), agent, runtime=LocalRuntime(task.env))
 
     assert trace.error is not None
-    assert variable in trace.error
+    assert f"cli_settings sets {setting}, which the agent sets itself" in trace.error
     assert stub.captures() == []
+
+
+def test_a_codex_setting_is_nested_not_dotted() -> None:
+    with pytest.raises(ValidationError, match=r"features\.web_search"):
+        CodexCLIConfig(cli_settings={"features.web_search": True})
 
 
 @pytest.mark.parametrize(

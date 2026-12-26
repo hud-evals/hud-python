@@ -72,6 +72,11 @@ class Observation:
     error: str | None = None
 
 
+class AgentSpec(BaseModel):
+    type: str | None
+    config: dict[str, JsonValue]
+
+
 class Trace(BaseModel, Generic[StepT]):
     steps: list[SerializeAsAny[StepT]] = Field(default_factory=list)
 
@@ -79,6 +84,7 @@ class Trace(BaseModel, Generic[StepT]):
     content: str | None = Field(default=None)
     grade: Grade | None = None
 
+    agent: AgentSpec | None = None
     extra: dict[str, JsonValue] = Field(default_factory=dict)
 
     trace_id: str | None = Field(default=None)

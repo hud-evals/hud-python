@@ -49,6 +49,7 @@ a workspace needs an agent of your own.
 | `max_steps`, `hud eval --max-steps` | A time limit: `Task.timeout`, `agent_timeout=` or `--agent-timeout` |
 | `hud eval --auto-respond` | Removed; each CLI runs its own loop |
 | `checkpoint_name` in an agent's config | `model` |
+| `env` in a CLI agent's config | `cli_settings`, the CLI's own settings under its own names: Claude Code's `settings.json` (variables go in its `env`), Codex's `config.toml` or Pi's `settings.json`. One the agent sets itself, such as the model, is refused |
 | A setting a built-in agent does not have is ignored | It is refused by name, in a task's `agent_config` too |
 | `system_prompt="..."` replaces Claude Code's own prompt | It is added to it; `SystemPrompt(text="...", replace=True)` replaces it |
 | `build_model_client`, `build_gateway_client(provider)` | `build_gateway_client()` |
@@ -112,6 +113,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `Job.reward` is 0.0 when nothing was graded | `ValueError` |
 | `hud eval --json` reports 0.0 for `reward` and `mean_reward` when nothing was graded | `null` |
 | `trace.stop_reason == "timeout"` | `trace.status == "timeout"` |
+| A local run reports its agent's model | It reports all of the agent's settings, custom agents' included, and keeps them in `trace.agent`. They are stored as written, and anyone who can open the trace can read them. A secret the agent's shell needs goes in `env.workspace(env=...)`; one a custom agent takes is typed `pydantic.SecretStr`, which is hidden |
 | `trace.is_truncated`, `AgentStep.stop_reason` | The step's `finish_reason`: `stop`, `length`, `tool_calls`, `refusal` or `error`, for every agent |
 | `len(trace)` | `len(trace.steps)` |
 | `trace.record(step)`, `Step.emit`, `hud.instrument`, `hud.telemetry.instrument` | `run.record(step)` |

@@ -20,7 +20,7 @@ from hud.types.agent import Run
 from hud.types.capability import Action, Capability
 from hud.types.content import PromptMessage, TextContent
 from hud.types.task import Setup, Solution, Task
-from hud.types.trace import SystemStep, TaskCall, TaskStep, Trace, UserStep
+from hud.types.trace import AgentSpec, SystemStep, TaskCall, TaskStep, Trace, UserStep
 from hud.utils.futures import report_failure
 from hud.utils.validation import validation_problems
 
@@ -223,6 +223,10 @@ async def rollout(
         await job_enter(job_id, name=task.slug, group=1)
     trace_id = trace_id or uuid.uuid4().hex
     trace = Trace(trace_id=trace_id, job_id=job_id, group_id=group_id, slug=task.slug)
+    try:
+        trace.agent = AgentSpec(type=agent.name, config=agent.dump())
+    except Exception:
+        logger.warning("trace %s does not hold its agent's settings", trace_id, exc_info=True)
     run = Run(trace, functools.partial(export, trace_id))
     verifier = task.verifier
     separate = verifier if verifier and verifier.runtime_config is not None else None

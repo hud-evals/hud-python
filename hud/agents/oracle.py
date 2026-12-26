@@ -5,7 +5,7 @@ from typing import Annotated, cast
 import asyncssh
 from pydantic import Field
 
-from hud.agents.types import ToolStep
+from hud.agents.types import NoSettings, ToolStep
 from hud.capabilities import MCP, SSH, Command, MCPCall, MCPClient, SSHClient
 from hud.types import Solution, TextContent, ToolCall, ToolResult
 from hud.types.agent import Agent, Run
@@ -14,8 +14,10 @@ from hud.utils.process import resolve_env_templates
 OUTPUT_TAIL_CHARS = 2000
 
 
-class OracleAgent(Agent):
+class OracleAgent(Agent[NoSettings]):
     """Carries out the task's reference solution and submits its answer."""
+
+    name = "oracle"
 
     async def __call__(
         self,

@@ -254,7 +254,7 @@ async def test_cancelling_a_hosted_rollout_cancels_it_on_the_platform(
         ("oracle", "oracle", {}),
     ],
 )
-async def test_the_submission_carries_the_agents_type_and_the_users_config(
+async def test_a_hosted_run_submits_its_agent_and_keeps_it_on_the_trace(
     agent_type: str, sent: str, config: dict[str, Any], services: FakeServices
 ) -> None:
     services.route("api", "POST", SUBMIT, json={"status": "queued"})
@@ -263,8 +263,11 @@ async def test_the_submission_carries_the_agents_type_and_the_users_config(
     agent = kind(kind.config_cls.model_validate({**config, "gateway": True}))
 
     row = HudTask(env="sums", id="add", solution=Solution(actions=[], answer="5"))
-    await Taskset(row.slug, [row]).run(agent, runtime=HostedRuntime(poll_interval=0))
+    job = await Taskset(row.slug, [row]).run(agent, runtime=HostedRuntime(poll_interval=0))
 
     (body,) = services.bodies("api", "POST", SUBMIT)
     assert body["agent"]["type"] == sent
     assert config.items() <= body["agent"]["config"].items()
+    (trace,) = job.traces
+    assert trace.agent is not None
+    assert AgentType(trace.agent.type).cls.load(trace.agent.config).config == agent.config

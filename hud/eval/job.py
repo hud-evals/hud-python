@@ -80,10 +80,14 @@ async def reporting(trace: Trace) -> AsyncGenerator[None]:
         "task_slug": trace.slug,
         "parent_trace_id": parent_trace_id,
     }
+    agent = None if trace.agent is None else trace.agent.model_dump(mode="json")
     started_at = datetime.now(UTC)
     with set_trace_context(trace_id, parent_trace_id=parent_trace_id):
         if is_reporting():
-            await _report(f"/trace/{trace.trace_id}/enter", identity)
+            await _report(
+                f"/trace/{trace.trace_id}/enter",
+                {**identity, "metadata": agent and {"agent_config": agent}},
+            )
         try:
             yield
         except asyncio.CancelledError:
@@ -107,7 +111,11 @@ async def _report_end(
     root = Observation(
         name="trace",
         schema=TRACE_ROOT_SCHEMA,
-        payload={**identity, **outcome},
+        payload={
+            **identity,
+            **outcome,
+            "agent": None if trace.agent is None else trace.agent.model_dump(mode="json"),
+        },
         started_at=started_at,
         error=error,
     )

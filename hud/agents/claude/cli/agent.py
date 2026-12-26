@@ -23,6 +23,7 @@ _MCP_SERVER_TYPES = {"streamable-http": "http", "sse": "sse"}
 
 
 class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
+    name = "claude_cli"
     provider = "anthropic"
     executable = "claude"
     managed_paths: ClassVar[dict[str, str]] = {
@@ -89,8 +90,15 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 "--thinking-display=summarized",
                 f"--permission-mode={self.config.permission_mode}",
             ]
+            own = ["model", "permissions.defaultMode", *(f"env.{name}" for name in env)]
             if self.config.reasoning_effort is not None:
                 args.extend(["--effort", self.config.reasoning_effort])
+                own.extend(["effortLevel", "env.CLAUDE_CODE_EFFORT_LEVEL"])
+            if self.config.cli_settings:
+                settings_path = f"{run_dir}/cli-settings.json"
+                settings = json.dumps(self.config.cli_settings, allow_nan=False)
+                await ssh.write_text(settings_path, settings)
+                args.extend(["--settings", settings_path])
             if system := self.config.system_prompt:
                 flag = "--system-prompt" if system.replace else "--append-system-prompt"
                 args.extend([flag, system.text])
@@ -119,6 +127,6 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 )
             events = ClaudeEvents(run, started_at=datetime.now(UTC))
             try:
-                yield CLILaunch(args, env, input_text, events.consume, events.finish)
+                yield CLILaunch(args, env, own, input_text, events.consume, events.finish)
             finally:
                 events.end_response()
