@@ -33,6 +33,10 @@ finding:
 - Required data read with `.get(key, default)`, a `hasattr` probe on a HUD type, or
   an unknown key dropped. Input is parsed once, at the edge, into a model that refuses
   what it does not know.
+- An `isinstance`, a validator or a similar check on a value `hud` itself passed. A value
+  is checked once, where it enters: a file, the network, the process environment, a
+  user's own code. If later code has to ask again, the type at that seam is too loose,
+  and the type is the finding.
 - A string two modules have to agree on, such as a span or tool name, written out in
   both. They import one `Literal`, `StrEnum` or constant.
 - An `if`/`elif` chain on strings where a `match` or a table of handlers would do, or
