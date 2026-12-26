@@ -287,10 +287,12 @@ uv run train.py \
 ```
 
 For an environment and taskset already deployed to HUD, set `HUD_API_KEY`
-and pass its name or id:
+and export the taskset to a file. Without `--env-path`, each task runs on its
+deployed environment:
 
 ```bash
-uv run train.py --taskset "my-taskset" --calibrate
+uv run hud sync tasks "my-taskset" --export tasks.json
+uv run train.py --tasks-file tasks.json --calibrate
 ```
 
 Calibration needs at least `--tasks-per-step` tasks. A training run needs
@@ -348,9 +350,9 @@ training reward increased from 0.13 to approximately 0.52 in fewer than
 20 optimizer steps. These results validate the environment and reward
 design; they are not a Fireworks serverless benchmark.
 
-BFCL is not a drop-in input to this cookbook. `--taskset` can select the
-hosted taskset and runtime, but the included adapter cannot execute the tool
-loop and the batch builder keeps only one assistant turn.
+BFCL is not a drop-in input to this cookbook. `--tasks-file` can run its
+exported tasks on their deployed environment, but the included adapter cannot
+execute the tool loop and the batch builder keeps only one assistant turn.
 
 ## References
 

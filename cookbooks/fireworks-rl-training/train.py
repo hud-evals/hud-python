@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import json
 import math
 import os
@@ -126,35 +127,16 @@ def split_taskset(
         )
 
     random.Random(seed).shuffle(tasks)
-    train = Taskset(
-        f"{source.name}-train",
-        tasks[:train_count],
-        taskset_id=source.taskset_id,
-    )
-    evaluation = Taskset(
-        f"{source.name}-eval",
-        tasks[train_count:required],
-        taskset_id=source.taskset_id,
-    )
+    train = Taskset(f"{source.name}-train", tasks[:train_count])
+    evaluation = Taskset(f"{source.name}-eval", tasks[train_count:required])
     return train, evaluation
 
 
 def resolve_rollout_source(
     args: argparse.Namespace,
 ) -> tuple[Taskset, Taskset, Provider]:
-    """Resolve bundled, local-file, or hosted HUD tasks and their runtime."""
+    """Resolve the bundled tasks or a tasks file, and the runtime they run on."""
     eval_count = 0 if args.calibrate else args.eval_tasks
-    if args.taskset:
-        source = Taskset.from_api(args.taskset)
-        train, evaluation = split_taskset(
-            source,
-            train_count=args.tasks_per_step,
-            eval_count=eval_count,
-            seed=args.seed,
-        )
-        deployed = {name: HUDRuntime(name) for name in source.environment_names()}
-        return train, evaluation, lambda task: deployed[task.env](task)
-
     if args.tasks_file:
         source = Taskset.from_file(args.tasks_file)
         train, evaluation = split_taskset(
@@ -163,7 +145,10 @@ def resolve_rollout_source(
             eval_count=eval_count,
             seed=args.seed,
         )
-        return train, evaluation, LocalRuntime(load_environment(Path(args.env_path)))
+        if args.env_path:
+            return train, evaluation, LocalRuntime(load_environment(Path(args.env_path)))
+        deployed = functools.cache(HUDRuntime)
+        return train, evaluation, lambda task: deployed(task.env)(task)
 
     source = make_taskset(
         count=args.tasks_per_step + eval_count,
@@ -478,8 +463,6 @@ def validate_args(args: argparse.Namespace) -> None:
         raise SystemExit("--min-a/--min-b must not exceed --max-a/--max-b")
     if args.debug_samples < 0:
         raise SystemExit("--debug-samples must be at least 0")
-    if args.tasks_file and not args.env_path:
-        raise SystemExit("--tasks-file requires --env-path")
     if args.env_path and not args.tasks_file:
         raise SystemExit("--env-path requires --tasks-file")
     if args.eval_before and args.calibrate:
@@ -742,14 +725,12 @@ def parse_args() -> argparse.Namespace:
         default="runs/fireworks-serverless",
         help="where metrics.jsonl is written",
     )
-    source = parser.add_mutually_exclusive_group()
-    source.add_argument(
-        "--taskset",
-        help="hosted HUD taskset name or id; uses HUDRuntime and requires HUD_API_KEY",
-    )
-    source.add_argument(
+    parser.add_argument(
         "--tasks-file",
-        help="local HUD task source (.py, directory, .json, or .jsonl); requires --env-path",
+        help=(
+            "HUD task source (.py, directory, .json, or .jsonl); without --env-path each task "
+            "runs on its deployed environment, which requires HUD_API_KEY"
+        ),
     )
     parser.add_argument(
         "--env-path",

@@ -6,13 +6,14 @@ import re
 from argparse import Namespace
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import hud
 import pytest
-from hud import Grade, Taskset, Trace
+from hud import Grade, Trace
 from hud.agents.none import NoneAgent
 from hud.agents.types import AgentStep, Sample
 from hud.runtimes import LocalRuntime
@@ -136,32 +137,29 @@ class RefusesSessions(BaseHTTPRequestHandler):
         self.send_error(403)
 
 
-def test_resolve_rollout_source_supports_hosted_and_local_tasks(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_tasks_file_runs_on_its_deployed_environment_unless_given_a_local_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = make_taskset(count=4, seed=0, a=(10, 99), b=(10, 99))
-    monkeypatch.setattr(Taskset, "from_api", classmethod(lambda cls, name: source))
-    monkeypatch.setattr(Taskset, "from_file", classmethod(lambda cls, path: source))
     common = {
+        "tasks_file": source.to_file(tmp_path / "tasks.json"),
         "tasks_per_step": 2,
         "eval_tasks": 2,
         "seed": 0,
         "calibrate": False,
     }
 
-    hosted_rows, _, hosted_runtime = resolve_rollout_source(
-        Namespace(taskset="demo", tasks_file=None, env_path=None, **common)
-    )
+    rows, _, deployed_runtime = resolve_rollout_source(Namespace(env_path=None, **common))
     _, _, local_runtime = resolve_rollout_source(
-        Namespace(taskset=None, tasks_file="tasks.py", env_path="env.py", **common)
+        Namespace(env_path=Path(training.__file__).with_name("env.py"), **common)
     )
 
     with HTTPServer(("127.0.0.1", 0), RefusesSessions) as platform:
         Thread(target=platform.serve_forever, daemon=True).start()
         monkeypatch.setenv("HUD_API_KEY", "k")
         monkeypatch.setenv("HUD_RUNTIME_URL", f"http://127.0.0.1:{platform.server_port}")
-        row = next(iter(hosted_rows))
-        trace = asyncio.run(hud.rollout(row, NoneAgent(), runtime=hosted_runtime))
+        row = next(iter(rows))
+        trace = asyncio.run(hud.rollout(row, NoneAgent(), runtime=deployed_runtime))
         platform.shutdown()
 
     assert "refused a session for environment 'fireworks-arithmetic'" in (trace.error or "")
@@ -171,7 +169,6 @@ def test_resolve_rollout_source_supports_hosted_and_local_tasks(
 def test_default_rollout_source_has_disjoint_evaluation_tasks() -> None:
     train, evaluation, runtime = resolve_rollout_source(
         Namespace(
-            taskset=None,
             tasks_file=None,
             env_path=None,
             tasks_per_step=5,

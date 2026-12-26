@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, with_config
@@ -10,14 +10,14 @@ from typing_extensions import TypedDict
 
 from hud.cli import CliError
 from hud.eval.platform_row import PlatformRow
-from hud.eval.taskset import hud_rows, taskset_id_for
+from hud.eval.taskset import Taskset, hud_rows
 from hud.utils.exceptions import HudRequestError
+from hud.utils.platform import Page
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from hud.environment.task import HudTask
-    from hud.eval.taskset import Taskset
     from hud.utils.platform import PlatformClient
 
 
@@ -25,18 +25,18 @@ if TYPE_CHECKING:
 class TaskUploadResult(TypedDict):
     """What ``POST /tasks/upload`` did, with every other field of its reply."""
 
-    taskset_id: str
+    taskset_id: uuid.UUID
     tasks_created: int
     tasks_updated: int
 
 
 @dataclass(slots=True)
 class SyncPlan:
-    to_create: list[HudTask] = field(default_factory=list)
-    to_update: list[HudTask] = field(default_factory=list)
-    unchanged: list[HudTask] = field(default_factory=list)
-    remote_only: list[HudTask] = field(default_factory=list)
-    taskset_name: str = ""
+    to_create: list[HudTask]
+    to_update: list[HudTask]
+    unchanged: list[HudTask]
+    remote_only: list[HudTask]
+    taskset_name: str
 
     @property
     def to_apply(self) -> list[HudTask]:
@@ -78,7 +78,7 @@ def upload_taskset(
     tasks: Sequence[HudTask],
     *,
     project_id: str | None = None,
-    taskset_id: str | None = None,
+    taskset_id: uuid.UUID | None = None,
 ) -> TaskUploadResult:
     """Upload tasks to a platform taskset, creating it if needed."""
     payload: dict[str, Any] = {
@@ -88,7 +88,7 @@ def upload_taskset(
     if project_id:
         payload["project_id"] = project_id
     if taskset_id:
-        payload["taskset_id"] = taskset_id
+        payload["taskset_id"] = str(taskset_id)
     return platform.post("/tasks/upload", TaskUploadResult, json=payload)
 
 
@@ -112,7 +112,7 @@ def task_upload_payload(task: HudTask) -> dict[str, Any]:
 
 
 class TasksetRecord(BaseModel):
-    """A taskset as ``GET /tasksets/{id}`` and ``POST /tasksets`` return it."""
+    """A taskset as the platform lists, returns and creates it."""
 
     id: uuid.UUID
     name: str
@@ -121,12 +121,50 @@ class TasksetRecord(BaseModel):
 
 
 def find_taskset(platform: PlatformClient, name_or_id: str) -> TasksetRecord | None:
-    taskset_id = taskset_id_for(platform, name_or_id)
+    """The platform taskset with this id or name; ``None`` when no taskset has the name yet."""
+    try:
+        taskset_id = uuid.UUID(name_or_id)
+    except ValueError:
+        taskset_id = None
     if taskset_id is None:
-        return None
+        named = platform.get(
+            "/tasksets", Page[TasksetRecord], params={"name": name_or_id, "limit": 2}
+        ).items
+        if len(named) > 1:
+            ids = " and ".join(str(taskset.id) for taskset in named)
+            raise ValueError(
+                f"Taskset name {name_or_id!r} matches more than one taskset, including {ids}; "
+                "pass the taskset id instead."
+            )
+        return named[0] if named else None
     try:
         return platform.get(f"/tasksets/{taskset_id}", TasksetRecord)
     except HudRequestError as exc:
         if exc.status_code == 404:
-            return None
+            raise _not_found(name_or_id) from exc
         raise
+
+
+def get_taskset(platform: PlatformClient, name_or_id: str) -> TasksetRecord:
+    """The platform taskset with this id or name, which must exist."""
+    record = find_taskset(platform, name_or_id)
+    if record is None:
+        raise _not_found(name_or_id)
+    return record
+
+
+def _not_found(name_or_id: str) -> CliError:
+    return CliError("not_found", f"Taskset not found: {name_or_id}", input={"taskset": name_or_id})
+
+
+class TasksetExport(BaseModel):
+    """A taskset's rows as ``GET /tasksets/{id}/export`` returns them."""
+
+    name: str
+    tasks: list[PlatformRow]
+
+
+def download_taskset(platform: PlatformClient, taskset_id: uuid.UUID) -> Taskset:
+    """The platform taskset with this id, and every row of it."""
+    export = platform.get(f"/tasksets/{taskset_id}/export", TasksetExport)
+    return Taskset(export.name, [row.task() for row in export.tasks], taskset_id=str(taskset_id))

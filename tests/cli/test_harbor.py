@@ -112,13 +112,7 @@ def test_an_import_into_an_existing_taskset_creates_none_and_links_only_when_ask
         "api",
         "GET",
         "/v2/tasksets",
-        json={"items": [{"id": TASKSET_ID, "name": "tb2"}], "total": 1},
-    )
-    importer.route(
-        "api",
-        "GET",
-        f"/v2/tasksets/{TASKSET_ID}",
-        json={"id": TASKSET_ID, "name": "tb2", "can_edit": True},
+        json={"items": [{"id": TASKSET_ID, "name": "tb2", "can_edit": True}], "total": 1},
     )
 
     result = hud("harbor", "import", "tasks", "--taskset", "tb2", *flags, "--yes", "--json")

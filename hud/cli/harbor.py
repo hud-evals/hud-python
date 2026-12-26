@@ -31,7 +31,7 @@ from hud.cli.harbor_bundle import (
 )
 from hud.cli.hud_console import HUDConsole
 from hud.cli.project import Placement, Project
-from hud.cli.tasksets import TasksetRecord, find_taskset
+from hud.cli.tasksets import TasksetRecord, find_taskset, get_taskset
 from hud.utils.exceptions import HudRequestError
 from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import PlatformClient
@@ -226,10 +226,7 @@ def imports_command(
     platform = PlatformClient.from_settings()
     taskset_id = None
     if taskset is not None:
-        record = find_taskset(platform, str(_taskset_ref(taskset)))
-        if record is None:
-            raise CliError("not_found", f"Taskset not found: {taskset}", input={"taskset": taskset})
-        taskset_id = str(record.id)
+        taskset_id = str(get_taskset(platform, _normalized(taskset)).id)
     found, total = imports.list_imports(
         platform, format=IMPORT_FORMAT, taskset_id=taskset_id, limit=limit
     )
@@ -357,11 +354,7 @@ def _given_archive(paths: list[Path]) -> Path | None:
     return archives[0]
 
 
-def _taskset_ref(ref: str) -> uuid.UUID | str:
-    try:
-        return uuid.UUID(ref)
-    except ValueError:
-        pass
+def _normalized(ref: str) -> str:
     name = normalize_environment_name(ref, default="")
     if not name:
         raise CliError(
@@ -382,16 +375,9 @@ def _resolve_target(
     name: str,
 ) -> _Target:
     given = taskset or (str(link.taskset_id) if link.taskset_id else name)
-    ref = _taskset_ref(given)
-    record = find_taskset(platform, str(ref))
+    ref = _normalized(given)
+    record = find_taskset(platform, ref)
     if record is None:
-        if isinstance(ref, uuid.UUID):
-            raise CliError(
-                "not_found",
-                f"Taskset {ref} is inaccessible or deleted.",
-                suggestion="Pass --taskset <name> to import into a taskset by name.",
-                input={"taskset": given},
-            )
         placement = Placement.resolve(platform, link, flag=project)
         placement.require_writable()
         return _Target(name=ref, destination=placement)
