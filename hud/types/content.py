@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import uuid
 from typing import Literal
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, JsonValue
+from pydantic import AnyUrl, BaseModel, ConfigDict, JsonValue
 
 
 class TextContent(BaseModel):
@@ -59,9 +58,11 @@ class PromptMessage(BaseModel):
 
 
 class ToolCall(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
     name: str
     arguments: dict[str, JsonValue] | str | None = None
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    id: str | None = None
 
 
 class ToolResult(BaseModel):

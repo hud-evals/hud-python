@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 import hud
 import pytest
 from hud import Grade, Taskset, Trace
-from hud.agents.noop import NoopAgent
+from hud.agents.none import NoneAgent
 from hud.agents.types import AgentStep, Sample
 from hud.runtimes import LocalRuntime
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers
@@ -161,7 +161,7 @@ def test_resolve_rollout_source_supports_hosted_and_local_tasks(
         monkeypatch.setenv("HUD_API_KEY", "k")
         monkeypatch.setenv("HUD_RUNTIME_URL", f"http://127.0.0.1:{platform.server_port}")
         row = next(iter(hosted_rows))
-        trace = asyncio.run(hud.rollout(row, NoopAgent(), runtime=hosted_runtime))
+        trace = asyncio.run(hud.rollout(row, NoneAgent(), runtime=hosted_runtime))
         platform.shutdown()
 
     assert "refused a session for environment 'fireworks-arithmetic'" in (trace.error or "")

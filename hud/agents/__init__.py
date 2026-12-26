@@ -7,16 +7,17 @@ from typing import TYPE_CHECKING, Any, cast
 from hud.agents.types import (
     ClaudeCLIConfig,
     CodexCLIConfig,
-    LLMConfig,
-    NoopConfig,
     PiConfig,
 )
+from hud.types.agent import AgentConfig
 from hud.utils.gateway import resolve_gateway_model
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
     from hud.agents.claude.cli.agent import ClaudeCLIAgent
     from hud.agents.codex.agent import CodexCLIAgent
+    from hud.agents.none import NoneAgent
+    from hud.agents.oracle import OracleAgent
     from hud.agents.pi.agent import PiAgent
     from hud.types.agent import Agent
 
@@ -29,12 +30,13 @@ class AgentType(StrEnum):
     GEMINI = "gemini"
     OPENAI_COMPATIBLE = "openai_compatible"
     PI = "pi"
-    NOOP = "noop"
+    NONE = "none"
+    ORACLE = "oracle"
 
     @property
     def calls_model(self) -> bool:
         """Whether the agent needs a model."""
-        return self is not AgentType.NOOP
+        return self not in (AgentType.NONE, AgentType.ORACLE)
 
     @property
     def cls(self) -> type[Agent]:
@@ -45,14 +47,16 @@ class AgentType(StrEnum):
                 name = "CodexCLIAgent"
             case AgentType.OPENAI_COMPATIBLE | AgentType.PI:
                 name = "PiAgent"
-            case AgentType.NOOP:
-                name = "NoopAgent"
+            case AgentType.NONE:
+                name = "NoneAgent"
+            case AgentType.ORACLE:
+                name = "OracleAgent"
             case AgentType.GEMINI:
                 raise ValueError(_NO_GEMINI_AGENT)
         return cast("type[Agent]", __getattr__(name))
 
     @property
-    def config_cls(self) -> type[LLMConfig]:
+    def config_cls(self) -> type[AgentConfig]:
         """The agent's config class, without importing the agent."""
         match self:
             case AgentType.CLAUDE | AgentType.CLAUDE_CLI:
@@ -61,15 +65,15 @@ class AgentType(StrEnum):
                 return CodexCLIConfig
             case AgentType.OPENAI_COMPATIBLE | AgentType.PI:
                 return PiConfig
-            case AgentType.NOOP:
-                return NoopConfig
+            case AgentType.NONE | AgentType.ORACLE:
+                return AgentConfig
             case AgentType.GEMINI:
                 raise ValueError(_NO_GEMINI_AGENT)
 
     @classmethod
     def of(cls, agent: object) -> AgentType | None:
         """The agent type ``agent`` is an instance of, or ``None``."""
-        for agent_type in (cls.CLAUDE_CLI, cls.CODEX_CLI, cls.PI, cls.NOOP):
+        for agent_type in (cls.CLAUDE_CLI, cls.CODEX_CLI, cls.PI, cls.NONE, cls.ORACLE):
             if isinstance(agent, agent_type.cls):
                 return agent_type
         return None
@@ -103,7 +107,8 @@ def create_agent(model: str, **kwargs: Any) -> ClaudeCLIAgent | CodexCLIAgent | 
 _LAZY_EXPORTS = {
     "ClaudeCLIAgent": "hud.agents.claude.cli.agent",
     "CodexCLIAgent": "hud.agents.codex.agent",
-    "NoopAgent": "hud.agents.noop",
+    "NoneAgent": "hud.agents.none",
+    "OracleAgent": "hud.agents.oracle",
     "PiAgent": "hud.agents.pi.agent",
 }
 
@@ -111,7 +116,8 @@ __all__ = [
     "AgentType",
     "ClaudeCLIAgent",
     "CodexCLIAgent",
-    "NoopAgent",
+    "NoneAgent",
+    "OracleAgent",
     "PiAgent",
     "create_agent",
 ]

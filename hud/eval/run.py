@@ -13,18 +13,23 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast, get_args, get_origin, get_type_hints
 
+from pydantic import ValidationError
+
 from hud.telemetry.exporter import export
 from hud.types.agent import Run
-from hud.types.capability import Capability
+from hud.types.capability import Action, Capability
 from hud.types.content import PromptMessage, TextContent
-from hud.types.task import Setup, Task
+from hud.types.task import Setup, Solution, Task
 from hud.types.trace import SystemStep, TaskCall, TaskStep, Trace, UserStep
 from hud.utils.futures import report_failure
+from hud.utils.validation import validation_problems
 
 from .job import job_enter, reporting
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+
+    from typing_extensions import TypeIs
 
     from hud.types.agent import Agent
     from hud.types.runtime import Provider, Runtime, RuntimeConfig, SessionFiles
@@ -87,18 +92,34 @@ async def _placed(runtime: Provider, task: Task) -> AsyncGenerator[Runtime]:
             raise
 
 
-def configured(agent: Agent, task: Task) -> Agent:
-    """``agent`` with ``task``'s settings on top of its own, refused if no run can call it."""
-    _parameters(agent)
+def configured[TaskT: Task](agent: Agent, task: TaskT) -> tuple[Agent, TaskT]:
+    """``agent`` with ``task``'s settings, and ``task`` with its solution as ``agent`` reads it."""
+    wanted = next(filter(_is_solution, _parameters(agent).values()), None)
+    if wanted is not None:
+        owner = type(agent).__name__
+        if task.solution is None:
+            raise ValueError(f"{owner} carries out a task's solution; task {task.slug!r} has none")
+        try:
+            solution = wanted.model_validate_json(task.solution.model_dump_json())
+        except ValidationError as exc:
+            raise ValueError(
+                f"{owner} cannot carry out task {task.slug!r}'s solution: "
+                f"{validation_problems(exc)}"
+            ) from exc
+        task = task.model_copy(update={"solution": solution})
     if task.agent_config is None:
-        return agent
+        return agent, task
     try:
         config = agent.config.with_overrides(task.agent_config)
     except ValueError as exc:
         raise ValueError(f"task {task.slug!r} sets agent_config: {exc}") from exc
     agent = copy.copy(agent)
     agent.config = config
-    return agent
+    return agent, task
+
+
+def _is_solution(hint: object) -> TypeIs[type[Solution]]:
+    return isinstance(hint, type) and issubclass(hint, Solution)
 
 
 def _is_protocol(hint: object) -> bool:
@@ -116,21 +137,39 @@ def _parameters(agent: Agent) -> dict[str, object]:
     for name in list(inspect.signature(call).parameters)[2:]:
         hint = hints.get(name)
         item = get_args(hint)[0] if get_origin(hint) is list else hint
-        if hint not in (str, list[PromptMessage]) and not _is_protocol(item):
+        if not (hint in (str, list[PromptMessage]) or _is_solution(hint) or _is_protocol(item)):
             raise TypeError(
                 f"{type(agent).__name__}.__call__: {name!r} is {hint!r}; a parameter takes str, "
-                "list[PromptMessage], or a protocol's capability class, such as SSH or list[SSH]"
+                "list[PromptMessage], Solution, or a protocol's capability class, such as SSH or "
+                "list[SSH]"
             )
         parameters[name] = hint
     return parameters
 
 
-def _call_arguments(agent: Agent, setup: Setup) -> dict[str, object]:
+def _capability(setup: Setup, protocol: str, name: str | None, needs: str) -> Capability:
+    matches = [c for c in setup.capabilities if c.protocol == protocol and name in (None, c.name)]
+    if len(matches) != 1:
+        published = ", ".join(f"{c.name} ({c.protocol})" for c in setup.capabilities)
+        raise ValueError(f"{needs}; the environment publishes {published or 'nothing'}")
+    return matches[0]
+
+
+def _call_arguments(agent: Agent, task: Task, setup: Setup) -> dict[str, object]:
     owner = type(agent).__name__
     arguments: dict[str, object] = {}
     for name, hint in _parameters(agent).items():
         if hint == list[PromptMessage]:
             arguments[name] = setup.prompt
+        elif task.solution is not None and _is_solution(hint):
+            actions: list[Action] = []
+            for index, action in enumerate(task.solution.actions, start=1):
+                protocol, wanted = action.protocol, action.capability
+                named = f" named {wanted!r}" if wanted else ""
+                needs = f"solution action {index} needs exactly one {protocol} capability{named}"
+                target = _capability(setup, protocol, wanted, needs)
+                actions.append(action.model_copy(update={"capability": target.name}))
+            arguments[name] = task.solution.model_copy(update={"actions": actions})
         elif hint is str:
             match setup.prompt:
                 case [PromptMessage(role="user", content=TextContent(text=text))]:
@@ -143,18 +182,16 @@ def _call_arguments(agent: Agent, setup: Setup) -> dict[str, object]:
             many = get_origin(hint) is list
             wanted = cast("type[Capability]", get_args(hint)[0] if many else hint)
             protocol = wanted.model_fields["protocol"].default
-            matches = [
-                wanted.model_validate(c.model_dump())
-                for c in setup.capabilities
-                if c.protocol == protocol
-            ]
-            if not many and len(matches) != 1:
-                published = ", ".join(f"{c.name} ({c.protocol})" for c in setup.capabilities)
-                raise ValueError(
-                    f"{owner} needs exactly one {protocol} capability for {name!r}; "
-                    f"the environment publishes {published or 'nothing'}"
-                )
-            arguments[name] = matches if many else matches[0]
+            if many:
+                arguments[name] = [
+                    wanted.model_validate(c.model_dump())
+                    for c in setup.capabilities
+                    if c.protocol == protocol
+                ]
+            else:
+                needs = f"{owner} needs exactly one {protocol} capability for {name!r}"
+                found = _capability(setup, protocol, None, needs)
+                arguments[name] = wanted.model_validate(found.model_dump())
     return arguments
 
 
@@ -179,7 +216,7 @@ async def rollout(
     rollout_timeout: float | None = None,
 ) -> Trace:
     """Run ``task`` once with ``agent`` on the runtime ``runtime`` provides; return its trace."""
-    agent = configured(agent, task)
+    agent, task = configured(agent, task)
     task = timed(task, agent_timeout, rollout_timeout)
     if job_id is None:
         job_id = uuid.uuid4().hex
@@ -229,7 +266,7 @@ async def rollout(
                         )
                         run.record(TaskStep(task_call=call, started_at=started_at))
                         run.record(UserStep(messages=setup.prompt))
-                        arguments = _call_arguments(agent, setup)
+                        arguments = _call_arguments(agent, task, setup)
                         phase = "agent loop"
                         deadline = asyncio.timeout(task.timeout)
                         try:

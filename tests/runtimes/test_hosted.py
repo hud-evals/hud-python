@@ -10,6 +10,7 @@ from hud import HudTask, Taskset
 from hud.agents import AgentType, PiAgent
 from hud.agents.types import PiConfig
 from hud.runtimes import HostedRuntime
+from hud.types import Solution
 from tests.conftest import eventually
 from tests.fixtures.services import Reply
 
@@ -52,6 +53,7 @@ async def test_a_hosted_rollout_submits_the_row_and_its_agent_then_polls_to_its_
             "id": "add",
             "args": {"a": 1, "b": 2},
             "timeout": 45.0,
+            "solution": {"actions": [{"protocol": "mqtt", "topic": "door"}]},
             "runtime_config": {"compose": {"document": tmp_path / "compose.yaml"}},
             "verifier": {"env": "judge", "id": "verify", "runtime_config": {"image": "judge:1"}},
         }
@@ -248,7 +250,8 @@ async def test_cancelling_a_hosted_rollout_cancels_it_on_the_platform(
         ("claude", "claude_cli", {"model": "claude-sonnet-4-6"}),
         ("openai", "codex_cli", {"model": "gpt-5.6"}),
         ("openai_compatible", "pi", {"model": "m"}),
-        ("noop", "noop", {}),
+        ("none", "none", {}),
+        ("oracle", "oracle", {}),
     ],
 )
 async def test_the_submission_carries_the_agents_type_and_the_users_config(
@@ -259,7 +262,7 @@ async def test_the_submission_carries_the_agents_type_and_the_users_config(
     kind = AgentType(agent_type).cls
     agent = kind(kind.config_cls.model_validate({**config, "gateway": True}))
 
-    row = HudTask(env="sums", id="add")
+    row = HudTask(env="sums", id="add", solution=Solution(actions=[], answer="5"))
     await Taskset(row.slug, [row]).run(agent, runtime=HostedRuntime(poll_interval=0))
 
     (body,) = services.bodies("api", "POST", SUBMIT)

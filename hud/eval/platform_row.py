@@ -3,17 +3,19 @@ from __future__ import annotations
 import base64
 import logging
 from pathlib import PurePosixPath
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from hud.agents.types import SystemPrompt
+from hud.capabilities import Command, File, MCPCall
 from hud.environment.task import HudTask
 from hud.runtimes.compose import load_compose
 from hud.types.agent import AgentConfig
 from hud.types.capability import Action
 from hud.types.runtime import RuntimeConfig
-from hud.types.task import File, Solution
+from hud.types.task import Solution
+from hud.utils.validation import validation_problems
 
 logger = logging.getLogger("hud.eval")
 
@@ -83,52 +85,70 @@ class _StoredFile(BaseModel):
         )
 
 
-class _StoredStep(BaseModel):
-    model_config = ConfigDict(extra="allow")
+class _StoredCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    kind: str
+    kind: Literal["ssh"] = "ssh"
     capability: str | None = None
-    files: list[_StoredFile] | None = None
+    files: list[_StoredFile] = []
+    command: str | None = None
+    env: dict[str, str] = {}
 
-    @classmethod
-    def of(cls, action: Action) -> _StoredStep:
-        if reserved := sorted(cls.model_fields.keys() & action.arguments.keys()):
-            raise ValueError(
-                f"a solution's {action.protocol} action has arguments named {reserved}, which the "
-                "platform's stored steps use for themselves; files belong in Solution.files"
-            )
-        return cls.model_validate(
-            {
-                **action.arguments,
-                "kind": action.protocol,
-                "capability": action.capability,
-                "files": [] if action.protocol == "ssh" else None,
-            }
+    def action(self) -> Action:
+        return Command(
+            capability=self.capability,
+            files=[file.file() for file in self.files],
+            command=self.command or "",
+            env=self.env,
         )
 
-    def action(self) -> Action | None:
-        arguments = self.model_extra or {}
-        if self.files and not any(arguments.values()):
-            return None
-        return Action(protocol=self.kind, capability=self.capability, arguments=arguments)
+
+class _StoredCall(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["mcp"] = "mcp"
+    capability: str | None = None
+    tool: str
+    arguments: dict[str, JsonValue] = {}
+
+    def action(self) -> Action:
+        return MCPCall(capability=self.capability, name=self.tool, arguments=self.arguments)
+
+
+def _stored(action: Command | MCPCall) -> _StoredCommand | _StoredCall:
+    match action:
+        case Command():
+            return _StoredCommand(
+                capability=action.capability,
+                files=[_StoredFile.of(file) for file in action.files],
+                command=action.command or None,
+                env=action.env,
+            )
+        case MCPCall():
+            return _StoredCall(
+                capability=action.capability, tool=action.name, arguments=action.arguments
+            )
 
 
 class _StoredSolution(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["solution"] = "solution"
-    steps: list[_StoredStep] = []
+    steps: list[_StoredCommand | _StoredCall] = []
     answer: str | None = None
     setup_args: dict[str, JsonValue] = {}
 
     @classmethod
-    def of(cls, solution: Solution) -> _StoredSolution:
-        steps = [_StoredStep.of(action) for action in solution.actions]
-        if solution.files:
-            if not steps or steps[0].kind != "ssh":
-                steps.insert(0, _StoredStep(kind="ssh"))
-            steps[0].files = [_StoredFile.of(file) for file in solution.files]
-        return cls(steps=steps, answer=solution.answer)
+    def of(cls, solution: Solution, slug: str) -> _StoredSolution:
+        try:
+            runnable = Solution[
+                Annotated[Command | MCPCall, Field(discriminator="protocol")]
+            ].model_validate_json(solution.model_dump_json())
+        except ValidationError as exc:
+            raise ValueError(
+                f"the hosted oracle cannot run task {slug!r}'s solution: {validation_problems(exc)}"
+            ) from exc
+        return cls(steps=[_stored(action) for action in runnable.actions], answer=runnable.answer)
 
     def solution(self, slug: str) -> Solution:
         if self.setup_args:
@@ -138,15 +158,7 @@ class _StoredSolution(BaseModel):
                 slug,
                 self.setup_args,
             )
-        files: dict[str, File] = {}
-        for file in (stored.file() for step in self.steps for stored in step.files or []):
-            if files.setdefault(file.path, file) != file:
-                raise ValueError(
-                    f"task {slug!r}: its solution's steps stage different files at "
-                    f"{file.path!r}; give them different names"
-                )
-        actions = [action for step in self.steps if (action := step.action()) is not None]
-        return Solution(files=list(files.values()), actions=actions, answer=self.answer)
+        return Solution(actions=[step.action() for step in self.steps], answer=self.answer)
 
 
 class PlatformRow(BaseModel):
@@ -184,7 +196,11 @@ class PlatformRow(BaseModel):
             else stored_config(task.runtime_config),
             validation=None
             if task.solution is None
-            else [_StoredSolution.of(task.solution).model_dump(mode="json", exclude_none=True)],
+            else [
+                _StoredSolution.of(task.solution, task.slug).model_dump(
+                    mode="json", exclude_none=True
+                )
+            ],
             verifier=None if task.verifier is None else cls.of(task.verifier),
         )
 

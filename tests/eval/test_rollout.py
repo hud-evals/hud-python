@@ -10,7 +10,7 @@ import pytest
 from pydantic import JsonValue
 
 from hud import Agent, Environment, HudTask, Run, Setup, Task, Taskset, Trace, rollout
-from hud.agents.noop import NoopAgent
+from hud.agents.none import NoneAgent
 from hud.agents.types import LLMConfig, SystemPrompt, ToolStep
 from hud.capabilities import MCP
 from hud.runtimes import LocalRuntime
@@ -471,7 +471,7 @@ async def test_a_row_setting_the_agent_does_not_have_is_refused_before_anything_
         await rows.run(Policy(), runtime=LocalRuntime(checked()))
 
     assert ran == []
-    job = await rows.run(NoopAgent(), runtime=LocalRuntime(checked()))
+    job = await rows.run(NoneAgent(), runtime=LocalRuntime(checked()))
     assert job.errors == []
 
 

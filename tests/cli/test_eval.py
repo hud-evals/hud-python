@@ -486,7 +486,7 @@ def test_eval_stops_an_agent_at_the_timeout_it_is_given_and_grades_the_task(
     assert (ran["is_error"], ran["trace_error"]) == (False, "agent timed out after 1s")
 
 
-def test_the_noop_agent_runs_signed_out_and_its_task_is_graded_on_no_answer(
+def test_the_none_agent_runs_signed_out_and_its_task_is_graded_on_no_answer(
     hud: Hud, hud_env: HudEnv
 ) -> None:
     (hud.cwd / "tasks.py").write_text(
@@ -497,7 +497,7 @@ def test_the_noop_agent_runs_signed_out_and_its_task_is_graded_on_no_answer(
         "tasks = [solve()]\n"
     )
 
-    document = run(hud, "tasks.py", "noop")
+    document = run(hud, "tasks.py", "none")
 
     assert (document["run_count"], document["mean_reward"], document["error_count"]) == (1, 1.0, 0)
 
@@ -518,7 +518,7 @@ def test_eval_that_needs_the_platform_stops_before_running_when_signed_out(
 ) -> None:
     (hud.cwd / "tasks.py").write_text(tasks_source())
 
-    result = hud("eval", "tasks.py", "noop", *argv, "--yes", "--json")
+    result = hud("eval", "tasks.py", "none", *argv, "--yes", "--json")
 
     assert result.exit_code != 0, result
     assert result.json["error"] == "permission_denied", result

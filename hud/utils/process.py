@@ -7,6 +7,7 @@ import contextlib
 import errno
 import io
 import os
+import re
 import signal
 import sys
 from dataclasses import dataclass
@@ -22,10 +23,32 @@ if TYPE_CHECKING:
 
 
 _PROCESS_EXIT_POLL_INTERVAL = 0.05
+_ENV_TEMPLATE = re.compile(r"\$\{([^}:]+)(?::-(.*))?\}")
 
 
 def inherit_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
     return {**os.environ, **(extra or {})}
+
+
+def resolve_env_templates(env: Mapping[str, str]) -> dict[str, str]:
+    """``env`` with each ``${NAME}`` or ``${NAME:-default}`` value read from this process."""
+    resolved: dict[str, str] = {}
+    for key, value in env.items():
+        match = _ENV_TEMPLATE.fullmatch(value)
+        if match is None:
+            resolved[key] = value
+            continue
+        name, default = match.group(1), match.group(2)
+        runtime_value = os.environ.get(name)
+        if runtime_value is not None and (runtime_value or default is None):
+            resolved[key] = runtime_value
+        elif default is not None:
+            resolved[key] = default
+        else:
+            raise ValueError(
+                f"the value of {key!r} needs the environment variable {name!r}, which is not set"
+            )
+    return resolved
 
 
 def export_environment(values: Mapping[str, str]) -> None:

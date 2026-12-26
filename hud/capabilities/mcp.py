@@ -8,11 +8,11 @@ import fastmcp
 import mcp.types as mcp_types
 from fastmcp.client.auth import BearerAuth
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from hud.telemetry.context import TRACE_ID_META_KEY, get_current_trace_id
-from hud.types.capability import Capability
-from hud.types.content import ToolResult
+from hud.types.capability import Action, Capability
+from hud.types.content import ToolCall, ToolResult
 
 from .base import opened
 
@@ -27,6 +27,16 @@ class MCP(Capability):
     def open(self) -> AbstractAsyncContextManager[MCPClient]:
         """A session with the server, closed on exit."""
         return opened(partial(MCPClient.connect, self))
+
+
+class MCPCall(Action, ToolCall):
+    """A call to one of the server's tools."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    protocol: Literal["mcp"] = "mcp"
+    name: str = Field(min_length=1)
+    arguments: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class Tool(BaseModel):

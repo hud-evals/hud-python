@@ -84,7 +84,8 @@ def _submission(task: HudTask, agent: Agent, trace: Trace) -> dict[str, Any]:
             f"({', '.join(member.value for member in AgentType)}); got {type(agent).__name__}"
         )
     parent = parent_trace(cast("str", trace.trace_id))
-    row = PlatformRow.of(task)
+    agent, task = configured(agent, task)
+    row = PlatformRow.of(task.model_copy(update={"solution": None}))
     submission = {
         "trace_id": str(uuid.UUID(trace.trace_id)),
         "job_id": str(uuid.UUID(trace.job_id)),
@@ -98,7 +99,7 @@ def _submission(task: HudTask, agent: Agent, trace: Trace) -> dict[str, Any]:
         "verifier": row.verifier and row.verifier.model_dump(mode="json", exclude_none=True),
         "agent": {
             "type": agent_type.value,
-            "config": {**configured(agent, task).dump(), "timeout_seconds": task.timeout},
+            "config": {**agent.dump(), "timeout_seconds": task.timeout},
         },
     }
     return {key: value for key, value in submission.items() if value is not None}

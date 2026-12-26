@@ -27,7 +27,7 @@ from .runtime import (
     RuntimeTPU,
     Volume,
 )
-from .task import File, Solution
+from .task import Solution
 from .trace import (
     Observation,
     Step,
@@ -47,7 +47,6 @@ __all__ = [
     "ComposeProject",
     "ContentBlock",
     "EmbeddedResource",
-    "File",
     "ImageContent",
     "Observation",
     "PromptMessage",
