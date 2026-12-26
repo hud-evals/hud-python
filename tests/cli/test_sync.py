@@ -237,6 +237,7 @@ def test_an_exported_taskset_reads_back_as_the_same_tasks(
     rows = hud("task", "list", "--source", target, "--json")
 
     assert result.exit_code == 0, result
+    assert "deprecated" not in result.stderr, result
     assert [(r["slug"], r["id"], r["args"]) for r in rows.json] == [
         (t["name"], t["scenario"], t["args"]) for t in remote
     ]
