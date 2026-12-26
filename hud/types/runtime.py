@@ -3,10 +3,10 @@ from __future__ import annotations
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import KW_ONLY, dataclass, field
 from itertools import pairwise
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Final, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field, JsonValue, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -61,18 +61,17 @@ class Volume(BaseModel, extra="forbid", frozen=True):
 
 
 class ComposeProject(BaseModel, extra="forbid", frozen=True):
-    document: Path
-    root: Path | None = None
-    service_access: bool | None = None
-    contents: dict[str, JsonValue] | None = None
+    root: Path
+    file: str = "compose.yaml"
+    service_access: bool = False
 
-    @model_validator(mode="after")
-    def _document_is_in_root(self) -> Self:
-        if self.root is not None and not self.document.resolve().is_relative_to(
-            self.root.resolve()
-        ):
-            raise ValueError(f"Compose file {self.document} must be inside its root {self.root}")
-        return self
+    @field_validator("file")
+    @classmethod
+    def _is_inside_root(cls, value: str) -> str:
+        path = PureWindowsPath(value)
+        if path.anchor or ".." in path.parts:
+            raise ValueError(f"Compose file {value!r} must be a path inside root")
+        return path.as_posix()
 
 
 class RuntimeConfig(BaseModel, extra="forbid", frozen=True):
@@ -109,13 +108,11 @@ class RuntimeConfig(BaseModel, extra="forbid", frozen=True):
         return self.model_copy(update=changes)
 
     def with_paths(self, convert: Callable[[Path], Path]) -> RuntimeConfig:
-        """This config with ``convert`` applied to its Compose project's paths."""
+        """This config with ``convert`` applied to its Compose project's root."""
         if (project := self.compose) is None:
             return self
-        paths = {"document": convert(project.document)}
-        if project.root is not None:
-            paths["root"] = convert(project.root)
-        return self.model_copy(update={"compose": project.model_copy(update=paths)})
+        moved = project.model_copy(update={"root": convert(project.root)})
+        return self.model_copy(update={"compose": moved})
 
 
 class Provider(Protocol):

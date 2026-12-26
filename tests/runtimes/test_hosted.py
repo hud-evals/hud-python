@@ -37,7 +37,6 @@ def pi_agent() -> PiAgent:
 async def test_a_hosted_rollout_submits_the_row_and_its_agent_then_polls_to_its_end(
     services: FakeServices, tmp_path: Path
 ) -> None:
-    (tmp_path / "compose.yaml").write_text("services:\n  main:\n    image: sums:latest\n")
     services.route("api", "POST", SUBMIT, json={"status": "queued"})
     services.route(
         "api",
@@ -54,7 +53,7 @@ async def test_a_hosted_rollout_submits_the_row_and_its_agent_then_polls_to_its_
             "args": {"a": 1, "b": 2},
             "timeout": 45.0,
             "solution": {"actions": [{"protocol": "mqtt", "topic": "door"}]},
-            "runtime_config": {"compose": {"document": tmp_path / "compose.yaml"}},
+            "runtime_config": {"compose": {"root": tmp_path}},
             "verifier": {"env": "judge", "id": "verify", "runtime_config": {"image": "judge:1"}},
         }
     )
@@ -71,9 +70,7 @@ async def test_a_hosted_rollout_submits_the_row_and_its_agent_then_polls_to_its_
     )
     assert (body["env"], body["task"], body["args"]) == ("sums", "add", {"a": 1, "b": 2})
     assert (body["agent"]["type"], body["agent"]["config"]["timeout_seconds"]) == ("pi", 45.0)
-    assert body["runtime_config"]["compose"]["document"]["services"]["main"]["image"] == (
-        "sums:latest"
-    )
+    assert body["runtime_config"]["compose"]["file"] == "compose.yaml"
     assert (body["verifier"]["env"], body["verifier"]["runtime_config"]) == (
         "judge",
         {"image": "judge:1"},

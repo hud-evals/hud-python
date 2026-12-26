@@ -833,9 +833,9 @@ def adapt(
                 metadata=metadata,
                 runtime_config=RuntimeConfig(
                     compose=ComposeProject(
-                        document=compose_document,
                         root=context,
-                        service_access=(True if needs_service_access else None),
+                        file=compose_document.name,
+                        service_access=needs_service_access,
                     ),
                     resources=task.resources,
                     limits=runtime_limits,
@@ -848,10 +848,7 @@ def adapt(
                         slug=f"{task.path.name}:verify",
                         runtime_config=(
                             RuntimeConfig(
-                                compose=ComposeProject(
-                                    document=compose_document,
-                                    root=context,
-                                ),
+                                compose=ComposeProject(root=context, file=compose_document.name),
                                 resources=verifier_resources,
                                 limits=verifier_limits,
                             )

@@ -290,13 +290,20 @@ def deploy_command(
             input={"runtime": runtime},
         )
     config_path = Path(runtime_config).expanduser() if runtime_config else None
+    compose = None
     if config_path is None:
         resolved_runtime_config = None
     else:
         declared = RuntimeConfig.model_validate(json.loads(config_path.read_text(encoding="utf-8")))
-        resolved_runtime_config = stored_config(
-            declared.with_paths(lambda path: config_path.parent / path)
-        )
+        compose = declared.compose
+        if compose is not None:
+            root = (config_path.parent / compose.root).resolve()
+            if root != env_dir:
+                raise ValueError(
+                    f"--runtime-config has the Compose root {root}, and this deploy uploads "
+                    f"{env_dir}; deploy the Compose root."
+                )
+        resolved_runtime_config = stored_config(declared)
         if not resolved_runtime_config:
             raise ValueError("--runtime-config must set at least one field.")
     parsed_build_args = dict(key_values(build_args or [], option="--build-arg"))
@@ -416,6 +423,11 @@ def deploy_command(
         with tarfile.open(tarball, "w:gz") as tar:
             for child in env_dir.iterdir():
                 tar.add(child, arcname=child.name, filter=keep)
+            if compose is not None and compose.file not in tar.getnames():
+                raise ValueError(
+                    f"The upload has no Compose file {compose.file!r}; check that it is in "
+                    f"{env_dir} and that .dockerignore keeps it."
+                )
     except BaseException:
         tarball.unlink(missing_ok=True)
         raise

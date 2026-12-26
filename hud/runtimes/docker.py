@@ -27,7 +27,6 @@ from .compose import (
     SECCOMP_PROFILE,
     DockerBindMount,
     load_compose,
-    local_compose,
     stage,
 )
 from .resources import require_support
@@ -210,9 +209,9 @@ class DockerRuntime:
         )
         compose_project = config.compose
         if compose_project is not None:
-            compose = local_compose(compose_project)
             if self.run_args:
                 raise ValueError("DockerRuntime run_args apply only to image environments")
+            compose = compose_project.root / compose_project.file
             compose_config = load_compose(compose)
             port_service = compose_config.network_owner("main")
             if resources.gpu is not None and resources.gpu.type is not None:

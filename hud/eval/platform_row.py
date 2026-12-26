@@ -10,7 +10,6 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, Vali
 from hud.agents.types import SystemPrompt
 from hud.capabilities import Command, File, MCPCall
 from hud.environment.task import HudTask
-from hud.runtimes.compose import load_compose
 from hud.types.agent import AgentConfig
 from hud.types.capability import Action
 from hud.types.runtime import RuntimeConfig
@@ -23,29 +22,27 @@ _SOLUTION_ROOT = PurePosixPath("/solution")
 
 
 def stored_config(config: RuntimeConfig) -> dict[str, Any]:
-    """``config`` as the platform stores it, with its Compose file's contents and location."""
+    """``config`` as the platform stores it; its Compose root is the environment's own folder."""
     fields = config.model_dump(mode="json", exclude_unset=True)
-    if (project := config.compose) is None:
-        return fields
-    document, root, contents = project.document, project.root, project.contents
-    if contents is None:
-        document = document.resolve()
-        root = None if root is None else root.resolve()
-        contents = load_compose(document).model_dump(mode="json", exclude_none=True)
-    compose = {**fields["compose"], "document": contents}
-    compose.pop("contents", None)
-    if root is not None:
-        compose["root"] = {"compose_path": document.relative_to(root).as_posix()}
-    return {**fields, "compose": compose}
+    if config.compose is not None:
+        fields["compose"] = config.compose.model_dump(mode="json", exclude={"root"})
+    return fields
 
 
-def _config_from(stored: dict[str, Any]) -> RuntimeConfig:
+def _config_from(stored: dict[str, Any], slug: str) -> RuntimeConfig:
     if (compose := stored.get("compose")) is None:
         return RuntimeConfig.model_validate(stored)
-    project = {**compose, "document": "compose.yaml", "contents": compose["document"]}
-    if (root := compose.get("root")) is not None:
-        project |= {"document": root["compose_path"], "root": "."}
-    return RuntimeConfig.model_validate({**stored, "compose": project})
+    if "document" in compose:
+        if (root := compose.get("root")) is None:
+            raise ValueError(
+                f"task {slug!r} holds a copy of its Compose file and not where the file is; "
+                "upload the task again from its source with hud sync tasks"
+            )
+        compose = {
+            "file": root["compose_path"],
+            "service_access": bool(compose.get("service_access")),
+        }
+    return RuntimeConfig.model_validate({**stored, "compose": {"root": ".", **compose}})
 
 
 class _StoredFile(BaseModel):
@@ -204,6 +201,14 @@ class PlatformRow(BaseModel):
             verifier=None if task.verifier is None else cls.of(task.verifier),
         )
 
+    @property
+    def copies_compose_file(self) -> bool:
+        """Whether an earlier release stored this row, with its Compose file's contents."""
+        compose = (self.runtime_config or {}).get("compose") or {}
+        return "document" in compose or (
+            self.verifier is not None and self.verifier.copies_compose_file
+        )
+
     def task(self) -> HudTask:
         """The row as a ``HudTask``, without what a task has no field for."""
         validation = self.validation or []
@@ -230,7 +235,7 @@ class PlatformRow(BaseModel):
             metadata=self.columns or {},
             runtime_config=None
             if self.runtime_config is None
-            else _config_from(self.runtime_config),
+            else _config_from(self.runtime_config, self.slug),
             solution=_StoredSolution.model_validate(solutions[0]).solution(self.slug)
             if solutions
             else None,

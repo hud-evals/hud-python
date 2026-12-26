@@ -7,7 +7,7 @@ import pytest
 
 from hud import HudTask, Taskset
 from hud.capabilities import Command, File, MCPCall
-from hud.types import AgentConfig, Solution
+from hud.types import AgentConfig, ComposeProject, RuntimeConfig, Solution
 
 from .conftest import TEAM_ID, USER_ID
 
@@ -283,6 +283,13 @@ def test_an_exported_taskset_loads_as_the_tasks_the_platform_holds(
             "env": "lab",
             "scenario": "solve",
             "validation": [stored_by_an_earlier_release],
+            "runtime_config": {
+                "compose": {
+                    "document": {"services": {"main": {"image": "lab"}}},
+                    "root": {"compose_path": "app/compose.yaml"},
+                    "service_access": None,
+                }
+            },
         },
     ]
     holding(platform, TASKSET_ID, "demo", remote)
@@ -310,12 +317,42 @@ def test_an_exported_taskset_loads_as_the_tasks_the_platform_holds(
             timeout=45,
             agent_config=AgentConfig.model_validate(settings),
         ),
-        HudTask(env="lab", id="solve", slug="two", solution=solution),
+        HudTask(
+            env="lab",
+            id="solve",
+            slug="two",
+            solution=solution,
+            runtime_config=RuntimeConfig(
+                compose=ComposeProject(
+                    root=hud.cwd.resolve(), file="app/compose.yaml", service_access=False
+                )
+            ),
+        ),
     ]
     loaded = Taskset.from_file(hud.cwd / target)
     assert [row.model_dump(mode="json", exclude_none=True) for row in loaded] == [
         row.model_dump(mode="json", exclude_none=True) for row in rows
     ]
+
+
+@pytest.mark.parametrize("root", [{"compose_path": "compose.yaml"}, None], ids=["placed", "lost"])
+def test_a_row_that_copied_its_compose_file_is_replaced_by_one_that_names_it(
+    root: dict[str, str] | None, platform: FakeServices, hud: Hud
+) -> None:
+    copied = {"document": {"services": {"main": {"image": "lab"}}}, "root": root}
+    row = {"name": "one", "env": "lab", "scenario": "solve"}
+    holding(platform, TASKSET_ID, "demo", [{**row, "runtime_config": {"compose": copied}}])
+    config = RuntimeConfig(compose=ComposeProject(root=hud.cwd))
+    Taskset("demo", [HudTask(env="lab", id="solve", slug="one", runtime_config=config)]).to_file(
+        hud.cwd / "tasks.json"
+    )
+
+    result = hud("sync", "tasks", "demo", "tasks.json", "--yes", "--json")
+
+    assert result.exit_code == 0, result
+    (upload,) = platform.bodies("api", "POST", "/v2/tasks/upload")
+    (sent,) = upload["tasks"]
+    assert sent["runtime_config"]["compose"] == {"file": "compose.yaml", "service_access": False}
 
 
 @pytest.mark.parametrize("ref", ["demo", TASKSET_ID], ids=["by-name", "by-id"])

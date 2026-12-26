@@ -10,7 +10,7 @@ from typing_extensions import TypedDict
 
 from hud.cli import CliError
 from hud.eval.platform_row import PlatformRow
-from hud.eval.taskset import Taskset, hud_rows
+from hud.eval.taskset import Taskset
 from hud.utils.exceptions import HudRequestError
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ class SyncPlan:
     to_create: list[HudTask] = field(default_factory=list)
     to_update: list[HudTask] = field(default_factory=list)
     unchanged: list[HudTask] = field(default_factory=list)
-    remote_only: list[HudTask] = field(default_factory=list)
+    remote_only: list[PlatformRow] = field(default_factory=list)
     taskset_name: str = ""
 
     @property
@@ -42,9 +42,9 @@ class SyncPlan:
         return [*self.to_create, *self.to_update]
 
 
-def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
+def diff(local: Sequence[HudTask], remote: TasksetExport) -> SyncPlan:
     """Classify local tasks against a remote taskset: matched by slug, compared by content."""
-    remote_by_slug = {task.slug: task for task in hud_rows(remote)}
+    remote_by_slug = {row.slug: row for row in remote.tasks}
     to_create: list[HudTask] = []
     to_update: list[HudTask] = []
     unchanged: list[HudTask] = []
@@ -54,13 +54,15 @@ def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
         if existing is None:
             to_create.append(task)
             continue
-        local_row, remote_row = (
-            json.dumps(task_upload_payload(row), sort_keys=True) for row in (task, existing)
-        )
-        if local_row == remote_row:
-            unchanged.append(task)
-        else:
-            to_update.append(task)
+        if not existing.copies_compose_file:
+            local_row, remote_row = (
+                json.dumps(task_upload_payload(row), sort_keys=True)
+                for row in (task, existing.task())
+            )
+            if local_row == remote_row:
+                unchanged.append(task)
+                continue
+        to_update.append(task)
 
     return SyncPlan(
         to_create=to_create,
