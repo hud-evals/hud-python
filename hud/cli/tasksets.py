@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, with_config
 from typing_extensions import TypedDict
 
 from hud.cli import CliError
-from hud.eval.platform_row import PlatformRow
+from hud.cli.platform_row import PlatformRow
 from hud.eval.taskset import Taskset
 from hud.utils.exceptions import HudRequestError
 

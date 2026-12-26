@@ -159,6 +159,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `HUDRuntime()` | `HUDRuntime(name)` |
 | `HUDRuntime(runtime_url=...)` | The `HUD_RUNTIME_URL` variable |
 | `Shared` keeps one host per environment and runtime config | One host per runtime config; use one `Shared` per environment |
+| `taskset.run(agent, runtime=HostedRuntime())` | `hud eval <source> <agent> --runtime hosted`, which takes `--agent-timeout` and no `rollout_timeout` |
 | `Runtime(url, params)` | `Runtime(url, headers=...)` |
 | `Runtime.snapshot_session`, `Runtime.restore_session` | `Runtime.sessions`, with `snapshot` and `restore` |
 | Changing a `RuntimeConfig` after it is built | It is frozen; use `with_overrides(...)` |

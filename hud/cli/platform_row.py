@@ -7,16 +7,15 @@ from typing import Annotated, Any, Literal, cast
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
-from hud.agents.types import SystemPrompt
 from hud.capabilities import Command, File, MCPCall
 from hud.environment.task import HudTask
-from hud.types.agent import AgentConfig
+from hud.types.agent import AgentConfig, SystemPrompt
 from hud.types.capability import Action
 from hud.types.runtime import RuntimeConfig
 from hud.types.task import Solution
 from hud.utils.validation import validation_problems
 
-logger = logging.getLogger("hud.eval")
+logger = logging.getLogger("hud.cli.platform_row")
 
 _SOLUTION_ROOT = PurePosixPath("/solution")
 

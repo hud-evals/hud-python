@@ -14,7 +14,7 @@ from typing import (
     get_args,
 )
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 from typing_extensions import TypeVar
 
 from .trace import Observation
@@ -31,6 +31,24 @@ class AgentConfig(BaseModel, extra="allow", hide_input_in_errors=True):
     def with_overrides(self, override: AgentConfig) -> Self:
         changes = override.model_dump(exclude_unset=True)
         return type(self).model_validate(self.model_dump() | changes)
+
+
+class SystemPrompt(BaseModel):
+    """Text added to the agent's own system prompt, or used in its place with ``replace``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    text: str = Field(min_length=1)
+    replace: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_text(cls, value: object) -> object:
+        return {"text": value} if isinstance(value, str) else value
+
+    @model_serializer
+    def _as_written(self) -> str | dict[str, str | bool]:
+        return {"text": self.text, "replace": True} if self.replace else self.text
 
 
 @dataclass

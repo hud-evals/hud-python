@@ -184,7 +184,6 @@ source_modules = ["hud.cli", "hud.cli.*"]
 forbidden_modules = [
     "hud.agents.**",
     "hud.eval.__main__",
-    "hud.eval.hosted",
     "hud.eval.run",
     "hud.runtimes",
     "hud.runtimes.compose",

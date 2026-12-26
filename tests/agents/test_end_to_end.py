@@ -8,9 +8,10 @@ from fastmcp import FastMCP
 
 from hud import Taskset, rollout
 from hud.agents import AgentType
-from hud.agents.types import LLMConfig, SystemPrompt
+from hud.agents.types import LLMConfig
 from hud.environment.egress import Peer
 from hud.runtimes import LocalRuntime
+from hud.types import SystemPrompt
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import workspace_task
 from tests.fixtures.envs import source

@@ -20,7 +20,8 @@ from hud.cli.deploy import RegistryEnvironment
 from hud.cli.hud_console import HUDConsole
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.cli.tasksets import TasksetExport, diff, download_taskset, find_taskset, upload_taskset
-from hud.eval.taskset import Taskset, hud_rows
+from hud.environment.task import hud_rows
+from hud.eval.taskset import Taskset
 from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import PlatformClient
 

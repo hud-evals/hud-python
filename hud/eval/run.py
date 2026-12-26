@@ -93,7 +93,7 @@ async def _placed(runtime: Provider, task: Task) -> AsyncGenerator[Runtime]:
 
 
 def configured[TaskT: Task](agent: Agent, task: TaskT) -> tuple[Agent, TaskT]:
-    """``agent`` with ``task``'s settings, and ``task`` with its solution as ``agent`` reads it."""
+    """``agent`` with the settings of ``task``, and the rest of ``task`` as ``agent`` reads it."""
     wanted = next(filter(_is_solution, _parameters(agent).values()), None)
     if wanted is not None:
         owner = type(agent).__name__
@@ -115,7 +115,7 @@ def configured[TaskT: Task](agent: Agent, task: TaskT) -> tuple[Agent, TaskT]:
         raise ValueError(f"task {task.slug!r} sets agent_config: {exc}") from exc
     agent = copy.copy(agent)
     agent.config = config
-    return agent, task
+    return agent, task.model_copy(update={"agent_config": None})
 
 
 def _is_solution(hint: object) -> TypeIs[type[Solution]]:

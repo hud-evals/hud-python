@@ -11,7 +11,7 @@ from pydantic import JsonValue
 
 from hud import Agent, Environment, HudTask, Run, Setup, Task, Taskset, Trace, rollout
 from hud.agents.none import NoneAgent
-from hud.agents.types import LLMConfig, SystemPrompt, ToolStep
+from hud.agents.types import LLMConfig, ToolStep
 from hud.capabilities import MCP
 from hud.runtimes import LocalRuntime
 from hud.types import (
@@ -23,6 +23,7 @@ from hud.types import (
     RuntimeConfig,
     RuntimeLimits,
     Step,
+    SystemPrompt,
     TaskStep,
     TextContent,
     ToolCall,

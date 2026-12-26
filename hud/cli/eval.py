@@ -13,11 +13,12 @@ from rich.table import Table
 
 from hud.agents import RUNNABLE_AGENTS
 from hud.cli import CLI, CliError, Result
+from hud.cli.hosted import hosted_rollout
 from hud.cli.hud_console import HUDConsole
 from hud.cli.tasksets import download_taskset
+from hud.environment.task import hud_rows
 from hud.eval.command import read_agent, report, select_tasks
-from hud.eval.taskset import Taskset, hud_rows
-from hud.runtimes.hosted import HostedRuntime
+from hud.eval.taskset import Taskset, run_job
 from hud.utils.gateway import list_gateway_models
 from hud.utils.platform import PlatformClient
 from hud.utils.process import run_until_terminated
@@ -238,9 +239,10 @@ def eval_command(
 
     started = time.monotonic()
     job = run_until_terminated(
-        taskset.run(
+        run_job(
+            taskset,
             resolved.type.cls.load(resolved.config),
-            runtime=HostedRuntime(),
+            start=hosted_rollout,
             group=group_size,
             max_concurrent=max_concurrent,
             agent_timeout=agent_timeout,

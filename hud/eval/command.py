@@ -6,10 +6,9 @@ import logging
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from hud.agents import AgentType, resolve_agent
+from hud.environment.task import hud_rows
 from hud.utils.arguments import key_values
 from hud.utils.gateway import resolve_gateway_model
-
-from .taskset import hud_rows
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable

@@ -10,18 +10,16 @@ import uuid
 from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Concatenate
 
 from pydantic import ValidationError
 
 from hud.environment.task import HudTask
-from hud.runtimes.hosted import HostedRuntime
 from hud.telemetry import flush
 from hud.types.task import Task
 from hud.utils.modules import load_modules
 from hud.utils.validation import validation_problems
 
-from .hosted import hosted_rollout
 from .job import Job, job_enter
 from .run import configured, rollout, timed
 
@@ -156,75 +154,76 @@ class Taskset:
         self,
         agent: Agent,
         *,
-        runtime: Provider | HostedRuntime,
+        runtime: Provider,
         group: int | None = None,
         max_concurrent: int | None = None,
         job: Job | None = None,
         agent_timeout: float | None = None,
         rollout_timeout: float | None = None,
     ) -> Job:
-        if max_concurrent is not None and max_concurrent < 1:
-            raise ValueError("max_concurrent must be >= 1")
-        group = (job.group if job else 1) if group is None else group
-        if group < 1:
-            raise ValueError("group must be >= 1")
-
-        rows = Taskset(self.name, [timed(task, agent_timeout, rollout_timeout) for task in self])
-        for row in rows:
-            configured(agent, row)
-        if isinstance(runtime, HostedRuntime):
-            starts = [
-                functools.partial(hosted_rollout, runtime, row, agent) for row in hud_rows(rows)
-            ]
-        else:
-            starts = [functools.partial(rollout, row, agent, runtime=runtime) for row in rows]
-
-        if job is None:
-            name = next(iter(self.tasks)) if len(self) == 1 else f"{self.name} ({len(self)} tasks)"
-            if group > 1:
-                name += f" ({group} times)"
-            job = Job(name=name, group=group, taskset_id=self.taskset_id)
-        job_id = job.id
-        await job_enter(job_id, name=job.name, group=job.group, taskset_id=job.taskset_id)
-        limit = asyncio.Semaphore(max_concurrent) if max_concurrent else contextlib.nullcontext()
-
-        async def run_one(start: Callable[..., Awaitable[Trace]], group_id: str) -> Trace:
-            async with limit:
-                return await start(
-                    job_id=job_id, group_id=group_id, rollout_timeout=rollout_timeout
-                )
-
-        logger.info(
-            "running %d rollouts (%d tasks x %d group)%s",
-            len(self) * group,
-            len(self),
-            group,
-            f", max_concurrent={max_concurrent}" if max_concurrent else "",
-        )
-        group_ids = [uuid.uuid4().hex for _ in starts]
         shared = isinstance(runtime, contextlib.AbstractAsyncContextManager)
         async with runtime if shared else contextlib.nullcontext():
-            traces = await asyncio.gather(
-                *(
-                    run_one(start, group_id)
-                    for start, group_id in zip(starts, group_ids, strict=True)
-                    for _ in range(group)
-                )
+            job = await run_job(
+                self,
+                agent,
+                start=functools.partial(rollout, runtime=runtime, rollout_timeout=rollout_timeout),
+                group=group,
+                max_concurrent=max_concurrent,
+                job=job,
+                agent_timeout=agent_timeout,
+                rollout_timeout=rollout_timeout,
             )
-        job.traces.extend(traces)
         if not await asyncio.to_thread(flush, timeout=120.0):
             logger.warning("telemetry flush did not fully drain within 120s; some spans may lag")
         return job
 
 
-def hud_rows(taskset: Taskset) -> list[HudTask]:
-    """The taskset's rows, all of them HUD environment rows, which the platform takes."""
-    rows = [task for task in taskset if isinstance(task, HudTask)]
-    if len(rows) < len(taskset):
-        other = next(task for task in taskset if not isinstance(task, HudTask))
-        raise ValueError(
-            f"task {other.slug!r} is a {type(other).__name__}, not a HUD environment row; the "
-            "CLI and the platform take HUD rows, so run it from Python with hud.rollout or "
-            "Taskset.run on another runtime"
+async def run_job(
+    taskset: Taskset,
+    agent: Agent,
+    *,
+    start: Callable[Concatenate[Task, Agent, ...], Awaitable[Trace]],
+    group: int | None = None,
+    max_concurrent: int | None = None,
+    job: Job | None = None,
+    agent_timeout: float | None = None,
+    rollout_timeout: float | None = None,
+) -> Job:
+    """Run each row of ``taskset`` ``group`` times with ``start``, as one job."""
+    if max_concurrent is not None and max_concurrent < 1:
+        raise ValueError("max_concurrent must be >= 1")
+    group = (job.group if job else 1) if group is None else group
+    if group < 1:
+        raise ValueError("group must be >= 1")
+    runs = [configured(agent, timed(task, agent_timeout, rollout_timeout)) for task in taskset]
+
+    if job is None:
+        name = runs[0][1].slug if len(runs) == 1 else f"{taskset.name} ({len(runs)} tasks)"
+        if group > 1:
+            name += f" ({group} times)"
+        job = Job(name=name, group=group, taskset_id=taskset.taskset_id)
+    job_id = job.id
+    await job_enter(job_id, name=job.name, group=job.group, taskset_id=job.taskset_id)
+    limit = asyncio.Semaphore(max_concurrent) if max_concurrent else contextlib.nullcontext()
+
+    async def run_one(agent: Agent, task: Task, *, group_id: str) -> Trace:
+        async with limit:
+            return await start(task, agent, job_id=job_id, group_id=group_id)
+
+    logger.info(
+        "running %d rollouts (%d tasks x %d group)%s",
+        len(runs) * group,
+        len(runs),
+        group,
+        f", max_concurrent={max_concurrent}" if max_concurrent else "",
+    )
+    group_ids = [uuid.uuid4().hex for _ in runs]
+    traces = await asyncio.gather(
+        *(
+            run_one(*run, group_id=group_id)
+            for run, group_id in zip(runs, group_ids, strict=True)
+            for _ in range(group)
         )
-    return rows
+    )
+    job.traces.extend(traces)
+    return job
