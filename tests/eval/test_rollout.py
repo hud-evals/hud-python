@@ -11,7 +11,7 @@ from pydantic import JsonValue
 
 from hud import Agent, Environment, HudTask, Run, Setup, Task, Taskset, Trace, rollout
 from hud.agents.none import NoneAgent
-from hud.agents.types import LLMConfig, SystemPrompt, ToolStep
+from hud.agents.types import LLMConfig, ToolStep
 from hud.capabilities import MCP
 from hud.runtimes import LocalRuntime
 from hud.types import (
@@ -23,6 +23,7 @@ from hud.types import (
     RuntimeConfig,
     RuntimeLimits,
     Step,
+    SystemPrompt,
     TaskStep,
     TextContent,
     ToolCall,
@@ -393,7 +394,7 @@ async def test_a_saved_rows_settings_go_over_the_agents_for_that_row_only(tmp_pa
         HudTask(env="checked", id="check", slug="plain"),
         HudTask(env="checked", id="check", slug="warm", agent_config=warm),
     ]
-    saved = Taskset.from_file(Taskset("rows", rows).to_file(tmp_path / "rows.json"))
+    saved = Taskset.from_file(Taskset("rows", rows).to_file(tmp_path / "rows.json"), HudTask)
     agent = Policy(PolicyConfig(checkpoint="step-1", temperature=0.5))
 
     await saved.run(agent, runtime=LocalRuntime(checked()))
@@ -426,10 +427,10 @@ async def test_a_rows_system_prompt_adds_to_the_agents_unless_it_replaces(
     source = tmp_path / "rows.json"
     row = {"env": "checked", "id": "check", "agent_config": {"system_prompt": row_prompt}}
     source.write_text(json.dumps([row]))
-    saved = Taskset.from_file(Taskset.from_file(source).to_file(tmp_path / "saved.json"))
+    saved = Taskset.from_file(source, HudTask).to_file(tmp_path / "saved.json")
     agent = Records(LLMConfig(system_prompt=SystemPrompt(text="Cite files.", replace=True)))
 
-    await saved.run(agent, runtime=LocalRuntime(checked()))
+    await Taskset.from_file(saved, HudTask).run(agent, runtime=LocalRuntime(checked()))
 
     assert seen == [used]
 

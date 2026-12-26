@@ -4,18 +4,19 @@ import json
 import signal
 import time
 from threading import Event, Thread
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import pytest
 
 from tests.conftest import write_files
+from tests.fixtures.services import Reply
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.conftest import Hud, HudEnv
-    from tests.fixtures.services import FakeServices
+    from tests.fixtures.services import FakeServices, Request
 
 TASKS = (
     'from hud import Environment\nenv = Environment("demo")\n'
@@ -65,6 +66,150 @@ def test_eval_runs_on_the_platform_and_reports_its_grade(
     assert len(signed_in.requests("api", "POST", "/v2/rollouts/submit")) == 1
 
 
+def test_eval_submits_the_row_with_the_agent_it_configures(
+    hud: Hud, signed_in: FakeServices
+) -> None:
+    row = {
+        "env": "sums",
+        "id": "add",
+        "args": {"a": 1, "b": 2},
+        "timeout": 45.0,
+        "agent_config": {"model": "row-model", "system_prompt": "Be brief."},
+        "solution": {"actions": [{"protocol": "mqtt", "topic": "door"}]},
+        "runtime_config": {"compose": {"root": "."}},
+        "verifier": {"env": "judge", "id": "verify", "runtime_config": {"image": "judge:1"}},
+    }
+    (hud.cwd / "tasks.json").write_text(json.dumps([row]))
+    signed_in.route("api", "POST", "/v2/rollouts/submit", json={"status": "queued"})
+    signed_in.route("api", "GET", "/v2/trace/{id}", json={"status": "completed", "reward": 0.5})
+
+    argv = ["-m", "m", "-c", "system_prompt=Cite files.", "--runtime", "hosted", "--yes", "--json"]
+    result = hud("eval", "tasks.json", "pi", *argv)
+
+    (run,) = result.json["runs"]
+    (body,) = signed_in.bodies("api", "POST", "/v2/rollouts/submit")
+    assert (UUID(body["job_id"]), UUID(body["trace_id"])) == (
+        UUID(result.json["job_id"]),
+        UUID(run["trace_id"]),
+    )
+    assert (body["env"], body["task"], body["args"]) == ("sums", "add", {"a": 1, "b": 2})
+    config = body["agent"]["config"]
+    assert (config["model"], config["timeout_seconds"]) == ("row-model", 45.0)
+    assert config["system_prompt"] == "Cite files.\n\nBe brief."
+    assert body["runtime_config"]["compose"]["file"] == "compose.yaml"
+    assert (body["verifier"]["env"], body["verifier"]["runtime_config"]) == (
+        "judge",
+        {"image": "judge:1"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "sent", "config"),
+    [
+        (
+            ["claude", "-m", "a", "-c", "permission_mode=plan"],
+            "claude_cli",
+            {"model": "a", "permission_mode": "plan"},
+        ),
+        (["openai", "-m", "b", "-c", "sandbox=read-only"], "codex_cli", {"sandbox": "read-only"}),
+        (
+            ["openai_compatible", "-m", "c", "-c", 'completion_kwargs={"temperature": 0.2}'],
+            "pi",
+            {"model": "c", "completion_kwargs": {"temperature": 0.2}},
+        ),
+        (["none"], "none", {}),
+        (["oracle"], "oracle", {}),
+    ],
+    ids=["claude", "openai", "openai-compatible", "none", "oracle"],
+)
+def test_eval_submits_the_agents_type_and_its_settings(
+    hud: Hud,
+    signed_in: FakeServices,
+    argv: list[str],
+    sent: str,
+    config: dict[str, Any],
+) -> None:
+    row = {"env": "sums", "id": "add", "solution": {"answer": "5"}}
+    (hud.cwd / "tasks.json").write_text(json.dumps([row]))
+    signed_in.route("api", "POST", "/v2/rollouts/submit", json={"status": "queued"})
+    signed_in.route("api", "GET", "/v2/trace/{id}", json={"status": "completed", "reward": 1.0})
+
+    result = hud("eval", "tasks.json", *argv, "--runtime", "hosted", "--yes", "--json")
+
+    assert result.exit_code == 0, result
+    (body,) = signed_in.bodies("api", "POST", "/v2/rollouts/submit")
+    assert body["agent"]["type"] == sent
+    assert config.items() <= body["agent"]["config"].items()
+
+
+ENDINGS: dict[str, tuple[dict[str, Any], float | None, str | None]] = {
+    "evaluated": (
+        {"status": "completed", "reward": 0.5, "evaluation_result": {"score": 0.5}},
+        0.5,
+        None,
+    ),
+    "mistyped-evaluation": (
+        {
+            "status": "completed",
+            "reward": 0.5,
+            "evaluation_result": {"score": 0.5, "info": None, "content": {"from": "a dict"}},
+        },
+        None,
+        "valid dictionary",
+    ),
+    "boolean-score": (
+        {"status": "completed", "reward": 1.0, "evaluation_result": {"score": True}},
+        None,
+        "valid number",
+    ),
+    "error-grade-from-an-older-sdk": (
+        {
+            "status": "completed",
+            "reward": 0.0,
+            "evaluation_result": {"score": 0.0, "isError": True, "content": "tests missing"},
+        },
+        None,
+        "could not be graded: tests missing",
+    ),
+    "errored": ({"status": "error", "error": "env exploded"}, None, "env exploded"),
+    "errored-but-graded": (
+        {"status": "error", "reward": 0.75, "error": "agent exploded"},
+        0.75,
+        "agent exploded",
+    ),
+    "cancelled": ({"status": "cancelled", "reward": None}, None, None),
+    "completed-without-a-reward": ({"status": "completed"}, None, None),
+}
+
+
+def test_the_trace_the_platform_ends_with_is_the_runs_outcome(
+    hud: Hud, signed_in: FakeServices
+) -> None:
+    rows = [{"env": "sums", "id": "add", "slug": slug} for slug in ENDINGS]
+    (hud.cwd / "tasks.json").write_text(json.dumps(rows))
+    slugs: dict[str, str] = {}
+
+    def submit(request: Request) -> Reply:
+        slugs[request.json["trace_id"]] = request.json["slug"]
+        return Reply(json={"status": "queued"})
+
+    def state(request: Request) -> Reply:
+        return Reply(json=ENDINGS[slugs[request.params["id"]]][0])
+
+    signed_in.route("api", "POST", "/v2/rollouts/submit", handler=submit)
+    signed_in.route("api", "GET", "/v2/trace/{id}", handler=state)
+
+    result = hud("eval", "tasks.json", "pi", "--runtime", "hosted", "--all", "--yes", "--json")
+
+    assert result.exit_code == 0, result
+    runs = {run["slug"]: run for run in result.json["runs"]}
+    assert runs.keys() == ENDINGS.keys()
+    for slug, (_, reward, error) in ENDINGS.items():
+        assert (runs[slug]["reward"], runs[slug]["is_error"]) == (reward, reward is None), slug
+        assert (error or "") in (runs[slug]["trace_error"] or ""), slug
+        assert (runs[slug]["trace_error"] is None) == (error is None), slug
+
+
 @pytest.mark.parametrize(
     "argv",
     [
@@ -112,12 +257,13 @@ def test_eval_without_an_agent_accepts_a_model_flag_beside_one_agents_model(
     assert (result.exit_code, result.json["model"]) == (0, "a"), result
 
 
+@pytest.mark.parametrize("answer", [200, 403], ids=["accepted", "refused"])
 def test_interrupting_a_hosted_eval_cancels_every_rollout_on_the_platform(
-    hud: Hud, signed_in: FakeServices, tasks: Path
+    hud: Hud, signed_in: FakeServices, tasks: Path, answer: int
 ) -> None:
     signed_in.route("api", "POST", "/v2/rollouts/submit", json={"status": "queued"})
     signed_in.route("api", "GET", "/v2/trace/{id}", json={"status": "running"})
-    signed_in.route("api", "POST", "/v2/rollouts/cancel", json={"status": "accepted"})
+    signed_in.route("api", "POST", "/v2/rollouts/cancel", json={}, status=answer)
     process = hud.start("eval", "tasks.py", "pi", "--runtime", "hosted", "--group", "3", "--yes")
 
     deadline = time.monotonic() + 60

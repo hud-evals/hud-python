@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from hud.agents import RUNNABLE_AGENTS, AgentType
+from hud.environment.task import HudTask
 from hud.runtimes import DockerRuntime, HUDRuntime, ModalRuntime, SubprocessRuntime
 from hud.telemetry import trace_dir
 from hud.types.runtime import Runtime
@@ -25,7 +26,6 @@ from .taskset import Taskset
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
-    from hud.environment.task import HudTask
     from hud.types.runtime import Provider
     from hud.types.task import Task
 
@@ -136,7 +136,7 @@ def main() -> None:
     with contextlib.redirect_stdout(sys.stderr):
         try:
             try:
-                taskset = Taskset.from_file(source)
+                taskset = Taskset.from_file(source, HudTask)
             except (ImportError, RuntimeError) as exc:
                 parser.exit(1, f"{parser.prog}: error: {exc}\n")
             resolved = read_agent(options.agent, options.config, model=options.model)

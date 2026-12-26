@@ -9,6 +9,7 @@ from hud import Agent, Environment, HudTask, Task, Taskset
 from hud.runtimes import LocalRuntime
 from hud.types import ComposeProject, RuntimeConfig, Volume
 from tests.conftest import eventually
+from tests.fixtures.formats import Quiz
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -22,7 +23,6 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
 ) -> None:
     project = tmp_path / "repo" / "project"
     project.mkdir(parents=True)
-    (project / "compose.yaml").write_text("services:\n  main:\n    image: lab\n")
     rows = [
         HudTask(env="lab", id="add", args={"a": 2, "b": 3}),
         HudTask.model_validate(
@@ -56,15 +56,15 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
             env="compose",
             id="solve",
             runtime_config=RuntimeConfig(
-                compose=ComposeProject(document=project / "compose.yaml", service_access=True)
+                compose=ComposeProject(root=project, file="app/compose.yaml", service_access=True)
             ),
         ),
     ]
 
     written = Taskset("demo", rows).to_file(tmp_path / "repo" / "out" / f"tasks{suffix}")
-    loaded = Taskset.from_file(written)
+    loaded = Taskset.from_file(written, HudTask)
     (tmp_path / "repo").rename(tmp_path / "moved")
-    *_, moved = Taskset.from_file(tmp_path / "moved" / "out" / f"tasks{suffix}")
+    *_, moved = Taskset.from_file(tmp_path / "moved" / "out" / f"tasks{suffix}", HudTask)
 
     assert loaded.name == "tasks"
     assert [row.model_dump() for row in loaded] == [row.model_dump() for row in rows]
@@ -72,7 +72,16 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
     assert provided.with_overrides(loaded["one-plus-one"].runtime_config).volumes is None
     assert moved.runtime_config is not None
     assert moved.runtime_config.compose is not None
-    assert moved.runtime_config.compose.document == tmp_path / "moved" / "project" / "compose.yaml"
+    assert moved.runtime_config.compose.root == tmp_path / "moved" / "project"
+
+
+def test_a_data_file_holds_rows_of_the_class_it_is_given(tmp_path: Path) -> None:
+    rows = [Quiz(slug="capital", question="Capital of France?", expected="Paris")]
+    written = Taskset("quiz", rows).to_file(tmp_path / "quiz.json")
+
+    assert list(Taskset.from_file(written, Quiz)) == rows
+    with pytest.raises(ValueError, match=r"quiz\.json: .*HudTask"):
+        Taskset.from_file(written)
 
 
 SOURCE = """
@@ -97,7 +106,7 @@ def test_a_bad_row_is_reported_with_its_file_and_position(tmp_path: Path) -> Non
     source.write_text('{"env": "sums", "id": "add"}\n{"env": "sums"}\n')
 
     with pytest.raises(ValueError, match=r"tasks\.jsonl: task 2: 'id': Field required"):
-        Taskset.from_file(source)
+        Taskset.from_file(source, HudTask)
 
 
 def test_a_python_source_holds_what_its_tasks_variable_lists(tmp_path: Path) -> None:
@@ -107,6 +116,15 @@ def test_a_python_source_holds_what_its_tasks_variable_lists(tmp_path: Path) -> 
 
     assert loaded.name == "tasks"
     assert sorted(row.args["n"] for row in loaded if isinstance(row, HudTask)) == [2, 3]
+
+
+def test_a_python_source_with_rows_of_another_class_than_the_one_given_is_refused(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "tasks.py").write_text(SOURCE)
+
+    with pytest.raises(ValueError, match=r"tasks\.py: .*Quiz.*HudTask"):
+        Taskset.from_file(tmp_path / "tasks.py", Quiz)
 
 
 def test_a_directory_holds_the_tasks_of_every_source_in_it(tmp_path: Path) -> None:

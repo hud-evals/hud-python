@@ -4,19 +4,17 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     BaseModel,
-    ConfigDict,
     Field,
     JsonValue,
     SerializeAsAny,
     StringConstraints,
     field_validator,
-    model_serializer,
     model_validator,
 )
 
 from hud.capabilities.rfb import ScreenshotEncoding
 from hud.capabilities.ssh import ShellVariableName
-from hud.types.agent import AgentConfig
+from hud.types.agent import AgentConfig, SystemPrompt
 from hud.types.capability import Action
 from hud.types.content import ToolCall, ToolResult
 from hud.types.trace import Step
@@ -63,24 +61,6 @@ class ToolStep(Step):
     result: ToolResult | None = None
     actions: list[SerializeAsAny[Action]] | None = None
     raw: JsonValue = None
-
-
-class SystemPrompt(BaseModel):
-    """Text added to the agent's own system prompt, or used in its place with ``replace``."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    text: str = Field(min_length=1)
-    replace: bool = False
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_text(cls, value: object) -> object:
-        return {"text": value} if isinstance(value, str) else value
-
-    @model_serializer
-    def _as_written(self) -> str | dict[str, str | bool]:
-        return {"text": self.text, "replace": True} if self.replace else self.text
 
 
 class LLMConfig(AgentConfig, extra="forbid"):

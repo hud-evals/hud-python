@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .agent import AgentConfig
+from .agent import AgentConfig, SystemPrompt
 from .capability import Action, Capability
 from .content import (
     AudioContent,
@@ -61,6 +61,7 @@ __all__ = [
     "Solution",
     "Step",
     "SubScore",
+    "SystemPrompt",
     "SystemStep",
     "TaskCall",
     "TaskStep",

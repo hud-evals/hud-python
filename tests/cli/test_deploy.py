@@ -116,25 +116,53 @@ def test_a_redeploy_keeps_the_registrys_variables_unless_given_new_ones(
     ]
 
 
-def test_a_deployed_runtime_config_carries_its_compose_files_contents(
+def test_a_deployed_compose_project_is_uploaded_whole_and_named_by_its_file(
     builds: FakeServices, hud: Hud
 ) -> None:
-    project = {"document": "app/compose.yaml", "root": "."}
     write_files(
         hud.cwd,
         {
             "app/compose.yaml": "services:\n  main:\n    image: app:${TAG}\n",
             "app/.env": "TAG=2\n",
-            "runtime.json": json.dumps({"compose": project}),
+            "runtime.json": json.dumps({"compose": {"root": ".", "file": "app/compose.yaml"}}),
         },
     )
 
     result = hud("deploy", "--no-env", "--runtime-config", "runtime.json", "--yes", "--json")
 
     assert result.exit_code == 0, result
-    compose = triggered(builds)["runtime_config"]["compose"]
-    assert compose["document"]["services"]["main"]["image"] == "app:2"
-    assert compose["root"] == {"compose_path": "app/compose.yaml"}
+    sent = triggered(builds)["runtime_config"]["compose"]
+    assert sent == {"file": "app/compose.yaml", "service_access": False}
+    assert "app/compose.yaml" in uploaded(builds)
+
+
+@pytest.mark.parametrize(
+    ("root", "ignored", "reason"),
+    [
+        (".", "compose.yaml\n", "no Compose file 'compose.yaml'"),
+        ("other", "", "this deploy uploads"),
+    ],
+    ids=["ignored-by-the-upload", "outside-the-upload"],
+)
+def test_deploy_refuses_a_compose_project_its_upload_does_not_hold(
+    root: str, ignored: str, reason: str, builds: FakeServices, hud: Hud
+) -> None:
+    project = "services:\n  main:\n    image: app\n"
+    write_files(
+        hud.cwd,
+        {
+            "compose.yaml": project,
+            "other/compose.yaml": project,
+            ".dockerignore": ignored,
+            "runtime.json": json.dumps({"compose": {"root": root}}),
+        },
+    )
+
+    result = hud("deploy", "--no-env", "--runtime-config", "runtime.json", "--yes", "--json")
+
+    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
+    assert reason in result.json["message"]
+    assert builds.bodies("api", "POST", "/v2/builds/trigger") == []
 
 
 def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
