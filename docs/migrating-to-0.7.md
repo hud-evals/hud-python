@@ -22,6 +22,8 @@ trace = await hud.rollout(task, agent, runtime=LocalRuntime(env))
 | `taskset.run(agent)` | `taskset.run(agent, runtime=...)`; `runtime=` is required |
 | `Taskset.from_module(path)` | `Taskset.from_file(path)` |
 | A Python tasks file may keep its tasks in any variable | List them in `tasks`, a list or a `Taskset`; no other variable is read |
+| `Taskset.from_api(name)` | `hud sync tasks <name> --export tasks.json`, then `Taskset.from_file("tasks.json")`. The file does not hold the taskset's id; `Taskset(name, rows, taskset_id=...)` is how a local run still shows under its taskset on the platform |
+| `taskset.environment_names()` | Removed; read `env` from each task and its `verifier` |
 | `task.columns` | `task.metadata` |
 | `task.validation` | `task.solution`, a `Solution(actions=[...], answer=...)` |
 | Changing a task's fields after it is built | Tasks are frozen; use `task.model_copy(update={...})` |
@@ -180,6 +182,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `Tool` | `hud.types` | `hud.capabilities` |
 | `AgentType` | `hud.types` | `hud.agents` |
 | `Peer` | `hud.environment` | `hud.environment.egress` |
+| `taskset_id_for` | `hud.eval.taskset` | `hud.cli.tasksets` |
 | `DEFAULT_SYSTEM_MOUNTS`, `MountKind` | `hud.environment` | `hud.environment.workspace` |
 | `SyncPlan` | `hud`, `hud.eval`, `hud.eval.sync` | `hud.cli.tasksets` |
 | `HUDConsole` | `hud.utils.hud_console` | `hud.cli.hud_console`; flags go by name, `console.info("done", stderr=False)`, `select` takes a dictionary of labels to values, and `debug`, `logger=` and the shared `hud_console` are removed |

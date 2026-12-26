@@ -20,7 +20,7 @@ from hud.cli import (
 from hud.cli.deploy import RegistryEnvironment
 from hud.cli.hud_console import HUDConsole
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
-from hud.cli.tasksets import diff, find_taskset, upload_taskset
+from hud.cli.tasksets import diff, download_taskset, find_taskset, upload_taskset
 from hud.eval.taskset import Taskset, hud_rows
 from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import Page, PlatformClient
@@ -126,7 +126,7 @@ def sync_tasks_command(
         if link_target:
             raise ValueError("--link cannot be combined with --export")
         hud_console.progress_message("Fetching remote taskset...")
-        remote = Taskset.from_api(target_ref)
+        remote = download_taskset(platform, target_ref)
         if not remote:
             hud_console.warning("No tasks found in taskset")
         out = Path(export)
@@ -155,7 +155,8 @@ def sync_tasks_command(
 
     if link.registry_id is not None:
         linked_name = RegistryEnvironment.resolve(platform, str(link.registry_id)).name
-        mismatched = local_taskset.environment_names() - {linked_name}
+        named = {row.env for task in local_rows for row in (task, task.verifier) if row}
+        mismatched = named - {linked_name}
         if mismatched:
             hud_console.warning(
                 "Local task env names do not match the linked platform environment "
@@ -169,7 +170,7 @@ def sync_tasks_command(
         remote_taskset = (
             Taskset(record.name, [], taskset_id=str(record.id))
             if force
-            else Taskset.from_api(str(record.id))
+            else download_taskset(platform, str(record.id))
         )
     elif not _is_id(target_ref):
         hud_console.info(f"Taskset '{target_ref}' not found; it will be created")

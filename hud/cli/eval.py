@@ -16,6 +16,7 @@ from rich.table import Table
 from hud.agents import AgentType
 from hud.cli import CLI, CliError, Result, parse_key_value
 from hud.cli.hud_console import HUDConsole
+from hud.cli.tasksets import download_taskset
 from hud.eval.taskset import Taskset, hud_rows
 from hud.runtimes.docker import DockerRuntime
 from hud.runtimes.hosted import HostedRuntime
@@ -55,7 +56,7 @@ def _load(source: str, task_ids: list[str] | None, *, every: bool) -> Taskset:
         taskset = Taskset.from_file(source)
     else:
         hud_console.info(f"Loading platform taskset: {source}")
-        taskset = Taskset.from_api(source)
+        taskset = download_taskset(PlatformClient.from_settings(), source)
     if not taskset:
         raise ValueError(
             f"No runnable Tasks found in {source}. Define a `hud.Environment` with "

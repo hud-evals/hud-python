@@ -10,14 +10,13 @@ from typing_extensions import TypedDict
 
 from hud.cli import CliError
 from hud.eval.platform_row import PlatformRow
-from hud.eval.taskset import hud_rows, taskset_id_for
+from hud.eval.taskset import Taskset, hud_rows
 from hud.utils.exceptions import HudRequestError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from hud.environment.task import HudTask
-    from hud.eval.taskset import Taskset
     from hud.utils.platform import PlatformClient
 
 
@@ -111,6 +110,22 @@ def task_upload_payload(task: HudTask) -> dict[str, Any]:
     }
 
 
+def taskset_id_for(platform: PlatformClient, name_or_id: str) -> str | None:
+    """The id of the platform taskset with this id or name; None when no taskset has the name."""
+    try:
+        return str(uuid.UUID(name_or_id))
+    except ValueError:
+        pass
+    items = platform.get("/tasksets", params={"name": name_or_id, "limit": 2})["items"]
+    if len(items) > 1:
+        ids = " and ".join(item["id"] for item in items)
+        raise ValueError(
+            f"Taskset name {name_or_id!r} matches more than one taskset, including {ids}; "
+            "pass the taskset id instead."
+        )
+    return items[0]["id"] if items else None
+
+
 class TasksetRecord(BaseModel):
     """A taskset as ``GET /tasksets/{id}`` and ``POST /tasksets`` return it."""
 
@@ -130,3 +145,24 @@ def find_taskset(platform: PlatformClient, name_or_id: str) -> TasksetRecord | N
         if exc.status_code == 404:
             return None
         raise
+
+
+class TasksetExport(BaseModel):
+    """A taskset's rows as ``GET /tasksets/{id}/export`` returns them."""
+
+    name: str
+    tasks: list[PlatformRow]
+
+
+def download_taskset(platform: PlatformClient, name_or_id: str) -> Taskset:
+    """The platform taskset with this name or id, and every row of it."""
+    taskset_id = taskset_id_for(platform, name_or_id)
+    if taskset_id is None:
+        raise ValueError(f"taskset not found: {name_or_id}")
+    try:
+        export = platform.get(f"/tasksets/{taskset_id}/export", TasksetExport)
+    except HudRequestError as exc:
+        if exc.status_code == 404:
+            raise ValueError(f"taskset not found: {name_or_id}") from exc
+        raise
+    return Taskset(export.name, [row.task() for row in export.tasks], taskset_id=taskset_id)

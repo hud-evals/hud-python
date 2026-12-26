@@ -19,14 +19,11 @@ from hud.runtimes.compose import with_paths
 from hud.runtimes.hosted import HostedRuntime
 from hud.telemetry import flush
 from hud.types.task import Task
-from hud.utils.exceptions import HudRequestError
 from hud.utils.modules import load_modules
-from hud.utils.platform import PlatformClient
 from hud.utils.validation import validation_problems
 
 from .hosted import hosted_rollout
 from .job import Job, job_enter
-from .platform_row import PlatformRow
 from .run import configured, rollout, timed
 
 if TYPE_CHECKING:
@@ -37,22 +34,6 @@ if TYPE_CHECKING:
     from hud.types.trace import Trace
 
 logger = logging.getLogger("hud.eval.taskset")
-
-
-def taskset_id_for(platform: PlatformClient, name_or_id: str) -> str | None:
-    """The id of the platform taskset with this id or name; None when no taskset has the name."""
-    try:
-        return str(uuid.UUID(name_or_id))
-    except ValueError:
-        pass
-    items = platform.get("/tasksets", params={"name": name_or_id, "limit": 2})["items"]
-    if len(items) > 1:
-        ids = " and ".join(item["id"] for item in items)
-        raise ValueError(
-            f"Taskset name {name_or_id!r} matches more than one taskset, including {ids}; "
-            "pass the taskset id instead."
-        )
-    return items[0]["id"] if items else None
 
 
 def _with_task_paths(task: Task, convert: Callable[[Path], Path]) -> Task:
@@ -128,22 +109,6 @@ class Taskset:
             tasks.append(_with_task_paths(task, lambda path: (base / path).resolve()))
         return cls(source.stem, tasks)
 
-    @classmethod
-    def from_api(cls, name: str) -> Taskset:
-        """Load a platform taskset by name or id."""
-        platform = PlatformClient.from_settings()
-        taskset_id = taskset_id_for(platform, name)
-        if taskset_id is None:
-            raise ValueError(f"taskset not found: {name}")
-        try:
-            export = platform.get(f"/tasksets/{taskset_id}/export")
-        except HudRequestError as exc:
-            if exc.status_code == 404:
-                raise ValueError(f"taskset not found: {name}") from exc
-            raise
-        tasks = [PlatformRow.model_validate(row).task() for row in export["tasks"]]
-        return cls(export["name"], tasks, taskset_id=taskset_id)
-
     def to_file(self, path: str | Path) -> Path:
         target = Path(path)
         if target.suffix not in (".json", ".jsonl"):
@@ -187,12 +152,6 @@ class Taskset:
 
     def exclude(self, slugs: Iterable[str]) -> Taskset:
         return self.filter(self.tasks.keys() - set(slugs))
-
-    def environment_names(self) -> set[str]:
-        """The HUD environments this taskset's rows and verifiers come from."""
-        return {
-            row.env for task in self for row in (task, task.verifier) if isinstance(row, HudTask)
-        }
 
     async def run(
         self,
