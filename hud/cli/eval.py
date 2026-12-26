@@ -9,6 +9,7 @@ import typer
 
 from hud.agents import RUNNABLE_AGENTS
 from hud.cli import CLI, Result
+from hud.cli.hosted import hosted_rollout
 from hud.cli.hud_console import HUDConsole
 from hud.cli.tasksets import download_taskset, get_taskset
 from hud.environment.task import HudTask
@@ -20,8 +21,7 @@ from hud.eval.command import (
     show_logs,
     split_ids,
 )
-from hud.eval.taskset import Taskset
-from hud.runtimes.hosted import HostedRuntime
+from hud.eval.taskset import Taskset, run_job
 from hud.utils.gateway import list_gateway_models
 from hud.utils.platform import PlatformClient
 
@@ -153,11 +153,14 @@ def eval_command(
         agent, model = _pick_agent(model)
     chosen = load_agent(agent, config or [], model=model, gateway=gateway)
     CLI.confirm_or_abort(
-        f"Run {len(taskset)} task(s), {group_size} time(s) each, with {agent}?", yes=yes, default=True
+        f"Run {len(taskset)} task(s), {group_size} time(s) each, with {agent}?",
+        yes=yes,
+        default=True,
     )
-    evaluation = taskset.run(
+    evaluation = run_job(
+        taskset,
         chosen,
-        runtime=HostedRuntime(),
+        start=hosted_rollout,
         group=group_size,
         max_concurrent=max_concurrent,
         agent_timeout=agent_timeout,

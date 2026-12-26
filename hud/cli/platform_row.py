@@ -15,7 +15,7 @@ from hud.types.runtime import RuntimeConfig
 from hud.types.task import Solution
 from hud.utils.validation import validation_problems
 
-logger = logging.getLogger("hud.eval")
+logger = logging.getLogger("hud.cli.platform_row")
 
 _SOLUTION_ROOT = PurePosixPath("/solution")
 

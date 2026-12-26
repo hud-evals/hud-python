@@ -32,8 +32,8 @@ from hud.cli import (
     Result,
 )
 from hud.cli.hud_console import HUDConsole
+from hud.cli.platform_row import stored_config
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
-from hud.eval.platform_row import stored_config
 from hud.types.runtime import RuntimeConfig
 from hud.utils.arguments import key_values
 from hud.utils.exceptions import HudRequestError

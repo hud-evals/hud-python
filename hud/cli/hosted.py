@@ -8,22 +8,19 @@ from typing import TYPE_CHECKING, Any, NotRequired, cast, get_args
 
 from typing_extensions import TypedDict
 
-from hud.telemetry.context import parent_trace
+from hud.cli.platform_row import PlatformRow
 from hud.types.grade import Grade
 from hud.types.trace import SystemStep, Trace, TraceStatus
 from hud.utils.exceptions import HudError
 from hud.utils.platform import PlatformClient
 
-from .platform_row import PlatformRow
-from .run import configured
-
 if TYPE_CHECKING:
     from hud.environment.task import HudTask
-    from hud.runtimes.hosted import HostedRuntime
     from hud.types.agent import Agent
 
-logger = logging.getLogger("hud.eval")
+logger = logging.getLogger("hud.cli.hosted")
 
+_POLL_INTERVAL_SECONDS = 5.0
 _CANCEL_TIMEOUT_SECONDS = 5.0
 
 
@@ -34,35 +31,25 @@ class _TraceState(TypedDict):
     evaluation_result: NotRequired[dict[str, Any] | None]
 
 
-async def hosted_rollout(
-    runtime: HostedRuntime,
-    task: HudTask,
-    agent: Agent,
-    *,
-    job_id: str,
-    group_id: str | None = None,
-    rollout_timeout: float | None = None,
-) -> Trace:
+async def hosted_rollout(task: HudTask, agent: Agent, /, *, job_id: str, group_id: str) -> Trace:
     """Have the platform run ``task`` once with ``agent``; return the trace it ends with."""
     trace_id = uuid.uuid4()
-    trace = Trace(trace_id=trace_id.hex, job_id=job_id, group_id=group_id, slug=task.slug)
+    trace = Trace(
+        trace_id=trace_id.hex,
+        job_id=job_id,
+        group_id=group_id,
+        slug=task.slug,
+        agent=agent.dump(),
+    )
     platform = PlatformClient.from_settings()
     error: str | None = None
     try:
-        agent, task = configured(agent, task)
-        trace.agent = agent.dump()
-        async with asyncio.timeout(rollout_timeout):
-            await platform.apost("/rollouts/submit", json=_submission(task, trace))
-            state = await _final_state(platform, trace_id, runtime.poll_interval)
+        await platform.apost("/rollouts/submit", json=_submission(task, trace))
+        state = await _final_state(platform, trace_id)
         trace.grade = _grade(state)
     except asyncio.CancelledError:
         await _cancel(platform, trace_id)
         raise
-    except TimeoutError:
-        await _cancel(platform, trace_id)
-        error = f"hosted rollout {trace_id.hex} did not finish within {rollout_timeout:g}s"
-        logger.warning(error)
-        trace.status = "timeout"
     except (HudError, ValueError) as exc:
         logger.warning("hosted rollout failed: %s", exc)
         trace.status = "error"
@@ -78,13 +65,11 @@ async def hosted_rollout(
 
 
 def _submission(task: HudTask, trace: Trace) -> dict[str, Any]:
-    parent = parent_trace(cast("str", trace.trace_id))
     row = PlatformRow.of(task.model_copy(update={"solution": None}))
     submission = {
         "trace_id": str(uuid.UUID(trace.trace_id)),
         "job_id": str(uuid.UUID(trace.job_id)),
         "group_id": trace.group_id,
-        "parent_trace_id": str(parent) if parent is not None else None,
         "env": row.env,
         "task": row.id,
         "slug": row.slug,
@@ -97,17 +82,12 @@ def _submission(task: HudTask, trace: Trace) -> dict[str, Any]:
     return {key: value for key, value in submission.items() if value is not None}
 
 
-async def _final_state(
-    platform: PlatformClient, trace_id: uuid.UUID, poll_interval: float
-) -> _TraceState:
-    task = asyncio.current_task()
+async def _final_state(platform: PlatformClient, trace_id: uuid.UUID) -> _TraceState:
     while True:
-        if task is not None and task.cancelling():
-            raise asyncio.CancelledError
         state = await platform.aget(f"/trace/{trace_id}", _TraceState)
         if state["status"] in get_args(TraceStatus.__value__):
             return state
-        await asyncio.sleep(poll_interval)
+        await asyncio.sleep(_POLL_INTERVAL_SECONDS)
 
 
 def _grade(state: _TraceState) -> Grade | None:
