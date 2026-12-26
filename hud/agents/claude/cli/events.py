@@ -69,12 +69,16 @@ def agent_step(
         model=message["model"],
         finish_reason=None if stop_reason is None else _FINISH_REASONS[stop_reason],
         refusal=refusal,
-        usage=Usage(
-            prompt_tokens=usage["input_tokens"]
-            + (usage.get("cache_creation_input_tokens") or 0)
-            + (cache_read or 0),
-            completion_tokens=usage["output_tokens"],
-            cached_tokens=cache_read,
+        usage=(
+            None
+            if stop_reason is None
+            else Usage(
+                prompt_tokens=usage["input_tokens"]
+                + (usage.get("cache_creation_input_tokens") or 0)
+                + (cache_read or 0),
+                completion_tokens=usage["output_tokens"],
+                cached_tokens=cache_read,
+            )
         ),
         started_at=started_at,
         ended_at=ended_at,
@@ -85,7 +89,10 @@ class ClaudeEvents:
     def __init__(self, run: Run, *, started_at: AwareDatetime) -> None:
         self.run = run
         self.agent_started_at = started_at
-        self.pending_calls: dict[str, tuple[ToolCall, AwareDatetime]] = {}
+        self.response: dict[str, Any] = {}
+        self.held: list[tuple[dict[str, Any], AwareDatetime]] = []
+        self.called_at: dict[str, AwareDatetime] = {}
+        self.pending_calls: dict[str, ToolCall] = {}
         self.saw_result = False
         self.error: str | None = None
 
@@ -95,6 +102,39 @@ class ClaudeEvents:
             return
         message = json.loads(line)
         received_at = datetime.now(UTC)
+        if message.get("type") == "assistant":
+            for block in message["message"]["content"]:
+                if block["type"] == "tool_use":
+                    self.called_at[block["id"]] = received_at
+        match message:
+            case {"type": "stream_event", "event": {"type": "message_start", "message": response}}:
+                self.end_response()
+                self.response = response
+            case {"type": "stream_event", "event": {"type": "message_delta"} as event}:
+                self.response.update(event["delta"])
+                counts = {name: n for name, n in event["usage"].items() if n is not None}
+                self.response["usage"].update(counts)
+            case {"type": "stream_event", "event": {"type": "message_stop"}}:
+                self.end_response()
+            case {"type": "stream_event"}:
+                pass
+            case {"type": "assistant", "message": part} if part["id"] == self.response.get("id"):
+                self.response["content"].extend(part["content"])
+            case _ if self.response:
+                self.held.append((message, received_at))
+            case _:
+                self.record(message, received_at)
+
+    def end_response(self) -> None:
+        """Record the response being streamed as one step, then what arrived in the meantime."""
+        response, self.response = self.response, {}
+        held, self.held = self.held, []
+        if response.get("content"):
+            self.record({"type": "assistant", "message": response}, datetime.now(UTC))
+        for message, received_at in held:
+            self.record(message, received_at)
+
+    def record(self, message: dict[str, Any], received_at: AwareDatetime) -> None:
         match message.get("type"):
             case "system" if message.get("subtype") == "init":
                 self.agent_started_at = received_at
@@ -106,14 +146,14 @@ class ClaudeEvents:
                     self.run.trace.content = step.content
                 self.run.record(step)
                 for call in step.tool_calls:
-                    self.pending_calls[call.id] = (call, received_at)
+                    self.pending_calls[call.id] = call
             case "user":
                 saw_result = False
                 for block in message["message"]["content"]:
                     if block["type"] != "tool_result":
                         continue
                     call_id = block["tool_use_id"]
-                    call, started_at = self.pending_calls.pop(call_id)
+                    call = self.pending_calls.pop(call_id)
 
                     raw_result = block.get("content")
                     raw_items = raw_result if isinstance(raw_result, list) else [raw_result]
@@ -161,7 +201,7 @@ class ClaudeEvents:
                                 content=content,
                                 is_error=bool(block.get("is_error")),
                             ),
-                            started_at=started_at,
+                            started_at=self.called_at[call_id],
                             ended_at=received_at,
                         )
                     )

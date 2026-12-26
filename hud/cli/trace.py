@@ -103,7 +103,9 @@ def get_command(
             if event.get("text"):
                 hud_console.stdout.print(Text(str(event["text"])))
             for call in event.get("tool_calls") or []:
-                shown = ", ".join(f"{k}={v!r}" for k, v in (call.get("arguments") or {}).items())
+                shown = call.get("arguments") or {}
+                if not isinstance(shown, str):
+                    shown = ", ".join(f"{key}={value!r}" for key, value in shown.items())
                 hud_console.stdout.print(
                     Text.assemble("  ", ("→", "green"), " ", (call["name"], "bold"), f"({shown})")
                 )

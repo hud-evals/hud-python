@@ -84,6 +84,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 "--verbose",
                 "--input-format=stream-json",
                 "--output-format=stream-json",
+                "--include-partial-messages",
                 "--print",
                 "--thinking-display=summarized",
                 f"--permission-mode={self.config.permission_mode}",
@@ -117,4 +118,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                     mcp_config_path, json.dumps({"mcpServers": mcp_servers}, indent=2)
                 )
             events = ClaudeEvents(run, started_at=datetime.now(UTC))
-            yield CLILaunch(args, env, input_text, events.consume, events.finish)
+            try:
+                yield CLILaunch(args, env, input_text, events.consume, events.finish)
+            finally:
+                events.end_response()

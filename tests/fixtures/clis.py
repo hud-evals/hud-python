@@ -320,20 +320,40 @@ def jsonl(*events: dict[str, Any]) -> str:
     return "".join(json.dumps(event) + "\n" for event in events)
 
 
-def claude_assistant(*content: dict[str, Any], stop: str = "end_turn") -> dict[str, Any]:
-    return {
-        "type": "assistant",
-        "message": {
-            "id": "msg",
-            "type": "message",
-            "role": "assistant",
-            "model": "claude-test",
-            "content": list(content),
-            "stop_reason": stop,
-            "stop_sequence": None,
-            "usage": {"input_tokens": 3, "output_tokens": 2},
+def claude_response(
+    *blocks: dict[str, Any], stop: str = "end_turn", output: int = 2, response_id: str = "msg"
+) -> list[dict[str, Any]]:
+    message = {
+        "id": response_id,
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-test",
+        "content": [],
+        "stop_reason": None,
+        "stop_sequence": None,
+        "usage": {
+            "input_tokens": 100,
+            "cache_creation_input_tokens": 20,
+            "cache_read_input_tokens": 1000,
+            "output_tokens": 1,
         },
     }
+    ending = {
+        "type": "message_delta",
+        "delta": {"stop_reason": stop, "stop_sequence": None},
+        "usage": {"input_tokens": None, "output_tokens": output},
+    }
+    return [
+        {"type": "stream_event", "event": {"type": "message_start", "message": message}},
+        *({"type": "assistant", "message": {**message, "content": [block]}} for block in blocks),
+        {"type": "stream_event", "event": ending},
+        {"type": "stream_event", "event": {"type": "message_stop"}},
+    ]
+
+
+def claude_tool_result(call_id: str, text: str) -> dict[str, Any]:
+    result = {"type": "tool_result", "tool_use_id": call_id, "content": text}
+    return {"type": "user", "message": {"role": "user", "content": [result]}}
 
 
 def claude_result(text: str = "done", *, is_error: bool = False) -> dict[str, Any]:
@@ -400,7 +420,7 @@ PI_ABORTED = {"type": "agent_settled", "aborted": True}
 
 def answer(cli: str, text: str) -> str:
     if cli == "claude":
-        return jsonl(claude_assistant({"type": "text", "text": text}), claude_result(text))
+        return jsonl(*claude_response({"type": "text", "text": text}), claude_result(text))
     if cli == "pi":
         return jsonl(PI_STARTED, pi_assistant({"type": "text", "text": text}), PI_SETTLED)
     return jsonl(
