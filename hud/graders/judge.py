@@ -4,12 +4,18 @@ import asyncio
 import json
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+
+from hud.telemetry.context import get_trace_headers
 from hud.types.grade import SubScore
-from hud.utils.gateway import build_gateway_client
+from hud.utils.platform import PlatformClient
 
 from .base import Grader
+
+if TYPE_CHECKING:
+    import httpx2
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +42,26 @@ it conditionally ("if Y, then ...").
 
 Return ONLY raw JSON, no code fences, in exactly this form:
 {"criterion_status": "MET", "explanation": "Brief reason."}"""
+
+
+async def _inject_trace_id(request: httpx2.Request) -> None:
+    request.headers.update(get_trace_headers())
+
+
+GATEWAY_MAX_RETRIES = 6
+
+
+def build_gateway_client() -> AsyncOpenAI:
+    """An OpenAI SDK client pointed at the HUD gateway, with trace headers attached."""
+    platform = PlatformClient.from_settings()
+    return AsyncOpenAI(
+        api_key=platform.require_key(),
+        base_url=platform.gateway_url,
+        max_retries=GATEWAY_MAX_RETRIES,
+        http_client=DefaultAsyncHttpxClient(
+            event_hooks={"request": [_inject_trace_id]},
+        ),
+    )
 
 
 class LLMJudgeGrader(Grader):
