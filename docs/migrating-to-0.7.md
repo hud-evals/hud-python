@@ -55,7 +55,7 @@ a workspace needs an agent of your own.
 | A setting a built-in agent does not have is ignored | It is refused by name, in a task's `agent_config` too |
 | `system_prompt="..."` replaces Claude Code's own prompt | It is added to it; `SystemPrompt(text="...", replace=True)` replaces it |
 | `AgentType.config_cls` | `AgentType.cls.config_cls` |
-| `build_model_client`, `build_gateway_client(provider)` | `build_gateway_client()` |
+| `build_model_client`, `build_gateway_client(provider)` | `build_gateway_client()` from `hud.graders.judge` |
 | The `bedrock` extra, `GEMINI_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Removed with the agents that read them |
 
 ### Your own agent
