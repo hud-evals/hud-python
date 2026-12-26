@@ -10,11 +10,11 @@ import uuid
 from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Concatenate
+from typing import TYPE_CHECKING, Concatenate, Generic, cast
 
 from pydantic import ValidationError
+from typing_extensions import TypeVar
 
-from hud.environment.task import HudTask
 from hud.telemetry import flush
 from hud.types.task import Task
 from hud.utils.modules import load_modules
@@ -32,8 +32,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("hud.eval.taskset")
 
+TaskT = TypeVar("TaskT", bound=Task, default=Task)
+TaskT_co = TypeVar("TaskT_co", bound=Task, covariant=True, default=Task)
 
-def _with_task_paths(task: Task, convert: Callable[[Path], Path]) -> Task:
+
+def _with_task_paths(task: TaskT, convert: Callable[[Path], Path]) -> TaskT:
     changes: dict[str, RuntimeConfig | Task] = {}
     if task.runtime_config is not None:
         changes["runtime_config"] = task.runtime_config.with_paths(convert)
@@ -42,13 +45,13 @@ def _with_task_paths(task: Task, convert: Callable[[Path], Path]) -> Task:
     return task.model_copy(update=changes)
 
 
-class Taskset:
+class Taskset(Generic[TaskT_co]):
     """A named, ordered collection of tasks, keyed by slug."""
 
     def __init__(
         self,
         name: str | None = None,
-        tasks: Iterable[Task] = (),
+        tasks: Iterable[TaskT_co] = (),
         *,
         taskset_id: str | None = None,
     ) -> None:
@@ -61,32 +64,38 @@ class Taskset:
             raise ValueError(
                 f"duplicate task slugs: {'; '.join(duplicates)}. Give each row its own slug="
             )
-        self.tasks: dict[str, Task] = {task.slug: task for task in rows}
+        self.tasks: dict[str, TaskT_co] = {task.slug: task for task in rows}
 
     @classmethod
-    def from_file(cls, path: str | Path) -> Taskset:
-        """Load a taskset from Python source, a directory, or JSON/JSONL rows."""
+    def from_file(cls, path: str | Path, task_type: type[TaskT] | None = None) -> Taskset[TaskT]:
+        """Load rows of ``task_type`` from Python source, a directory, or a JSON or JSONL file."""
         source = Path(path)
         if source.suffix == ".py" or source.is_dir():
             source = source.resolve()
+            row_type = cast("type[TaskT]", task_type or Task)
             modules, skipped = load_modules(source)
-            found: dict[int, Task] = {}
+            found: dict[int, TaskT] = {}
             for module in modules:
                 listed = getattr(module, "tasks", None)
                 for task in listed if isinstance(listed, Iterable) else ():
-                    if not isinstance(task, Task):
+                    if not isinstance(task, row_type):
                         raise ValueError(
-                            f"{module.__file__}: `tasks` must list tasks; it has a "
-                            f"{type(task).__name__}"
+                            f"{module.__file__}: `tasks` must list {row_type.__name__} rows; it "
+                            f"has a {type(task).__name__}"
                         )
                     found[id(task)] = task
             if skipped and not found:
                 raise ValueError("; ".join([f"No tasks in {source}", *skipped]))
             if not found:
                 logger.warning("%s lists no tasks; a Python file lists them in `tasks`", source)
-            return cls(source.stem if source.is_file() else source.name, found.values())
+            return Taskset(source.stem if source.is_file() else source.name, found.values())
         if source.suffix not in (".json", ".jsonl"):
             raise ValueError(f"unsupported taskset source: {source}")
+        if task_type is None:
+            raise ValueError(
+                f"{source}: its rows do not name their class; pass it, such as "
+                "Taskset.from_file(path, HudTask)"
+            )
         text = source.read_text(encoding="utf-8")
         try:
             if source.suffix == ".jsonl":
@@ -97,14 +106,14 @@ class Taskset:
         except json.JSONDecodeError as exc:
             raise ValueError(f"{source}: {exc}") from exc
         base = source.parent.resolve()
-        tasks: list[Task] = []
+        tasks: list[TaskT] = []
         for number, entry in enumerate(entries, start=1):
             try:
-                task = HudTask.model_validate(entry)
+                task = task_type.model_validate(entry)
             except ValidationError as exc:
                 raise ValueError(f"{source}: task {number}: {validation_problems(exc)}") from exc
             tasks.append(_with_task_paths(task, lambda path: (base / path).resolve()))
-        return cls(source.stem, tasks)
+        return Taskset(source.stem, tasks)
 
     def to_file(self, path: str | Path) -> Path:
         target = Path(path)
@@ -130,16 +139,16 @@ class Taskset:
     def __len__(self) -> int:
         return len(self.tasks)
 
-    def __iter__(self) -> Iterator[Task]:
+    def __iter__(self) -> Iterator[TaskT_co]:
         return iter(self.tasks.values())
 
-    def __getitem__(self, slug: str) -> Task:
+    def __getitem__(self, slug: str) -> TaskT_co:
         return self.tasks[slug]
 
-    def items(self) -> Iterator[tuple[str, Task]]:
+    def items(self) -> Iterator[tuple[str, TaskT_co]]:
         return iter(self.tasks.items())
 
-    def filter(self, slugs: Iterable[str]) -> Taskset:
+    def filter(self, slugs: Iterable[str]) -> Taskset[TaskT_co]:
         selected = set(slugs)
         return Taskset(
             self.name,
@@ -147,7 +156,7 @@ class Taskset:
             taskset_id=self.taskset_id,
         )
 
-    def exclude(self, slugs: Iterable[str]) -> Taskset:
+    def exclude(self, slugs: Iterable[str]) -> Taskset[TaskT_co]:
         return self.filter(self.tasks.keys() - set(slugs))
 
     async def run(
@@ -179,10 +188,10 @@ class Taskset:
 
 
 async def run_job(
-    taskset: Taskset,
+    taskset: Taskset[TaskT],
     agent: Agent,
     *,
-    start: Callable[Concatenate[Task, Agent, ...], Awaitable[Trace]],
+    start: Callable[Concatenate[TaskT, Agent, ...], Awaitable[Trace]],
     group: int | None = None,
     max_concurrent: int | None = None,
     job: Job | None = None,
@@ -206,7 +215,7 @@ async def run_job(
     await job_enter(job_id, name=job.name, group=job.group, taskset_id=job.taskset_id)
     limit = asyncio.Semaphore(max_concurrent) if max_concurrent else contextlib.nullcontext()
 
-    async def run_one(agent: Agent, task: Task, *, group_id: str) -> Trace:
+    async def run_one(agent: Agent, task: TaskT, *, group_id: str) -> Trace:
         async with limit:
             return await start(task, agent, job_id=job_id, group_id=group_id)
 

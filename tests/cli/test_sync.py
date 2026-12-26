@@ -329,7 +329,7 @@ def test_an_exported_taskset_loads_as_the_tasks_the_platform_holds(
             ),
         ),
     ]
-    loaded = Taskset.from_file(hud.cwd / target)
+    loaded = Taskset.from_file(hud.cwd / target, HudTask)
     assert [row.model_dump(mode="json", exclude_none=True) for row in loaded] == [
         row.model_dump(mode="json", exclude_none=True) for row in rows
     ]

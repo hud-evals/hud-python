@@ -6,7 +6,6 @@ import logging
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from hud.agents import AgentType, resolve_agent
-from hud.environment.task import hud_rows
 from hud.utils.arguments import key_values
 from hud.utils.gateway import resolve_gateway_model
 
@@ -14,6 +13,8 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
 
     from pydantic import JsonValue
+
+    from hud.environment.task import HudTask
 
     from .job import Job
     from .taskset import Taskset
@@ -53,9 +54,11 @@ def read_agent(name: str, settings: Iterable[str], *, model: str | None) -> Reso
     return ResolvedAgent(agent_type, config)
 
 
-def select_tasks(taskset: Taskset, task_ids: Collection[str], *, every: bool) -> Taskset:
+def select_tasks(
+    taskset: Taskset[HudTask], task_ids: Collection[str], *, every: bool
+) -> Taskset[HudTask]:
     """The rows ``task_ids`` names by slug, id or index, else the first, or ``every`` one."""
-    rows = hud_rows(taskset)
+    rows = list(taskset)
     if not rows:
         raise ValueError(f"No tasks in {taskset.name}")
     if task_ids:
@@ -73,9 +76,11 @@ def select_tasks(taskset: Taskset, task_ids: Collection[str], *, every: bool) ->
     return taskset.filter(row.slug for row in rows)
 
 
-def report(job: Job, taskset: Taskset, *, source: str, elapsed: float) -> dict[str, JsonValue]:
+def report(
+    job: Job, taskset: Taskset[HudTask], *, source: str, elapsed: float
+) -> dict[str, JsonValue]:
     """The JSON document of a finished evaluation; its mean is null when no run was graded."""
-    task_ids = {row.slug: row.id for row in hud_rows(taskset)}
+    task_ids = {row.slug: row.id for row in taskset}
     return {
         "job_id": job.id,
         "source": source,

@@ -37,7 +37,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger("hud.eval.run")
 
 
-def timed(task: Task, agent_timeout: float | None, rollout_timeout: float | None) -> Task:
+def timed[TaskT: Task](
+    task: TaskT, agent_timeout: float | None, rollout_timeout: float | None
+) -> TaskT:
     """``task`` with ``agent_timeout`` when it has none; it must fit ``rollout_timeout``."""
     for name, value in (("agent_timeout", agent_timeout), ("rollout_timeout", rollout_timeout)):
         if value is not None and not 0 < value < math.inf:

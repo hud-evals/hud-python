@@ -14,7 +14,7 @@ from typing import Any
 import tinker
 from dotenv import load_dotenv
 from fireworks.training.sdk import FiretitanServiceClient
-from hud import Agent, Run, Taskset, Trace
+from hud import Agent, HudTask, Run, Taskset, Trace
 from hud.agents.types import AgentStep, Sample, Usage
 from hud.environment import load_environment
 from hud.runtimes import HUDRuntime, LocalRuntime
@@ -138,7 +138,7 @@ def resolve_rollout_source(
     """Resolve the bundled tasks or a tasks file, and the runtime they run on."""
     eval_count = 0 if args.calibrate else args.eval_tasks
     if args.tasks_file:
-        source = Taskset.from_file(args.tasks_file)
+        source = Taskset.from_file(args.tasks_file, HudTask)
         train, evaluation = split_taskset(
             source,
             train_count=args.tasks_per_step,

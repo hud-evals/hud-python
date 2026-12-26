@@ -18,7 +18,6 @@ from hud.utils.platform import PlatformClient
 if TYPE_CHECKING:
     from hud.environment.task import HudTask
     from hud.types.agent import Agent
-    from hud.types.task import Task
 
 logger = logging.getLogger("hud.cli.hosted")
 
@@ -33,7 +32,7 @@ class _TraceState(TypedDict):
     evaluation_result: NotRequired[dict[str, Any] | None]
 
 
-async def hosted_rollout(task: Task, agent: Agent, *, job_id: str, group_id: str) -> Trace:
+async def hosted_rollout(task: HudTask, agent: Agent, *, job_id: str, group_id: str) -> Trace:
     """Have the platform run ``task`` once with ``agent``; return the trace it ends with."""
     trace_id = uuid.uuid4()
     trace = Trace(trace_id=trace_id.hex, job_id=job_id, group_id=group_id, slug=task.slug)
@@ -60,8 +59,8 @@ async def hosted_rollout(task: Task, agent: Agent, *, job_id: str, group_id: str
     return trace
 
 
-def _submission(task: Task, agent: Agent, trace: Trace) -> dict[str, Any]:
-    row = PlatformRow.of(cast("HudTask", task.model_copy(update={"solution": None})))
+def _submission(task: HudTask, agent: Agent, trace: Trace) -> dict[str, Any]:
+    row = PlatformRow.of(task.model_copy(update={"solution": None}))
     submission = {
         "trace_id": str(uuid.UUID(trace.trace_id)),
         "job_id": str(uuid.UUID(trace.job_id)),

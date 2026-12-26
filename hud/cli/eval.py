@@ -16,7 +16,7 @@ from hud.cli import CLI, CliError, Result
 from hud.cli.hosted import hosted_rollout
 from hud.cli.hud_console import HUDConsole
 from hud.cli.tasksets import download_taskset
-from hud.environment.task import hud_rows
+from hud.environment.task import HudTask
 from hud.eval.command import read_agent, report, select_tasks
 from hud.eval.taskset import Taskset, run_job
 from hud.utils.gateway import list_gateway_models
@@ -172,16 +172,15 @@ def eval_command(
     selected = [item.strip() for item in (task_ids or "").split(",") if item.strip()] or None
     if from_file:
         hud_console.info(f"Loading tasks file: {source}")
-        taskset = Taskset.from_file(source)
+        taskset = Taskset.from_file(source, HudTask)
     else:
         hud_console.info(f"Loading platform taskset: {source}")
         taskset = download_taskset(PlatformClient.from_settings(), source)
     taskset = select_tasks(taskset, selected or (), every=all)
-    rows = hud_rows(taskset)
-    hud_console.info(f"Loaded {len(rows)} task(s)")
+    hud_console.info(f"Loaded {len(taskset)} task(s)")
 
     if dry_run:
-        for row in rows:
+        for row in taskset:
             args = f" {json.dumps(row.args)}" if row.args else ""
             typer.echo(f"{row.slug}\t{row.id}{args}")
         hud_console.info("--dry-run: no evaluation started")
@@ -189,7 +188,7 @@ def eval_command(
             "dry_run": True,
             "action": "eval",
             "source": source,
-            "tasks": [{"slug": row.slug, "id": row.id, "args": row.args} for row in rows],
+            "tasks": [{"slug": row.slug, "id": row.id, "args": row.args} for row in taskset],
             "agent": resolved.type if resolved else None,
             "model": resolved.config.get("model") if resolved else model,
             "runtime": "hosted",
@@ -228,7 +227,7 @@ def eval_command(
     if verbose:
         logging.basicConfig(format="%(asctime)s - %(name)s - %(message)s")
         logging.getLogger("hud").setLevel(logging.DEBUG)
-    if len(rows) > 1 or group_size > 1:
+    if len(taskset) > 1 or group_size > 1:
         hud_console.info(
             f"Running evaluation (max_concurrent: {max_concurrent}, group_size: {group_size})"
         )

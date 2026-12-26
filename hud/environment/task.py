@@ -11,7 +11,7 @@ from hud.types.task import Task
 from .client import HudClient, connect
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Sequence
     from contextlib import AbstractAsyncContextManager
 
     from hud.types.grade import Grade
@@ -75,17 +75,3 @@ class HudTask(Task, frozen=True):
                 f"{self.env!r}: give it a runtime_config so it gets a runtime of its own"
             )
         return self
-
-
-def hud_rows(tasks: Iterable[Task]) -> list[HudTask]:
-    """``tasks``, all of them rows of HUD environments, which the platform takes."""
-    rows: list[HudTask] = []
-    for task in tasks:
-        if not isinstance(task, HudTask):
-            raise ValueError(
-                f"task {task.slug!r} is a {type(task).__name__}, not a HUD environment row; the "
-                "CLI and the platform take HUD rows, so run it from Python with hud.rollout or "
-                "Taskset.run"
-            )
-        rows.append(task)
-    return rows
