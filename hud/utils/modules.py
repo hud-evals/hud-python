@@ -4,6 +4,8 @@ import contextlib
 import importlib.util
 import logging
 import sys
+import sysconfig
+import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -60,6 +62,21 @@ def _check_siblings(file: Path, import_root: Path) -> None:
             )
 
 
+def located_error(exc: Exception, *, source: str | Path, root: Path) -> Exception:
+    """The error to raise for ``exc`` from user code: it names the line under ``root`` at fault."""
+    stdlib = sysconfig.get_path("stdlib")
+    frames = [
+        frame
+        for frame in traceback.extract_tb(exc.__traceback__)[1:]
+        if (path := Path(frame.filename)).is_relative_to(root)
+        and {"site-packages", "dist-packages"}.isdisjoint(path.parts)
+        and not path.is_relative_to(stdlib)
+    ]
+    where = f"{frames[-1].filename}, line {frames[-1].lineno}" if frames else source
+    error = ImportError if isinstance(exc, ImportError) else RuntimeError
+    return error(f"{where}: {type(exc).__name__}: {exc}")
+
+
 def load_module(path: str | Path) -> ModuleType:
     """Import a Python file as a throwaway module and return it."""
     file = Path(path).resolve()
@@ -93,6 +110,8 @@ def load_module(path: str | Path) -> ModuleType:
                 sys.modules.pop(mod_name, None)
             else:
                 sys.modules[mod_name] = previous
+    except Exception as exc:
+        raise located_error(exc, source=file, root=import_root) from exc
     finally:
         with contextlib.suppress(ValueError):
             sys.path.remove(parent)

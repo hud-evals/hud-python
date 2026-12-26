@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from hud.types.capability import Capability
-from hud.utils.modules import load_modules
+from hud.utils.modules import load_modules, located_error
 
 from .file_tracker import OBSERVATION
 from .server import bind
@@ -290,8 +290,11 @@ def load_environment(target: str | Path, *, args: dict[str, Any] | None = None) 
 
     if path.suffix == ".py" or is_path:
         raise FileNotFoundError(f"no environment source at {source}")
-    obj = getattr(importlib.import_module(source), name or "env")
-    env = obj if isinstance(obj, Environment) or not callable(obj) else obj(**args or {})
+    try:
+        obj = getattr(importlib.import_module(source), name or "env")
+        env = obj if isinstance(obj, Environment) or not callable(obj) else obj(**args or {})
+    except Exception as exc:
+        raise located_error(exc, source=target, root=Path.cwd()) from exc
     if not isinstance(env, Environment):
         raise ValueError(f"{source}:{name or 'env'} resolved to {env!r}, not an Environment")
     return env

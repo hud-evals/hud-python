@@ -522,3 +522,34 @@ def test_eval_that_needs_the_platform_stops_before_running_when_signed_out(
 
     assert result.exit_code != 0, result
     assert result.json["error"] == "permission_denied", result
+
+
+HOSTED_EVAL = ["eval", "tasks.py", "noop", "--runtime", "hosted", "--dry-run"]
+
+
+@pytest.mark.parametrize(
+    ("files", "argv", "raised_at"),
+    [
+        ({"tasks.py": "tasks = []\nlimit = int('ten')\n"}, HOSTED_EVAL, "tasks.py, line 2"),
+        (
+            {"tasks.py": "from env import limits\n", "env.py": "\n\nlimits = {}['max']\n"},
+            HOSTED_EVAL,
+            "env.py, line 3",
+        ),
+        (
+            {"pkg/fac.py": "def make_env():\n    return {}['max']\n"},
+            ["serve", "pkg.fac:make_env"],
+            "fac.py, line 2",
+        ),
+    ],
+    ids=["in-the-tasks-file", "in-a-module-it-imports", "in-an-environment-factory"],
+)
+def test_an_error_in_your_file_names_the_file_and_line_that_raised_it(
+    hud: Hud, files: dict[str, str], argv: list[str], raised_at: str
+) -> None:
+    write_files(hud.cwd, files)
+
+    result = hud(*argv)
+
+    assert result.exit_code == 1, result
+    assert raised_at in result.stderr
