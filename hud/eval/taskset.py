@@ -16,7 +16,7 @@ from hud.runtime.hosted import HostedRuntime
 from hud.runtime.hud import HUDRuntime
 from hud.runtime.local import LocalRuntime
 from hud.telemetry.exporter import flush
-from hud.utils.deprecation import warn_deprecated
+from hud.utils.deprecation import warn_deprecated, warn_outside_hud
 from hud.utils.exceptions import HudRequestError
 from hud.utils.modules import iter_modules
 from hud.utils.platform import PlatformClient
@@ -109,6 +109,11 @@ class Taskset:
     @classmethod
     def from_api(cls, name: str) -> Taskset:
         """Load a platform taskset by name or id."""
+        warn_outside_hud(
+            "`Taskset.from_api`",
+            "export the taskset with `hud sync tasks <name> --export tasks.json` and load that "
+            "file with `Taskset.from_file`",
+        )
         platform = PlatformClient.from_settings()
         taskset_id = taskset_id_for(platform, name)
         if taskset_id is None:

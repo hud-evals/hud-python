@@ -14,6 +14,7 @@ from hud import Environment, Task, Taskset
 from hud.agents.base import Agent
 from hud.agents.types import AgentConfig
 from hud.runtime import ComposeProject, LocalRuntime, RuntimeConfig
+from hud.utils.exceptions import HudDeprecationWarning
 from tests.conftest import eventually
 
 if TYPE_CHECKING:
@@ -141,7 +142,8 @@ def test_a_platform_taskset_loads_by_name_or_id(
         },
     )
 
-    loaded = Taskset.from_api(reference)
+    with pytest.warns(HudDeprecationWarning, match=r"hud sync tasks <name> --export tasks\.json"):
+        loaded = Taskset.from_api(reference)
 
     assert (loaded.name, loaded.taskset_id) == ("SheetBench-50", taskset_id)
     looked_up = [r.query.get("name") for r in services.requests("api", "GET", "/v2/tasksets")]

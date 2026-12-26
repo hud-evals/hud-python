@@ -134,7 +134,8 @@ ts = Taskset.from_file("tasks.py")
 # from a data file (.json / .jsonl) - portable rows, no source needed
 ts = Taskset.from_file("tasks.jsonl")
 
-# from the platform - by taskset name or id (uses HUD_API_KEY)
+# from the platform - by taskset name or id (uses HUD_API_KEY). Deprecated, and hud v0.7.0
+# removes it: export with `hud sync tasks SheetBench-50 --export tasks.json`, then from_file
 ts = Taskset.from_api("SheetBench-50")
 ```
 

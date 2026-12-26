@@ -165,6 +165,7 @@ Once `hud eval env.py model` passes locally, two commands push it to the platfor
 ```bash
 hud deploy . --yes                     # package and deploy the environment (gives it a platform id)
 hud sync tasks my-taskset env.py --yes # upload tasks from env.py to the "my-taskset" taskset (name first, source second)
+hud sync tasks my-taskset --export tasks.json # write the taskset's rows to a file a script can load
 ```
 
 Then run at scale across models with `group=` for reward spread:
@@ -172,10 +173,11 @@ Then run at scale across models with `group=` for reward spread:
 ```python
 from hud import Taskset
 from hud.agents import create_agent
+from hud.runtime import HUDRuntime
 
-taskset = Taskset.from_api("my-taskset")
+taskset = Taskset.from_file("tasks.json")
 for model in ["claude-opus-4-8", "claude-sonnet-4-6", "gpt-5.4"]:
-    job = await taskset.run(create_agent(model), group=8)
+    job = await taskset.run(create_agent(model), runtime=HUDRuntime(), group=8)
     print(f"{model}: {job.reward:.2f}")
 ```
 
