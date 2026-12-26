@@ -207,7 +207,7 @@ class AdaptFailure(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class AdaptResult:
-    taskset: Taskset
+    taskset: Taskset[HudTask]
     failures: tuple[AdaptFailure, ...]
 
 

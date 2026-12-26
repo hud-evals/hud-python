@@ -43,7 +43,7 @@ class SyncPlan:
         return [*self.to_create, *self.to_update]
 
 
-def diff(local: Sequence[HudTask], remote: TasksetExport) -> SyncPlan:
+def diff(local: Taskset[HudTask], remote: TasksetExport) -> SyncPlan:
     """Classify local tasks against a remote taskset: matched by slug, compared by content."""
     remote_by_slug = {row.slug: row for row in remote.tasks}
     to_create: list[HudTask] = []
@@ -161,7 +161,7 @@ def export_taskset(platform: PlatformClient, taskset_id: uuid.UUID) -> TasksetEx
     return platform.get(f"/tasksets/{taskset_id}/export", TasksetExport)
 
 
-def download_taskset(platform: PlatformClient, taskset_id: uuid.UUID) -> Taskset:
+def download_taskset(platform: PlatformClient, taskset_id: uuid.UUID) -> Taskset[HudTask]:
     """The platform taskset with this id, and every row of it."""
     export = export_taskset(platform, taskset_id)
     return Taskset(export.name, [row.task() for row in export.tasks], taskset_id=str(taskset_id))

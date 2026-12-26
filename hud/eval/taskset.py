@@ -10,9 +10,10 @@ import uuid
 from collections import Counter
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Generic, overload
 
 from pydantic import ValidationError
+from typing_extensions import TypeVar
 
 from hud.environment.task import HudTask
 from hud.runtimes.hosted import HostedRuntime
@@ -34,8 +35,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("hud.eval.taskset")
 
+TaskT_co = TypeVar("TaskT_co", bound=Task, covariant=True, default=Task)
 
-def _with_task_paths(task: Task, convert: Callable[[Path], Path]) -> Task:
+
+def _with_task_paths[TaskT: Task](task: TaskT, convert: Callable[[Path], Path]) -> TaskT:
     changes: dict[str, RuntimeConfig | Task] = {}
     if task.runtime_config is not None:
         changes["runtime_config"] = task.runtime_config.with_paths(convert)
@@ -44,13 +47,13 @@ def _with_task_paths(task: Task, convert: Callable[[Path], Path]) -> Task:
     return task.model_copy(update=changes)
 
 
-class Taskset:
+class Taskset(Generic[TaskT_co]):
     """A named, ordered collection of tasks, keyed by slug."""
 
     def __init__(
         self,
         name: str | None = None,
-        tasks: Iterable[Task] = (),
+        tasks: Iterable[TaskT_co] = (),
         *,
         taskset_id: str | None = None,
     ) -> None:
@@ -64,10 +67,18 @@ class Taskset:
                 f"taskset {self.name!r} has duplicate task slugs: {'; '.join(duplicates)}. "
                 "Give each row its own slug="
             )
-        self.tasks: dict[str, Task] = {task.slug: task for task in rows}
+        self.tasks: dict[str, TaskT_co] = {task.slug: task for task in rows}
+
+    @overload
+    @classmethod
+    def from_file(cls, path: str | Path) -> Taskset: ...
+
+    @overload
+    @classmethod
+    def from_file[TaskT: Task](cls, path: str | Path, task_type: type[TaskT]) -> Taskset[TaskT]: ...
 
     @classmethod
-    def from_file(cls, path: str | Path) -> Taskset:
+    def from_file(cls, path: str | Path, task_type: type[Task] = Task) -> Taskset:
         """The rows of a JSON or JSONL file, or the ``tasks`` of a Python file or a directory's."""
         source = Path(path)
         if source.suffix == ".py" or source.is_dir():
@@ -77,22 +88,31 @@ class Taskset:
                 tasks = getattr(module, "tasks", None)
                 if tasks is None or isinstance(tasks, ModuleType):
                     continue
-                if not isinstance(tasks, Taskset | list) or not all(
-                    isinstance(task, Task) for task in tasks
-                ):
+                if not isinstance(tasks, Taskset | list):
                     raise ValueError(
                         f"{module.__file__}: `tasks` is not a list of tasks or a Taskset"
                     )
+                for task in tasks:
+                    if not isinstance(task, task_type):
+                        raise ValueError(
+                            f"{module.__file__}: `tasks` must list {task_type.__name__} rows; it "
+                            f"has a {type(task).__name__}"
+                        )
+                    found[id(task)] = task
                 if isinstance(tasks, Taskset) and source.is_file():
                     return tasks
-                found.update((id(task), task) for task in tasks)
             if not found:
                 raise ValueError(
                     f"{source}: no tasks; list them in a variable `tasks`, a list or a Taskset"
                 )
-            return cls(source.stem if source.is_file() else source.name, found.values())
+            return Taskset(source.stem if source.is_file() else source.name, found.values())
         if source.suffix not in (".json", ".jsonl"):
             raise ValueError(f"unsupported taskset source: {source}")
+        if task_type is Task:
+            raise ValueError(
+                f"{source}: its rows do not name their class; pass it, such as "
+                "Taskset.from_file(path, HudTask)"
+            )
         text = source.read_text(encoding="utf-8")
         try:
             if source.suffix == ".jsonl":
@@ -106,11 +126,11 @@ class Taskset:
         rows: list[Task] = []
         for number, entry in enumerate(entries, start=1):
             try:
-                task = HudTask.model_validate(entry)
+                task = task_type.model_validate(entry)
             except ValidationError as exc:
                 raise ValueError(f"{source}: task {number}: {validation_problems(exc)}") from exc
             rows.append(_with_task_paths(task, lambda path: (base / path).resolve()))
-        return cls(source.stem, rows)
+        return Taskset(source.stem, rows)
 
     def to_file(self, path: str | Path) -> Path:
         target = Path(path)
@@ -136,16 +156,16 @@ class Taskset:
     def __len__(self) -> int:
         return len(self.tasks)
 
-    def __iter__(self) -> Iterator[Task]:
+    def __iter__(self) -> Iterator[TaskT_co]:
         return iter(self.tasks.values())
 
-    def __getitem__(self, slug: str) -> Task:
+    def __getitem__(self, slug: str) -> TaskT_co:
         return self.tasks[slug]
 
-    def items(self) -> Iterator[tuple[str, Task]]:
+    def items(self) -> Iterator[tuple[str, TaskT_co]]:
         return iter(self.tasks.items())
 
-    def filter(self, slugs: Iterable[str]) -> Taskset:
+    def filter(self, slugs: Iterable[str]) -> Taskset[TaskT_co]:
         selected = set(slugs)
         return Taskset(
             self.name,
@@ -153,7 +173,7 @@ class Taskset:
             taskset_id=self.taskset_id,
         )
 
-    def exclude(self, slugs: Iterable[str]) -> Taskset:
+    def exclude(self, slugs: Iterable[str]) -> Taskset[TaskT_co]:
         return self.filter(self.tasks.keys() - set(slugs))
 
     async def run(

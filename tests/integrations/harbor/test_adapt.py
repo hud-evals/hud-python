@@ -7,12 +7,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import HudTask
 from hud.integrations import harbor
 from tests.integrations.harbor.cases import assemble_case, read_expected
 
 if TYPE_CHECKING:
-    from hud import Task
+    from hud import HudTask
     from hud.types import RuntimeConfig
     from tests.conftest import HudEnv
 
@@ -43,8 +42,7 @@ def file_tree(root: Path) -> dict[str, bytes | str]:
     }
 
 
-def observed(row: Task) -> dict[str, Any]:
-    assert isinstance(row, HudTask)
+def observed(row: HudTask) -> dict[str, Any]:
     config = row.runtime_config
     assert config is not None and config.compose is not None
     root = config.compose.root
@@ -149,7 +147,6 @@ def test_adapting_a_dataset_writes_the_projects_and_findings_its_case_expects(
     if "projects" in spec:
         groups: dict[str, list[str]] = {}
         for slug, row in sorted(rows.items()):
-            assert isinstance(row, HudTask)
             groups.setdefault(row.env, []).append(slug)
         assert sorted(groups.values()) == sorted(spec["projects"])
     for slug, fields in spec.get("task", {}).items():

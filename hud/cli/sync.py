@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import Annotated, Any
 
 import typer
 
@@ -27,12 +27,10 @@ from hud.cli.tasksets import (
     get_taskset,
     upload_taskset,
 )
-from hud.eval.taskset import Taskset, hud_rows
+from hud.environment.task import HudTask
+from hud.eval.taskset import Taskset
 from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import PlatformClient
-
-if TYPE_CHECKING:
-    from hud.environment.task import HudTask
 
 sync_app = CLI(
     name="sync",
@@ -137,7 +135,7 @@ def sync_tasks_command(
             hud_console.warning("No tasks found in taskset")
         out = Path(export)
         if out.suffix.lower() == ".csv":
-            _write_csv(hud_rows(remote), out)
+            _write_csv(remote, out)
         else:
             remote.to_file(out)
         hud_console.success(f"Exported {len(remote)} tasks to {out}")
@@ -149,7 +147,7 @@ def sync_tasks_command(
         }
 
     hud_console.progress_message(f"Collecting tasks from {source}...")
-    local_taskset = Taskset.from_file(source)
+    local_taskset = Taskset.from_file(source, HudTask)
     if not local_taskset:
         raise ValueError(f"No Task objects found in: {source}")
     hud_console.success(f"Found {len(local_taskset)} task(s)")
@@ -157,7 +155,6 @@ def sync_tasks_command(
         local_taskset = local_taskset.filter([task_filter])
         if not local_taskset:
             raise ValueError(f"No task found with slug '{task_filter}'")
-    local_rows = hud_rows(local_taskset)
 
     if link.registry_id is not None:
         try:
@@ -170,7 +167,7 @@ def sync_tasks_command(
                 f"Environment {link.registry_id} is inaccessible or deleted.",
                 suggestion="Run 'hud deploy' to link this directory to the environment it deploys.",
             ) from exc
-        named = {row.env for task in local_rows for row in (task, task.verifier) if row}
+        named = {row.env for task in local_taskset for row in (task, task.verifier) if row}
         mismatched = named - {linked_name}
         if mismatched:
             hud_console.warning(
@@ -188,7 +185,7 @@ def sync_tasks_command(
         remote = TasksetExport(name=record.name, tasks=[])
     else:
         remote = export_taskset(platform, record.id)
-    plan = diff(local_rows, remote)
+    plan = diff(local_taskset, remote)
 
     plan_payload = {
         "taskset": plan.taskset_name,
@@ -249,7 +246,7 @@ def sync_tasks_command(
     }
 
 
-def _write_csv(rows: list[HudTask], path: Path) -> None:
+def _write_csv(rows: Taskset[HudTask], path: Path) -> None:
     arg_keys = sorted({key for row in rows for key in row.args})
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
