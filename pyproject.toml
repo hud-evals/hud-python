@@ -170,20 +170,12 @@ runtime-evaluated-decorators = ["pydantic.dataclasses.dataclass"]
 root_package = "hud"
 
 [[tool.importlinter.contracts]]
-id = "run"
-name = "hud.eval.run imports no provider, task format or agent"
-type = "forbidden"
-source_modules = ["hud.eval.run"]
-forbidden_modules = ["hud.agents", "hud.environment", "hud.integrations", "hud.runtimes"]
-
-[[tool.importlinter.contracts]]
 id = "cli"
 name = "hud.cli imports no local run, agent or runtime, but a trace's steps"
 type = "forbidden"
 source_modules = ["hud.cli", "hud.cli.*"]
 forbidden_modules = [
     "hud.agents.**",
-    "hud.eval.__main__",
     "hud.eval.run",
     "hud.runtimes",
     "hud.runtimes.**",
@@ -194,15 +186,34 @@ allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 id = "layers"
-name = "Only hud.__main__ imports hud.cli, and hud.types imports nothing else in hud"
+name = "Each layer of hud imports only the layers below it"
 type = "layers"
 containers = ["hud"]
 layers = [
     "__main__",
-    "cli",
-    "agents : capabilities : environment : eval : graders : integrations : runtimes : settings : telemetry : utils : version",
-    "types",
+    "cli | eval.__main__",
+    "eval.command",
+    "integrations",
+    "environment",
+    "agents | runtimes",
+    "capabilities | graders",
+    "eval.taskset",
+    "eval.run",
+    "eval.job",
+    "telemetry",
+    "utils",
+    "settings",
+    "types | version",
 ]
+exhaustive = true
+exhaustive_ignores = ["eval"]
+
+[[tool.importlinter.contracts]]
+id = "eval"
+name = "Each module of hud.eval has a place in the layers"
+type = "layers"
+containers = ["hud.eval"]
+layers = ["__main__ : command : taskset : run : job"]
 exhaustive = true
 
 [tool.ty.src]
