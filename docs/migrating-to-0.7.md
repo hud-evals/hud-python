@@ -113,6 +113,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `Job.reward` is 0.0 when nothing was graded | `ValueError` |
 | `hud eval --json` reports 0.0 for `reward` and `mean_reward` when nothing was graded | `null` |
 | `trace.stop_reason == "timeout"` | `trace.status == "timeout"` |
+| A local run reports its agent's model | It reports all of the agent's settings, custom agents' included, and keeps them in `trace.agent`. They are stored as written, and anyone who can open the trace can read them. A secret the agent's shell needs goes in `env.workspace(env=...)`; one a custom agent takes is typed `pydantic.SecretStr`, which is hidden |
 | `trace.is_truncated`, `AgentStep.stop_reason` | The step's `finish_reason`: `stop`, `length`, `tool_calls`, `refusal` or `error`, for every agent |
 | `len(trace)` | `len(trace.steps)` |
 | `trace.record(step)`, `Step.emit`, `hud.instrument`, `hud.telemetry.instrument` | `run.record(step)` |

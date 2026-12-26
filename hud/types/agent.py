@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -60,6 +61,7 @@ ConfigT_co = TypeVar("ConfigT_co", bound=AgentConfig, covariant=True, default=Ag
 
 
 class Agent(ABC, Generic[ConfigT_co]):
+    name: ClassVar[str | None] = None
     config_cls: ClassVar[type[AgentConfig]] = AgentConfig
     config: ConfigT_co
 
@@ -77,7 +79,7 @@ class Agent(ABC, Generic[ConfigT_co]):
     async def __call__(self, run: Run, *args: Any, **kwargs: Any) -> None: ...
 
     def dump(self) -> dict[str, JsonValue]:
-        return self.config.model_dump(mode="json")
+        return json.loads(self.config.model_dump_json())
 
     @classmethod
     def load(cls, data: dict[str, JsonValue]) -> Self:

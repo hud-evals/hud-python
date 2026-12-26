@@ -154,6 +154,7 @@ class PiEvents:
 class PiAgent(CLIAgent[PiConfig]):
     """Runs ``pi --mode json`` in the environment's workspace over SSH."""
 
+    name = "pi"
     provider = "openai"
     executable = "pi"
     managed_paths: ClassVar[dict[str, str]] = {"linux-x64": "/usr/local/lib/agents/pi/pi"}

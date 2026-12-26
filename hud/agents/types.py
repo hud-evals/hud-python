@@ -83,6 +83,10 @@ class SystemPrompt(BaseModel):
         return {"text": self.text, "replace": True} if self.replace else self.text
 
 
+class NoSettings(AgentConfig, extra="ignore"):
+    """The config of an agent that reads no settings, so a task's are dropped."""
+
+
 class LLMConfig(AgentConfig, extra="forbid"):
     """The settings every agent that calls a language model has."""
 

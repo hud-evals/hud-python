@@ -23,6 +23,7 @@ _MCP_SERVER_TYPES = {"streamable-http": "http", "sse": "sse"}
 
 
 class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
+    name = "claude_cli"
     provider = "anthropic"
     executable = "claude"
     managed_paths: ClassVar[dict[str, str]] = {

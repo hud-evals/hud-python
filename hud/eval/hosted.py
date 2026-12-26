@@ -11,7 +11,7 @@ from typing_extensions import TypedDict
 from hud.agents import AgentType
 from hud.telemetry.context import parent_trace
 from hud.types.grade import Grade
-from hud.types.trace import SystemStep, Trace, TraceStatus
+from hud.types.trace import AgentSpec, SystemStep, Trace, TraceStatus
 from hud.utils.exceptions import HudError
 from hud.utils.platform import PlatformClient
 
@@ -50,8 +50,15 @@ async def hosted_rollout(
     platform = PlatformClient.from_settings()
     error: str | None = None
     try:
+        if agent.name not in {*AgentType}:
+            raise ValueError(
+                f"hosted execution supports the registered agent types "
+                f"({', '.join(member.value for member in AgentType)}); got {type(agent).__name__}"
+            )
+        agent, task = configured(agent, task)
+        trace.agent = AgentSpec(type=agent.name, config=agent.dump())
         async with asyncio.timeout(rollout_timeout):
-            await platform.apost("/rollouts/submit", json=_submission(task, agent, trace))
+            await platform.apost("/rollouts/submit", json=_submission(task, trace.agent, trace))
             state = await _final_state(platform, trace_id, runtime.poll_interval)
         trace.grade = _grade(state)
     except asyncio.CancelledError:
@@ -76,15 +83,8 @@ async def hosted_rollout(
     return trace
 
 
-def _submission(task: HudTask, agent: Agent, trace: Trace) -> dict[str, Any]:
-    agent_type = AgentType.of(agent)
-    if agent_type is None:
-        raise ValueError(
-            f"hosted execution supports the registered agent types "
-            f"({', '.join(member.value for member in AgentType)}); got {type(agent).__name__}"
-        )
+def _submission(task: HudTask, agent: AgentSpec, trace: Trace) -> dict[str, Any]:
     parent = parent_trace(cast("str", trace.trace_id))
-    agent, task = configured(agent, task)
     row = PlatformRow.of(task.model_copy(update={"solution": None}))
     submission = {
         "trace_id": str(uuid.UUID(trace.trace_id)),
@@ -97,10 +97,7 @@ def _submission(task: HudTask, agent: Agent, trace: Trace) -> dict[str, Any]:
         "args": row.args,
         "runtime_config": row.runtime_config or None,
         "verifier": row.verifier and row.verifier.model_dump(mode="json", exclude_none=True),
-        "agent": {
-            "type": agent_type.value,
-            "config": {**agent.dump(), "timeout_seconds": task.timeout},
-        },
+        "agent": {"type": agent.type, "config": {**agent.config, "timeout_seconds": task.timeout}},
     }
     return {key: value for key, value in submission.items() if value is not None}
 

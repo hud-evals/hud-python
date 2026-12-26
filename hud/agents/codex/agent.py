@@ -202,6 +202,7 @@ class CodexEvents:
 
 
 class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
+    name = "codex_cli"
     provider = "openai"
     executable = "codex"
     managed_paths: ClassVar[dict[str, str]] = {

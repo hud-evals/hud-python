@@ -70,14 +70,6 @@ class AgentType(StrEnum):
             case AgentType.GEMINI:
                 raise ValueError(_NO_GEMINI_AGENT)
 
-    @classmethod
-    def of(cls, agent: object) -> AgentType | None:
-        """The agent type ``agent`` is an instance of, or ``None``."""
-        for agent_type in (cls.CLAUDE_CLI, cls.CODEX_CLI, cls.PI, cls.NONE, cls.ORACLE):
-            if isinstance(agent, agent_type.cls):
-                return agent_type
-        return None
-
 
 _NO_GEMINI_AGENT = (
     "agent type 'gemini' has no agent in this hud release; the Gemini CLI agent it will run "
