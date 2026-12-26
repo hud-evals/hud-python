@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING
 from pydantic import ValidationError
 
 from hud.environment.task import HudTask
-from hud.environment.wire import validation_problems
 from hud.runtimes.compose import with_paths
 from hud.runtimes.hosted import HostedRuntime
 from hud.telemetry import flush
@@ -22,6 +21,7 @@ from hud.types.task import Task
 from hud.utils.exceptions import HudRequestError
 from hud.utils.modules import iter_modules
 from hud.utils.platform import PlatformClient
+from hud.utils.validation import validation_problems
 
 from .hosted import hosted_rollout
 from .job import Job, job_enter

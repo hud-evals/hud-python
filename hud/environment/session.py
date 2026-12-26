@@ -14,8 +14,9 @@ from hud.types.grade import Grade
 from hud.types.runtime import SESSION_STATE_ROOT
 from hud.types.task import Setup
 from hud.types.trace import Observation
+from hud.utils.validation import validation_problems
 
-from .wire import HudProtocolError, validation_problems
+from .wire import HudProtocolError
 
 if TYPE_CHECKING:
     from collections.abc import (
