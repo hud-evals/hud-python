@@ -22,7 +22,7 @@ trace = await hud.rollout(task, agent, runtime=LocalRuntime(env))
 | `taskset.run(agent)` | `taskset.run(agent, runtime=...)`; `runtime=` is required |
 | `Taskset.from_module(path)` | `Taskset.from_file(path)` |
 | `task.columns` | `task.metadata` |
-| `task.validation` | `task.solution`, a `Solution(files=..., actions=..., answer=...)` |
+| `task.validation` | `task.solution`, a `Solution(actions=[...], answer=...)` |
 | Changing a task's fields after it is built | Tasks are frozen; use `task.model_copy(update={...})` |
 | `timeout_seconds` in an agent's config or a task's `agent_config` | `Task.timeout`, `agent_timeout=` or `hud eval --agent-timeout` |
 | `agent_config={"model": ...}` on a task, applied only in hosted runs | `agent_config=LLMConfig(model=...)`, applied in every run |
@@ -40,6 +40,11 @@ a workspace needs an agent of your own.
 | `OpenAIAgent`, `OpenAIConfig` (`openai`) | `CodexCLIAgent`, `CodexCLIConfig`; `openai` runs Codex |
 | `OpenAIChatAgent`, `OpenAIChatConfig` (`openai_compatible`) | `PiAgent`, `PiConfig`; `openai_compatible` runs Pi. `base_url` and `api_key` move to `OPENAI_BASE_URL` and `OPENAI_API_KEY` |
 | `GeminiAgent`, `GeminiConfig` (`gemini`) | Removed; `gemini` is refused |
+| `NoopAgent`, `NoopConfig` (`noop`) | `NoneAgent` (`none`), which ignores its settings |
+| `OracleAgent`, `OracleConfig` (`oracle`), which reads `task.validation` | `OracleAgent`, which ignores its settings and reads `task.solution`; a task without one is refused before anything runs |
+| `SSHStep(files=..., command=..., env=...)`, `MCPStep(tool=..., arguments=...)` | `Command(files=..., command=..., env=...)`, `MCPCall(name=..., arguments=...)` from `hud.capabilities` |
+| An oracle step takes the environment's only `ssh` or `mcp` capability | `capability="..."` on an action picks one where there are several |
+| `SolutionFile(path=..., content=...)`, under `/solution` in a sandboxed workspace only | `File(path=..., content=b"...")` from `hud.capabilities`, at any absolute path the agent's user can write; an unsandboxed workspace writes it on the host |
 | `ToolAgent`, `ToolAgentConfig`, `hud.agents.tools` | An `Agent` subclass that records its steps with `run.record(step)` |
 | `max_steps`, `hud eval --max-steps` | A time limit: `Task.timeout`, `agent_timeout=` or `--agent-timeout` |
 | `hud eval --auto-respond` | Removed; each CLI runs its own loop |
@@ -77,6 +82,7 @@ A task that cannot supply a parameter ends as an error before the agent runs.
 | `run.prompt_messages` | A `list[PromptMessage]` parameter |
 | `run.client.open(protocol)` | A parameter typed `SSH`, `MCP` or `RFB`, opened with its `open()`; `list[MCP]` takes any number |
 | `run.client.binding(protocol)` | The same parameter's `url` |
+| The oracle alone receives the task's solution | A parameter typed `Solution`, or `Solution[Command]` to take only those actions |
 | `register_client` | A `Capability` subclass for your protocol, with its own `open()` |
 | `config_cls = MyConfig` | `class MyAgent(Agent[MyConfig])` |
 | `AgentConfig` has `model`, `model_name` and `gateway` | `LLMConfig` from `hud.agents.types` has them; `AgentConfig` moves to `hud.types` |
@@ -113,6 +119,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | Changing a step after it is built | Steps are frozen |
 | Timestamps are ISO strings | `datetime` values; their JSON is the same |
 | `ToolResult.call_id` | `ToolStep.call.id` |
+| `ToolCall` is changed after it is built, and has a random `id` unless given one | It is frozen, and its `id` is `None` unless given one |
 | `ToolResult.isError`, `ToolResult.structuredContent` | `is_error`, `structured_content`, in Python and in JSON |
 | `mimeType` on `ImageContent`, `AudioContent`, `ResourceLink` and an embedded resource's contents | `mime_type`, in Python and in JSON |
 | `HudException` | `HudError`, in `hud.utils.exceptions` |

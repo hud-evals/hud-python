@@ -93,7 +93,8 @@ def _pick_agent(model: str | None) -> tuple[AgentType, dict[str, Any]]:
     if PlatformClient.from_settings().api_key is None:
         hud_console.info(
             f"Using the {agent_type.value} agent's default model "
-            f"({agent_type.config_cls().model}); set HUD_API_KEY to pick from the catalog."
+            f"({agent_type.config_cls.model_fields['model'].default}); "
+            "set HUD_API_KEY to pick from the catalog."
         )
         return agent_type, {}
     models = sorted(

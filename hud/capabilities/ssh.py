@@ -4,21 +4,23 @@ import asyncio
 import base64
 import contextlib
 import json
+import posixpath
 import shlex
 import sys
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Self, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
 
 import asyncssh
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from pydantic_core import to_jsonable_python
 
-from hud.types.capability import Capability
+from hud.types.capability import Action, Capability
 
 from .base import opened
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from contextlib import AbstractAsyncContextManager
 
     from .connection import Connection
@@ -28,6 +30,8 @@ SSH_RECONNECT_ATTEMPTS = 3
 SSH_RECONNECT_BASE_DELAY_S = 0.25
 SSH_SESSION_CLOSE_TIMEOUT_S = 5.0
 PROCESS_CONNECTIONS_REQUEST = "HUD_PROCESS_CONNECTIONS"
+
+ShellVariableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 
 
 class SSHConnectionError(ConnectionError):
@@ -50,6 +54,33 @@ class SSH(Capability):
     def open(self) -> AbstractAsyncContextManager[SSHClient]:
         """A connection to the daemon, closed on exit."""
         return opened(partial(SSHClient.connect, self))
+
+
+class File(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, ser_json_bytes="base64", val_json_bytes="base64"
+    )
+
+    path: str = Field(pattern=r"^(/|\\\\|[A-Za-z]:[\\/])")
+    content: bytes
+    executable: bool = False
+
+
+class Command(Action):
+    """``files`` written as the shell's user, then ``command`` run; PowerShell on Windows."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    protocol: Literal["ssh"] = "ssh"
+    files: list[File] = Field(default_factory=list)
+    command: str = ""
+    env: dict[ShellVariableName, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _does_something(self) -> Self:
+        if not self.command and not self.files:
+            raise ValueError("needs a command or files to write")
+        return self
 
 
 class SSHClient:
@@ -231,7 +262,17 @@ class SSHClient:
         *,
         timeout_s: float | None = None,
     ) -> None:
-        """Write UTF-8 text through the exec channel without command interpolation."""
+        await self.write_bytes(path, content.encode(), timeout_s=timeout_s)
+
+    async def write_bytes(
+        self,
+        path: str,
+        content: bytes,
+        *,
+        executable: bool = False,
+        timeout_s: float | None = None,
+    ) -> None:
+        """Write a file and the folders it needs, through the exec channel's stdin."""
         if self.is_windows:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + timeout_s if timeout_s is not None else None
@@ -240,23 +281,32 @@ class SSHClient:
                 return None if deadline is None else max(0.0, deadline - loop.time())
 
             quoted = powershell_quote(path)
-            truncate = f"[IO.File]::WriteAllBytes({quoted},[byte[]]@())"
-            await self.run(powershell(truncate), check=True, timeout=remaining_timeout())
-            raw = content.encode("utf-8")
-            for offset in range(0, len(raw), 6144):
-                payload = base64.b64encode(raw[offset : offset + 6144]).decode("ascii")
+            truncate = (
+                f"$p=[IO.Path]::GetFullPath({quoted});"
+                "[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p));"
+                "[IO.File]::WriteAllBytes($p,[byte[]]@())"
+            )
+            await self.run(
+                powershell(truncate), check=True, encoding=None, timeout=remaining_timeout()
+            )
+            for offset in range(0, len(content), 6144):
+                payload = base64.b64encode(content[offset : offset + 6144]).decode("ascii")
                 script = (
                     f"$b=[Convert]::FromBase64String('{payload}');"
                     f"$f=[IO.File]::Open({quoted},[IO.FileMode]::Append,"
                     "[IO.FileAccess]::Write,[IO.FileShare]::Read);"
                     "try{$f.Write($b,0,$b.Length)}finally{$f.Dispose()}"
                 )
-                await self.run(powershell(script), check=True, timeout=remaining_timeout())
+                await self.run(
+                    powershell(script), check=True, encoding=None, timeout=remaining_timeout()
+                )
             return
-        run_kwargs: dict[str, Any] = {"input": content}
-        if not content:
-            run_kwargs["stdin"] = asyncssh.DEVNULL
-        await self.run(f"cat > {shlex.quote(path)}", check=True, timeout=timeout_s, **run_kwargs)
+        stdin: dict[str, Any] = {"input": content} if content else {"stdin": asyncssh.DEVNULL}
+        quoted = shlex.quote(path)
+        script = f"mkdir -p {shlex.quote(posixpath.dirname(path) or '.')} && cat > {quoted}"
+        if executable:
+            script += f" && chmod +x {quoted}"
+        await self.run(script, check=True, encoding=None, timeout=timeout_s, **stdin)
 
     async def listdir(self, path: str, *, timeout_s: float | None = None) -> list[str]:
         if self.is_windows:
@@ -266,6 +316,14 @@ class SSHClient:
             command = f"ls -1A -- {shlex.quote(path)}"
         result = await self.run(command, check=True, encoding="utf-8", timeout=timeout_s)
         return sorted(cast("str", result.stdout).splitlines())
+
+    def command(self, script: str, env: Mapping[str, str]) -> str:
+        """``script`` with ``env`` set, for the capability's shell; PowerShell on Windows."""
+        if self.is_windows:
+            values = (f"$env:{name}={powershell_quote(value)}\n" for name, value in env.items())
+            return powershell("".join(values) + script)
+        values = (f"export {name}={shlex.quote(value)}\n" for name, value in env.items())
+        return "".join(values) + script
 
     @property
     def is_windows(self) -> bool:

@@ -145,8 +145,9 @@ class ClaudeEvents:
                 if step.content:
                     self.run.trace.content = step.content
                 self.run.record(step)
-                for call in step.tool_calls:
-                    self.pending_calls[call.id] = call
+                blocks = message["message"]["content"]
+                call_ids = [block["id"] for block in blocks if block["type"] == "tool_use"]
+                self.pending_calls.update(zip(call_ids, step.tool_calls, strict=True))
             case "user":
                 saw_result = False
                 for block in message["message"]["content"]:

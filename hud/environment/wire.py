@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from hud.types.capability import Capability
 from hud.types.content import PromptMessage
 from hud.types.trace import Observation
+from hud.utils.validation import validation_problems
 
 if TYPE_CHECKING:
     from hud.runtimes.dial import Streams
@@ -28,14 +29,6 @@ class Method(StrEnum):
     TASKS_GRADE = "tasks.grade"
     OBSERVE = "observe"
     TUNNEL_OPEN = "tunnel.open"
-
-
-def validation_problems(error: ValidationError) -> str:
-    """Each invalid field of ``error`` as its key, the problem and the input, on one line."""
-    return "; ".join(
-        f"{'.'.join(map(str, item['loc']))!r}: {item['msg']}, got {item['input']!r}"
-        for item in error.errors()
-    )
 
 
 class HudProtocolError(RuntimeError):

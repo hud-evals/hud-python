@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from hud import Agent, Environment, HudTask, Task, Taskset
+from hud.capabilities import Command, File, MCPCall
 from hud.runtimes import LocalRuntime
-from hud.types import Action, ComposeProject, File, RuntimeConfig, Solution, Volume
+from hud.types import ComposeProject, RuntimeConfig, Solution, Volume
 from tests.conftest import eventually
 
 if TYPE_CHECKING:
@@ -152,10 +153,12 @@ def test_a_solution_stored_by_an_earlier_release_loads(
     loaded = Taskset.from_api(taskset_id)
 
     assert loaded["a"].solution == Solution(
-        files=[File(path="/solution/solve.sh", content=b"echo hi", executable=True)],
         actions=[
-            Action(protocol="ssh", arguments={"command": "/solution/solve.sh", "env": {}}),
-            Action(protocol="mcp", arguments={"tool": "add", "arguments": {"amount": 2}}),
+            Command(
+                files=[File(path="/solution/solve.sh", content=b"echo hi", executable=True)],
+                command="/solution/solve.sh",
+            ),
+            MCPCall(name="add", arguments={"amount": 2}),
         ],
     )
 

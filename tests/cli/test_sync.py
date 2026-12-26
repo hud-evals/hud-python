@@ -137,14 +137,24 @@ def test_a_task_whose_argument_changes_type_uploads_again(platform: FakeServices
     assert [[t["name"] for t in u["tasks"]] for u in uploads(platform)] == [[ONE]]
 
 
-def test_a_task_that_replaces_the_system_prompt_is_refused_before_anything_uploads(
-    platform: FakeServices, hud: Hud
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param(
+            {"agent_config": {"system_prompt": {"text": "You are a grader.", "replace": True}}},
+            id="replaces-the-system-prompt",
+        ),
+        pytest.param(
+            {"solution": {"actions": [{"protocol": "mqtt", "topic": "door"}]}},
+            id="acts-through-a-custom-capability",
+        ),
+    ],
+)
+def test_a_task_the_platform_cannot_take_is_refused_before_anything_uploads(
+    fields: dict[str, Any], platform: FakeServices, hud: Hud
 ) -> None:
-    prompt = {"text": "You are a grader.", "replace": True}
     row = {"env": "example", "id": "solve", "slug": "strict"}
-    (hud.cwd / "rows.json").write_text(
-        json.dumps([{**row, "agent_config": {"system_prompt": prompt}}])
-    )
+    (hud.cwd / "rows.json").write_text(json.dumps([{**row, **fields}]))
 
     result = hud("sync", "tasks", "demo", "rows.json", "--yes", "--json")
 

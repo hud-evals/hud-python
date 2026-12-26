@@ -7,6 +7,7 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    SerializeAsAny,
     StringConstraints,
     field_validator,
     model_serializer,
@@ -14,6 +15,7 @@ from pydantic import (
 )
 
 from hud.capabilities.rfb import ScreenshotEncoding
+from hud.capabilities.ssh import ShellVariableName
 from hud.types.agent import AgentConfig
 from hud.types.capability import Action
 from hud.types.content import ToolCall, ToolResult
@@ -21,7 +23,6 @@ from hud.types.trace import Step
 
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
 ReasoningEffort = Literal["none", "minimal"] | ClaudeEffort
-ShellVariableName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
 
 FinishReason = Literal["stop", "length", "tool_calls", "refusal", "error"]
@@ -58,9 +59,9 @@ class AgentStep(Step):
 class ToolStep(Step):
     source: Literal["tool"] = "tool"
 
-    call: ToolCall
+    call: SerializeAsAny[ToolCall]
     result: ToolResult | None = None
-    actions: list[Action] | None = None
+    actions: list[SerializeAsAny[Action]] | None = None
     raw: JsonValue = None
 
 
@@ -171,11 +172,3 @@ class PiConfig(CLIConfig):
         if self.checkpoint is not None:
             body["checkpoint"] = self.checkpoint
         return body
-
-
-class NoopConfig(LLMConfig):
-    """Settings of the agent that does nothing; it takes any task's and uses none."""
-
-    def with_overrides(self, override: AgentConfig) -> Self:
-        """These settings unchanged, whatever ``override`` sets."""
-        return self

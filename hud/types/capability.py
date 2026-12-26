@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, JsonValue, field_validator
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field, field_validator
 
 
 class Capability(BaseModel):
@@ -28,8 +28,9 @@ class Capability(BaseModel):
 
 
 class Action(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    """One thing done through a capability; each protocol's own subclasses type the rest."""
+
+    model_config = ConfigDict(extra="allow", frozen=True)
 
     protocol: str
     capability: str | None = None
-    arguments: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])

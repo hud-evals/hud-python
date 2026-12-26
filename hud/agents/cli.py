@@ -286,14 +286,11 @@ def cli_command(
     """The line that runs ``argv`` on the file at ``stdin_path``, for its exit status."""
     if ssh.is_windows:
         executable, *args = argv
-        variables = {**env, "ARGV": subprocess.list2cmdline(args)}
-        statements = [
-            *(f"$env:{name}={powershell_quote(value)}" for name, value in variables.items()),
+        script = (
             f"Get-Content -Raw -Encoding UTF8 -LiteralPath {powershell_quote(stdin_path)} | "
-            f"& {powershell_quote(executable)} --% %ARGV%",
-            "exit $LASTEXITCODE",
-        ]
-        return powershell("\n".join(statements))
+            f"& {powershell_quote(executable)} --% %ARGV%\nexit $LASTEXITCODE"
+        )
+        return ssh.command(script, {**env, "ARGV": subprocess.list2cmdline(args)})
     assignments = " ".join(f"{name}={shlex.quote(value)}" for name, value in env.items())
     return (
         f'export PATH="$HOME/.local/bin:$PATH"; '

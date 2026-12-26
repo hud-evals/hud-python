@@ -16,6 +16,7 @@ from pydantic import (
 
 from hud.runtimes.serve import PORT_ANNOUNCEMENT
 from hud.utils.futures import settle
+from hud.utils.validation import validation_problems
 
 from .session import Session
 from .streams import splice
@@ -37,7 +38,6 @@ from .wire import (
     read_frame,
     reply,
     send_frame,
-    validation_problems,
 )
 
 if TYPE_CHECKING:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Self, final
+from typing import TYPE_CHECKING, Any, Generic, Self, final
 
 from pydantic import (
     BaseModel,
@@ -12,6 +12,7 @@ from pydantic import (
     field_serializer,
     model_validator,
 )
+from typing_extensions import TypeVar
 
 from .agent import AgentConfig
 from .capability import Action, Capability
@@ -45,21 +46,13 @@ class Setup(BaseModel):
         super().__init__(prompt=prompt, capabilities=list(capabilities))
 
 
-class File(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, ser_json_bytes="base64", val_json_bytes="base64"
-    )
-
-    path: str = Field(pattern=r"^/")
-    content: bytes
-    executable: bool = False
+ActionT_co = TypeVar("ActionT_co", bound=Action, covariant=True, default=Action)
 
 
-class Solution(BaseModel):
+class Solution(BaseModel, Generic[ActionT_co]):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    files: list[File] = Field(default_factory=list[File])
-    actions: list[Action]
+    actions: list[SerializeAsAny[ActionT_co]] = Field(default_factory=list)
     answer: str | None = None
 
 

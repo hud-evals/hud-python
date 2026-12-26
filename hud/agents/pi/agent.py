@@ -92,7 +92,7 @@ class PiEvents:
     def record_assistant(self, message: dict[str, Any], received_at: AwareDatetime) -> None:
         texts: list[str] = []
         thoughts: list[str] = []
-        calls: list[ToolCall] = []
+        calls: dict[str, ToolCall] = {}
         for block in message["content"]:
             match block["type"]:
                 case "text":
@@ -100,8 +100,8 @@ class PiEvents:
                 case "thinking":
                     thoughts.append(block["thinking"])
                 case "toolCall":
-                    calls.append(
-                        ToolCall(id=block["id"], name=block["name"], arguments=block["arguments"])
+                    calls[block["id"]] = ToolCall(
+                        id=block["id"], name=block["name"], arguments=block["arguments"]
                     )
         usage = message["usage"]
         stop_reason = message["stopReason"]
@@ -112,7 +112,7 @@ class PiEvents:
             AgentStep(
                 content=content,
                 reasoning="\n".join(thoughts) or None,
-                tool_calls=calls,
+                tool_calls=list(calls.values()),
                 finish_reason=_FINISH_REASONS[stop_reason],
                 model=message.get("responseModel") or message["model"],
                 usage=Usage(
@@ -127,8 +127,8 @@ class PiEvents:
         )
         if content is not None:
             self.run.trace.content = content
-        for call in calls:
-            self.pending_calls[call.id] = (call, received_at)
+        for call_id, call in calls.items():
+            self.pending_calls[call_id] = (call, received_at)
         if stop_reason in ("error", "aborted"):
             self.error = message.get("errorMessage") or f"pi model call {stop_reason}"
         else:
