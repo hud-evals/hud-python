@@ -1,6 +1,6 @@
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 
-# Temporary: Claude Code, for `hud eval ... claude`, until runtimes supply the agent CLI to
+# Temporary: Claude Code, for the `claude` agent, until runtimes supply the agent CLI to
 # environments themselves.
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \

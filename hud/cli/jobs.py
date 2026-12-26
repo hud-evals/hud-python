@@ -14,8 +14,8 @@ from hud.cli import (
     CliError,
     map_exception,
 )
+from hud.cli.hud_console import HUDConsole
 from hud.utils.exceptions import HudError, HudRequestError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import Page, PlatformClient
 
 hud_console = HUDConsole()

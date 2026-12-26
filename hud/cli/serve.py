@@ -6,11 +6,11 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
-from hud.cli import parse_key_value
+from hud.cli.hud_console import HUDConsole
 from hud.environment import load_environment
 from hud.environment.server import serve
-from hud.runtimes.serve import CONTROL_PORT
-from hud.utils.hud_console import HUDConsole
+from hud.types.runtime import CONTROL_PORT
+from hud.utils.arguments import key_values
 from hud.utils.process import run_until_terminated
 
 hud_console = HUDConsole()
@@ -26,8 +26,8 @@ SERVE_HELP = """Serve an Environment's control channel locally over TCP.
 
 
 def serve_command(
-    module: str | None = typer.Argument(
-        None,
+    target: str = typer.Argument(
+        "env",
         help="An env source ('env:env', 'env', 'env.py') or a factory "
         "('pkg.mod:make_env' with --arg).",
     ),
@@ -46,14 +46,7 @@ def serve_command(
     if verbose:
         logging.basicConfig(level=logging.INFO)
 
-    factory_args: dict[str, str] = {}
-    for pair in arg or []:
-        parsed = parse_key_value(pair)
-        if parsed is None:
-            raise ValueError(f"--arg expects key=value, got {pair!r}")
-        factory_args[parsed[0]] = parsed[1]
-    target, _, name = (module or "env").partition(":")
-    env = load_environment(target, name=name or None, args=factory_args or None)
+    env = load_environment(target, args=dict(key_values(arg or [], option="--arg")))
 
     hud_console.section_title("Environment")
     hud_console.print(f"{hud_console.sym.ITEM} {escape(env.name)}", highlight=False)

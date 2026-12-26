@@ -42,7 +42,9 @@ async def test_every_agent_follows_the_system_prompt_its_row_sets(
 
     trace = await rollout(briefed, kind.cls(), runtime=LocalRuntime(env))
 
-    assert (trace.reward, trace.error) == (1.0, None)
+    assert (trace.reward, trace.error) == (1.0, None), (
+        f"answered {trace.content!r}, ended {trace.status!r}"
+    )
     assert "KUMQUAT" in (trace.content or ""), trace.content
 
 

@@ -5,7 +5,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import HudTask
+from hud import HudTask, Taskset
+from hud.capabilities import Command, File, MCPCall
+from hud.types import AgentConfig, Solution
 
 from .conftest import TEAM_ID, USER_ID
 
@@ -15,7 +17,6 @@ if TYPE_CHECKING:
 
 TASKSET_ID = "eeeeeeee-0000-4000-8000-000000000001"
 OTHER_ID = "eeeeeeee-0000-4000-8000-000000000002"
-ENV_ID = "bbbbbbbb-0000-4000-8000-000000000042"
 PROJECT_ID = "aaaaaaaa-0000-4000-8000-000000000002"
 TASKS_PY = """\
 from hud import Environment
@@ -246,40 +247,86 @@ def test_an_upload_the_platform_rejects_fails_the_sync_and_links_nothing(
     assert (detail in result.json["message"], linked(hud)) == (True, {})
 
 
-@pytest.mark.parametrize("target", ["tasks.json", "out/tasks.jsonl"])
-def test_an_exported_taskset_reads_back_as_the_same_tasks(
-    target: str, platform: FakeServices, hud: Hud
+@pytest.mark.parametrize(
+    ("ref", "target"),
+    [("demo", "tasks.json"), (TASKSET_ID, "out/tasks.jsonl")],
+    ids=["by-name-to-json", "by-id-to-jsonl"],
+)
+def test_an_exported_taskset_loads_as_the_tasks_the_platform_holds(
+    ref: str, target: str, platform: FakeServices, hud: Hud
 ) -> None:
+    solve = {"path": "solve.sh", "content": "echo hi", "encoding": "utf-8", "executable": True}
+    stored_by_an_earlier_release = {
+        "kind": "solution",
+        "steps": [
+            {"kind": "ssh", "files": [solve], "command": "/solution/solve.sh", "env": {}},
+            {"kind": "mcp", "tool": "add", "arguments": {"amount": 2}},
+        ],
+        "answer": None,
+        "setup_args": {"stage_solution": True},
+    }
     remote = [
-        {"name": "one", "env": "e", "scenario": "solve", "args": {"n": 1}},
-        {"name": "two", "env": "e", "scenario": "solve", "args": {"n": {"x": 2}}},
+        {
+            "name": "one",
+            "env": "lab",
+            "scenario": "solve",
+            "args": {"n": {"x": 2}},
+            "columns": {"hard": True},
+            "agent_config": {
+                "system_prompt": "Be brief.",
+                "timeout_seconds": 45,
+                "max_steps": 5,
+            },
+        },
+        {
+            "name": "two",
+            "env": "lab",
+            "scenario": "solve",
+            "validation": [stored_by_an_earlier_release],
+        },
     ]
     holding(platform, TASKSET_ID, "demo", remote)
 
-    result = hud("sync", "tasks", "demo", "--export", target, "--json")
-    rows = hud("eval", target, "--all", "--dry-run", "--json")
+    result = hud("sync", "tasks", ref, "--export", target, "--json")
 
     assert result.exit_code == 0, result
-    assert [(r["slug"], r["id"], r["args"]) for r in rows.json["tasks"]] == [
-        (t["name"], t["scenario"], t["args"]) for t in remote
+    settings = {"system_prompt": "Be brief.", "max_steps": 5}
+    solution = Solution(
+        actions=[
+            Command(
+                files=[File(path="/solution/solve.sh", content=b"echo hi", executable=True)],
+                command="/solution/solve.sh",
+            ),
+            MCPCall(name="add", arguments={"amount": 2}),
+        ],
+    )
+    rows = [
+        HudTask(
+            env="lab",
+            id="solve",
+            slug="one",
+            args={"n": {"x": 2}},
+            metadata={"hard": True},
+            timeout=45,
+            agent_config=AgentConfig.model_validate(settings),
+        ),
+        HudTask(env="lab", id="solve", slug="two", solution=solution),
+    ]
+    loaded = Taskset.from_file(hud.cwd / target)
+    assert [row.model_dump(mode="json", exclude_none=True) for row in loaded] == [
+        row.model_dump(mode="json", exclude_none=True) for row in rows
     ]
 
 
-@pytest.mark.parametrize(
-    "ref", ["browser_anchor", ENV_ID], ids=["by-name-across-separators", "by-id"]
-)
-def test_sync_env_links_the_directory_to_the_environment_it_names(
-    ref: str, signed_in: FakeServices, hud: Hud
+@pytest.mark.parametrize("ref", ["demo", TASKSET_ID], ids=["by-name", "by-id"])
+def test_exporting_a_taskset_the_platform_does_not_hold_names_it_and_writes_nothing(
+    ref: str, platform: FakeServices, hud: Hud
 ) -> None:
-    envs = [
-        {"id": "bbbbbbbb-0000-4000-8000-000000000001", "name": "browser"},
-        {"id": ENV_ID, "name": "browser-anchor"},
-    ]
-    signed_in.route("api", "GET", "/v2/registry", json={"items": envs, "total": 2})
-    signed_in.route("api", "GET", f"/v2/registry/{ENV_ID}", json=envs[1])
+    export = f"/v2/tasksets/{TASKSET_ID}/export"
+    platform.route("api", "GET", export, status=404, json={"detail": "No"})
 
-    first = hud("sync", "env", ref, "--json")
-    again = hud("sync", "env", ref, "--json")
+    result = hud("sync", "tasks", ref, "--export", "tasks.json", "--json")
 
-    assert (first.exit_code, first.json["changed"], again.json["changed"]) == (0, True, False)
-    assert linked(hud)["registry_id"] == ENV_ID
+    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
+    assert ref in result.json["message"]
+    assert not (hud.cwd / "tasks.json").exists()

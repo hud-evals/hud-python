@@ -8,28 +8,25 @@ import logging
 import os
 import uuid
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
 from hud.environment.task import HudTask
-from hud.runtimes.compose import with_paths
 from hud.runtimes.hosted import HostedRuntime
 from hud.telemetry import flush
 from hud.types.task import Task
-from hud.utils.exceptions import HudRequestError
-from hud.utils.modules import iter_modules
-from hud.utils.platform import PlatformClient
+from hud.utils.modules import load_modules
 from hud.utils.validation import validation_problems
 
 from .hosted import hosted_rollout
 from .job import Job, job_enter
-from .platform_row import PlatformRow
 from .run import configured, rollout, timed
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable, Iterator
+    from collections.abc import Awaitable, Callable, Iterator
 
     from hud.types.agent import Agent
     from hud.types.runtime import Provider, RuntimeConfig
@@ -38,26 +35,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger("hud.eval.taskset")
 
 
-def taskset_id_for(platform: PlatformClient, name_or_id: str) -> str | None:
-    """The id of the platform taskset with this id or name; None when no taskset has the name."""
-    try:
-        return str(uuid.UUID(name_or_id))
-    except ValueError:
-        pass
-    items = platform.get("/tasksets", params={"name": name_or_id, "limit": 2})["items"]
-    if len(items) > 1:
-        ids = " and ".join(item["id"] for item in items)
-        raise ValueError(
-            f"Taskset name {name_or_id!r} matches more than one taskset, including {ids}; "
-            "pass the taskset id instead."
-        )
-    return items[0]["id"] if items else None
-
-
 def _with_task_paths(task: Task, convert: Callable[[Path], Path]) -> Task:
     changes: dict[str, RuntimeConfig | Task] = {}
     if task.runtime_config is not None:
-        changes["runtime_config"] = with_paths(task.runtime_config, convert)
+        changes["runtime_config"] = task.runtime_config.with_paths(convert)
     if task.verifier is not None:
         changes["verifier"] = _with_task_paths(task.verifier, convert)
     return task.model_copy(update=changes)
@@ -90,23 +71,33 @@ class Taskset:
         source = Path(path)
         if source.suffix == ".py" or source.is_dir():
             source = source.resolve()
+            modules, skipped = load_modules(source)
             found: dict[int, Task] = {}
-            for module in iter_modules(source):
-                for name in dir(module):
-                    if name.startswith("_"):
-                        continue
-                    value = getattr(module, name, None)
-                    rows = value if isinstance(value, Taskset | list | tuple) else [value]
-                    found.update((id(row), row) for row in rows if isinstance(row, Task))
+            for module in modules:
+                listed = getattr(module, "tasks", None)
+                for task in listed if isinstance(listed, Iterable) else ():
+                    if not isinstance(task, Task):
+                        raise ValueError(
+                            f"{module.__file__}: `tasks` must list tasks; it has a "
+                            f"{type(task).__name__}"
+                        )
+                    found[id(task)] = task
+            if skipped and not found:
+                raise ValueError("; ".join([f"No tasks in {source}", *skipped]))
+            if not found:
+                logger.warning("%s lists no tasks; a Python file lists them in `tasks`", source)
             return cls(source.stem if source.is_file() else source.name, found.values())
         if source.suffix not in (".json", ".jsonl"):
             raise ValueError(f"unsupported taskset source: {source}")
         text = source.read_text(encoding="utf-8")
-        if source.suffix == ".jsonl":
-            entries = [json.loads(line) for line in text.splitlines() if line.strip()]
-        else:
-            data = json.loads(text)
-            entries = data if isinstance(data, list) else [data]
+        try:
+            if source.suffix == ".jsonl":
+                entries = [json.loads(line) for line in text.splitlines() if line.strip()]
+            else:
+                data = json.loads(text)
+                entries = data if isinstance(data, list) else [data]
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{source}: {exc}") from exc
         base = source.parent.resolve()
         tasks: list[Task] = []
         for number, entry in enumerate(entries, start=1):
@@ -116,22 +107,6 @@ class Taskset:
                 raise ValueError(f"{source}: task {number}: {validation_problems(exc)}") from exc
             tasks.append(_with_task_paths(task, lambda path: (base / path).resolve()))
         return cls(source.stem, tasks)
-
-    @classmethod
-    def from_api(cls, name: str) -> Taskset:
-        """Load a platform taskset by name or id."""
-        platform = PlatformClient.from_settings()
-        taskset_id = taskset_id_for(platform, name)
-        if taskset_id is None:
-            raise ValueError(f"taskset not found: {name}")
-        try:
-            export = platform.get(f"/tasksets/{taskset_id}/export")
-        except HudRequestError as exc:
-            if exc.status_code == 404:
-                raise ValueError(f"taskset not found: {name}") from exc
-            raise
-        tasks = [PlatformRow.model_validate(row).task() for row in export["tasks"]]
-        return cls(export["name"], tasks, taskset_id=taskset_id)
 
     def to_file(self, path: str | Path) -> Path:
         target = Path(path)
@@ -176,12 +151,6 @@ class Taskset:
 
     def exclude(self, slugs: Iterable[str]) -> Taskset:
         return self.filter(self.tasks.keys() - set(slugs))
-
-    def environment_names(self) -> set[str]:
-        """The HUD environments this taskset's rows and verifiers come from."""
-        return {
-            row.env for task in self for row in (task, task.verifier) if isinstance(row, HudTask)
-        }
 
     async def run(
         self,

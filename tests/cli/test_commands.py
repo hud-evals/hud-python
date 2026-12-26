@@ -331,7 +331,7 @@ SECRET = "s3cr3t-c0d3"
         ),
         (
             [
-                *("eval", "tasks.py", "claude_cli"),
+                *("eval", "tasks.py", "claude_cli", "--runtime", "hosted"),
                 *("-c", f'env={{"TOKEN": "{SECRET}"}}', "--dry-run"),
             ],
             {"tasks.py": TASKS_PY},

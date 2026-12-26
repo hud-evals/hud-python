@@ -4,15 +4,16 @@ from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import KW_ONLY, dataclass, field
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Literal, Protocol, Self
+from typing import TYPE_CHECKING, Final, Literal, Protocol, Self
 
 from pydantic import BaseModel, Field, JsonValue, field_validator, model_validator
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from .task import Task
 
+CONTROL_PORT: Final = 8765
 SESSION_STATE_ROOT = PurePosixPath("/runtime/sessions")
 
 
@@ -106,6 +107,15 @@ class RuntimeConfig(BaseModel, extra="forbid", frozen=True):
         elif override.compose is not None:
             changes["image"] = None
         return self.model_copy(update=changes)
+
+    def with_paths(self, convert: Callable[[Path], Path]) -> RuntimeConfig:
+        """This config with ``convert`` applied to its Compose project's paths."""
+        if (project := self.compose) is None:
+            return self
+        paths = {"document": convert(project.document)}
+        if project.root is not None:
+            paths["root"] = convert(project.root)
+        return self.model_copy(update={"compose": project.model_copy(update=paths)})
 
 
 class Provider(Protocol):

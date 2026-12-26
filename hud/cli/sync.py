@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import csv
 import json
-import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID
 
 import typer
@@ -18,19 +17,19 @@ from hud.cli import (
     DirectoryState,
 )
 from hud.cli.deploy import RegistryEnvironment
+from hud.cli.hud_console import HUDConsole
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
-from hud.cli.tasksets import diff, find_taskset, upload_taskset
+from hud.cli.tasksets import diff, download_taskset, find_taskset, upload_taskset
 from hud.eval.taskset import Taskset, hud_rows
 from hud.utils.exceptions import HudRequestError
-from hud.utils.hud_console import HUDConsole
-from hud.utils.platform import Page, PlatformClient
+from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
     from hud.environment.task import HudTask
 
 sync_app = CLI(
     name="sync",
-    help="Sync tasks to a platform taskset and link directories to platform environments",
+    help="Sync tasks to a platform taskset",
     add_completion=False,
     rich_markup_mode="rich",
     no_args_is_help=True,
@@ -126,7 +125,7 @@ def sync_tasks_command(
         if link_target:
             raise ValueError("--link cannot be combined with --export")
         hud_console.progress_message("Fetching remote taskset...")
-        remote = Taskset.from_api(target_ref)
+        remote = download_taskset(platform, target_ref)
         if not remote:
             hud_console.warning("No tasks found in taskset")
         out = Path(export)
@@ -154,8 +153,18 @@ def sync_tasks_command(
     local_rows = hud_rows(local_taskset)
 
     if link.registry_id is not None:
-        linked_name = RegistryEnvironment.resolve(platform, str(link.registry_id)).name
-        mismatched = local_taskset.environment_names() - {linked_name}
+        try:
+            linked_name = platform.get(f"/registry/{link.registry_id}", RegistryEnvironment).name
+        except HudRequestError as exc:
+            if exc.status_code != 404:
+                raise
+            raise CliError(
+                "not_found",
+                f"Environment {link.registry_id} is inaccessible or deleted.",
+                suggestion="Run 'hud deploy' to link this directory to the environment it deploys.",
+            ) from exc
+        named = {row.env for task in local_rows for row in (task, task.verifier) if row}
+        mismatched = named - {linked_name}
         if mismatched:
             hud_console.warning(
                 "Local task env names do not match the linked platform environment "
@@ -169,7 +178,7 @@ def sync_tasks_command(
         remote_taskset = (
             Taskset(record.name, [], taskset_id=str(record.id))
             if force
-            else Taskset.from_api(str(record.id))
+            else download_taskset(platform, str(record.id))
         )
     elif not _is_id(target_ref):
         hud_console.info(f"Taskset '{target_ref}' not found; it will be created")
@@ -239,112 +248,6 @@ def sync_tasks_command(
         "tasks_created": result["tasks_created"],
         "tasks_updated": result["tasks_updated"],
         "taskset_id": result["taskset_id"],
-    }
-
-
-@sync_app.command(
-    "env",
-    help="""Link local directory to a platform environment.
-
-    [not dim]Resolves an environment by name or ID, verifies it exists, and stores
-    the registry ID in .hud/config.json for task sync checks.
-
-    Examples:
-        hud sync env my-env               # link cwd to the environment named my-env
-        hud sync env <environment-id> ./my-env  # link specific directory
-        hud sync env                      # interactive: pick from your envs[/not dim]""",
-)
-def sync_env_command(
-    name: str | None = typer.Argument(
-        None,
-        help="Environment name or ID to link to (interactive if omitted)",
-    ),
-    directory: str = typer.Argument(
-        ".",
-        help="Local directory to link",
-    ),
-    *,
-    yes: Annotated[
-        bool,
-        typer.Option(
-            "--yes",
-            "-y",
-            help="Skip confirmation prompts (required in non-interactive terminals).",
-        ),
-    ] = False,
-    dry_run: Annotated[
-        bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
-    ] = False,
-) -> Any:
-    hud_console = HUDConsole()
-    hud_console.header("Sync Environment", icon="")
-
-    if name is None and (dry_run or not sys.stdin.isatty()):
-        raise CliError(
-            "usage", "Pass an environment name or ID for a dry run or noninteractive link."
-        )
-
-    platform = PlatformClient.from_settings()
-    state = DirectoryState(AuthScope.resolve(platform), Path(directory).resolve())
-    link = state.load()
-
-    if name is None:
-        hud_console.info("Fetching your environments...")
-        envs: list[RegistryEnvironment] = []
-        while True:
-            page = platform.get(
-                "/registry",
-                Page[RegistryEnvironment],
-                params={"limit": 500, "offset": len(envs), "sort_by": "date"},
-            )
-            envs.extend(page.items)
-            if len(envs) >= page.total:
-                break
-            if not page.items:
-                raise HudRequestError(
-                    "Registry API returned an empty page before the reported total"
-                )
-        if not envs:
-            raise CliError("not_found", "No environments found. Deploy one with 'hud deploy'.")
-        selected = cast(
-            "RegistryEnvironment",
-            hud_console.select(
-                "Select an environment",
-                [
-                    {
-                        "name": f"{env.name} ({env.id})"
-                        + (" (currently linked)" if env.id == link.registry_id else ""),
-                        "value": env,
-                    }
-                    for env in envs
-                ],
-                default=0,
-            ),
-        )
-    else:
-        selected = RegistryEnvironment.resolve(platform, name)
-
-    if dry_run:
-        hud_console.info(f"Would link to {selected.name} ({selected.id})")
-        return {
-            "dry_run": True,
-            "action": "link_environment",
-            "id": str(selected.id),
-            "name": selected.name,
-        }
-    if link.registry_id and link.registry_id != selected.id:
-        hud_console.warning(f"Currently linked to: {str(link.registry_id)[:8]}...")
-        CLI.confirm_or_abort("Switch to new environment?", yes=yes, default=False)
-
-    changed = state.update(DirectoryLink(registry_id=selected.id))
-    hud_console.success(f"Linked to: {selected.name} ({str(selected.id)[:8]}...)")
-    if changed:
-        hud_console.dim_info("Link saved to:", str(CONFIG_PATH))
-    return {
-        "name": selected.name,
-        "id": str(selected.id),
-        "short_id": str(selected.id)[:8],
-        "changed": changed,
     }
 
 

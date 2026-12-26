@@ -15,10 +15,11 @@ import typer
 from dotenv import dotenv_values
 from packaging.version import parse as parse_version
 
-from hud.cli import CLI, CliError, CLISettings, Identity, parse_key_value, set_env_values
+from hud.cli import CLI, CLISettings, Identity, set_env_values
 from hud.cli.deploy import DEPLOY_HELP, deploy_command
 from hud.cli.eval import EVAL_HELP, eval_command
 from hud.cli.harbor import harbor_app
+from hud.cli.hud_console import HUDConsole
 from hud.cli.init import INIT_HELP, init_command
 from hud.cli.jobs import jobs_app
 from hud.cli.models import models_app
@@ -27,9 +28,10 @@ from hud.cli.qa import qa_app
 from hud.cli.serve import SERVE_HELP, serve_command
 from hud.cli.sync import sync_app
 from hud.cli.trace import trace_app
+from hud.utils.arguments import key_values
 from hud.utils.exceptions import HudDeprecationWarning
-from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
+from hud.utils.process import export_environment, inherit_environment
 from hud.version import __version__
 
 if TYPE_CHECKING:
@@ -58,19 +60,7 @@ def set_command(
 ) -> dict[str, object]:
     hud_console = HUDConsole()
 
-    updates: dict[str, str] = {}
-    for item in assignments:
-        parsed = parse_key_value(item)
-        if parsed is None:
-            raise CliError(
-                error="usage",
-                message=f"Invalid assignment (expected KEY=VALUE): {item}",
-                input={"assignment": item},
-                suggestion="Pass one or more KEY=VALUE pairs.",
-            )
-        key, value = parsed
-        updates[key] = value
-
+    updates = dict(key_values(assignments, option="hud set"))
     result = {"path": str(set_env_values(updates)), "keys": list(updates)}
     hud_console.success("Saved credentials to user config")
     hud_console.info(f"Location: {result['path']}")
@@ -196,7 +186,7 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
 
 def notify_if_outdated(argv: list[str]) -> None:
     cli = CLISettings()
-    if cli.ci is not None or cli.skip_version_check:
+    if cli.ci is not None or not sys.stderr.isatty():
         return
     if not any(not arg.startswith("-") for arg in argv[1:]):
         return
@@ -253,6 +243,13 @@ def main() -> None:
         if hasattr(sys.stderr, "buffer"):
             sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
+    for path in (Path.cwd() / ".env", Path.home() / ".hud" / ".env"):
+        settings = {
+            name: value
+            for name, value in dotenv_values(path).items()
+            if name.startswith("HUD_") and value is not None
+        }
+        export_environment({**settings, **inherit_environment()})
     render_hud_warnings()
     notify_if_outdated(sys.argv)
 
@@ -273,14 +270,15 @@ app.add_typer(trace_app, name="trace")
 app.add_typer(models_app, name="models")
 app.command(
     name="set",
-    help="""Persist API keys or other variables for HUD to use by default.
+    help="""Save settings for the hud command to use by default.
 
     [not dim]Examples:
-        hud set ANTHROPIC_API_KEY=sk-... OPENAI_API_KEY=sk-...
-        hud set HUD_API_KEY=sk-... --json
+        hud set HUD_API_KEY=sk-...
+        hud set HUD_API_KEY=sk-... HUD_DEFAULT_PROJECT=research --json
 
     Values are stored in ~/.hud/.env and have the lowest precedence: the
-    process environment and a project .env override them.[/not dim]""",
+    process environment and a project .env override them. hud takes only names
+    that start with HUD_ from either file.[/not dim]""",
 )(set_command)
 app.command(
     help="""Show the HUD API, user, and team the configured API key acts as.

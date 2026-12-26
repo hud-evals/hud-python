@@ -24,8 +24,8 @@ from hud.runtimes.compose import (
     ComposeUnsupportedError,
     load_compose,
 )
-from hud.runtimes.serve import CONTROL_PORT
 from hud.types.runtime import (
+    CONTROL_PORT,
     ComposeProject,
     RuntimeConfig,
     RuntimeGPU,
@@ -685,8 +685,9 @@ def adapt(
             for item in (*task.config.verifier.collect, *task.config.artifacts)
         )
         runtime_command = [
-            "/controller/venv/bin/hud",
-            "serve",
+            "/controller/venv/bin/python",
+            "-m",
+            "hud.environment",
             CONTROLLER_MODULE,
             "--host",
             "0.0.0.0",  # noqa: S104

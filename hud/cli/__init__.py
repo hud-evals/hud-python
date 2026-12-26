@@ -17,9 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from typer._click.exceptions import UsageError
 from typer.core import TyperCommand, TyperGroup
 
+from hud.cli.hud_console import HUDConsole
 from hud.settings import HudSettings
 from hud.utils.exceptions import HudAuthenticationError, HudRequestError, HudTimeoutError
-from hud.utils.hud_console import HUDConsole
 
 if TYPE_CHECKING:
     from hud.utils.platform import PlatformClient
@@ -121,7 +121,7 @@ class DirectoryState:
                 "failure",
                 f"{path} is in the hud 0.6.17 format (camelCase ids, no scope), which hud no "
                 "longer reads.",
-                suggestion="Delete the file, then link this directory again with hud sync env, "
+                suggestion="Delete the file, then link this directory again with hud deploy, "
                 "hud sync tasks or hud project use.",
             )
         if stored.scope != self.scope:
@@ -154,11 +154,6 @@ class CLISettings(HudSettings):
         description="Send anonymous HUD CLI usage analytics",
         validation_alias="HUD_CLI_ANALYTICS_ENABLED",
     )
-    skip_version_check: bool = Field(
-        default=False,
-        description="Skip the check for a newer hud release",
-        validation_alias="HUD_SKIP_VERSION_CHECK",
-    )
     ci: str | None = Field(
         default=None, description="Set by CI systems; any value means CI", validation_alias="CI"
     )
@@ -170,14 +165,6 @@ class CLISettings(HudSettings):
         description="Token for fetching examples from GitHub",
         validation_alias="GITHUB_TOKEN",
     )
-
-
-def parse_key_value(item: str) -> tuple[str, str] | None:
-    key, sep, value = item.partition("=")
-    key = key.strip()
-    if not sep or not key:
-        return None
-    return key, value.strip()
 
 
 def set_env_values(values: dict[str, str]) -> Path:

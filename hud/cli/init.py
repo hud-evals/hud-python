@@ -12,7 +12,7 @@ import typer
 from packaging.version import Version
 
 from hud.cli import CliError, CLISettings
-from hud.utils.hud_console import HUDConsole
+from hud.cli.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
 
@@ -64,7 +64,7 @@ def init_command(
         if not dry_run and sys.stdin.isatty() and sys.stdout.isatty():
             preset = hud_console.select(
                 "Choose an example environment",
-                [{"name": label, "value": example} for example, label in EXAMPLES.items()],
+                {label: example for example, label in EXAMPLES.items()},
                 default=0,
                 spaced=True,
             )
@@ -170,7 +170,10 @@ def init_command(
     hud_console.info("")
     hud_console.info("2. Read the README for this environment's setup + tasks.")
     hud_console.info("")
-    hud_console.command_example("hud eval tasks.py claude", "3. Run an agent over the tasks")
+    hud_console.command_example(
+        "uv run python -m hud.eval tasks.py claude",
+        "3. Export HUD_API_KEY and run an agent over the tasks on this machine",
+    )
     hud_console.info("")
     hud_console.info("4. Deploy for scale")
     hud_console.info("   hud deploy, then run many evals in parallel.")

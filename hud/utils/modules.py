@@ -4,11 +4,12 @@ import contextlib
 import importlib.util
 import logging
 import sys
+import sysconfig
+import traceback
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from types import ModuleType
 
 LOGGER = logging.getLogger(__name__)
@@ -61,6 +62,21 @@ def _check_siblings(file: Path, import_root: Path) -> None:
             )
 
 
+def located_error(exc: Exception, *, source: str | Path, root: Path) -> Exception:
+    """The error to raise for ``exc`` from user code: it names the line under ``root`` at fault."""
+    stdlib = sysconfig.get_path("stdlib")
+    frames = [
+        frame
+        for frame in traceback.extract_tb(exc.__traceback__)[1:]
+        if (path := Path(frame.filename)).is_relative_to(root)
+        and {"site-packages", "dist-packages"}.isdisjoint(path.parts)
+        and not path.is_relative_to(stdlib)
+    ]
+    where = f"{frames[-1].filename}, line {frames[-1].lineno}" if frames else source
+    error = ImportError if isinstance(exc, ImportError) else RuntimeError
+    return error(f"{where}: {type(exc).__name__}: {exc}")
+
+
 def load_module(path: str | Path) -> ModuleType:
     """Import a Python file as a throwaway module and return it."""
     file = Path(path).resolve()
@@ -94,19 +110,26 @@ def load_module(path: str | Path) -> ModuleType:
                 sys.modules.pop(mod_name, None)
             else:
                 sys.modules[mod_name] = previous
+    except Exception as exc:
+        raise located_error(exc, source=file, root=import_root) from exc
     finally:
         with contextlib.suppress(ValueError):
             sys.path.remove(parent)
 
 
-def iter_modules(path: str | Path) -> Iterator[ModuleType]:
-    """Import a ``.py`` file, or every ``.py`` in a directory, yielding modules."""
+class Modules(NamedTuple):
+    loaded: list[ModuleType]
+    skipped: list[str]
+
+
+def load_modules(path: str | Path) -> Modules:
+    """Import a ``.py`` file, or every ``.py`` in a directory but those whose imports fail."""
     target = Path(path).resolve()
     if target.is_file():
-        yield load_module(target)
-        return
+        return Modules([load_module(target)], [])
     if not target.is_dir():
         raise FileNotFoundError(f"module not found: {path}")
+    modules = Modules([], [])
     for file in sorted(target.glob("*.py")):
         if file.stem in _SKIP_STEMS:
             continue
@@ -115,8 +138,10 @@ def iter_modules(path: str | Path) -> Iterator[ModuleType]:
         if module is None or getattr(module, "__file__", None) != str(file):
             try:
                 module = load_module(file)
-            except ImportError:
-                LOGGER.debug("skipping %s (failed to import)", file.name)
+            except ImportError as exc:
+                modules.skipped.append(f"{file} failed to import: {exc}")
+                LOGGER.warning("%s; skipping it", modules.skipped[-1])
                 continue
             sys.modules[name] = module
-        yield module
+        modules.loaded.append(module)
+    return modules

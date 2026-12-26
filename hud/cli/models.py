@@ -7,8 +7,8 @@ from rich.panel import Panel
 from rich.table import Table
 
 from hud.cli import CLI
+from hud.cli.hud_console import HUDConsole
 from hud.utils.gateway import list_gateway_models
-from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
 
 hud_console = HUDConsole()
@@ -27,7 +27,7 @@ models_app = CLI(
     "list",
     help="""List models available through the HUD inference gateway.
 
-    These are the models create_agent and hud eval resolve names against.
+    These are the models hud eval and python -m hud.eval resolve names against.
 
     [not dim]Examples:
         hud models list

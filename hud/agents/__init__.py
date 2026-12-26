@@ -4,12 +4,6 @@ from enum import StrEnum
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
-from hud.agents.types import (
-    ClaudeCLIConfig,
-    CodexCLIConfig,
-    PiConfig,
-)
-from hud.types.agent import AgentConfig
 from hud.utils.gateway import resolve_gateway_model
 from hud.utils.platform import PlatformClient
 
@@ -52,23 +46,11 @@ class AgentType(StrEnum):
             case AgentType.ORACLE:
                 name = "OracleAgent"
             case AgentType.GEMINI:
-                raise ValueError(_NO_GEMINI_AGENT)
+                raise ValueError(
+                    "agent type 'gemini' has no agent in this hud release; the Gemini CLI agent "
+                    "it will run is not available yet"
+                )
         return cast("type[Agent]", __getattr__(name))
-
-    @property
-    def config_cls(self) -> type[AgentConfig]:
-        """The agent's config class, without importing the agent."""
-        match self:
-            case AgentType.CLAUDE | AgentType.CLAUDE_CLI:
-                return ClaudeCLIConfig
-            case AgentType.OPENAI | AgentType.CODEX_CLI:
-                return CodexCLIConfig
-            case AgentType.OPENAI_COMPATIBLE | AgentType.PI:
-                return PiConfig
-            case AgentType.NONE | AgentType.ORACLE:
-                return AgentConfig
-            case AgentType.GEMINI:
-                raise ValueError(_NO_GEMINI_AGENT)
 
     @classmethod
     def of(cls, agent: object) -> AgentType | None:
@@ -79,27 +61,28 @@ class AgentType(StrEnum):
         return None
 
 
-_NO_GEMINI_AGENT = (
-    "agent type 'gemini' has no agent in this hud release; the Gemini CLI agent it will run "
-    "is not available yet"
-)
+RUNNABLE_AGENTS = tuple(kind for kind in AgentType if kind is not AgentType.GEMINI)
+
+
+def resolve_agent(name: str) -> tuple[AgentType, str | None]:
+    """The agent type ``name`` stands for, and its model when ``name`` is a gateway model."""
+    if name in {*AgentType}:
+        return AgentType(name), None
+    entry = resolve_gateway_model(name)
+    return AgentType(entry.sdk_agent_type), entry.model_name
 
 
 def create_agent(model: str, **kwargs: Any) -> ClaudeCLIAgent | CodexCLIAgent | PiAgent:
     """Create an agent routed through the HUD gateway; requires ``HUD_API_KEY``."""
     PlatformClient.from_settings().require_key()
-
-    if model in {member.value for member in AgentType}:
-        agent_type = AgentType(model)
-        if not agent_type.calls_model:
-            raise ValueError(
-                f"agent type {model!r} calls no model, so it has no gateway route; "
-                f"construct {agent_type.cls.__name__}() instead"
-            )
-    else:
-        entry = resolve_gateway_model(model)
-        agent_type = AgentType(entry.sdk_agent_type)
-        kwargs.setdefault("model", entry.model_name)
+    agent_type, model_name = resolve_agent(model)
+    if not agent_type.calls_model:
+        raise ValueError(
+            f"agent type {model!r} calls no model, so it has no gateway route; "
+            f"construct {agent_type.cls.__name__}() instead"
+        )
+    if model_name:
+        kwargs.setdefault("model", model_name)
     kwargs["gateway"] = True
     return cast("ClaudeCLIAgent | CodexCLIAgent | PiAgent", agent_type.cls.load(kwargs))
 

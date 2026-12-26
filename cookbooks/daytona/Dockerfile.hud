@@ -3,7 +3,7 @@ FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Temporary: Claude Code, for `hud eval ... claude`, until runtimes supply the agent CLI to
+# Temporary: Claude Code, for the `claude` agent, until runtimes supply the agent CLI to
 # environments themselves.
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \

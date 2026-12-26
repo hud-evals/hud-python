@@ -30,16 +30,15 @@ from hud.cli import (
     DirectoryLink,
     DirectoryState,
     Result,
-    parse_key_value,
 )
+from hud.cli.hud_console import HUDConsole
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.eval.platform_row import stored_config
-from hud.runtimes.compose import with_paths
 from hud.types.runtime import RuntimeConfig
+from hud.utils.arguments import key_values
 from hud.utils.exceptions import HudRequestError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
-from hud.utils.platform import Page, PlatformClient
+from hud.utils.platform import PlatformClient
 from hud.utils.process import inherit_environment, run_until_terminated
 
 hud_console = HUDConsole()
@@ -79,45 +78,6 @@ class RegistryEnvironment(BaseModel):
 
     id: UUID
     name: str
-
-    @classmethod
-    def resolve(cls, platform: PlatformClient, ref: str) -> RegistryEnvironment:
-        """The deployed environment with this ID or (normalized) name."""
-        try:
-            registry_id = str(UUID(ref))
-        except ValueError:
-            registry_id = None
-        if registry_id is None:
-            name = normalize_environment_name(ref, default="")
-            found = platform.get(
-                "/registry", Page[RegistryEnvironment], params={"search": name, "limit": 500}
-            )
-            matches = [env for env in found.items if env.name == name]
-            if not matches:
-                raise CliError(
-                    "not_found",
-                    f"No environment named {ref!r}.",
-                    suggestion="Run 'hud sync env' to pick from your environments.",
-                    input={"environment": ref},
-                )
-            if len(matches) > 1:
-                raise CliError(
-                    "usage",
-                    f"{len(matches)} environments are named {name!r}; pass an ID instead: "
-                    + ", ".join(str(env.id) for env in matches),
-                    input={"environment": ref},
-                )
-            return matches[0]
-        try:
-            return platform.get(f"/registry/{registry_id}", cls)
-        except HudRequestError as exc:
-            if exc.status_code != 404:
-                raise
-            raise CliError(
-                "not_found",
-                f"Environment {registry_id} is inaccessible or deleted.",
-                suggestion="Run 'hud sync env <name-or-id>' to link an accessible environment.",
-            ) from exc
 
 
 def _dockerignore_re(pattern: str) -> re.Pattern[str]:
@@ -335,16 +295,11 @@ def deploy_command(
     else:
         declared = RuntimeConfig.model_validate(json.loads(config_path.read_text(encoding="utf-8")))
         resolved_runtime_config = stored_config(
-            with_paths(declared, lambda path: config_path.parent / path)
+            declared.with_paths(lambda path: config_path.parent / path)
         )
         if not resolved_runtime_config:
             raise ValueError("--runtime-config must set at least one field.")
-    parsed_build_args: dict[str, str] = {}
-    for flag in build_args or []:
-        parsed = parse_key_value(flag)
-        if parsed is None:
-            raise ValueError(f"Invalid --build-arg format: {flag} (expected KEY=VALUE)")
-        parsed_build_args[parsed[0]] = parsed[1]
+    parsed_build_args = dict(key_values(build_args or [], option="--build-arg"))
 
     hud_console.info(f"Environment name: {name}")
     if env_file:
@@ -371,11 +326,7 @@ def deploy_command(
             for key, value in dotenv_values(env_file_path, interpolate=False).items()
             if value is not None
         }
-    for flag in env or []:
-        parsed = parse_key_value(flag)
-        if parsed is None:
-            raise ValueError(f"Invalid --env format: {flag} (expected KEY=VALUE)")
-        env_vars[parsed[0]] = parsed[1]
+    env_vars.update(key_values(env or [], option="--env"))
 
     build_secrets: dict[str, str] = {}
     for secret_spec in secrets or []:
