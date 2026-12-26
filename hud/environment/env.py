@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from hud.types.capability import Capability
-from hud.utils.modules import iter_modules
+from hud.utils.modules import load_modules
 
 from .file_tracker import OBSERVATION
 from .server import bind
@@ -255,7 +255,7 @@ def load_environment(target: str | Path, *, args: dict[str, Any] | None = None) 
     if path.exists() and not package_attribute:
         if args:
             raise ValueError(f"args= applies to factory targets, not source path {source}")
-        modules = list(iter_modules(path))
+        modules, skipped = load_modules(path)
         matched = {
             id(env): env
             for module in modules
@@ -282,7 +282,8 @@ def load_environment(target: str | Path, *, args: dict[str, Any] | None = None) 
                 if isinstance(template, TaskTemplate) and name in ("", template.env.name)
             }
         if not matched:
-            raise ValueError(f"no Environment{f' named {name!r}' if name else ''} found in {path}")
+            missing = f"no Environment{f' named {name!r}' if name else ''} found in {path}"
+            raise ValueError("; ".join([missing, *skipped]))
         if len(matched) > 1:
             raise ValueError(f"multiple Environments in {path}; select one by name")
         return next(iter(matched.values()))

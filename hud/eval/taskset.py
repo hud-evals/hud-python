@@ -8,6 +8,7 @@ import logging
 import os
 import uuid
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,7 +20,7 @@ from hud.runtimes.hosted import HostedRuntime
 from hud.telemetry import flush
 from hud.types.task import Task
 from hud.utils.exceptions import HudRequestError
-from hud.utils.modules import iter_modules
+from hud.utils.modules import load_modules
 from hud.utils.platform import PlatformClient
 from hud.utils.validation import validation_problems
 
@@ -29,7 +30,7 @@ from .platform_row import PlatformRow
 from .run import configured, rollout, timed
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable, Iterator
+    from collections.abc import Awaitable, Callable, Iterator
 
     from hud.types.agent import Agent
     from hud.types.runtime import Provider, RuntimeConfig
@@ -90,23 +91,33 @@ class Taskset:
         source = Path(path)
         if source.suffix == ".py" or source.is_dir():
             source = source.resolve()
+            modules, skipped = load_modules(source)
             found: dict[int, Task] = {}
-            for module in iter_modules(source):
-                for name in dir(module):
-                    if name.startswith("_"):
-                        continue
-                    value = getattr(module, name, None)
-                    rows = value if isinstance(value, Taskset | list | tuple) else [value]
-                    found.update((id(row), row) for row in rows if isinstance(row, Task))
+            for module in modules:
+                listed = getattr(module, "tasks", None)
+                for task in listed if isinstance(listed, Iterable) else ():
+                    if not isinstance(task, Task):
+                        raise ValueError(
+                            f"{module.__file__}: `tasks` must list tasks; it has a "
+                            f"{type(task).__name__}"
+                        )
+                    found[id(task)] = task
+            if skipped and not found:
+                raise ValueError("; ".join([f"No tasks in {source}", *skipped]))
+            if not found:
+                logger.warning("%s lists no tasks; a Python file lists them in `tasks`", source)
             return cls(source.stem if source.is_file() else source.name, found.values())
         if source.suffix not in (".json", ".jsonl"):
             raise ValueError(f"unsupported taskset source: {source}")
         text = source.read_text(encoding="utf-8")
-        if source.suffix == ".jsonl":
-            entries = [json.loads(line) for line in text.splitlines() if line.strip()]
-        else:
-            data = json.loads(text)
-            entries = data if isinstance(data, list) else [data]
+        try:
+            if source.suffix == ".jsonl":
+                entries = [json.loads(line) for line in text.splitlines() if line.strip()]
+            else:
+                data = json.loads(text)
+                entries = data if isinstance(data, list) else [data]
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{source}: {exc}") from exc
         base = source.parent.resolve()
         tasks: list[Task] = []
         for number, entry in enumerate(entries, start=1):
