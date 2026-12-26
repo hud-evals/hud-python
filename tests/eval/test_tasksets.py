@@ -22,7 +22,6 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
 ) -> None:
     project = tmp_path / "repo" / "project"
     project.mkdir(parents=True)
-    (project / "compose.yaml").write_text("services:\n  main:\n    image: lab\n")
     rows = [
         HudTask(env="lab", id="add", args={"a": 2, "b": 3}),
         HudTask.model_validate(
@@ -56,7 +55,7 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
             env="compose",
             id="solve",
             runtime_config=RuntimeConfig(
-                compose=ComposeProject(document=project / "compose.yaml", service_access=True)
+                compose=ComposeProject(root=project, file="app/compose.yaml", service_access=True)
             ),
         ),
     ]
@@ -72,7 +71,7 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
     assert provided.with_overrides(loaded["one-plus-one"].runtime_config).volumes is None
     assert moved.runtime_config is not None
     assert moved.runtime_config.compose is not None
-    assert moved.runtime_config.compose.document == tmp_path / "moved" / "project" / "compose.yaml"
+    assert moved.runtime_config.compose.root == tmp_path / "moved" / "project"
 
 
 SOURCE = """

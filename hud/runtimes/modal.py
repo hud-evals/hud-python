@@ -21,7 +21,7 @@ from hud.types.runtime import (
 )
 from hud.utils.process import finish_output, stream_output
 
-from .compose import SECCOMP_PROFILE, load_compose, local_compose, stage
+from .compose import SECCOMP_PROFILE, load_compose, stage
 from .resources import require_support
 from .serve import serve_command
 
@@ -160,21 +160,22 @@ class ModalRuntime:
                 raise ValueError("ModalRuntime does not support alternative GPU types")
             gpu_type = gpu_type[0]
         project = config.compose
-        compose = None
-        if project is not None:
-            compose = local_compose(project)
-        if compose is not None and gpu is not None:
+        if project is not None and gpu is not None:
             raise ValueError(
                 "ModalRuntime cannot attach GPUs to services inside Docker-in-Docker; "
                 "use a materialized image or omit runtime_config.compose"
             )
-        if compose is not None and self.sandbox_secrets:
+        if project is not None and self.sandbox_secrets:
             raise ValueError(
                 "ModalRuntime sandbox secrets require an image runtime; attaching them to "
                 "the outer Docker-in-Docker sandbox would not expose them to main"
             )
-        awaited = load_compose(compose).healthchecked_services() if compose is not None else []
-        if compose is not None:
+        awaited = (
+            load_compose(project.root / project.file).healthchecked_services()
+            if project is not None
+            else []
+        )
+        if project is not None:
             image = modal.Image.from_registry("docker:28.3.3-dind")
         elif config.image is not None:
             image = (
@@ -204,7 +205,7 @@ class ModalRuntime:
                         self._resolved = image
 
         sandbox_kwargs: dict[str, Any] = {}
-        if compose is not None:
+        if project is not None:
             sandbox_kwargs["cpu"] = max(resources.cpu or 0, 4.0)
             sandbox_kwargs["memory"] = max(resources.memory_mb or 0, 8192)
         else:
@@ -226,7 +227,7 @@ class ModalRuntime:
 
         command = (
             ()
-            if compose is not None
+            if project is not None
             else (
                 "sh",
                 "-c",
@@ -239,29 +240,25 @@ class ModalRuntime:
             *command,
             app=app,
             image=image,
-            workdir=None if compose is not None else self.workdir,
+            workdir=None if project is not None else self.workdir,
             unencrypted_ports=[self.port],
-            readiness_probe=(None if compose is not None else modal.Probe.with_tcp(self.port)),
+            readiness_probe=(None if project is not None else modal.Probe.with_tcp(self.port)),
             timeout=run_timeout,
-            runtime="vm" if compose is not None else None,
+            runtime="vm" if project is not None else None,
             **sandbox_kwargs,
         )
         output_tasks: tuple[asyncio.Task[None], ...] = ()
-        if compose is None:
+        if project is None:
             output_tasks = (
                 asyncio.create_task(stream_output(sb.stdout, sys.stdout)),
                 asyncio.create_task(stream_output(sb.stderr, sys.stderr)),
             )
         compose_command: str | None = None
         try:
-            if project is None or compose is None:
+            if project is None:
                 await sb.wait_until_ready.aio(timeout=startup_timeout)
             else:
-                project_root = compose.parent if project.root is None else project.root
-                compose_path = (
-                    PurePosixPath("/hud/project")
-                    / compose.relative_to(project_root.resolve()).as_posix()
-                )
+                compose_path = PurePosixPath("/hud/project") / project.file
                 compose_command = (
                     f"docker compose --project-directory {shlex.quote(str(compose_path.parent))} "
                     f"--file {shlex.quote(str(compose_path))} "

@@ -294,9 +294,14 @@ def deploy_command(
         resolved_runtime_config = None
     else:
         declared = RuntimeConfig.model_validate(json.loads(config_path.read_text(encoding="utf-8")))
-        resolved_runtime_config = stored_config(
-            declared.with_paths(lambda path: config_path.parent / path)
-        )
+        compose = declared.with_paths(lambda root: config_path.parent / root).compose
+        if compose is not None and (root := compose.root.resolve()) != env_dir:
+            raise ValueError(
+                f"--runtime-config has the Compose root {root}, but hud deploy uploads {env_dir}, "
+                "and the platform finds the Compose file by its place there; set root to that "
+                "folder and file to the place."
+            )
+        resolved_runtime_config = stored_config(declared)
         if not resolved_runtime_config:
             raise ValueError("--runtime-config must set at least one field.")
     parsed_build_args = dict(key_values(build_args or [], option="--build-arg"))

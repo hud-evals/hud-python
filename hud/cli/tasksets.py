@@ -10,7 +10,7 @@ from typing_extensions import TypedDict
 
 from hud.cli import CliError
 from hud.eval.platform_row import PlatformRow
-from hud.eval.taskset import Taskset, hud_rows
+from hud.eval.taskset import Taskset
 from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import Page
 
@@ -35,7 +35,7 @@ class SyncPlan:
     to_create: list[HudTask]
     to_update: list[HudTask]
     unchanged: list[HudTask]
-    remote_only: list[HudTask]
+    remote_only: list[PlatformRow]
     taskset_name: str
 
     @property
@@ -43,9 +43,9 @@ class SyncPlan:
         return [*self.to_create, *self.to_update]
 
 
-def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
+def diff(local: Sequence[HudTask], remote: TasksetExport) -> SyncPlan:
     """Classify local tasks against a remote taskset: matched by slug, compared by content."""
-    remote_by_slug = {task.slug: task for task in hud_rows(remote)}
+    remote_by_slug = {row.slug: row for row in remote.tasks}
     to_create: list[HudTask] = []
     to_update: list[HudTask] = []
     unchanged: list[HudTask] = []
@@ -56,7 +56,8 @@ def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
             to_create.append(task)
             continue
         local_row, remote_row = (
-            json.dumps(task_upload_payload(row), sort_keys=True) for row in (task, existing)
+            json.dumps(row.model_dump(mode="json", exclude_none=True), sort_keys=True)
+            for row in (PlatformRow.of(task), existing)
         )
         if local_row == remote_row:
             unchanged.append(task)
@@ -93,16 +94,7 @@ def upload_taskset(
 
 
 def task_upload_payload(task: HudTask) -> dict[str, Any]:
-    row = PlatformRow.of(task)
-    if isinstance((row.agent_config or {}).get("system_prompt"), dict):
-        raise CliError(
-            "usage",
-            f"task {task.slug!r} replaces the agent's system prompt, which the platform "
-            "cannot store.",
-            suggestion="Drop replace from the row's system_prompt to add to the agent's own, or "
-            "set the replacement on the agent you run.",
-        )
-    fields = row.model_dump(mode="json", exclude_none=True)
+    fields = PlatformRow.of(task).model_dump(mode="json", exclude_none=True)
     return {
         "name": fields.pop("slug"),
         "env": {"name": fields.pop("env")},
@@ -164,7 +156,12 @@ class TasksetExport(BaseModel):
     tasks: list[PlatformRow]
 
 
+def export_taskset(platform: PlatformClient, taskset_id: uuid.UUID) -> TasksetExport:
+    """The platform taskset with this id, its rows as the platform stores them."""
+    return platform.get(f"/tasksets/{taskset_id}/export", TasksetExport)
+
+
 def download_taskset(platform: PlatformClient, taskset_id: uuid.UUID) -> Taskset:
     """The platform taskset with this id, and every row of it."""
-    export = platform.get(f"/tasksets/{taskset_id}/export", TasksetExport)
+    export = export_taskset(platform, taskset_id)
     return Taskset(export.name, [row.task() for row in export.tasks], taskset_id=str(taskset_id))

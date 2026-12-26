@@ -18,7 +18,15 @@ from hud.cli import (
 from hud.cli.deploy import RegistryEnvironment
 from hud.cli.hud_console import HUDConsole
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
-from hud.cli.tasksets import diff, download_taskset, find_taskset, get_taskset, upload_taskset
+from hud.cli.tasksets import (
+    TasksetExport,
+    diff,
+    download_taskset,
+    export_taskset,
+    find_taskset,
+    get_taskset,
+    upload_taskset,
+)
 from hud.eval.taskset import Taskset, hud_rows
 from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import PlatformClient
@@ -175,12 +183,12 @@ def sync_tasks_command(
     record = find_taskset(platform, target_ref)
     if record is None:
         hud_console.info(f"Taskset '{target_ref}' not found; it will be created")
-        remote_taskset = Taskset(target_ref)
+        remote = TasksetExport(name=target_ref, tasks=[])
     elif force:
-        remote_taskset = Taskset(record.name)
+        remote = TasksetExport(name=record.name, tasks=[])
     else:
-        remote_taskset = download_taskset(platform, record.id)
-    plan = diff(local_rows, remote_taskset)
+        remote = export_taskset(platform, record.id)
+    plan = diff(local_rows, remote)
 
     plan_payload = {
         "taskset": plan.taskset_name,
