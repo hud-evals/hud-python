@@ -9,6 +9,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from hud import Environment, HudTask, Setup, Trace
+from hud.capabilities import MCP
 from hud.environment import HudProtocolError
 from hud.environment.client import connect
 from hud.runtimes import LocalRuntime
@@ -509,6 +510,21 @@ async def test_a_capability_a_run_adds_is_reachable_only_inside_its_setup(echo_p
             await round_trip(*slot.address, b"ping")
 
     assert (echoed, str(slot.env_url)) == (b"ping", f"tcp://127.0.0.1:{echo_port}")
+
+
+async def test_the_manifest_lists_a_capability_without_its_address_or_credentials() -> None:
+    env = Environment("listed")
+    url = "http://127.0.0.1:9/mcp?key=secret-in-url"
+    env.add_capability(
+        MCP(name="tools", url=url, auth_token="secret-token", observations={"calls": "v1"})
+    )
+
+    async with serving(env) as runtime, session(runtime.url) as peer:
+        listed = await peer.call("manifest")
+
+    assert listed["result"]["capabilities"] == [
+        {"name": "tools", "protocol": "mcp", "observations": {"calls": "v1"}}
+    ]
 
 
 async def test_a_template_that_yields_a_frame_dict_is_told_to_yield_a_setup() -> None:

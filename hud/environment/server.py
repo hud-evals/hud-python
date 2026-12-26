@@ -9,14 +9,12 @@ from typing import TYPE_CHECKING, Any, Literal, cast, final
 from pydantic import (
     BaseModel,
     Field,
-    SerializeAsAny,
     TypeAdapter,
     ValidationError,
     create_model,
 )
 
 from hud.runtimes.serve import PORT_ANNOUNCEMENT
-from hud.types.capability import Capability
 from hud.utils.futures import settle
 
 from .session import Session
@@ -71,9 +69,16 @@ class _TaskEntry(BaseModel):
 
 
 @final
+class _CapabilityEntry(BaseModel):
+    name: str
+    protocol: str
+    observations: dict[str, str]
+
+
+@final
 class _Manifest(BaseModel):
     tasks: list[_TaskEntry]
-    capabilities: list[SerializeAsAny[Capability]]
+    capabilities: list[_CapabilityEntry]
 
 
 async def _read_request(reader: asyncio.StreamReader) -> _Request | None:
@@ -181,7 +186,12 @@ class _Connection:
                 case Method.MANIFEST:
                     result = _Manifest(
                         tasks=[_task_entry(task) for task in self.env.tasks.values()],
-                        capabilities=self.env.capabilities,
+                        capabilities=[
+                            _CapabilityEntry(
+                                name=c.name, protocol=c.protocol, observations=c.observations
+                            )
+                            for c in self.env.capabilities
+                        ],
                     )
                 case Method.TASKS_SETUP | Method.TASKS_GRADE:
                     if (session := self.session) is None:
