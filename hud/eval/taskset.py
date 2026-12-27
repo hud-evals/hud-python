@@ -111,14 +111,18 @@ class Taskset(Generic[TaskT_co]):
                 "Taskset.from_file(path, HudTask)"
             )
         text = source.read_text(encoding="utf-8")
+        entries: list[object] = []
+        name = str(source)
         try:
             if source.suffix == ".jsonl":
-                entries = [json.loads(line) for line in text.splitlines() if line.strip()]
+                for number, line in enumerate(filter(str.strip, text.split("\n")), start=1):
+                    name = f"{source}: task {number}"
+                    entries.append(json.loads(line))
             else:
                 data = json.loads(text)
                 entries = data if isinstance(data, list) else [data]
         except json.JSONDecodeError as exc:
-            raise ValueError(f"{source}: {exc}") from exc
+            raise ValueError(f"{name}: {exc}") from exc
         base = source.parent.resolve()
         rows: list[Task] = []
         for number, entry in enumerate(entries, start=1):
