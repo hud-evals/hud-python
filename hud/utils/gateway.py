@@ -78,6 +78,12 @@ def routes_to_gateway(provider: ModelProvider, *, gateway: bool) -> bool:
     return gateway or (not provider_api_key(provider) and bool(settings.api_key))
 
 
+GATEWAY_CLIENT = (
+    '`openai.AsyncOpenAI(base_url="https://inference.hud.ai", api_key=...)` with your `HUD_API_KEY`'
+)
+"""What replaces a client for the HUD gateway."""
+
+
 def build_model_client(
     provider: ModelProvider, *, model: str | None = None, gateway: bool = False
 ) -> GatewayClient:
@@ -89,8 +95,7 @@ def build_model_client(
     """
     warn_outside_hud(
         "`build_model_client`",
-        "it has no replacement; `build_gateway_client()` returns an OpenAI client for the HUD "
-        "gateway there",
+        f"construct the provider's own client, or {GATEWAY_CLIENT} for the HUD gateway",
     )
     _require_provider(provider)
     bedrock = provider == "anthropic" and model is not None and model.startswith("arn:aws:bedrock:")
@@ -144,8 +149,7 @@ def build_gateway_client(provider: ModelProvider) -> GatewayClient:
     """A ``provider`` SDK client pointed at the HUD gateway, with trace headers attached."""
     warn_outside_hud(
         "`build_gateway_client(provider)`",
-        "call `build_gateway_client()` there, which returns an OpenAI client",
-        change="will lose its `provider` argument",
+        f"use {GATEWAY_CLIENT}",
     )
     _require_provider(provider)
     if not settings.api_key:

@@ -88,9 +88,9 @@ class ToolAgent(Agent[ConfigT], Generic[MessageT, ConfigT]):
     def dump(self) -> JsonObject:
         if self.config.model_client is not None:
             raise ValueError(
-                "a custom model_client cannot be serialized; use create_agent(model, ...) "
-                "so the agent rebuilds the gateway client, or run the agent loop locally "
-                "with HUDRuntime() / LocalRuntime"
+                "a custom model_client cannot be serialized; leave it out and set "
+                "`gateway=True` in the agent's config to use the gateway, or run the agent loop "
+                "locally with HUDRuntime() / LocalRuntime"
             )
         return super().dump()
 

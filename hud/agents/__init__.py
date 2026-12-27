@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 from hud.agents.base import Agent
 from hud.settings import settings
 from hud.types import AgentType
+from hud.utils.deprecation import warn_deprecated
 from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.gateway import resolve_gateway_model
 
@@ -40,6 +41,10 @@ def create_agent(model: str, **kwargs: Any) -> GatewayAgent:
     The agent stays serializable, so ``HostedRuntime`` can rebuild it remotely. For your own
     provider keys, instantiate the agent class directly.
     """
+    warn_deprecated(
+        "`create_agent`",
+        "construct the agent, such as `ClaudeCLIAgent(ClaudeCLIConfig(gateway=True))`",
+    )
     direct_credentials = [name for name in ("api_key", "base_url") if name in kwargs]
     if direct_credentials:
         names = ", ".join(direct_credentials)
