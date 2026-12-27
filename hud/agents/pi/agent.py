@@ -191,7 +191,10 @@ class PiAgent(CLIAgent[PiConfig]):
         }
         if endpoint.headers:
             provider["headers"] = endpoint.headers
-        files = {"models.json": json.dumps({"providers": {"inference": provider}})}
+        files = {
+            "models.json": json.dumps({"providers": {"inference": provider}}),
+            "settings.json": json.dumps(self.config.cli_settings),
+        }
 
         if screens and "image" not in model.get("input", ["text"]):
             raise ValueError(

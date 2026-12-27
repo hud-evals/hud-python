@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from hud import Agent, Environment
 from hud.agents import AgentType, ClaudeCLIAgent, CodexCLIAgent, PiAgent
-from hud.agents.types import AgentStep, CLIConfig, PiConfig, ToolStep, Usage
+from hud.agents.types import AgentStep, CodexCLIConfig, PiConfig, ToolStep, Usage
 from hud.capabilities import MCP, RFB, SSH
 from hud.environment.egress import ANY_HOST
 from hud.environment.workspace import usable_bwrap
@@ -399,49 +399,9 @@ async def test_a_sandboxed_workspace_that_cannot_relay_is_refused_the_model_key(
     assert "isn't given the agent's model key" in trace.error
 
 
-@EVERY_CLI
-async def test_every_cli_runs_with_the_variables_its_task_adds(
-    agent_type: str, cli: str, tmp_path: Path
-) -> None:
-    stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
-    stub.install()
-    task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    row = task().model_copy(update={"agent_config": CLIConfig(env={"HUD_FLAVOR": "mint"})})
-
-    await rollout(row, AgentType(agent_type).cls(), runtime=LocalRuntime(task.env))
-
-    (capture,) = stub.captures()
-    assert capture["env"]["HUD_FLAVOR"] == "mint"
-
-
-def test_a_cli_config_refuses_a_variable_name_no_shell_can_assign() -> None:
-    with pytest.raises(ValidationError, match="HTTP-PROXY"):
-        CLIConfig(env={"HTTP-PROXY": "http://proxy"})
-
-
-@pytest.mark.parametrize(
-    ("agent_type", "cli", "variable"),
-    [
-        ("claude_cli", "claude", "ANTHROPIC_API_KEY"),
-        ("claude_cli", "claude", "anthropic_api_key"),
-        ("codex_cli", "codex", "INFERENCE_API_KEY"),
-        ("pi", "pi", "INFERENCE_API_KEY"),
-    ],
-)
-async def test_a_cli_refuses_config_variables_the_agent_sets(
-    agent_type: str, cli: str, variable: str, tmp_path: Path
-) -> None:
-    stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
-    stub.install()
-    task = workspace_task(tmp_path / "ws", env=stub.shell_env())
-    kind = AgentType(agent_type).cls
-    agent = kind.load({"env": {variable: "key"}})
-
-    trace = await rollout(task(), agent, runtime=LocalRuntime(task.env))
-
-    assert trace.error is not None
-    assert variable in trace.error
-    assert stub.captures() == []
+def test_codex_settings_refuse_null_which_toml_lacks() -> None:
+    with pytest.raises(ValidationError, match="model_verbosity"):
+        CodexCLIConfig.model_validate({"cli_settings": {"model_verbosity": None}})
 
 
 @pytest.mark.parametrize(
@@ -918,7 +878,7 @@ def test_pi_config_refuses_what_pi_cannot_honor(fields: dict[str, Any], named: s
 
 def test_an_agent_loaded_with_a_key_its_config_lacks_is_refused_naming_it() -> None:
     with pytest.raises(ValidationError, match="max_token"):
-        PiAgent.load({"model": "my-model", "max_token": 2048})
+        PiAgent.load({"type": "PiAgent", "config": {"model": "my-model", "max_token": 2048}})
 
 
 ECHO_EXTENSION = """

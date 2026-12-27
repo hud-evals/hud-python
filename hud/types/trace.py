@@ -79,6 +79,7 @@ class Trace(BaseModel, Generic[StepT]):
     content: str | None = Field(default=None)
     grade: Grade | None = None
 
+    agent: dict[str, JsonValue] | None = None
     extra: dict[str, JsonValue] = Field(default_factory=dict)
 
     trace_id: str | None = Field(default=None)

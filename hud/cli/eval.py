@@ -93,7 +93,7 @@ def _pick_agent(model: str | None) -> tuple[AgentType, dict[str, Any]]:
     if PlatformClient.from_settings().api_key is None:
         hud_console.info(
             f"Using the {agent_type.value} agent's default model "
-            f"({agent_type.config_cls.model_fields['model'].default}); "
+            f"({agent_type.cls.config_cls.model_fields['model'].default}); "
             "set HUD_API_KEY to pick from the catalog."
         )
         return agent_type, {}
@@ -387,7 +387,7 @@ def eval_command(
     job_logger.setLevel(logging.INFO)
     job_logger.propagate = False
 
-    agent_instance = agent_type.cls.load(agent_config)
+    agent_instance = agent_type.cls(agent_type.cls.config_cls(**agent_config))
     started = time.monotonic()
     job = run_until_terminated(
         taskset.run(

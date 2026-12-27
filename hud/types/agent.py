@@ -14,7 +14,7 @@ from typing import (
     get_args,
 )
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from typing_extensions import TypeVar
 
 from .trace import Observation
@@ -22,15 +22,26 @@ from .trace import Observation
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pydantic import JsonValue
-
     from .trace import Step, Trace
 
 
-class AgentConfig(BaseModel, extra="allow", hide_input_in_errors=True):
+class AgentConfig(BaseModel):
+    """An agent's settings: the fields its class declares, and any other as a JSON value."""
+
+    model_config = ConfigDict(
+        extra="allow",
+        frozen=True,
+        allow_inf_nan=False,
+        validate_default=True,
+        hide_input_in_errors=True,
+    )
+    __pydantic_extra__: dict[str, JsonValue] = Field(  # ty: ignore[incompatible-mutable-override]
+        init=False
+    )
+
     def with_overrides(self, override: AgentConfig) -> Self:
-        changes = override.model_dump(exclude_unset=True)
-        return type(self).model_validate(self.model_dump() | changes)
+        changes = {name: value for name, value in override if name in override.model_fields_set}
+        return type(self).model_validate(dict(self) | changes)
 
 
 @dataclass
@@ -77,8 +88,13 @@ class Agent(ABC, Generic[ConfigT_co]):
     async def __call__(self, run: Run, *args: Any, **kwargs: Any) -> None: ...
 
     def dump(self) -> dict[str, JsonValue]:
-        return self.config.model_dump(mode="json")
+        """This agent as JSON: the name of its class, and its settings."""
+        settings = self.config.model_dump(mode="json")
+        return {"type": type(self).__name__, "config": settings}
 
     @classmethod
-    def load(cls, data: dict[str, JsonValue]) -> Self:
-        return cls(cast("ConfigT_co", cls.config_cls.model_validate(data)))
+    def load(cls, saved: dict[str, JsonValue]) -> Self:
+        """The agent that ``dump`` returned as ``saved``."""
+        if saved["type"] != cls.__name__:
+            raise ValueError(f"{cls.__name__} cannot load a saved {saved['type']}")
+        return cls(cast("ConfigT_co", cls.config_cls.model_validate(saved["config"])))

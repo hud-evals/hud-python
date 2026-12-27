@@ -70,7 +70,7 @@ async def test_a_hosted_rollout_submits_the_row_and_its_agent_then_polls_to_its_
         trace.group_id,
     )
     assert (body["env"], body["task"], body["args"]) == ("sums", "add", {"a": 1, "b": 2})
-    assert (body["agent"]["type"], body["agent"]["config"]["timeout_seconds"]) == ("pi", 45.0)
+    assert (body["agent"], body["timeout_seconds"]) == (trace.agent, 45.0)
     assert body["runtime_config"]["compose"]["document"]["services"]["main"]["image"] == (
         "sums:latest"
     )
@@ -244,14 +244,14 @@ async def test_cancelling_a_hosted_rollout_cancels_it_on_the_platform(
 @pytest.mark.parametrize(
     ("agent_type", "sent", "config"),
     [
-        ("claude_cli", "claude_cli", {"reasoning_effort": "max", "permission_mode": "plan"}),
-        ("codex_cli", "codex_cli", {"sandbox": "read-only", "reasoning_effort": "high"}),
-        ("pi", "pi", {"model": "m", "completion_kwargs": {"temperature": 0.2}}),
-        ("claude", "claude_cli", {"model": "claude-sonnet-4-6"}),
-        ("openai", "codex_cli", {"model": "gpt-5.6"}),
-        ("openai_compatible", "pi", {"model": "m"}),
-        ("none", "none", {}),
-        ("oracle", "oracle", {}),
+        ("claude_cli", "ClaudeCLIAgent", {"reasoning_effort": "max", "permission_mode": "plan"}),
+        ("codex_cli", "CodexCLIAgent", {"sandbox": "read-only", "reasoning_effort": "high"}),
+        ("pi", "PiAgent", {"model": "m", "completion_kwargs": {"temperature": 0.2}}),
+        ("claude", "ClaudeCLIAgent", {"model": "claude-sonnet-4-6"}),
+        ("openai", "CodexCLIAgent", {"model": "gpt-5.6"}),
+        ("openai_compatible", "PiAgent", {"model": "m"}),
+        ("none", "NoneAgent", {}),
+        ("oracle", "OracleAgent", {}),
     ],
 )
 async def test_the_submission_carries_the_agents_type_and_the_users_config(
@@ -267,4 +267,4 @@ async def test_the_submission_carries_the_agents_type_and_the_users_config(
 
     (body,) = services.bodies("api", "POST", SUBMIT)
     assert body["agent"]["type"] == sent
-    assert config.items() <= body["agent"]["config"].items()
+    assert kind.load(body["agent"]).config == agent.config

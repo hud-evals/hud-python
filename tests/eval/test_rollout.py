@@ -1,13 +1,14 @@
 import asyncio
 import contextlib
 import json
+import math
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 import pytest
-from pydantic import JsonValue
+from pydantic import JsonValue, SecretStr, ValidationError
 
 from hud import Agent, Environment, HudTask, Run, Setup, Task, Taskset, Trace, rollout
 from hud.agents.none import NoneAgent
@@ -374,7 +375,14 @@ def test_an_agent_has_the_settings_its_base_names() -> None:
         async def __call__(self, run: Run) -> None: ...
 
     assert Policy().config == PolicyConfig(checkpoint="step-0")
-    assert Policy.load({"checkpoint": "step-9"}).config == PolicyConfig(checkpoint="step-9")
+    saved: dict[str, JsonValue] = {"type": "Policy", "config": {"checkpoint": "step-9"}}
+    assert Policy.load(saved).config == PolicyConfig(checkpoint="step-9")
+
+
+@pytest.mark.parametrize("value", [object(), SecretStr("hunter2"), math.inf])
+def test_an_undeclared_setting_that_is_not_json_is_refused(value: object) -> None:
+    with pytest.raises(ValidationError, match="checkpoint"):
+        AgentConfig.model_validate({"checkpoint": value})
 
 
 async def test_a_saved_rows_settings_go_over_the_agents_for_that_row_only(tmp_path: Path) -> None:
