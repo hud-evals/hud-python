@@ -435,7 +435,7 @@ async def test_a_cli_refuses_config_variables_the_agent_sets(
     stub.install()
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
     kind = AgentType(agent_type).cls
-    agent = kind.load({"env": {variable: "key"}})
+    agent = kind(kind.config_cls.model_validate({"env": {variable: "key"}}))
 
     trace = await rollout(task(), agent, runtime=LocalRuntime(task.env))
 
@@ -918,7 +918,7 @@ def test_pi_config_refuses_what_pi_cannot_honor(fields: dict[str, Any], named: s
 
 def test_an_agent_loaded_with_a_key_its_config_lacks_is_refused_naming_it() -> None:
     with pytest.raises(ValidationError, match="max_token"):
-        PiAgent.load({"model": "my-model", "max_token": 2048})
+        PiAgent.load({"type": "PiAgent", "config": {"model": "my-model", "max_token": 2048}})
 
 
 ECHO_EXTENSION = """

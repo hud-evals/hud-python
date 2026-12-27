@@ -83,6 +83,10 @@ class SystemPrompt(BaseModel):
         return {"text": self.text, "replace": True} if self.replace else self.text
 
 
+class NoSettings(AgentConfig, extra="ignore"):
+    """The config of an agent that reads no settings, so a task's are dropped."""
+
+
 class LLMConfig(AgentConfig, extra="forbid"):
     """The settings every agent that calls a language model has."""
 
@@ -151,9 +155,9 @@ class PiConfig(CLIConfig):
 
     model_name: str = "Pi"
     model: str = "deepseek/deepseek-v4.1-flash"
-    completion_kwargs: dict[str, Any] = Field(default_factory=dict)
+    completion_kwargs: dict[str, JsonValue] = Field(default_factory=dict)
     checkpoint: str | None = None
-    model_info: dict[str, Any] = Field(default_factory=dict)
+    model_info: dict[str, JsonValue] = Field(default_factory=dict)
     extensions: dict[PiExtensionFile, str] = Field(default_factory=dict)
     screenshot_encoding: ScreenshotEncoding = ScreenshotEncoding(mime_type="image/png")
 
@@ -165,8 +169,8 @@ class PiConfig(CLIConfig):
 
     @property
     def request_body(self) -> dict[str, Any]:
-        body = {key: value for key, value in self.completion_kwargs.items() if key != "extra_body"}
-        body.update(self.completion_kwargs.get("extra_body") or {})
+        body: dict[str, Any] = {**self.completion_kwargs}
+        body.update(body.pop("extra_body", None) or {})
         if self.reasoning_effort is not None:
             body["reasoning_effort"] = self.reasoning_effort
         if self.checkpoint is not None:

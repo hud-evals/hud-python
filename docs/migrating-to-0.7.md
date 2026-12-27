@@ -85,6 +85,9 @@ A task that cannot supply a parameter ends as an error before the agent runs.
 | The oracle alone receives the task's solution | A parameter typed `Solution`, or `Solution[Command]` to take only those actions |
 | `register_client` | A `Capability` subclass for your protocol, with its own `open()` |
 | `config_cls = MyConfig` | `class MyAgent(Agent[MyConfig])` |
+| A live object or a secret in an agent's config | An attribute the agent sets in its `__init__`. Settings are data: one the config does not declare must be a JSON value |
+| Changing a config after it is built | Configs are frozen: build another. `config.model_copy(update={...})` does not check what it is given |
+| `agent.dump()` returns the settings; `MyAgent.load(settings)` | `agent.dump()` returns `{"type": ..., "config": ...}`, the agent's class name and its settings; `MyAgent.load(saved)` takes that. From plain settings, `MyAgent(MyConfig(...))` |
 | `AgentConfig` has `model`, `model_name` and `gateway` | `LLMConfig` from `hud.agents.types` has them; `AgentConfig` moves to `hud.types` |
 
 ## Grading

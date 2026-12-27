@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, NotRequired, cast, get_args
 
 from typing_extensions import TypedDict
 
-from hud.agents import AgentType
 from hud.telemetry.context import parent_trace
 from hud.types.grade import Grade
 from hud.types.trace import SystemStep, Trace, TraceStatus
@@ -77,12 +76,6 @@ async def hosted_rollout(
 
 
 def _submission(task: HudTask, agent: Agent, trace: Trace) -> dict[str, Any]:
-    agent_type = AgentType.of(agent)
-    if agent_type is None:
-        raise ValueError(
-            f"hosted execution supports the registered agent types "
-            f"({', '.join(member.value for member in AgentType)}); got {type(agent).__name__}"
-        )
     parent = parent_trace(cast("str", trace.trace_id))
     agent, task = configured(agent, task)
     row = PlatformRow.of(task.model_copy(update={"solution": None}))
@@ -97,10 +90,8 @@ def _submission(task: HudTask, agent: Agent, trace: Trace) -> dict[str, Any]:
         "args": row.args,
         "runtime_config": row.runtime_config or None,
         "verifier": row.verifier and row.verifier.model_dump(mode="json", exclude_none=True),
-        "agent": {
-            "type": agent_type.value,
-            "config": {**agent.dump(), "timeout_seconds": task.timeout},
-        },
+        "agent": agent.dump(),
+        "timeout_seconds": task.timeout,
     }
     return {key: value for key, value in submission.items() if value is not None}
 
