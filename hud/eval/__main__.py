@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import json
 import shlex
 import sys
 import time
@@ -20,12 +19,12 @@ from hud.utils.process import run_until_terminated
 
 from .command import (
     CONFIG_HELP,
+    JobReport,
+    RunReport,
     agent_settings,
-    result,
     select_rows,
     show_logs,
     split_ids,
-    summary,
 )
 from .taskset import Taskset
 
@@ -153,14 +152,29 @@ def main() -> None:
             ".env`: this command reads no .env and no key saved with `hud set`.\n",
         )
 
+    report = JobReport(
+        job_id=job.id,
+        source=options.source,
+        elapsed_seconds=seconds,
+        runs=[
+            RunReport(
+                task_id=taskset[slug].id,
+                slug=slug,
+                trace_id=trace.trace_id,
+                reward=trace.reward,
+                trace_error=trace.error if trace.is_error else None,
+            )
+            for slug, traces in job.results.items()
+            for trace in traces
+        ],
+    )
     if options.json:
-        document = result(job, taskset, source=options.source, seconds=seconds)
-        sys.stdout.write(json.dumps(document, indent=2) + "\n")
+        sys.stdout.write(report.model_dump_json(indent=2) + "\n")
     else:
-        sys.stdout.write(f"{summary(job, seconds=seconds)}\n")
+        sys.stdout.write(f"{report}\n")
         if (directory := trace_dir()) is not None:
             sys.stdout.write(f"traces: {directory}\n")
-    if len(job.errors) == len(job.traces):
+    if report.error_count == report.run_count:
         sys.exit(1)
 
 

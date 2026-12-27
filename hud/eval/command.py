@@ -4,6 +4,8 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
+from pydantic import BaseModel, computed_field
+
 from hud.utils.arguments import key_values
 
 if TYPE_CHECKING:
@@ -13,7 +15,6 @@ if TYPE_CHECKING:
 
     from hud.environment.task import HudTask
 
-    from .job import Job
     from .taskset import Taskset
 
 logger = logging.getLogger("hud.eval.command")
@@ -69,42 +70,53 @@ def select_rows(
     return taskset.filter([next(iter(taskset)).slug])
 
 
-def result(
-    job: Job, rows: Taskset[HudTask], *, source: str, seconds: float
-) -> dict[str, JsonValue]:
-    """The finished ``job`` as ``--json`` writes it."""
-    traces = job.results
-    errors = len(job.errors)
-    return {
-        "job_id": job.id,
-        "source": source,
-        "run_count": len(job.traces),
-        "mean_reward": job.reward if errors < len(job.traces) else None,
-        "error_count": errors,
-        "elapsed_seconds": seconds,
-        "runs": [
-            {
-                "task_id": row.id,
-                "slug": row.slug,
-                "reward": trace.reward,
-                "is_error": trace.grade is None,
-                "trace_error": trace.error if trace.is_error else None,
-                "trace_id": trace.trace_id,
-            }
-            for row in rows
-            for trace in traces[row.slug]
-        ],
-    }
+class RunReport(BaseModel):
+    """How one run ended, as ``--json`` writes it."""
+
+    task_id: str
+    slug: str
+    trace_id: str | None
+    reward: float | None
+    trace_error: str | None
+
+    @computed_field
+    @property
+    def is_error(self) -> bool:
+        return self.reward is None
 
 
-def summary(job: Job, *, seconds: float) -> str:
-    """A line for each run of ``job``, then its mean reward."""
-    lines: list[str] = []
-    for trace in job.traces:
-        score = "error" if trace.reward is None else f"{trace.reward:.3f}"
-        cause = trace.error if trace.is_error else None
-        lines.append("  ".join(filter(None, (score, trace.slug, trace.trace_id, cause))))
-    runs, errors = len(job.traces), len(job.errors)
-    mean = f"{job.reward:.3f}" if errors < runs else "none graded"
-    lines.append(f"mean reward {mean}, {runs} run(s), {errors} error(s), {seconds:.1f}s")
-    return "\n".join(lines)
+class JobReport(BaseModel):
+    """How a job ended: ``--json`` writes its fields, and its text is a line for each run."""
+
+    job_id: str
+    source: str
+    elapsed_seconds: float
+    runs: list[RunReport]
+
+    @computed_field
+    @property
+    def run_count(self) -> int:
+        return len(self.runs)
+
+    @computed_field
+    @property
+    def error_count(self) -> int:
+        return sum(run.is_error for run in self.runs)
+
+    @computed_field
+    @property
+    def mean_reward(self) -> float | None:
+        rewards = [run.reward for run in self.runs if run.reward is not None]
+        return sum(rewards) / len(rewards) if rewards else None
+
+    def __str__(self) -> str:
+        lines: list[str] = []
+        for run in self.runs:
+            score = "error" if run.reward is None else f"{run.reward:.3f}"
+            lines.append("  ".join(filter(None, (score, run.slug, run.trace_id, run.trace_error))))
+        mean = "none graded" if self.mean_reward is None else f"{self.mean_reward:.3f}"
+        lines.append(
+            f"mean reward {mean}, {self.run_count} run(s), {self.error_count} error(s), "
+            f"{self.elapsed_seconds:.1f}s"
+        )
+        return "\n".join(lines)

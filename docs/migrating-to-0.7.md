@@ -58,7 +58,7 @@ a workspace needs an agent of your own.
 | `system_prompt="..."` replaces Claude Code's own prompt | It is added to it; `SystemPrompt(text="...", replace=True)` replaces it |
 | `AgentType` | `AGENTS` from `hud.agents`, each agent's class by its name |
 | `create_agent("claude-sonnet-4-6")` | `ClaudeCLIAgent(ClaudeCLIConfig(model="claude-sonnet-4-6"))`, with the config from `hud.agents.types`. An agent uses your provider key when one is set, else the HUD gateway; `gateway=True` in its config always uses the gateway |
-| `build_model_client`, `build_gateway_client(provider)` | `openai.AsyncOpenAI(base_url="https://inference.hud.ai", api_key=...)`, with your `HUD_API_KEY` |
+| `build_model_client`, `build_gateway_client(provider)` | The provider's own client with your provider key, or `openai.AsyncOpenAI(base_url="https://inference.hud.ai", api_key=...)` with your `HUD_API_KEY` |
 | The `bedrock` extra, `GEMINI_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Removed with the agents that read them |
 
 ### Your own agent

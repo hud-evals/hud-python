@@ -4,6 +4,7 @@ import json
 import shlex
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -11,21 +12,20 @@ import typer
 
 from hud.agents import AGENTS
 from hud.cli import CLI, Result
-from hud.cli.hosted import hosted_rollout
+from hud.cli.hosted import run_hosted, submissions
 from hud.cli.hud_console import HUDConsole
 from hud.cli.models import list_gateway_models
 from hud.cli.tasksets import download_taskset, get_taskset
 from hud.environment.task import HudTask
 from hud.eval.command import (
     CONFIG_HELP,
+    JobReport,
     agent_settings,
-    result,
     select_rows,
     show_logs,
     split_ids,
-    summary,
 )
-from hud.eval.taskset import Taskset, configured_rows, run_job
+from hud.eval.taskset import Taskset
 from hud.utils.platform import PlatformClient
 from hud.utils.process import run_until_terminated
 
@@ -75,7 +75,9 @@ def eval_command(
     agent_timeout: float | None = typer.Option(
         None, "--agent-timeout", help="Seconds the agent gets on a task that sets no timeout"
     ),
-    max_concurrent: int = typer.Option(30, "--max-concurrent", min=1, help="Max concurrent tasks"),
+    max_concurrent: int = typer.Option(
+        30, "--max-concurrent", min=1, help="Runs the platform works on at once"
+    ),
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show detailed logs")] = False,
     group_size: int = typer.Option(1, "--group", min=1, help="Runs per task"),
     task_ids: str | None = typer.Option(
@@ -138,26 +140,34 @@ def eval_command(
     kind = AGENTS[agent]
     chosen = kind(kind.config_cls.model_validate(settings))
 
+    runs = submissions(taskset, chosen, group=group_size, agent_timeout=agent_timeout)
+
     if dry_run:
-        configured_rows(taskset, chosen, agent_timeout=agent_timeout)
         return _list_rows(source, taskset)
     CLI.confirm_or_abort(
         f"Run {len(taskset)} task(s), {group_size} time(s) each, with {agent}?",
         yes=yes,
         default=True,
     )
+    job_id = uuid.uuid4()
+    hud_console.info(f"job: {platform.web_url}/jobs/{job_id}")
     started = time.monotonic()
-    job = run_until_terminated(
-        run_job(
-            taskset,
-            chosen,
-            start=hosted_rollout,
-            group=group_size,
+    reports = run_until_terminated(
+        run_hosted(
+            platform,
+            runs,
+            job_id=job_id,
+            name=taskset.name,
+            taskset_id=taskset.taskset_id,
             max_concurrent=max_concurrent,
-            agent_timeout=agent_timeout,
         )
     )
-    seconds = time.monotonic() - started
-    typer.echo(summary(job, seconds=seconds))
-    document = result(job, taskset, source=source, seconds=seconds)
-    return document if len(job.errors) < len(job.traces) else Result(document)
+    report = JobReport(
+        job_id=job_id.hex,
+        source=source,
+        elapsed_seconds=time.monotonic() - started,
+        runs=reports,
+    )
+    typer.echo(report)
+    document = report.model_dump(mode="json")
+    return document if report.error_count < report.run_count else Result(document)

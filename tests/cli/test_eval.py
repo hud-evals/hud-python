@@ -4,7 +4,6 @@ import json
 import shlex
 import signal
 import time
-from threading import Event, Thread
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -14,9 +13,9 @@ from tests.conftest import Hud
 from tests.fixtures.services import Reply
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
-    from tests.conftest import HudEnv
     from tests.fixtures.services import FakeServices, Request
 
 TASKS = (
@@ -47,6 +46,29 @@ def platform_taskset(services: FakeServices) -> None:
     )
 
 
+def hosted_runs(
+    services: FakeServices, endings: Mapping[str, dict[str, Any] | None] | None = None
+) -> None:
+    """A platform where each slug's run ends as ``endings`` says; it refuses one with ``None``."""
+    graded = {"status": "completed", "reward": 0.5}
+    traces: dict[str, dict[str, Any]] = {}
+
+    def submit(request: Request) -> Reply:
+        ending = (endings or {}).get(request.json["slug"], graded)
+        if ending is None:
+            return Reply(status=400, json={"detail": "no such environment"})
+        trace_id = request.json["trace_id"]
+        traces[trace_id] = {"id": trace_id, **ending}
+        return Reply(status=201, json={"status": "queued"})
+
+    def listing(_: Request) -> Reply:
+        return Reply(json={"items": list(traces.values()), "total": len(traces)})
+
+    services.route("api", "POST", "/v2/trace/job/{id}/enter", json={"status": "created"})
+    services.route("api", "POST", "/v2/rollouts/submit", handler=submit)
+    services.route("api", "GET", "/v2/jobs/{id}/traces", handler=listing)
+
+
 @pytest.mark.parametrize(
     "argv",
     [
@@ -58,8 +80,7 @@ def test_eval_runs_on_the_platform_and_reports_its_grade(
     hud: Hud, signed_in: FakeServices, tasks: Path, argv: list[str]
 ) -> None:
     platform_taskset(signed_in)
-    signed_in.route("api", "POST", "/v2/rollouts/submit", json={"status": "queued"})
-    signed_in.route("api", "GET", "/v2/trace/{id}", json={"status": "completed", "reward": 0.5})
+    hosted_runs(signed_in)
 
     result = hud("eval", *argv, "--yes", "--json")
 
@@ -81,11 +102,10 @@ def test_eval_submits_the_row_with_the_agent_it_configures(
         "verifier": {"env": "judge", "id": "verify", "runtime_config": {"image": "judge:1"}},
     }
     (hud.cwd / "tasks.json").write_text(json.dumps([row]))
-    signed_in.route("api", "POST", "/v2/rollouts/submit", json={"status": "queued"})
-    signed_in.route("api", "GET", "/v2/trace/{id}", json={"status": "completed", "reward": 0.5})
+    hosted_runs(signed_in)
 
-    argv = ["-m", "m", "-c", "system_prompt=Cite files.", "--runtime", "hosted", "--yes", "--json"]
-    result = hud("eval", "tasks.json", "pi", *argv)
+    argv = ["-m", "m", "-c", "system_prompt=Cite files.", "--max-concurrent", "2"]
+    result = hud("eval", "tasks.json", "pi", *argv, "--runtime", "hosted", "--yes", "--json")
 
     (run,) = result.json["runs"]
     (body,) = signed_in.bodies("api", "POST", "/v2/rollouts/submit")
@@ -93,6 +113,8 @@ def test_eval_submits_the_row_with_the_agent_it_configures(
         UUID(result.json["job_id"]),
         UUID(run["trace_id"]),
     )
+    (job,) = signed_in.bodies("api", "POST", "/v2/trace/job/{id}/enter")
+    assert job["max_concurrent"] == 2
     assert (body["env"], body["task"], body["args"]) == ("sums", "add", {"a": 1, "b": 2})
     config = body["agent"]["config"]
     assert (config["model"], body["timeout_seconds"]) == ("row-model", 45.0)
@@ -117,9 +139,8 @@ def test_eval_submits_the_row_with_the_agent_it_configures(
             "PiAgent",
             {"model": "c", "completion_kwargs": {"temperature": 0.2}},
         ),
-        (["oracle"], "OracleAgent", {}),
     ],
-    ids=["codex", "pi", "oracle"],
+    ids=["codex", "pi"],
 )
 def test_eval_submits_the_agents_type_and_its_settings(
     hud: Hud,
@@ -128,10 +149,9 @@ def test_eval_submits_the_agents_type_and_its_settings(
     sent: str,
     config: dict[str, Any],
 ) -> None:
-    row = {"env": "sums", "id": "add", "solution": {"answer": "5"}}
+    row = {"env": "sums", "id": "add"}
     (hud.cwd / "tasks.json").write_text(json.dumps([row]))
-    signed_in.route("api", "POST", "/v2/rollouts/submit", json={"status": "queued"})
-    signed_in.route("api", "GET", "/v2/trace/{id}", json={"status": "completed", "reward": 1.0})
+    hosted_runs(signed_in)
 
     result = hud("eval", "tasks.json", *argv, "--runtime", "hosted", "--yes", "--json")
 
@@ -141,77 +161,49 @@ def test_eval_submits_the_agents_type_and_its_settings(
     assert config.items() <= body["agent"]["config"].items()
 
 
-ENDINGS: dict[str, tuple[dict[str, Any], float | None, str | None]] = {
-    "evaluated": (
-        {"status": "completed", "reward": 0.5, "evaluation_result": {"score": 0.5}},
-        0.5,
-        None,
-    ),
-    "mistyped-evaluation": (
-        {
-            "status": "completed",
-            "reward": 0.5,
-            "evaluation_result": {"score": 0.5, "info": None, "content": {"from": "a dict"}},
-        },
-        None,
-        "valid dictionary",
-    ),
-    "boolean-score": (
-        {"status": "completed", "reward": 1.0, "evaluation_result": {"score": True}},
-        None,
-        "valid number",
-    ),
-    "error-grade-from-an-older-sdk": (
-        {
-            "status": "completed",
-            "reward": 0.0,
-            "evaluation_result": {"score": 0.0, "isError": True, "content": "tests missing"},
-        },
-        None,
-        "could not be graded: tests missing",
-    ),
-    "errored": ({"status": "error", "error": "env exploded"}, None, "env exploded"),
-    "errored-but-graded": (
-        {"status": "error", "reward": 0.75, "error": "agent exploded"},
-        0.75,
-        "agent exploded",
-    ),
-    "cancelled": ({"status": "cancelled", "reward": None}, None, None),
-    "completed-without-a-reward": ({"status": "completed"}, None, None),
-}
-
-
-def test_the_trace_the_platform_ends_with_is_the_runs_outcome(
-    hud: Hud, signed_in: FakeServices
-) -> None:
-    rows = [{"env": "sums", "id": "add", "slug": slug} for slug in ENDINGS]
+def test_each_run_reports_what_the_platform_recorded(hud: Hud, signed_in: FakeServices) -> None:
+    endings = {
+        "graded": {"status": "completed", "reward": 0.5},
+        "ungraded": {"status": "completed", "reward": 0.0, "grade_error": "tests missing"},
+        "errored": {"status": "error", "error": "env exploded"},
+        "cancelled": {"status": "cancelled"},
+        "refused": None,
+    }
+    rows = [{"env": "sums", "id": "add", "slug": slug} for slug in endings]
     (hud.cwd / "tasks.json").write_text(json.dumps(rows))
-    slugs: dict[str, str] = {}
-    polled: set[str] = set()
-
-    def submit(request: Request) -> Reply:
-        slugs[request.json["trace_id"]] = request.json["slug"]
-        return Reply(json={"status": "queued"})
-
-    def state(request: Request) -> Reply:
-        trace_id = request.params["id"]
-        if trace_id not in polled:
-            polled.add(trace_id)
-            return Reply(json={"status": "running"})
-        return Reply(json=ENDINGS[slugs[trace_id]][0])
-
-    signed_in.route("api", "POST", "/v2/rollouts/submit", handler=submit)
-    signed_in.route("api", "GET", "/v2/trace/{id}", handler=state)
+    hosted_runs(signed_in, endings)
 
     result = hud("eval", "tasks.json", "pi", "--runtime", "hosted", "--all", "--yes", "--json")
 
-    assert result.exit_code == 0, result
+    assert (result.exit_code, result.json["mean_reward"]) == (0, 0.5), result
     runs = {run["slug"]: run for run in result.json["runs"]}
-    assert runs.keys() == ENDINGS.keys()
-    for slug, (_, reward, error) in ENDINGS.items():
-        assert (runs[slug]["reward"], runs[slug]["is_error"]) == (reward, reward is None), slug
-        assert (error or "") in (runs[slug]["trace_error"] or ""), slug
-        assert (runs[slug]["trace_error"] is None) == (error is None), slug
+    assert [slug for slug, run in runs.items() if not run["is_error"]] == ["graded"]
+    for slug, error in {
+        "ungraded": "tests missing",
+        "errored": "env exploded",
+        "refused": "no such environment",
+    }.items():
+        assert error in runs[slug]["trace_error"], slug
+
+
+def test_a_failed_read_of_the_job_loses_no_result(
+    hud: Hud, signed_in: FakeServices, tasks: Path
+) -> None:
+    hosted_runs(signed_in)
+    path = "/v2/jobs/{id}/traces"
+
+    def failing_once(_: Request) -> Reply:
+        (run,) = signed_in.bodies("api", "POST", "/v2/rollouts/submit")
+        if len(signed_in.requests("api", "GET", path)) == 1:
+            return Reply(status=500, json={"detail": "try later"})
+        ended = {"id": run["trace_id"], "status": "completed", "reward": 0.5}
+        return Reply(json={"items": [ended], "total": 1})
+
+    signed_in.route("api", "GET", path, handler=failing_once)
+
+    result = hud("eval", "tasks.py", "pi", "--runtime", "hosted", "--yes", "--json")
+
+    assert (result.exit_code, result.json["mean_reward"]) == (0, 0.5), result
 
 
 @pytest.mark.parametrize(
@@ -249,14 +241,14 @@ def test_the_local_command_eval_suggests_runs_the_same_source(
         (["claude-sonnet-4-6"], "--model"),
         (["claude", "-c", "nope=1"], "nope"),
         (["claude", "-m", "a", "-c", "model=b"], "model"),
-        (["oracle"], "solution"),
+        (["oracle"], "hud sync tasks"),
         (["claude", "--agent-timeout", "-1"], "timeout"),
     ],
     ids=[
         "a-model-in-place-of-the-agent",
         "an-unknown-setting",
         "two-models",
-        "no-solution",
+        "an-oracle-off-a-platform-taskset",
         "a-negative-timeout",
     ],
 )
@@ -276,91 +268,26 @@ def test_a_dry_run_without_an_agent_lists_the_tasks(hud: Hud, tasks: Path) -> No
     assert [task["id"] for task in result.json["tasks"]] == ["solve"]
 
 
-@pytest.mark.parametrize("answer", [200, 403], ids=["accepted", "refused"])
-def test_interrupting_a_hosted_eval_cancels_every_rollout_on_the_platform(
-    hud: Hud, signed_in: FakeServices, tasks: Path, answer: int
-) -> None:
-    signed_in.route("api", "POST", "/v2/rollouts/submit", json={"status": "queued"})
-    signed_in.route("api", "GET", "/v2/trace/{id}", json={"status": "running"})
-    signed_in.route("api", "POST", "/v2/rollouts/cancel", json={}, status=answer)
-    process = hud.start("eval", "tasks.py", "pi", "--runtime", "hosted", "--group", "3", "--yes")
+def test_interrupting_a_hosted_eval_cancels_its_job(hud: Hud, signed_in: FakeServices) -> None:
+    row = {"env": "demo", "id": "solve", "slug": "one"}
+    (hud.cwd / "tasks.json").write_text(json.dumps([row]))
+    hosted_runs(signed_in, {"one": {"status": "running"}})
+    signed_in.route("api", "POST", "/v2/rollouts/cancel_job", json={"cancelled": 1})
+    process = hud.start("eval", "tasks.json", "pi", "--runtime", "hosted", "--yes")
 
     deadline = time.monotonic() + 60
-    while len(signed_in.requests("api", "GET", "/v2/trace/{id}")) < 3:
+    while not signed_in.requests("api", "GET", "/v2/jobs/{id}/traces"):
         assert process.poll() is None, process.communicate()
-        assert time.monotonic() < deadline, "hud eval never polled its rollouts"
+        assert time.monotonic() < deadline, "hud eval never followed its job"
         time.sleep(0.05)
     process.send_signal(signal.SIGINT)
-    process.communicate(timeout=30)
+    _, stderr = process.communicate(timeout=30)
 
-    submitted = {
-        body["trace_id"] for body in signed_in.bodies("api", "POST", "/v2/rollouts/submit")
-    }
-    cancelled = [
-        body["trace_id"] for body in signed_in.bodies("api", "POST", "/v2/rollouts/cancel")
-    ]
+    (submitted,) = signed_in.bodies("api", "POST", "/v2/rollouts/submit")
+    (cancelled,) = signed_in.bodies("api", "POST", "/v2/rollouts/cancel_job")
     assert process.returncode == 130
-    assert len(submitted) == 3
-    assert sorted(cancelled) == sorted(submitted)
-
-
-@pytest.mark.parametrize("reporting", [True, False], ids=["reported", "unreported"])
-def test_eval_prints_its_job_link_once_before_hosted_execution_finishes(
-    hud: Hud,
-    hud_env: HudEnv,
-    signed_in: FakeServices,
-    tasks: Path,
-    *,
-    reporting: bool,
-) -> None:
-    hud_env.set(HUD_TELEMETRY_ENABLED=str(int(reporting)), HUD_WEB_URL="https://hud.test")
-    signed_in.route("api", "POST", "/v2/trace/job/{id}/enter", json={})
-    signed_in.route("api", "POST", "/v2/rollouts/submit", json={"status": "queued"})
-    signed_in.route("api", "GET", "/v2/trace/{id}", json={"status": "running"})
-    process = hud.start("eval", "tasks.py", "pi", "--runtime", "hosted", "--yes", "--json")
-    assert process.stderr is not None
-    assert process.stdout is not None
-    stderr: list[str] = []
-    link_seen = Event()
-
-    def read_stderr() -> None:
-        assert process.stderr is not None
-        for line in process.stderr:
-            stderr.append(line)
-            if "https://hud.test/jobs/" in line:
-                link_seen.set()
-
-    reader = Thread(target=read_stderr)
-    reader.start()
-    try:
-        deadline = time.monotonic() + 60
-        while not signed_in.requests("api", "GET", "/v2/trace/{id}"):
-            assert process.poll() is None, "hud eval exited before polling its rollout"
-            assert time.monotonic() < deadline, "hud eval never polled its rollout"
-            time.sleep(0.05)
-        if reporting:
-            assert link_seen.wait(5), "the running job has no console link"
-        else:
-            assert not link_seen.is_set()
-        assert process.poll() is None
-        signed_in.route("api", "GET", "/v2/trace/{id}", json={"status": "completed", "reward": 0.5})
-        process.wait(timeout=30)
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=30)
-        reader.join(timeout=10)
-
-    assert not reader.is_alive()
-    assert process.returncode == 0, "".join(stderr)
-    assert json.loads(process.stdout.read())["mean_reward"] == 0.5
-    registrations = signed_in.requests("api", "POST", "/v2/trace/job/{id}/enter")
-    assert len(registrations) == int(reporting)
-    if reporting:
-        job_id = UUID(registrations[0].path.split("/")[-2])
-        assert "".join(stderr).count(f"https://hud.test/jobs/{job_id}") == 1
-    else:
-        assert "https://hud.test/jobs/" not in "".join(stderr)
+    assert cancelled["job_id"] == submitted["job_id"]
+    assert f"/jobs/{submitted['job_id']}" in stderr
 
 
 def test_eval_stops_before_submitting_when_signed_out(
