@@ -15,7 +15,6 @@ from pydantic import (
 )
 
 from hud.capabilities.rfb import ScreenshotEncoding
-from hud.capabilities.ssh import ShellVariableName
 from hud.types.agent import AgentConfig
 from hud.types.capability import Action
 from hud.types.content import ToolCall, ToolResult
@@ -23,6 +22,7 @@ from hud.types.trace import Step
 
 ClaudeEffort = Literal["low", "medium", "high", "xhigh", "max"]
 ReasoningEffort = Literal["none", "minimal"] | ClaudeEffort
+type CodexSetting = str | bool | int | float | list[CodexSetting] | dict[str, CodexSetting]
 PiExtensionFile = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+\.(ts|js)$")]
 
 FinishReason = Literal["stop", "length", "tool_calls", "refusal", "error"]
@@ -113,10 +113,9 @@ class LLMConfig(AgentConfig, extra="forbid"):
 
 
 class CLIConfig(LLMConfig):
-    """The settings of every agent that runs a CLI; ``env`` adds variables to the CLI's own."""
+    """The settings of every agent that runs a CLI."""
 
     reasoning_effort: ReasoningEffort | None = None
-    env: dict[ShellVariableName, str] = Field(default_factory=dict)
 
 
 class ClaudeCLIConfig(CLIConfig):
@@ -140,6 +139,7 @@ class ClaudeCLIConfig(CLIConfig):
         ],
     )
     disallowed_tools: list[str] = Field(default_factory=list)
+    cli_settings: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class CodexCLIConfig(CLIConfig):
@@ -148,6 +148,7 @@ class CodexCLIConfig(CLIConfig):
     model_name: str = "Codex CLI"
     model: str = "gpt-6-luna"
     sandbox: Literal["read-only", "workspace-write", "danger-full-access"] = "workspace-write"
+    cli_settings: dict[str, CodexSetting] = Field(default_factory=dict)
 
 
 class PiConfig(CLIConfig):
@@ -160,6 +161,7 @@ class PiConfig(CLIConfig):
     model_info: dict[str, JsonValue] = Field(default_factory=dict)
     extensions: dict[PiExtensionFile, str] = Field(default_factory=dict)
     screenshot_encoding: ScreenshotEncoding = ScreenshotEncoding(mime_type="image/png")
+    cli_settings: dict[str, JsonValue] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check_token_ids(self) -> Self:

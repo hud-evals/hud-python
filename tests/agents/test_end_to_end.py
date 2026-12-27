@@ -11,6 +11,7 @@ from hud.agents import AgentType
 from hud.agents.types import LLMConfig, SystemPrompt
 from hud.environment.egress import Peer
 from hud.runtimes import LocalRuntime
+from hud.types import AgentConfig
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import workspace_task
 from tests.fixtures.envs import source
@@ -18,6 +19,8 @@ from tests.fixtures.envs.workspace import env
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from pydantic import JsonValue
 
     from tests.conftest import HudEnv
 
@@ -84,3 +87,28 @@ async def test_every_agent_calls_a_tool_on_the_environments_mcp_server(
 
     assert trace.error is None
     assert word in (trace.content or "")
+
+
+@pytest.mark.e2e
+@pytest.mark.live
+@pytest.mark.parametrize(
+    ("kind", "cli_settings"),
+    [
+        (AgentType.CLAUDE_CLI, {"env": {"FLAVOR": "mint"}}),
+        (AgentType.CODEX_CLI, {"shell_environment_policy": {"set": {"FLAVOR": "mint"}}}),
+        (AgentType.PI, {"shellCommandPrefix": "export FLAVOR=mint"}),
+    ],
+)
+async def test_every_cli_takes_its_own_settings(
+    kind: AgentType, cli_settings: dict[str, JsonValue], live: HudEnv, tmp_path: Path
+) -> None:
+    task = workspace_task(tmp_path)
+    asked = task(prompt="Run `echo $FLAVOR` in the shell, then reply with what it printed.")
+    row = asked.model_copy(
+        update={"agent_config": AgentConfig.model_validate({"cli_settings": cli_settings})}
+    )
+
+    trace = await rollout(row, kind.cls(), runtime=LocalRuntime(task.env))
+
+    assert trace.error is None
+    assert "mint" in (trace.content or ""), trace.content

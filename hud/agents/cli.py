@@ -142,12 +142,9 @@ class CLIAgent(Agent[CLIConfigT_co]):
                 tools=tools,
                 screens=screens,
             ) as cli:
-                taken = {name.casefold() for name in cli.env}
-                if clash := sorted(name for name in self.config.env if name.casefold() in taken):
-                    raise ValueError(f"the agent sets {', '.join(clash)} itself")
                 stdin_path = f"{run_dir}/stdin"
                 await ssh.write_text(stdin_path, cli.stdin)
-                command = cli_command(ssh, cli.argv, {**cli.env, **self.config.env}, stdin_path)
+                command = cli_command(ssh, cli.argv, cli.env, stdin_path)
                 logger.info("SSH exec %s CLI (%d chars)", self.executable, len(command))
                 returncode, stderr = await run_jsonl(
                     ssh,

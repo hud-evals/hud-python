@@ -25,8 +25,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _toml_table(values: dict[str, str]) -> str:
-    return "{" + ",".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in values.items()) + "}"
+def _toml(value: object) -> str:
+    match value:
+        case dict():
+            pairs = (f"{json.dumps(k, ensure_ascii=False)}={_toml(v)}" for k, v in value.items())
+            return "{" + ",".join(pairs) + "}"
+        case list():
+            return "[" + ",".join(_toml(item) for item in value) + "]"
+        case _:
+            return json.dumps(value, ensure_ascii=False)
 
 
 class CodexEvents:
@@ -216,6 +223,9 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
     ) -> AsyncGenerator[CLILaunch]:
         connection = endpoint.connection if endpoint is not None else None
         env: dict[str, str] = {}
+        user_settings: list[str] = []
+        for name, value in self.config.cli_settings.items():
+            user_settings.extend(["-c", f"{name}={_toml(value)}"])
         args = [
             executable,
             "exec",
@@ -228,6 +238,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             "danger-full-access" if connection is not None else self.config.sandbox,
             "--model",
             self.config.model,
+            *user_settings,
             "-c",
             'approval_policy="never"',
         ]
@@ -265,7 +276,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
                 args.extend(
                     [
                         "-c",
-                        f"mcp_servers.{capability.name}.http_headers={_toml_table(trace_headers)}",
+                        f"mcp_servers.{capability.name}.http_headers={_toml(trace_headers)}",
                     ]
                 )
             if capability.auth_token:
@@ -290,7 +301,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             for name, value in overrides.items():
                 args.extend(["-c", f"{name}={json.dumps(value)}"])
             if endpoint.headers:
-                headers = _toml_table(endpoint.headers)
+                headers = _toml(endpoint.headers)
                 args.extend(["-c", f"model_providers.inference.http_headers={headers}"])
 
         args.append("-")

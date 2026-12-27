@@ -63,7 +63,6 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 )
 
             env: dict[str, str] = {
-                "ANTHROPIC_MODEL": self.config.model,
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                 "DISABLE_AUTOUPDATER": "1",
                 "IS_SANDBOX": "1",
@@ -79,6 +78,8 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                     env["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] = "1"
                 env["CLAUDE_CONFIG_DIR"] = run_dir
 
+            settings_path = f"{run_dir}/cli-settings.json"
+            await ssh.write_text(settings_path, json.dumps(self.config.cli_settings))
             args = [
                 executable,
                 "--verbose",
@@ -87,7 +88,9 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                 "--include-partial-messages",
                 "--print",
                 "--thinking-display=summarized",
+                f"--model={self.config.model}",
                 f"--permission-mode={self.config.permission_mode}",
+                f"--settings={settings_path}",
             ]
             if self.config.reasoning_effort is not None:
                 args.extend(["--effort", self.config.reasoning_effort])
