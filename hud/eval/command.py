@@ -12,10 +12,9 @@ from hud.utils.arguments import key_values
 from hud.utils.process import run_until_terminated
 
 from .run import configured, timed
-from .taskset import hud_rows
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Coroutine, Iterable, Sequence
+    from collections.abc import Collection, Coroutine, Iterable
 
     from hud.environment.task import HudTask
     from hud.types.agent import Agent
@@ -62,22 +61,23 @@ def split_ids(text: str) -> list[str]:
     return [item.strip() for item in text.split(",") if item.strip()]
 
 
-def select_rows(taskset: Taskset, task_ids: Collection[str], *, every: bool) -> list[HudTask]:
+def select_rows(
+    taskset: Taskset[HudTask], task_ids: Collection[str], *, every: bool
+) -> Taskset[HudTask]:
     """The rows ``task_ids`` names by slug, id or index, else the first, or ``every`` one."""
-    rows = hud_rows(taskset)
-    if not rows:
+    if not taskset:
         raise ValueError(f"No tasks in {taskset.name}")
     if task_ids:
-        names = [{row.slug, row.id, str(index)} for index, row in enumerate(rows)]
-        if unmatched := set(task_ids).difference(*names):
+        names = {row.slug: {row.slug, row.id, str(index)} for index, row in enumerate(taskset)}
+        if unmatched := set(task_ids).difference(*names.values()):
             raise ValueError(f"No tasks matching: {', '.join(sorted(unmatched))}")
-        return [row for row, own in zip(rows, names, strict=True) if not own.isdisjoint(task_ids)]
-    if every or len(rows) == 1:
-        return rows
+        return taskset.filter(slug for slug, own in names.items() if not own.isdisjoint(task_ids))
+    if every or len(taskset) == 1:
+        return taskset
     logger.warning(
-        "Running only the first of %d tasks. Add --all or --task-ids to run others.", len(rows)
+        "Running only the first of %d tasks. Add --all or --task-ids to run others.", len(taskset)
     )
-    return rows[:1]
+    return taskset.filter([next(iter(taskset)).slug])
 
 
 def check_run(agent: Agent, rows: Iterable[HudTask], agent_timeout: float | None) -> None:
@@ -128,7 +128,7 @@ def _score(reward: float | None, missing: str) -> str:
 
 
 def run_and_report(
-    evaluation: Coroutine[Any, Any, Job], rows: Sequence[HudTask], *, source: str
+    evaluation: Coroutine[Any, Any, Job], rows: Taskset[HudTask], *, source: str
 ) -> Report:
     """Run ``evaluation`` of ``rows`` to its end and report on it."""
     started = time.monotonic()

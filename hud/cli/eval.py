@@ -9,8 +9,10 @@ import typer
 
 from hud.agents import RUNNABLE_AGENTS
 from hud.cli import CLI, Result
+from hud.cli.hosted import hosted_rollout
 from hud.cli.hud_console import HUDConsole
 from hud.cli.tasksets import download_taskset, get_taskset
+from hud.environment.task import HudTask
 from hud.eval.command import (
     check_run,
     load_agent,
@@ -19,8 +21,7 @@ from hud.eval.command import (
     show_logs,
     split_ids,
 )
-from hud.eval.taskset import Taskset
-from hud.runtimes.hosted import HostedRuntime
+from hud.eval.taskset import Taskset, run_job
 from hud.utils.gateway import list_gateway_models
 from hud.utils.platform import PlatformClient
 
@@ -132,36 +133,39 @@ def eval_command(
     show_logs(verbose=verbose)
 
     if is_file:
-        taskset = Taskset.from_file(source)
+        taskset = Taskset.from_file(source, HudTask)
     else:
         taskset = download_taskset(platform, get_taskset(platform, source).id)
-    rows = select_rows(taskset, split_ids(task_ids or ""), every=all)
+    taskset = select_rows(taskset, split_ids(task_ids or ""), every=all)
 
     if dry_run:
         if agent:
             chosen = load_agent(agent, config or [], model=model, gateway=gateway)
-            check_run(chosen, rows, agent_timeout)
-        for row in rows:
+            check_run(chosen, taskset, agent_timeout)
+        for row in taskset:
             args = f" {json.dumps(row.args)}" if row.args else ""
             typer.echo(f"{row.slug}\t{row.id}{args}")
         hud_console.info("--dry-run: no evaluation started")
-        tasks = [{"slug": row.slug, "id": row.id, "args": row.args} for row in rows]
+        tasks = [{"slug": row.slug, "id": row.id, "args": row.args} for row in taskset]
         return {"dry_run": True, "action": "eval", "source": source, "tasks": tasks}
 
     if agent is None:
         agent, model = _pick_agent(model)
     chosen = load_agent(agent, config or [], model=model, gateway=gateway)
     CLI.confirm_or_abort(
-        f"Run {len(rows)} task(s), {group_size} time(s) each, with {agent}?", yes=yes, default=True
+        f"Run {len(taskset)} task(s), {group_size} time(s) each, with {agent}?",
+        yes=yes,
+        default=True,
     )
-    evaluation = taskset.filter(row.slug for row in rows).run(
+    evaluation = run_job(
+        taskset,
         chosen,
-        runtime=HostedRuntime(),
+        start=hosted_rollout,
         group=group_size,
         max_concurrent=max_concurrent,
         agent_timeout=agent_timeout,
     )
-    report = run_and_report(evaluation, rows, source=source)
+    report = run_and_report(evaluation, taskset, source=source)
     typer.echo(report)
     result = report.model_dump(mode="json")
     return result if report.mean_reward is not None else Result(result)

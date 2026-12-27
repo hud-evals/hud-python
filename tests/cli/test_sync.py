@@ -7,7 +7,7 @@ import pytest
 
 from hud import HudTask, Taskset
 from hud.capabilities import Command, File, MCPCall
-from hud.types import AgentConfig, Solution
+from hud.types import AgentConfig, ComposeProject, RuntimeConfig, Solution
 
 from .conftest import TEAM_ID, USER_ID
 
@@ -138,24 +138,12 @@ def test_a_task_whose_argument_changes_type_uploads_again(platform: FakeServices
     assert [[t["name"] for t in u["tasks"]] for u in uploads(platform)] == [[ONE]]
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [
-        pytest.param(
-            {"agent_config": {"system_prompt": {"text": "You are a grader.", "replace": True}}},
-            id="replaces-the-system-prompt",
-        ),
-        pytest.param(
-            {"solution": {"actions": [{"protocol": "mqtt", "topic": "door"}]}},
-            id="acts-through-a-custom-capability",
-        ),
-    ],
-)
-def test_a_task_the_platform_cannot_take_is_refused_before_anything_uploads(
-    fields: dict[str, Any], platform: FakeServices, hud: Hud
+def test_a_solution_that_acts_through_a_custom_capability_is_refused_before_anything_uploads(
+    platform: FakeServices, hud: Hud
 ) -> None:
-    row = {"env": "example", "id": "solve", "slug": "strict"}
-    (hud.cwd / "rows.json").write_text(json.dumps([{**row, **fields}]))
+    solution = {"actions": [{"protocol": "mqtt", "topic": "door"}]}
+    row = {"env": "example", "id": "solve", "slug": "strict", "solution": solution}
+    (hud.cwd / "rows.json").write_text(json.dumps([row]))
 
     result = hud("sync", "tasks", "demo", "rows.json", "--yes", "--json")
 
@@ -283,6 +271,13 @@ def test_an_exported_taskset_loads_as_the_tasks_the_platform_holds(
             "env": "lab",
             "scenario": "solve",
             "validation": [stored_by_an_earlier_release],
+            "runtime_config": {
+                "compose": {
+                    "document": {"services": {"main": {"image": "lab"}}},
+                    "root": {"compose_path": "app/compose.yaml"},
+                    "service_access": None,
+                }
+            },
         },
     ]
     holding(platform, TASKSET_ID, "demo", remote)
@@ -310,12 +305,41 @@ def test_an_exported_taskset_loads_as_the_tasks_the_platform_holds(
             timeout=45,
             agent_config=AgentConfig.model_validate(settings),
         ),
-        HudTask(env="lab", id="solve", slug="two", solution=solution),
+        HudTask(
+            env="lab",
+            id="solve",
+            slug="two",
+            solution=solution,
+            runtime_config=RuntimeConfig(
+                compose=ComposeProject(
+                    root=hud.cwd.resolve(), file="app/compose.yaml", service_access=False
+                )
+            ),
+        ),
     ]
-    loaded = Taskset.from_file(hud.cwd / target)
+    loaded = Taskset.from_file(hud.cwd / target, HudTask)
     assert [row.model_dump(mode="json", exclude_none=True) for row in loaded] == [
         row.model_dump(mode="json", exclude_none=True) for row in rows
     ]
+
+
+def test_a_row_that_copied_its_compose_file_is_replaced_by_one_that_names_it(
+    platform: FakeServices, hud: Hud
+) -> None:
+    copied = {"document": {"services": {"main": {"image": "lab"}}}, "root": None}
+    row = {"name": "one", "env": "lab", "scenario": "solve"}
+    holding(platform, TASKSET_ID, "demo", [{**row, "runtime_config": {"compose": copied}}])
+    config = RuntimeConfig(compose=ComposeProject(root=hud.cwd))
+    Taskset("demo", [HudTask(env="lab", id="solve", slug="one", runtime_config=config)]).to_file(
+        hud.cwd / "tasks.json"
+    )
+
+    result = hud("sync", "tasks", "demo", "tasks.json", "--yes", "--json")
+
+    assert result.exit_code == 0, result
+    (upload,) = platform.bodies("api", "POST", "/v2/tasks/upload")
+    (sent,) = upload["tasks"]
+    assert sent["runtime_config"]["compose"] == {"file": "compose.yaml", "service_access": False}
 
 
 @pytest.mark.parametrize("ref", ["demo", TASKSET_ID], ids=["by-name", "by-id"])

@@ -3,17 +3,11 @@ from __future__ import annotations
 import difflib
 from datetime import UTC, datetime
 from functools import cache
-from typing import TYPE_CHECKING
 
-from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from pydantic import BaseModel, Field
 
-from hud.telemetry.context import get_trace_headers
 from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import Page, PlatformClient
-
-if TYPE_CHECKING:
-    import httpx2
 
 
 class GatewayProviderInfo(BaseModel):
@@ -34,26 +28,6 @@ class GatewayModelInfo(BaseModel):
     @property
     def recency(self) -> datetime:
         return self.released_at or self.created_at or datetime.min.replace(tzinfo=UTC)
-
-
-async def _inject_trace_id(request: httpx2.Request) -> None:
-    request.headers.update(get_trace_headers())
-
-
-GATEWAY_MAX_RETRIES = 6
-
-
-def build_gateway_client() -> AsyncOpenAI:
-    """An OpenAI SDK client pointed at the HUD gateway, with trace headers attached."""
-    platform = PlatformClient.from_settings()
-    return AsyncOpenAI(
-        api_key=platform.require_key(),
-        base_url=platform.gateway_url,
-        max_retries=GATEWAY_MAX_RETRIES,
-        http_client=DefaultAsyncHttpxClient(
-            event_hooks={"request": [_inject_trace_id]},
-        ),
-    )
 
 
 def list_gateway_models(platform: PlatformClient | None = None) -> list[GatewayModelInfo]:

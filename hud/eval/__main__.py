@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from hud.agents import RUNNABLE_AGENTS
+from hud.environment.task import HudTask
 from hud.runtimes import DockerRuntime, HUDRuntime, ModalRuntime, SubprocessRuntime
 from hud.telemetry import trace_dir
 from hud.types.runtime import Runtime
@@ -21,7 +22,6 @@ from .taskset import Taskset
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
-    from hud.environment.task import HudTask
     from hud.types.runtime import Provider
     from hud.types.task import Task
 
@@ -128,19 +128,20 @@ def main() -> None:
             provider = _provider(options.runtime, source)
             if options.gateway or options.runtime == "hud":
                 PlatformClient.from_settings().require_key()
-            taskset = Taskset.from_file(source)
-            rows = select_rows(taskset, options.task_ids, every=options.all)
+            taskset = select_rows(
+                Taskset.from_file(source, HudTask), options.task_ids, every=options.all
+            )
             agent = load_agent(
                 options.agent, options.config, model=options.model, gateway=options.gateway
             )
-            evaluation = taskset.filter(row.slug for row in rows).run(
+            evaluation = taskset.run(
                 agent,
                 runtime=provider,
                 group=options.group,
                 max_concurrent=options.max_concurrent,
                 agent_timeout=options.agent_timeout,
             )
-            report = run_and_report(evaluation, rows, source=options.source)
+            report = run_and_report(evaluation, taskset, source=options.source)
     except ValueError as exc:
         parser.error(str(exc))
     except HudAuthenticationError as exc:

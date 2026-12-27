@@ -11,7 +11,7 @@ import secrets
 import traceback
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, cast, get_args, get_origin, get_type_hints
+from typing import TYPE_CHECKING, NamedTuple, cast, get_args, get_origin, get_type_hints
 
 from pydantic import ValidationError
 
@@ -37,7 +37,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger("hud.eval.run")
 
 
-def timed(task: Task, agent_timeout: float | None, rollout_timeout: float | None) -> Task:
+def timed[TaskT: Task](
+    task: TaskT, agent_timeout: float | None, rollout_timeout: float | None
+) -> TaskT:
     """``task`` with ``agent_timeout`` when it has none; it must fit ``rollout_timeout``."""
     for name, value in (("agent_timeout", agent_timeout), ("rollout_timeout", rollout_timeout)):
         if value is not None and not 0 < value < math.inf:
@@ -92,8 +94,13 @@ async def _placed(runtime: Provider, task: Task) -> AsyncGenerator[Runtime]:
             raise
 
 
-def configured[TaskT: Task](agent: Agent, task: TaskT) -> tuple[Agent, TaskT]:
-    """``agent`` with ``task``'s settings, and ``task`` with its solution as ``agent`` reads it."""
+class Configured[TaskT: Task](NamedTuple):
+    agent: Agent
+    task: TaskT
+
+
+def configured[TaskT: Task](agent: Agent, task: TaskT) -> Configured[TaskT]:
+    """``agent`` with the settings of ``task``, and the rest of ``task`` as ``agent`` reads it."""
     wanted = next(filter(_is_solution, _parameters(agent).values()), None)
     if wanted is not None:
         owner = type(agent).__name__
@@ -108,14 +115,14 @@ def configured[TaskT: Task](agent: Agent, task: TaskT) -> tuple[Agent, TaskT]:
             ) from exc
         task = task.model_copy(update={"solution": solution})
     if task.agent_config is None:
-        return agent, task
+        return Configured(agent, task)
     try:
         config = agent.config.with_overrides(task.agent_config)
     except ValueError as exc:
         raise ValueError(f"task {task.slug!r} sets agent_config: {exc}") from exc
     agent = copy.copy(agent)
     agent.config = config
-    return agent, task
+    return Configured(agent, task.model_copy(update={"agent_config": None}))
 
 
 def _is_solution(hint: object) -> TypeIs[type[Solution]]:

@@ -253,9 +253,8 @@ async def test_a_container_that_exits_before_serving_fails_at_once_with_its_outp
 
 def compose_file(tmp_path: Path, document: str, env_file: str = "") -> ComposeProject:
     (tmp_path / ".env").write_text(env_file)
-    path = tmp_path / "compose.yaml"
-    path.write_text(textwrap.dedent(document))
-    return ComposeProject(document=path)
+    (tmp_path / "compose.yaml").write_text(textwrap.dedent(document))
+    return ComposeProject(root=tmp_path)
 
 
 @pytest.mark.e2e
