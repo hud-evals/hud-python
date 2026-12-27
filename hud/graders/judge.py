@@ -48,22 +48,6 @@ async def _inject_trace_id(request: httpx2.Request) -> None:
     request.headers.update(get_trace_headers())
 
 
-GATEWAY_MAX_RETRIES = 6
-
-
-def build_gateway_client() -> AsyncOpenAI:
-    """An OpenAI SDK client pointed at the HUD gateway, with trace headers attached."""
-    platform = PlatformClient.from_settings()
-    return AsyncOpenAI(
-        api_key=platform.require_key(),
-        base_url=platform.gateway_url,
-        max_retries=GATEWAY_MAX_RETRIES,
-        http_client=DefaultAsyncHttpxClient(
-            event_hooks={"request": [_inject_trace_id]},
-        ),
-    )
-
-
 class LLMJudgeGrader(Grader):
     name = "LLMJudgeGrader"
 
@@ -93,7 +77,13 @@ class LLMJudgeGrader(Grader):
                 "`combine`"
             )
 
-        client = build_gateway_client()
+        platform = PlatformClient.from_settings()
+        client = AsyncOpenAI(
+            api_key=platform.require_key(),
+            base_url=platform.gateway_url,
+            max_retries=6,
+            http_client=DefaultAsyncHttpxClient(event_hooks={"request": [_inject_trace_id]}),
+        )
         query = f"<query>\n{question}\n</query>\n\n" if question else ""
 
         async def judge(requirement: str, weight: float) -> SubScore:

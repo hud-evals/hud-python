@@ -2,21 +2,31 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import functools
+import json
 import shlex
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from hud.agents import RUNNABLE_AGENTS
+from hud.agents import AGENTS
 from hud.environment.task import HudTask
 from hud.runtimes import DockerRuntime, HUDRuntime, ModalRuntime, SubprocessRuntime
 from hud.telemetry import trace_dir
 from hud.types.runtime import Runtime
-from hud.utils.exceptions import HudAuthenticationError, HudError
+from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.platform import PlatformClient
+from hud.utils.process import run_until_terminated
 
-from .command import load_agent, run_and_report, select_rows, show_logs, split_ids
+from .command import (
+    CONFIG_HELP,
+    agent_settings,
+    result,
+    select_rows,
+    show_logs,
+    split_ids,
+    summary,
+)
 from .taskset import Taskset
 
 if TYPE_CHECKING:
@@ -38,10 +48,7 @@ def _argument_parser() -> argparse.ArgumentParser:
         default=".",
         help="Tasks file (.py, .json, .jsonl) or directory (default: the current directory).",
     )
-    parser.add_argument(
-        "agent",
-        help=f"Model name (e.g. claude-sonnet-4-6) or agent type ({', '.join(RUNNABLE_AGENTS)}).",
-    )
+    parser.add_argument("agent", choices=AGENTS, help="The agent to run.")
     parser.add_argument(
         "--all", action="store_true", help="Run every task instead of only the first."
     )
@@ -57,18 +64,14 @@ def _argument_parser() -> argparse.ArgumentParser:
         help="Placement: local (a subprocess or container per row; the default), docker, modal, "
         "hud (runtime tunnel to the deployed environment) or a tcp:// url.",
     )
-    parser.add_argument("-m", "--model", help="Model name.")
+    parser.add_argument("-m", "--model", help="The model the agent runs.")
     parser.add_argument(
         "-c",
         "--config",
         action="append",
         default=[],
         metavar="KEY=VALUE",
-        help="A setting of the agent; the value is read as JSON when it parses (5, true, {...}), "
-        "else as text (repeatable).",
-    )
-    parser.add_argument(
-        "-g", "--gateway", action="store_true", help="Route LLM API calls through HUD Gateway."
+        help=CONFIG_HELP,
     )
     parser.add_argument("--group", type=int, default=1, help="Runs per task.")
     parser.add_argument("--max-concurrent", type=int, default=30, help="Max concurrent tasks.")
@@ -82,22 +85,20 @@ def _argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _place(runtime: str, source: Path, task: Task) -> AbstractAsyncContextManager[Runtime]:
-    row = cast("HudTask", task)
-    if runtime == "hud":
-        return HUDRuntime(row.env)(row)
-    config = row.runtime_config
-    if config is not None and (config.image is not None or config.compose is not None):
-        return DockerRuntime()(row)
-    if row.environment is None and source.is_file():
-        source = source.parent
-    return SubprocessRuntime(source, row.env)(row)
-
-
 def _provider(runtime: str, source: Path) -> Provider:
+    def place(task: Task) -> AbstractAsyncContextManager[Runtime]:
+        row = cast("HudTask", task)
+        config = row.runtime_config
+        if config is not None and (config.image is not None or config.compose is not None):
+            return DockerRuntime()(row)
+        beside = row.environment is None and source.is_file()
+        return SubprocessRuntime(source.parent if beside else source, row.env)(row)
+
     match runtime:
-        case "local" | "hud":
-            return functools.partial(_place, runtime, source)
+        case "local":
+            return place
+        case "hud":
+            return lambda task: HUDRuntime(cast("HudTask", task).env)(task)
         case "docker":
             return DockerRuntime()
         case "modal":
@@ -113,8 +114,6 @@ def _provider(runtime: str, source: Path) -> Provider:
 def main() -> None:
     parser = _argument_parser()
     options = parser.parse_intermixed_args()
-    if options.agent not in RUNNABLE_AGENTS and Path(options.agent).exists():
-        parser.error(f"name an agent to run {options.agent} with: a model or an agent type")
     source = Path(options.source)
     if not source.exists():
         parser.error(
@@ -126,22 +125,25 @@ def main() -> None:
     try:
         with contextlib.redirect_stdout(sys.stderr):
             provider = _provider(options.runtime, source)
-            if options.gateway or options.runtime == "hud":
-                PlatformClient.from_settings().require_key()
             taskset = select_rows(
                 Taskset.from_file(source, HudTask), options.task_ids, every=options.all
             )
-            agent = load_agent(
-                options.agent, options.config, model=options.model, gateway=options.gateway
+            kind = AGENTS[options.agent]
+            settings = agent_settings(options.config, model=options.model)
+            if options.runtime == "hud" or settings.get("gateway"):
+                PlatformClient.from_settings().require_key()
+            agent = kind(kind.config_cls.model_validate(settings))
+            started = time.monotonic()
+            job = run_until_terminated(
+                taskset.run(
+                    agent,
+                    runtime=provider,
+                    group=options.group,
+                    max_concurrent=options.max_concurrent,
+                    agent_timeout=options.agent_timeout,
+                )
             )
-            evaluation = taskset.run(
-                agent,
-                runtime=provider,
-                group=options.group,
-                max_concurrent=options.max_concurrent,
-                agent_timeout=options.agent_timeout,
-            )
-            report = run_and_report(evaluation, taskset, source=options.source)
+            seconds = time.monotonic() - started
     except ValueError as exc:
         parser.error(str(exc))
     except HudAuthenticationError as exc:
@@ -150,16 +152,15 @@ def main() -> None:
             f"{parser.prog}: error: {exc.message}. Export it or start with `uv run --env-file "
             ".env`: this command reads no .env and no key saved with `hud set`.\n",
         )
-    except HudError as exc:
-        parser.exit(1, f"{parser.prog}: error: {exc.message}\n")
 
     if options.json:
-        sys.stdout.write(report.model_dump_json(indent=2) + "\n")
+        document = result(job, taskset, source=options.source, seconds=seconds)
+        sys.stdout.write(json.dumps(document, indent=2) + "\n")
     else:
-        sys.stdout.write(f"{report}\n")
+        sys.stdout.write(f"{summary(job, seconds=seconds)}\n")
         if (directory := trace_dir()) is not None:
             sys.stdout.write(f"traces: {directory}\n")
-    if report.mean_reward is None:
+    if len(job.errors) == len(job.traces):
         sys.exit(1)
 
 

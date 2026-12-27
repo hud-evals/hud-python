@@ -35,7 +35,10 @@ NO_SCRIPTED_CLI = (
 EVAL = (ROWS, "claude", "--json")
 LIVE_MODEL = "claude-haiku-5-5"
 HOSTED_MODEL = "claude-sonnet-5-5"
-REAL_MODEL = ("--gateway",)
+
+
+def real_model(name: str) -> tuple[str, ...]:
+    return ("-c", "gateway=true", "--model", name)
 
 
 ROWS_BY_TEMPLATE = [
@@ -117,9 +120,7 @@ async def test_a_template_runs_against_a_real_model_through_the_gateway(
     if template not in AGENT_READY:
         pytest.skip(NO_AGENT)
 
-    run = await evaluate(
-        project, *REAL_MODEL, "--model", LIVE_MODEL, data_file=data_file, hud_env=live
-    )
+    run = await evaluate(project, *real_model(LIVE_MODEL), data_file=data_file, hud_env=live)
 
     assert_lifecycle(steps(run["trace_id"]), data_file)
 
@@ -144,9 +145,7 @@ def test_a_deployed_template_runs_on_hud_and_its_trace_reads_back(
     live.set(HUD_TELEMETRY_ENABLED="1", HUD_TRACE_DIR=str(traces))
 
     run = evaluated(
-        project.hud_eval(
-            *EVAL, *REAL_MODEL, "--model", HOSTED_MODEL, "--runtime", "hud", timeout=900
-        )
+        project.hud_eval(*EVAL, *real_model(HOSTED_MODEL), "--runtime", "hud", timeout=900)
     )
 
     assert_lifecycle(steps(run["trace_id"], traces), data_file)

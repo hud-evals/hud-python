@@ -21,7 +21,7 @@ from hud.utils.modules import iter_modules
 from hud.utils.validation import validation_problems
 
 from .job import Job, job_enter
-from .run import Configured, configured, rollout, timed
+from .run import configured, rollout
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -213,6 +213,20 @@ class StartRun[TaskT: Task](Protocol):
     ) -> Trace: ...
 
 
+def configured_rows[TaskT: Task](
+    rows: Iterable[TaskT],
+    agent: Agent,
+    *,
+    agent_timeout: float | None = None,
+    rollout_timeout: float | None = None,
+) -> list[tuple[Agent, TaskT]]:
+    """The agent and the task of each run, refusing what cannot run before anything starts."""
+    return [
+        configured(agent, row, agent_timeout=agent_timeout, rollout_timeout=rollout_timeout)
+        for row in rows
+    ]
+
+
 async def run_job[TaskT: Task](
     taskset: Taskset[TaskT],
     agent: Agent,
@@ -230,10 +244,12 @@ async def run_job[TaskT: Task](
     group = (job.group if job else 1) if group is None else group
     if group < 1:
         raise ValueError("group must be >= 1")
-    runs = [configured(agent, timed(task, agent_timeout, rollout_timeout)) for task in taskset]
+    runs = configured_rows(
+        taskset, agent, agent_timeout=agent_timeout, rollout_timeout=rollout_timeout
+    )
 
     if job is None:
-        name = runs[0].task.slug if len(runs) == 1 else f"{taskset.name} ({len(runs)} tasks)"
+        name = runs[0][1].slug if len(runs) == 1 else f"{taskset.name} ({len(runs)} tasks)"
         if group > 1:
             name += f" ({group} times)"
         job = Job(name=name, group=group, taskset_id=taskset.taskset_id)
@@ -241,9 +257,9 @@ async def run_job[TaskT: Task](
     await job_enter(job_id, name=job.name, group=job.group, taskset_id=job.taskset_id)
     limit = asyncio.Semaphore(max_concurrent) if max_concurrent else contextlib.nullcontext()
 
-    async def run_one(run: Configured[TaskT], *, group_id: str) -> Trace:
+    async def run_one(agent: Agent, task: TaskT, *, group_id: str) -> Trace:
         async with limit:
-            return await start(run.task, run.agent, job_id=job_id, group_id=group_id)
+            return await start(task, agent, job_id=job_id, group_id=group_id)
 
     logger.info(
         "running %d rollouts (%d tasks x %d group)%s",
@@ -255,7 +271,7 @@ async def run_job[TaskT: Task](
     group_ids = [uuid.uuid4().hex for _ in runs]
     traces = await asyncio.gather(
         *(
-            run_one(run, group_id=group_id)
+            run_one(*run, group_id=group_id)
             for run, group_id in zip(runs, group_ids, strict=True)
             for _ in range(group)
         )

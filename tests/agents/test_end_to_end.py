@@ -7,7 +7,7 @@ import pytest
 from fastmcp import FastMCP
 
 from hud import Taskset, rollout
-from hud.agents import AgentType
+from hud.agents import AGENTS
 from hud.agents.types import LLMConfig, SystemPrompt
 from hud.environment.egress import Peer
 from hud.runtimes import LocalRuntime
@@ -25,9 +25,7 @@ if TYPE_CHECKING:
     from tests.conftest import HudEnv
 
 
-EVERY_MODEL_AGENT = pytest.mark.parametrize(
-    "kind", [AgentType.CLAUDE_CLI, AgentType.CODEX_CLI, AgentType.PI]
-)
+EVERY_MODEL_AGENT = pytest.mark.parametrize("agent", ["claude", "codex", "pi"])
 
 
 @pytest.mark.e2e
@@ -35,7 +33,7 @@ EVERY_MODEL_AGENT = pytest.mark.parametrize(
 @EVERY_MODEL_AGENT
 @pytest.mark.parametrize("replace", [False, True], ids=["adds", "replaces"])
 async def test_every_agent_follows_the_system_prompt_its_row_sets(
-    *, replace: bool, kind: AgentType, live: HudEnv
+    *, replace: bool, agent: str, live: HudEnv
 ) -> None:
     (row,) = Taskset.from_file(source("workspace"))
     system = SystemPrompt(
@@ -43,7 +41,7 @@ async def test_every_agent_follows_the_system_prompt_its_row_sets(
     )
     briefed = row.model_copy(update={"agent_config": LLMConfig(system_prompt=system)})
 
-    trace = await rollout(briefed, kind.cls(), runtime=LocalRuntime(env))
+    trace = await rollout(briefed, AGENTS[agent](), runtime=LocalRuntime(env))
 
     assert (trace.reward, trace.error) == (1.0, None)
     assert "KUMQUAT" in (trace.content or ""), trace.content
@@ -53,12 +51,11 @@ async def test_every_agent_follows_the_system_prompt_its_row_sets(
 @pytest.mark.live
 @EVERY_MODEL_AGENT
 async def test_a_real_model_takes_the_workspace_fixture_to_its_reward(
-    kind: AgentType, live: HudEnv
+    agent: str, live: HudEnv
 ) -> None:
     path = source("workspace")
-    agent = kind.cls()
 
-    job = await Taskset.from_file(path).run(agent, runtime=LocalRuntime(env))
+    job = await Taskset.from_file(path).run(AGENTS[agent](), runtime=LocalRuntime(env))
 
     (trace,) = job.traces
     assert (trace.reward, trace.error) == (1.0, None), (
@@ -70,7 +67,7 @@ async def test_a_real_model_takes_the_workspace_fixture_to_its_reward(
 @pytest.mark.live
 @EVERY_MODEL_AGENT
 async def test_every_agent_calls_a_tool_on_the_environments_mcp_server(
-    kind: AgentType, live: HudEnv, tmp_path: Path
+    agent: str, live: HudEnv, tmp_path: Path
 ) -> None:
     word = secrets.token_hex(4)
     server = FastMCP("words")
@@ -83,7 +80,7 @@ async def test_every_agent_calls_a_tool_on_the_environments_mcp_server(
         reachable = Peer("words", words.address[1])
         task = workspace_task(tmp_path, capabilities=(words,), peers=(reachable,))
         asked = task(prompt="Call the read_word tool, then reply with the word it returned.")
-        trace = await rollout(asked, kind.cls(), runtime=LocalRuntime(task.env))
+        trace = await rollout(asked, AGENTS[agent](), runtime=LocalRuntime(task.env))
 
     assert trace.error is None
     assert word in (trace.content or "")
@@ -92,15 +89,15 @@ async def test_every_agent_calls_a_tool_on_the_environments_mcp_server(
 @pytest.mark.e2e
 @pytest.mark.live
 @pytest.mark.parametrize(
-    ("kind", "cli_settings"),
+    ("agent", "cli_settings"),
     [
-        (AgentType.CLAUDE_CLI, {"env": {"FLAVOR": "mint"}}),
-        (AgentType.CODEX_CLI, {"shell_environment_policy": {"set": {"FLAVOR": "mint"}}}),
-        (AgentType.PI, {"shellCommandPrefix": "export FLAVOR=mint"}),
+        ("claude", {"env": {"FLAVOR": "mint"}}),
+        ("codex", {"shell_environment_policy": {"set": {"FLAVOR": "mint"}}}),
+        ("pi", {"shellCommandPrefix": "export FLAVOR=mint"}),
     ],
 )
 async def test_every_cli_takes_its_own_settings(
-    kind: AgentType, cli_settings: dict[str, JsonValue], live: HudEnv, tmp_path: Path
+    agent: str, cli_settings: dict[str, JsonValue], live: HudEnv, tmp_path: Path
 ) -> None:
     task = workspace_task(tmp_path)
     asked = task(prompt="Run `echo $FLAVOR` in the shell, then reply with what it printed.")
@@ -108,7 +105,7 @@ async def test_every_cli_takes_its_own_settings(
         update={"agent_config": AgentConfig.model_validate({"cli_settings": cli_settings})}
     )
 
-    trace = await rollout(row, kind.cls(), runtime=LocalRuntime(task.env))
+    trace = await rollout(row, AGENTS[agent](), runtime=LocalRuntime(task.env))
 
     assert trace.error is None
     assert "mint" in (trace.content or ""), trace.content

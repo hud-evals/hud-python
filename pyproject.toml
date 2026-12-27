@@ -171,7 +171,7 @@ root_package = "hud"
 
 [[tool.importlinter.contracts]]
 id = "cli"
-name = "hud.cli imports no local run, agent or runtime, but a trace's steps"
+name = "hud.cli imports no local run, runtime or agent, but the AGENTS table and a trace's steps"
 type = "forbidden"
 source_modules = ["hud.cli", "hud.cli.*"]
 forbidden_modules = [

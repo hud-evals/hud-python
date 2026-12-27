@@ -2,27 +2,26 @@ from __future__ import annotations
 
 import json
 import logging
-import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, JsonValue
-
-from hud.agents import resolve_agent
 from hud.utils.arguments import key_values
-from hud.utils.process import run_until_terminated
-
-from .run import configured, timed
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Coroutine, Iterable
+    from collections.abc import Collection, Iterable
+
+    from pydantic import JsonValue
 
     from hud.environment.task import HudTask
-    from hud.types.agent import Agent
 
     from .job import Job
     from .taskset import Taskset
 
 logger = logging.getLogger("hud.eval.command")
+
+CONFIG_HELP = (
+    "A setting of the agent, as key=value (reasoning_effort=high, gateway=true); the value is "
+    "read as JSON when it parses (5, true, {...}), else as text"
+)
 
 
 def show_logs(*, verbose: bool) -> None:
@@ -34,27 +33,17 @@ def show_logs(*, verbose: bool) -> None:
         logging.getLogger("hud.eval").setLevel(logging.INFO)
 
 
-def load_agent(name: str, config: Iterable[str], *, model: str | None, gateway: bool) -> Agent:
-    """The agent ``name`` stands for, a model name included, with the settings it is given."""
-    kind, named = resolve_agent(name)
-    given: list[tuple[str, JsonValue]] = [("model", value) for value in (named, model) if value]
-    if gateway:
-        given.append(("gateway", True))
-    for key, text in key_values(config, option="--config"):
+def agent_settings(pairs: Iterable[str], *, model: str | None) -> dict[str, JsonValue]:
+    """``--model`` and the ``--config`` values, each read as JSON when it parses, else as text."""
+    settings: dict[str, JsonValue] = {"model": model} if model else {}
+    for key, text in key_values(pairs, option="--config"):
         try:
-            given.append((key, json.loads(text)))
+            value = json.loads(text)
         except json.JSONDecodeError:
-            given.append((key, text))
-    settings: dict[str, JsonValue] = {}
-    for key, value in given:
-        if key in settings:
-            raise ValueError(
-                f"{key} is set more than once; --model, --gateway and a model name in place of "
-                "the agent each set one, as --config does"
-            )
-        settings[key] = value
-    agent = kind.cls
-    return agent(agent.config_cls.model_validate(settings))
+            value = text
+        if settings.setdefault(key, value) != value:
+            raise ValueError(f"{key} is given two different values")
+    return settings
 
 
 def split_ids(text: str) -> list[str]:
@@ -80,78 +69,42 @@ def select_rows(
     return taskset.filter([next(iter(taskset)).slug])
 
 
-def check_run(agent: Agent, rows: Iterable[HudTask], agent_timeout: float | None) -> None:
-    """Refuse what ``Taskset.run`` would refuse of ``agent`` on ``rows``."""
-    for row in rows:
-        configured(agent, timed(row, agent_timeout, None))
-
-
-class RunReport(BaseModel):
-    """One run of a finished evaluation; its reward is null when it was not graded."""
-
-    task_id: str
-    slug: str
-    reward: float | None
-    is_error: bool
-    trace_error: str | None
-    trace_id: str | None
-
-
-class Report(BaseModel):
-    """What an evaluation prints; its mean is null when no run was graded."""
-
-    job_id: str
-    source: str
-    run_count: int
-    mean_reward: float | None
-    error_count: int
-    elapsed_seconds: float
-    runs: list[RunReport]
-
-    def __str__(self) -> str:
-        lines = [
-            "  ".join(
-                filter(None, (_score(run.reward, "error"), run.slug, run.trace_id, run.trace_error))
-            )
-            for run in self.runs
-        ]
-        mean = _score(self.mean_reward, "none graded")
-        lines.append(
-            f"mean reward {mean}, {self.run_count} run(s), {self.error_count} error(s), "
-            f"{self.elapsed_seconds:.1f}s"
-        )
-        return "\n".join(lines)
-
-
-def _score(reward: float | None, missing: str) -> str:
-    return missing if reward is None else f"{reward:.3f}"
-
-
-def run_and_report(
-    evaluation: Coroutine[Any, Any, Job], rows: Taskset[HudTask], *, source: str
-) -> Report:
-    """Run ``evaluation`` of ``rows`` to its end and report on it."""
-    started = time.monotonic()
-    job = run_until_terminated(evaluation)
+def result(
+    job: Job, rows: Taskset[HudTask], *, source: str, seconds: float
+) -> dict[str, JsonValue]:
+    """The finished ``job`` as ``--json`` writes it."""
     traces = job.results
     errors = len(job.errors)
-    return Report(
-        job_id=job.id,
-        source=source,
-        run_count=len(job.traces),
-        mean_reward=job.reward if errors < len(job.traces) else None,
-        error_count=errors,
-        elapsed_seconds=time.monotonic() - started,
-        runs=[
-            RunReport(
-                task_id=row.id,
-                slug=row.slug,
-                reward=trace.reward,
-                is_error=trace.grade is None,
-                trace_error=trace.error if trace.is_error else None,
-                trace_id=trace.trace_id,
-            )
+    return {
+        "job_id": job.id,
+        "source": source,
+        "run_count": len(job.traces),
+        "mean_reward": job.reward if errors < len(job.traces) else None,
+        "error_count": errors,
+        "elapsed_seconds": seconds,
+        "runs": [
+            {
+                "task_id": row.id,
+                "slug": row.slug,
+                "reward": trace.reward,
+                "is_error": trace.grade is None,
+                "trace_error": trace.error if trace.is_error else None,
+                "trace_id": trace.trace_id,
+            }
             for row in rows
             for trace in traces[row.slug]
         ],
-    )
+    }
+
+
+def summary(job: Job, *, seconds: float) -> str:
+    """A line for each run of ``job``, then its mean reward."""
+    lines: list[str] = []
+    for trace in job.traces:
+        score = "error" if trace.reward is None else f"{trace.reward:.3f}"
+        cause = trace.error if trace.is_error else None
+        lines.append("  ".join(filter(None, (score, trace.slug, trace.trace_id, cause))))
+    runs, errors = len(job.traces), len(job.errors)
+    mean = f"{job.reward:.3f}" if errors < runs else "none graded"
+    lines.append(f"mean reward {mean}, {runs} run(s), {errors} error(s), {seconds:.1f}s")
+    return "\n".join(lines)

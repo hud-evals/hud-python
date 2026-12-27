@@ -5,7 +5,8 @@ import time
 
 from daytona import Image
 from hud import rollout
-from hud.agents import create_agent
+from hud.agents import ClaudeCLIAgent
+from hud.agents.types import ClaudeCLIConfig
 from timing import TimedProvider
 
 from env import fix_calc
@@ -23,7 +24,8 @@ async def main() -> None:
     )
 
     t0 = time.perf_counter()
-    trace = await rollout(fix_calc(), create_agent(MODEL), runtime=provider)
+    agent = ClaudeCLIAgent(ClaudeCLIConfig(model=MODEL))
+    trace = await rollout(fix_calc(), agent, runtime=provider)
     total = time.perf_counter() - t0
 
     spin_up = provider.spin_ups[0] if provider.spin_ups else float("nan")

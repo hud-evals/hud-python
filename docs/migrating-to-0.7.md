@@ -40,10 +40,10 @@ a workspace needs an agent of your own.
 
 | 0.6 | 0.7 |
 |---|---|
-| `ClaudeAgent`, `ClaudeConfig` (agent type `claude`) | `ClaudeCLIAgent`, `ClaudeCLIConfig`; `claude` runs Claude Code |
-| `OpenAIAgent`, `OpenAIConfig` (`openai`) | `CodexCLIAgent`, `CodexCLIConfig`; `openai` runs Codex |
-| `OpenAIChatAgent`, `OpenAIChatConfig` (`openai_compatible`) | `PiAgent`, `PiConfig`; `openai_compatible` runs Pi. `base_url` and `api_key` move to `OPENAI_BASE_URL` and `OPENAI_API_KEY` |
-| `GeminiAgent`, `GeminiConfig` (`gemini`) | Removed; `gemini` is refused |
+| `ClaudeAgent`, `ClaudeConfig` (agent type `claude`) | `ClaudeCLIAgent`, `ClaudeCLIConfig`; `claude` runs Claude Code, and `claude_cli` is gone |
+| `OpenAIAgent`, `OpenAIConfig` (`openai`) | `CodexCLIAgent`, `CodexCLIConfig`; `codex` replaces `openai` and `codex_cli` |
+| `OpenAIChatAgent`, `OpenAIChatConfig` (`openai_compatible`) | `PiAgent`, `PiConfig`; `pi` replaces `openai_compatible`. `base_url` and `api_key` move to `OPENAI_BASE_URL` and `OPENAI_API_KEY` |
+| `GeminiAgent`, `GeminiConfig` (`gemini`) | Removed; there is no Gemini CLI agent |
 | `NoopAgent`, `NoopConfig` (`noop`) | `NoneAgent` (`none`), which ignores its settings |
 | `OracleAgent`, `OracleConfig` (`oracle`), which reads `task.validation` | `OracleAgent`, which ignores its settings and reads `task.solution`; a task without one is refused before anything runs |
 | `SSHStep(files=..., command=..., env=...)`, `MCPStep(tool=..., arguments=...)` | `Command(files=..., command=..., env=...)`, `MCPCall(name=..., arguments=...)` from `hud.capabilities` |
@@ -56,8 +56,9 @@ a workspace needs an agent of your own.
 | `env` in a CLI agent's config | `cli_settings`, the CLI's own settings under its own names: Claude Code's `settings.json` (variables go in its `env`), Codex's `config.toml` or Pi's `settings.json`. Where the agent sets the same thing, such as the model, the agent's value is used, except for variables in Claude Code's `env` |
 | A setting a built-in agent does not have is ignored | It is refused by name, in a task's `agent_config` too |
 | `system_prompt="..."` replaces Claude Code's own prompt | It is added to it; `SystemPrompt(text="...", replace=True)` replaces it |
-| `AgentType.config_cls` | `AgentType.cls.config_cls` |
-| `build_model_client`, `build_gateway_client(provider)` | `build_gateway_client()` from `hud.graders.judge` |
+| `AgentType` | `AGENTS` from `hud.agents`, each agent's class by its name |
+| `create_agent("claude-sonnet-4-6")` | `ClaudeCLIAgent(ClaudeCLIConfig(model="claude-sonnet-4-6"))`, with the config from `hud.agents.types`. An agent uses your provider key when one is set, else the HUD gateway; `gateway=True` in its config always uses the gateway |
+| `build_model_client`, `build_gateway_client(provider)` | `openai.AsyncOpenAI(base_url="https://inference.hud.ai", api_key=...)`, with your `HUD_API_KEY` |
 | The `bedrock` extra, `GEMINI_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Removed with the agents that read them |
 
 ### Your own agent
@@ -190,7 +191,6 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `Connection` | `hud` | `hud.capabilities` |
 | `SubScore` | `hud.graders` | `hud.types` |
 | `Tool` | `hud.types` | `hud.capabilities` |
-| `AgentType` | `hud.types` | `hud.agents` |
 | `Peer` | `hud.environment` | `hud.environment.egress` |
 | `taskset_id_for` | `hud.eval.taskset` | `hud.cli.tasksets`, as `find_taskset`, which returns the taskset's record |
 | `DEFAULT_SYSTEM_MOUNTS`, `MountKind` | `hud.environment` | `hud.environment.workspace` |
@@ -252,7 +252,10 @@ A platform taskset still runs hosted by default.
 | `hud eval --verbose` shows the agent's log, `--very-verbose` more of it | `--verbose` shows everything `hud` logs |
 | `hud eval --yes`, `--dry-run` on a local run | `python -m hud.eval` asks nothing; `hud eval <source> --runtime hosted --all --dry-run` lists the rows |
 | `hud eval` prints tables of its settings and of each run's prompt and answer | It prints a line for each run, with its reward, task and trace; `hud trace get <id>` prints the rest |
-| `--model` wins over a model name given as the agent, and the last `--config` value for a key wins | A setting given more than once is refused |
+| `hud eval <source> <model>` | `hud eval <source> <agent> --model <model>`; `hud models list` shows the agent for each model |
+| The last `--config` value for a key wins, and `--model` wins over `--config model=` | A setting given two different values is refused |
+| `hud eval --gateway`, `-g` | `--config gateway=true` |
+| `hud models list` shows `openai` or `openai_compatible` as a model's agent | It shows the agent that runs it, such as `codex` or `pi`, or none |
 | `--config <agent>.key=value` | `--config key=value`; drop the agent's name |
 | `--task-ids` leaves out an id that matches no task | The command is refused, and the error names the id |
 | `.hud_eval.toml` | Flags and `--config key=<json>` |

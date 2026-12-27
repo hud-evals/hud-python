@@ -108,18 +108,18 @@ def test_eval_submits_the_row_with_the_agent_it_configures(
     ("argv", "sent", "config"),
     [
         (
-            ["openai", "-m", "b", "-c", "sandbox=read-only"],
+            ["codex", "-c", "sandbox=read-only"],
             "CodexCLIAgent",
             {"sandbox": "read-only"},
         ),
         (
-            ["openai_compatible", "-m", "c", "-c", 'completion_kwargs={"temperature": 0.2}'],
+            ["pi", "-m", "c", "-c", 'completion_kwargs={"temperature": 0.2}'],
             "PiAgent",
             {"model": "c", "completion_kwargs": {"temperature": 0.2}},
         ),
         (["oracle"], "OracleAgent", {}),
     ],
-    ids=["openai", "openai-compatible", "oracle"],
+    ids=["codex", "pi", "oracle"],
 )
 def test_eval_submits_the_agents_type_and_its_settings(
     hud: Hud,
@@ -246,16 +246,16 @@ def test_the_local_command_eval_suggests_runs_the_same_source(
 @pytest.mark.parametrize(
     ("argv", "named"),
     [
+        (["claude-sonnet-4-6"], "--model"),
         (["claude", "-c", "nope=1"], "nope"),
         (["claude", "-m", "a", "-c", "model=b"], "model"),
-        (["gemini"], "gemini"),
         (["oracle"], "solution"),
         (["claude", "--agent-timeout", "-1"], "timeout"),
     ],
     ids=[
+        "a-model-in-place-of-the-agent",
         "an-unknown-setting",
         "two-models",
-        "an-agent-that-cannot-run",
         "no-solution",
         "a-negative-timeout",
     ],

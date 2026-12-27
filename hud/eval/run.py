@@ -11,7 +11,7 @@ import secrets
 import traceback
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, NamedTuple, cast, get_args, get_origin, get_type_hints
+from typing import TYPE_CHECKING, cast, get_args, get_origin, get_type_hints
 
 from pydantic import ValidationError
 
@@ -35,23 +35,6 @@ if TYPE_CHECKING:
     from hud.types.runtime import Provider, Runtime, RuntimeConfig, SessionFiles
 
 logger = logging.getLogger("hud.eval.run")
-
-
-def timed[TaskT: Task](
-    task: TaskT, agent_timeout: float | None, rollout_timeout: float | None
-) -> TaskT:
-    """``task`` with ``agent_timeout`` when it has none; it must fit ``rollout_timeout``."""
-    for name, value in (("agent_timeout", agent_timeout), ("rollout_timeout", rollout_timeout)):
-        if value is not None and not 0 < value < math.inf:
-            raise ValueError(f"{name} must be a finite number greater than 0, got {value:g}")
-    if task.timeout is None and agent_timeout is not None:
-        task = task.model_copy(update={"timeout": agent_timeout})
-    if task.timeout and rollout_timeout and task.timeout >= rollout_timeout:
-        raise ValueError(
-            f"task {task.slug!r}: agent timeout ({task.timeout:g}s) must be less than "
-            f"rollout_timeout ({rollout_timeout:g}s)"
-        )
-    return task
 
 
 def _check_limits(
@@ -94,13 +77,24 @@ async def _placed(runtime: Provider, task: Task) -> AsyncGenerator[Runtime]:
             raise
 
 
-class Configured[TaskT: Task](NamedTuple):
-    agent: Agent
-    task: TaskT
-
-
-def configured[TaskT: Task](agent: Agent, task: TaskT) -> Configured[TaskT]:
+def configured[TaskT: Task](
+    agent: Agent,
+    task: TaskT,
+    *,
+    agent_timeout: float | None = None,
+    rollout_timeout: float | None = None,
+) -> tuple[Agent, TaskT]:
     """``agent`` with the settings of ``task``, and the rest of ``task`` as ``agent`` reads it."""
+    for name, value in (("agent_timeout", agent_timeout), ("rollout_timeout", rollout_timeout)):
+        if value is not None and not 0 < value < math.inf:
+            raise ValueError(f"{name} must be a finite number greater than 0, got {value:g}")
+    if task.timeout is None and agent_timeout is not None:
+        task = task.model_copy(update={"timeout": agent_timeout})
+    if task.timeout and rollout_timeout and task.timeout >= rollout_timeout:
+        raise ValueError(
+            f"task {task.slug!r}: agent timeout ({task.timeout:g}s) must be less than "
+            f"rollout_timeout ({rollout_timeout:g}s)"
+        )
     wanted = next(filter(_is_solution, _parameters(agent).values()), None)
     if wanted is not None:
         owner = type(agent).__name__
@@ -115,14 +109,14 @@ def configured[TaskT: Task](agent: Agent, task: TaskT) -> Configured[TaskT]:
             ) from exc
         task = task.model_copy(update={"solution": solution})
     if task.agent_config is None:
-        return Configured(agent, task)
+        return agent, task
     try:
         config = agent.config.with_overrides(task.agent_config)
     except ValueError as exc:
         raise ValueError(f"task {task.slug!r} sets agent_config: {exc}") from exc
     agent = copy.copy(agent)
     agent.config = config
-    return Configured(agent, task.model_copy(update={"agent_config": None}))
+    return agent, task.model_copy(update={"agent_config": None})
 
 
 def _is_solution(hint: object) -> TypeIs[type[Solution]]:
@@ -223,8 +217,9 @@ async def rollout(
     rollout_timeout: float | None = None,
 ) -> Trace:
     """Run ``task`` once with ``agent`` on the runtime ``runtime`` provides; return its trace."""
-    agent, task = configured(agent, task)
-    task = timed(task, agent_timeout, rollout_timeout)
+    agent, task = configured(
+        agent, task, agent_timeout=agent_timeout, rollout_timeout=rollout_timeout
+    )
     if job_id is None:
         job_id = uuid.uuid4().hex
         await job_enter(job_id, name=task.slug, group=1)

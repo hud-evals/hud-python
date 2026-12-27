@@ -1,17 +1,63 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 import typer
+from pydantic import BaseModel, BeforeValidator, Field
 from rich.panel import Panel
 from rich.table import Table
 
 from hud.cli import CLI
 from hud.cli.hud_console import HUDConsole
-from hud.utils.gateway import list_gateway_models
-from hud.utils.platform import PlatformClient
+from hud.utils.exceptions import HudRequestError
+from hud.utils.platform import Page, PlatformClient
 
 hud_console = HUDConsole()
+
+_AGENTS = {
+    "claude": "claude",
+    "claude_cli": "claude",
+    "openai": "codex",
+    "codex_cli": "codex",
+    "openai_compatible": "pi",
+    "pi": "pi",
+}
+
+
+class GatewayProviderInfo(BaseModel):
+    name: str | None = None
+
+
+class GatewayModelInfo(BaseModel):
+    id: str
+    name: str | None = None
+    model_name: str
+    sdk_agent_type: Annotated[str | None, BeforeValidator(_AGENTS.get)] = None
+    is_trainable: bool = False
+    provider: GatewayProviderInfo = Field(default_factory=GatewayProviderInfo)
+    created_at: datetime | None = None
+    released_at: datetime | None = None
+    deprecated_at: datetime | None = None
+
+    @property
+    def recency(self) -> datetime:
+        return self.released_at or self.created_at or datetime.min.replace(tzinfo=UTC)
+
+
+def list_gateway_models() -> list[GatewayModelInfo]:
+    """The platform's whole gateway model catalog."""
+    platform = PlatformClient.from_settings()
+    models: list[GatewayModelInfo] = []
+    while True:
+        page = platform.get(
+            "/models", Page[GatewayModelInfo], params={"limit": 100, "offset": len(models)}
+        )
+        models.extend(page.items)
+        if len(models) >= page.total:
+            return models
+        if not page.items:
+            raise HudRequestError("Models API returned an empty page before the reported total")
 
 
 models_app = CLI(
@@ -27,7 +73,7 @@ models_app = CLI(
     "list",
     help="""List models available through the HUD inference gateway.
 
-    These are the models hud eval and python -m hud.eval resolve names against.
+    Give one to hud eval or python -m hud.eval with --model.
 
     [not dim]Examples:
         hud models list

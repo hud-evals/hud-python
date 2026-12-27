@@ -115,20 +115,12 @@ def test_eval_runs_the_tasks_it_selects(
     assert prompts(pi) == expected
 
 
-GLM = {
-    "id": "z-ai/glm-5.2",
-    "model_name": "z-ai/glm-5.2",
-    "sdk_agent_type": "openai_compatible",
-    "provider": {"name": "openai"},
-}
-
-
 @pytest.mark.parametrize(
     ("argv", "env", "expected"),
     [
         pytest.param(["pi"], {}, {"key": API_KEY, "host": "127.0.0.1"}, id="gateway-by-default"),
         pytest.param(
-            ["glm-5.2", "-c", 'completion_kwargs={"temperature": 0.5}'],
+            ["pi", "--model", "z-ai/glm-5.2", "-c", 'completion_kwargs={"temperature": 0.5}'],
             {"OPENAI_API_KEY": "custom-key", "OPENAI_BASE_URL": "URL"},
             {
                 "key": "custom-key",
@@ -136,14 +128,13 @@ GLM = {
                 "model": "z-ai/glm-5.2",
                 "temperature": 0.5,
             },
-            id="a-model-name-with-your-own-key-and-a-json-value",
+            id="a-model-with-your-own-key-and-a-json-value",
         ),
     ],
 )
 def test_the_agent_reaches_its_model_with_the_right_key_and_settings(
     hud_eval: Hud,
     pi: clis.Stub,
-    services: FakeServices,
     models: Models,
     hud_env: HudEnv,
     tasks: Path,
@@ -151,7 +142,6 @@ def test_the_agent_reaches_its_model_with_the_right_key_and_settings(
     env: dict[str, str],
     expected: dict[str, Any],
 ) -> None:
-    services.route("api", "GET", "/v2/models", json={"items": [GLM], "total": 1})
     models.script([Turn(text="ok")])
     replace(pi, sends_model_request=True).install()
     custom = models.url.replace("127.0.0.1", "localhost")
@@ -301,11 +291,11 @@ NO_ANSWER = (
 @pytest.mark.parametrize(
     "argv",
     [
-        pytest.param(["tasks.py", "pi", "-m", "a", "-c", "model=b"], id="two-models"),
         pytest.param(["tasks.py", "pi", "--runtime", "hosted"], id="no-such-runtime"),
         pytest.param(["tasks.py", "pi", "--task-ids", "0,7"], id="a-task-that-does-not-exist"),
         pytest.param(["My Tasks", "pi"], id="a-platform-taskset"),
         pytest.param(["."], id="a-directory-and-no-agent"),
+        pytest.param(["tasks.py", "glm-5.2"], id="a-model-in-place-of-the-agent"),
     ],
 )
 def test_arguments_that_name_no_run_are_refused_before_an_agent_starts(
@@ -315,18 +305,6 @@ def test_arguments_that_name_no_run_are_refused_before_an_agent_starts(
 
     assert (result.exit_code, result.stdout) == (2, ""), result
     assert pi.captures() == []
-
-
-def test_a_key_the_platform_rejects_stops_the_command_with_one_line(
-    hud_eval: Hud, services: FakeServices, tasks: Path
-) -> None:
-    services.route("api", "GET", "/v2/models", status=401, json={"detail": "Invalid API key"})
-
-    result = hud_eval("tasks.py", "glm-5.2", env={"HUD_API_KEY": "k"})
-
-    assert (result.exit_code, result.stdout) == (1, ""), result
-    assert "Invalid API key" in result.stderr
-    assert "Traceback" not in result.stderr
 
 
 def test_the_none_agent_runs_signed_out_and_a_file_that_cannot_import_is_named(
@@ -341,7 +319,7 @@ def test_the_none_agent_runs_signed_out_and_a_file_that_cannot_import_is_named(
     assert "missing_dependency" in result.stderr
 
 
-@pytest.mark.parametrize("argv", [["--runtime", "hud"], ["--gateway"]])
+@pytest.mark.parametrize("argv", [["--runtime", "hud"], ["-c", "gateway=true"]])
 def test_a_key_in_a_dotfile_does_not_sign_a_local_run_in(
     hud_eval: Hud, hud_env: HudEnv, services: FakeServices, argv: list[str]
 ) -> None:
