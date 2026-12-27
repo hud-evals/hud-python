@@ -49,8 +49,10 @@ async def hosted_rollout(
     platform = PlatformClient.from_settings()
     error: str | None = None
     try:
+        agent, task = configured(agent, task)
+        trace.agent = agent.dump()
         async with asyncio.timeout(rollout_timeout):
-            await platform.apost("/rollouts/submit", json=_submission(task, agent, trace))
+            await platform.apost("/rollouts/submit", json=_submission(task, trace))
             state = await _final_state(platform, trace_id, runtime.poll_interval)
         trace.grade = _grade(state)
     except asyncio.CancelledError:
@@ -75,9 +77,8 @@ async def hosted_rollout(
     return trace
 
 
-def _submission(task: HudTask, agent: Agent, trace: Trace) -> dict[str, Any]:
+def _submission(task: HudTask, trace: Trace) -> dict[str, Any]:
     parent = parent_trace(cast("str", trace.trace_id))
-    agent, task = configured(agent, task)
     row = PlatformRow.of(task.model_copy(update={"solution": None}))
     submission = {
         "trace_id": str(uuid.UUID(trace.trace_id)),
@@ -90,7 +91,7 @@ def _submission(task: HudTask, agent: Agent, trace: Trace) -> dict[str, Any]:
         "args": row.args,
         "runtime_config": row.runtime_config or None,
         "verifier": row.verifier and row.verifier.model_dump(mode="json", exclude_none=True),
-        "agent": agent.dump(),
+        "agent": trace.agent,
         "timeout_seconds": task.timeout,
     }
     return {key: value for key, value in submission.items() if value is not None}

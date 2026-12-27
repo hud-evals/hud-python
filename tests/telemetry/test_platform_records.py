@@ -4,6 +4,7 @@ import asyncio
 import logging
 import uuid
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,7 +16,7 @@ from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime
 from hud.telemetry import flush
 from hud.telemetry.context import set_trace_context
-from hud.types import Runtime
+from hud.types import AgentConfig, Runtime
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import checked
@@ -88,6 +89,28 @@ async def test_runs_given_one_job_report_under_it_in_one_process_or_many(
     }
     assert {e["job_id"] for e in reporting.bodies("api", "POST", TRACE_ENTER)} == {known}
     assert (len(first.traces), len(second.traces)) == (4, 2)
+
+
+async def test_a_trace_and_its_start_report_rebuild_the_agent_that_ran(
+    reporting: FakeServices,
+) -> None:
+    class PolicyConfig(AgentConfig):
+        cutoff: date
+        checkpoint: str = "step-0"
+
+    class Policy(Agent[PolicyConfig]):
+        async def __call__(self, run: Run) -> None: ...
+
+    agent = Policy(PolicyConfig(cutoff=date(2026, 1, 2)))
+    warm = AgentConfig.model_validate({"checkpoint": "step-9"})
+    row = HudTask(env="checked", id="check", agent_config=warm)
+
+    trace = await rollout(row, agent, runtime=LocalRuntime(checked()))
+
+    (entered,) = reporting.bodies("api", "POST", TRACE_ENTER)
+    assert trace.agent == entered["agent"]
+    used = PolicyConfig(cutoff=date(2026, 1, 2), checkpoint="step-9")
+    assert Policy.load(entered["agent"]).config == used
 
 
 async def test_a_graded_rollout_reports_its_reward_evaluation_and_metadata(

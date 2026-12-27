@@ -88,7 +88,7 @@ A task that cannot supply a parameter ends as an error before the agent runs.
 | `config_cls = MyConfig` | `class MyAgent(Agent[MyConfig])` |
 | A live object or a secret in an agent's config | An attribute the agent sets in its `__init__`. Settings are data: one the config does not declare must be a JSON value |
 | Changing a config after it is built | Configs are frozen: build another. `config.model_copy(update={...})` does not check what it is given |
-| `agent.dump()` returns the settings; `MyAgent.load(settings)` | `agent.dump()` returns `{"type": ..., "config": ...}`, the agent's class name and its settings; `MyAgent.load(saved)` takes that. From plain settings, `MyAgent(MyConfig(...))` |
+| `agent.dump()` returns the settings; `MyAgent.load(settings)` | `agent.dump()` returns `{"type": ..., "config": ...}`, the agent's class name and its settings, as `trace.agent` holds them; `MyAgent.load(saved)` takes that. From plain settings, `MyAgent(MyConfig(...))` |
 | `AgentConfig` has `model`, `model_name` and `gateway` | `LLMConfig` from `hud.agents.types` has them; `AgentConfig` moves to `hud.types` |
 
 ## Grading
@@ -116,6 +116,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `Job.reward` is 0.0 when nothing was graded | `ValueError` |
 | `hud eval --json` reports 0.0 for `reward` and `mean_reward` when nothing was graded | `null` |
 | `trace.stop_reason == "timeout"` | `trace.status == "timeout"` |
+| A local run reports its agent's model | It reports all of the agent's settings, custom agents' included, and keeps them in `trace.agent`. They are stored as written, and anyone who can open the trace can read them. A secret the agent's shell needs goes in `env.workspace(env=...)`; a custom agent reads its own in its `__init__`, and a `SecretStr` setting is saved masked |
 | `trace.is_truncated`, `AgentStep.stop_reason` | The step's `finish_reason`: `stop`, `length`, `tool_calls`, `refusal` or `error`, for every agent |
 | `len(trace)` | `len(trace.steps)` |
 | `trace.record(step)`, `Step.emit`, `hud.instrument`, `hud.telemetry.instrument` | `run.record(step)` |

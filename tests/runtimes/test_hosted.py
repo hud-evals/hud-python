@@ -70,7 +70,7 @@ async def test_a_hosted_rollout_submits_the_row_and_its_agent_then_polls_to_its_
         trace.group_id,
     )
     assert (body["env"], body["task"], body["args"]) == ("sums", "add", {"a": 1, "b": 2})
-    assert (body["agent"]["type"], body["timeout_seconds"]) == ("PiAgent", 45.0)
+    assert (body["agent"], body["timeout_seconds"]) == (trace.agent, 45.0)
     assert body["runtime_config"]["compose"]["document"]["services"]["main"]["image"] == (
         "sums:latest"
     )

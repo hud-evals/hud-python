@@ -79,6 +79,7 @@ async def reporting(trace: Trace) -> AsyncGenerator[None]:
         "group_id": trace.group_id,
         "task_slug": trace.slug,
         "parent_trace_id": parent_trace_id,
+        "agent": trace.agent,
     }
     started_at = datetime.now(UTC)
     with set_trace_context(trace_id, parent_trace_id=parent_trace_id):

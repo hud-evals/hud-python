@@ -222,7 +222,13 @@ async def rollout(
         job_id = uuid.uuid4().hex
         await job_enter(job_id, name=task.slug, group=1)
     trace_id = trace_id or uuid.uuid4().hex
-    trace = Trace(trace_id=trace_id, job_id=job_id, group_id=group_id, slug=task.slug)
+    trace = Trace(
+        trace_id=trace_id,
+        job_id=job_id,
+        group_id=group_id,
+        slug=task.slug,
+        agent=agent.dump(),
+    )
     run = Run(trace, functools.partial(export, trace_id))
     verifier = task.verifier
     separate = verifier if verifier and verifier.runtime_config is not None else None
