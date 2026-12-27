@@ -443,6 +443,18 @@ async def test_raw_bytes_sent_with_the_preface_reach_the_daemon(
     assert echoed == b"raw bytes"
 
 
+async def test_a_capability_added_while_serving_can_be_reached(echo_port: int) -> None:
+    env = Environment("late")
+
+    async with serving(env) as runtime, wire(runtime.url) as stream:
+        env.add_capability(
+            Capability(name="echo", protocol="echo", url=f"tcp://127.0.0.1:{echo_port}")
+        )
+        opened = await stream.call("tunnel.open", {"capability": "echo"})
+
+    assert opened["result"] == {}
+
+
 async def test_a_tunneled_stream_its_client_resets_ends_at_the_daemon() -> None:
     ended = asyncio.Event()
 
@@ -487,7 +499,7 @@ async def test_malformed_frames_close_only_their_connection_without_a_traceback(
     warnings = [
         record
         for record in caplog.records
-        if record.name == "hud.environment.server" and record.levelname == "WARNING"
+        if record.name == "hud.environment.session" and record.levelname == "WARNING"
     ]
     assert len(warnings) == 1
     assert not any(record.exc_info for record in caplog.records)

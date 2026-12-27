@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from hud import Environment, HudTask
+from hud import Environment
 from hud.environment import Mount, Workspace
 from hud.environment.egress import Peer
 from hud.environment.workspace import MountKind, usable_bwrap
@@ -190,14 +190,22 @@ def sandboxes_over(root: Path) -> list[int]:
 
 @pytest.mark.e2e
 @pytest.mark.sandbox
-async def test_a_new_session_starts_the_sandbox_before_its_first_command(tmp_path: Path) -> None:
+async def test_setup_starts_the_sandbox_before_the_templates_own_code(tmp_path: Path) -> None:
     env = Environment("warm")
     env.workspace(tmp_path, track_files=False, require_isolation=True)
-    task = HudTask(env=env.name, id="scenario")
+    started: list[int] = []
+
+    @env.template()
+    async def scenario():
+        started.extend(sandboxes_over(tmp_path))
+        yield "go"
+        yield 1.0
+
+    task = scenario()
     async with LocalRuntime(env)(task) as runtime:
         assert sandboxes_over(tmp_path) == []
-        async with task.session(runtime, "run"):
-            assert sandboxes_over(tmp_path) != []
+        async with task.session(runtime, "run") as session, task.setup(session):
+            assert started != []
 
 
 HELD_SANDBOX = """
