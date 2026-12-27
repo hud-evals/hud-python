@@ -15,7 +15,7 @@ import typer
 from dotenv import dotenv_values
 from packaging.version import parse as parse_version
 
-from hud.cli import CLI, CLISettings, Identity, set_env_values
+from hud.cli import CLI, CliError, CLISettings, Identity, set_env_values
 from hud.cli.deploy import DEPLOY_HELP, deploy_command
 from hud.cli.eval import EVAL_HELP, eval_command
 from hud.cli.harbor import harbor_app
@@ -61,6 +61,13 @@ def set_command(
     hud_console = HUDConsole()
 
     updates = dict(key_values(assignments, option="hud set"))
+    if unread := [name for name in updates if not name.startswith("HUD_")]:
+        raise CliError(
+            "usage",
+            f"hud never reads {', '.join(unread)} from its saved settings, only names that start "
+            "with HUD_; nothing was saved.",
+            suggestion="Export the variable, or start with uv run --env-file .env.",
+        )
     result = {"path": str(set_env_values(updates)), "keys": list(updates)}
     hud_console.success("Saved credentials to user config")
     hud_console.info(f"Location: {result['path']}")

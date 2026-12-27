@@ -208,6 +208,7 @@ A script that imports `hud`, and `python -m hud.eval`, read the process environm
 | 0.6 | 0.7 |
 |---|---|
 | `HUD_TELEMETRY_LOCAL_DIR` | `HUD_TRACE_DIR` |
+| `hud set ANTHROPIC_API_KEY=...` | Refused, as is any other name that does not start with `HUD_`; export the variable instead |
 | `HUD_SKIP_VERSION_CHECK` | Removed; `hud` checks for a new version only in a terminal, and never under `CI` |
 
 ## Python
