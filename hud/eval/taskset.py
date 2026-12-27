@@ -9,6 +9,7 @@ import os
 import uuid
 from collections import Counter
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
@@ -80,42 +81,56 @@ class Taskset:
         duplicates = [f"{slug} ({n} rows)" for slug, n in sorted(counts.items()) if n > 1]
         if duplicates:
             raise ValueError(
-                f"duplicate task slugs: {'; '.join(duplicates)}. Give each row its own slug="
+                f"taskset {self.name!r} has duplicate task slugs: {'; '.join(duplicates)}. "
+                "Give each row its own slug="
             )
         self.tasks: dict[str, Task] = {task.slug: task for task in rows}
 
     @classmethod
     def from_file(cls, path: str | Path) -> Taskset:
-        """Load a taskset from Python source, a directory, or JSON/JSONL rows."""
+        """The rows of a JSON or JSONL file, or the ``tasks`` of a Python file or a directory's."""
         source = Path(path)
         if source.suffix == ".py" or source.is_dir():
             source = source.resolve()
             found: dict[int, Task] = {}
             for module in iter_modules(source):
-                for name in dir(module):
-                    if name.startswith("_"):
-                        continue
-                    value = getattr(module, name, None)
-                    rows = value if isinstance(value, Taskset | list | tuple) else [value]
-                    found.update((id(row), row) for row in rows if isinstance(row, Task))
+                tasks = getattr(module, "tasks", None)
+                if tasks is None or isinstance(tasks, ModuleType):
+                    continue
+                if not isinstance(tasks, Taskset | list) or not all(
+                    isinstance(task, Task) for task in tasks
+                ):
+                    raise ValueError(
+                        f"{module.__file__}: `tasks` is not a list of tasks or a Taskset"
+                    )
+                if isinstance(tasks, Taskset) and source.is_file():
+                    return tasks
+                found.update((id(task), task) for task in tasks)
+            if not found:
+                raise ValueError(
+                    f"{source}: no tasks; list them in a variable `tasks`, a list or a Taskset"
+                )
             return cls(source.stem if source.is_file() else source.name, found.values())
         if source.suffix not in (".json", ".jsonl"):
             raise ValueError(f"unsupported taskset source: {source}")
         text = source.read_text(encoding="utf-8")
-        if source.suffix == ".jsonl":
-            entries = [json.loads(line) for line in text.splitlines() if line.strip()]
-        else:
-            data = json.loads(text)
-            entries = data if isinstance(data, list) else [data]
+        try:
+            if source.suffix == ".jsonl":
+                entries = [json.loads(line) for line in text.splitlines() if line.strip()]
+            else:
+                data = json.loads(text)
+                entries = data if isinstance(data, list) else [data]
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{source}: {exc}") from exc
         base = source.parent.resolve()
-        tasks: list[Task] = []
+        rows: list[Task] = []
         for number, entry in enumerate(entries, start=1):
             try:
                 task = HudTask.model_validate(entry)
             except ValidationError as exc:
                 raise ValueError(f"{source}: task {number}: {validation_problems(exc)}") from exc
-            tasks.append(_with_task_paths(task, lambda path: (base / path).resolve()))
-        return cls(source.stem, tasks)
+            rows.append(_with_task_paths(task, lambda path: (base / path).resolve()))
+        return cls(source.stem, rows)
 
     @classmethod
     def from_api(cls, name: str) -> Taskset:

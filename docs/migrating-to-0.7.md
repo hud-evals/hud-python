@@ -21,6 +21,7 @@ trace = await hud.rollout(task, agent, runtime=LocalRuntime(env))
 | `task.run(agent, runtime=...)` | `hud.rollout(task, agent, runtime=...)`, which returns the `Trace`, or `Taskset.run` |
 | `taskset.run(agent)` | `taskset.run(agent, runtime=...)`; `runtime=` is required |
 | `Taskset.from_module(path)` | `Taskset.from_file(path)` |
+| A Python tasks file may keep its tasks in any variable | List them in `tasks`, a list or a `Taskset`; no other variable is read |
 | `task.columns` | `task.metadata` |
 | `task.validation` | `task.solution`, a `Solution(actions=[...], answer=...)` |
 | Changing a task's fields after it is built | Tasks are frozen; use `task.model_copy(update={...})` |

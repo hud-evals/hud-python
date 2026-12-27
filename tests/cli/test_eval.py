@@ -232,7 +232,7 @@ LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float | None, int]]] = 
         {
             "env.py": ENV + SOLVE,
             "tasks.py": "from hud import Taskset\nfrom env import solve\n"
-            'TASKS = Taskset("t", [solve()])\n',
+            'tasks = Taskset("t", [solve()])\n',
         },
         "tasks.py",
         (1, 1.0, 0),

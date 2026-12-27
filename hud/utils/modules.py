@@ -94,6 +94,8 @@ def load_module(path: str | Path) -> ModuleType:
                 sys.modules.pop(mod_name, None)
             else:
                 sys.modules[mod_name] = previous
+    except ValueError as exc:
+        raise ValueError(f"{file}: {exc}") from exc
     finally:
         with contextlib.suppress(ValueError):
             sys.path.remove(parent)
@@ -115,8 +117,8 @@ def iter_modules(path: str | Path) -> Iterator[ModuleType]:
         if module is None or getattr(module, "__file__", None) != str(file):
             try:
                 module = load_module(file)
-            except ImportError:
-                LOGGER.debug("skipping %s (failed to import)", file.name)
+            except ImportError as exc:
+                LOGGER.warning("skipping %s, which failed to import: %s", file, exc)
                 continue
             sys.modules[name] = module
         yield module

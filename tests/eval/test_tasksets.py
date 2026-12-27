@@ -90,10 +90,8 @@ async def solve(n: int):
     yield 1.0
 
 
-single = solve(n=1)
-several = [solve(n=2), solve(n=3)]
-collected = Taskset("inner", [solve(n=4)])
-_private = solve(n=5)
+unlisted = solve(n=1)
+tasks = [solve(n=2), solve(n=3)]
 """
 
 
@@ -105,26 +103,48 @@ def test_a_bad_row_is_reported_with_its_file_and_position(tmp_path: Path) -> Non
         Taskset.from_file(source)
 
 
-def test_a_python_source_holds_the_tasks_and_tasksets_it_defines(tmp_path: Path) -> None:
+def test_a_python_source_holds_what_its_tasks_variable_lists(tmp_path: Path) -> None:
     (tmp_path / "tasks.py").write_text(SOURCE)
 
     loaded = Taskset.from_file(tmp_path / "tasks.py")
 
     assert loaded.name == "tasks"
-    assert sorted(row.args["n"] for row in loaded if isinstance(row, HudTask)) == [1, 2, 3, 4]
+    assert sorted(row.args["n"] for row in loaded if isinstance(row, HudTask)) == [2, 3]
+
+
+@pytest.mark.parametrize(
+    "listed", ["rows = [solve(n=1)]", "tasks = solve(n=1)", "tasks = ['solve']"]
+)
+def test_a_python_source_whose_tasks_cannot_be_read_does_not_load(
+    tmp_path: Path, listed: str
+) -> None:
+    (tmp_path / "tasks.py").write_text(SOURCE.partition("unlisted")[0] + listed)
+
+    with pytest.raises(ValueError, match=r"tasks\.py"):
+        Taskset.from_file(tmp_path / "tasks.py")
+
+
+def test_a_python_source_that_lists_a_taskset_keeps_its_name_and_id(tmp_path: Path) -> None:
+    (tmp_path / "tasks.py").write_text(
+        f'{SOURCE}tasks = Taskset("sums", [solve(n=4)], taskset_id="sums-id")\n'
+    )
+
+    loaded = Taskset.from_file(tmp_path / "tasks.py")
+
+    assert (loaded.name, loaded.taskset_id, len(loaded)) == ("sums", "sums-id", 1)
 
 
 def test_a_directory_holds_the_tasks_of_every_source_in_it(tmp_path: Path) -> None:
     root = tmp_path / "suite"
     root.mkdir()
     (root / "first.py").write_text(SOURCE)
-    (root / "second.py").write_text(SOURCE.replace("n=", "n=1"))
+    (root / "second.py").write_text(f'{SOURCE}tasks = Taskset("inner", [solve(n=4)])\n')
     (root / "conftest.py").write_text("raise RuntimeError('not a task source')\n")
 
     loaded = Taskset.from_file(root)
 
     assert loaded.name == "suite"
-    assert len(loaded) == 8
+    assert sorted(row.args["n"] for row in loaded if isinstance(row, HudTask)) == [2, 3, 4]
 
 
 def test_a_solution_stored_by_an_earlier_release_loads(
