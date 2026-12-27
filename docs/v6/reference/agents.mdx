@@ -148,6 +148,9 @@ reached SSE and websocket ones. Pi records no token ids or logprobs, so training
 create_agent(model: str, **kwargs) -> GatewayAgent
 ```
 
+Deprecated: hud v0.7.0 removes `create_agent`. Construct the agent, with `gateway=True` in its config to
+keep using the gateway.
+
 `create_agent` resolves `model` to an agent type and returns that agent routed through the **HUD
 gateway**, an OpenAI-compatible endpoint (`settings.hud_gateway_url`, default
 `https://inference.hud.ai`) that fronts every provider behind your `HUD_API_KEY`. `model` is either an
@@ -178,14 +181,14 @@ An agent type names an agent in `hud eval`, in `create_agent`, and in what `Host
 
 | `AgentType` | Agent now | From hud v0.7.0 |
 |-------------|-----------|-----------------|
-| `claude_cli` | `ClaudeCLIAgent` | `ClaudeCLIAgent` (alias of `claude`) |
-| `codex_cli` | `CodexCLIAgent` | `CodexCLIAgent` (alias of `openai`) |
+| `claude_cli` | `ClaudeCLIAgent` | renamed `claude` |
+| `codex_cli` | `CodexCLIAgent` | renamed `codex` |
 | `pi` | `PiAgent` | `PiAgent` |
 | `claude` | `ClaudeAgent` | `ClaudeCLIAgent` |
-| `openai` | `OpenAIAgent` | `CodexCLIAgent` |
+| `openai` | `OpenAIAgent` | removed; use `codex` |
 | `gemini` | `GeminiAgent` | removed; hud v0.7.0 has no Gemini agent |
 | `openai_compatible` | `OpenAIChatAgent` | removed; use `pi` |
-| `noop` | `NoopAgent` | `NoopAgent` |
+| `noop` | `NoopAgent` | `NoneAgent`, renamed `none` |
 | `oracle` | `OracleAgent` | `OracleAgent` |
 
 `AgentType.calls_model` is false only for `noop` and `oracle`, and `create_agent` raises for either,
