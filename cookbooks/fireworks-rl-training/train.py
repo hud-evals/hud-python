@@ -728,7 +728,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--tasks-file",
         help=(
-            "HUD task source (.py, directory, .json, or .jsonl); without --env-path each task "
+            "HUD tasks file (.py, .json, or .jsonl); without --env-path each task "
             "runs on its deployed environment, which requires HUD_API_KEY"
         ),
     )

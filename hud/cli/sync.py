@@ -43,11 +43,11 @@ sync_app = CLI(
     "tasks",
     help="""Sync local task definitions to a platform taskset.
 
-    [not dim]Uploads the new and changed tasks of a Python, JSON or JSONL file, or a folder.
+    [not dim]Uploads the new and changed tasks of a Python, JSON or JSONL file.
 
     Examples:
-        hud sync tasks my-taskset              # the tasks of this folder
-        hud sync tasks my-taskset tasks.py     # the tasks of one file
+        hud sync tasks my-taskset              # the tasks of tasks.py
+        hud sync tasks my-taskset rows.json    # the tasks of another file
         hud sync tasks                         # use stored taskset ID from .hud/config.json
         hud sync tasks my-taskset --dry-run    # preview without uploading
         hud sync tasks my-taskset --yes        # skip confirmation (CI)
@@ -60,10 +60,7 @@ def sync_tasks_command(
         None,
         help="Taskset name or ID (reads from .hud/config.json if omitted)",
     ),
-    source: str = typer.Argument(
-        ".",
-        help="Tasks file (.py, .json, .jsonl), or a folder (default: this one)",
-    ),
+    source: str = typer.Argument("tasks.py", help="Tasks file (.py, .json, .jsonl)"),
     *,
     link_target: Annotated[
         bool,

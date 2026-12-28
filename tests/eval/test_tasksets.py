@@ -177,19 +177,6 @@ def test_a_python_source_of_another_row_class_is_refused(
         Taskset.from_file(tmp_path / "tasks.py", Quiz)
 
 
-def test_a_directory_holds_the_tasks_of_every_source_in_it(tmp_path: Path) -> None:
-    root = tmp_path / "suite"
-    root.mkdir()
-    (root / "first.py").write_text(SOURCE)
-    (root / "second.py").write_text(f'{SOURCE}tasks = Taskset("inner", [solve(n=4)])\n')
-    (root / "conftest.py").write_text("raise RuntimeError('not a task source')\n")
-
-    loaded = Taskset.from_file(root)
-
-    assert loaded.name == "suite"
-    assert sorted(row.args["n"] for row in loaded if isinstance(row, HudTask)) == [2, 3, 4]
-
-
 async def test_each_row_runs_group_times_in_task_major_order_under_one_job() -> None:
     env = Environment("sums")
 

@@ -39,7 +39,7 @@ def _pick_model(platform: PlatformClient, agent: str) -> str | None:
 
 EVAL_HELP = """Run an agent over a taskset on the HUD platform.
 
-A tasks file (.py, .json, .jsonl, or a folder) needs --runtime hosted.
+A tasks file (.py, .json, .jsonl) needs --runtime hosted.
 To run one on this machine, use python -m hud.run tasks.py claude.
 
 [not dim]Examples:

@@ -23,6 +23,7 @@ trace = await hud.rollout(task, agent, runtime=LocalRuntime(env))
 | `Taskset.from_module(path)` | `Taskset.from_file(path)` |
 | `Taskset.from_file("tasks.json")` | `Taskset.from_file("tasks.json", HudTask)`; the rows of a JSON or JSONL file do not name their class. A Python file needs none; if you pass one, each of its tasks must be of that class |
 | A Python tasks file may keep its tasks in any variable | List them in `tasks`, a list or a `Taskset`; no other variable is read |
+| A folder in place of a tasks file, in `Taskset.from_file`, `hud eval` and `hud sync tasks` | Give the file. With tasks in several files, list them all in one `tasks.py`, which is the default of `hud sync tasks` and `python -m hud.run` |
 | `Taskset.from_api(name)` | `hud sync tasks <name> --export tasks.json`, then `Taskset.from_file("tasks.json", HudTask)`. The file does not hold the taskset's id; `Taskset(name, rows, taskset_id=...)` is how a local run still shows under its taskset on the platform |
 | `taskset.items()` | `taskset.tasks.items()` |
 | `taskset.environment_names()` | Removed; read `env` from each task and its `verifier` |
@@ -248,7 +249,7 @@ A platform taskset still runs hosted by default.
 | 0.6 | 0.7 |
 |---|---|
 | `hud eval --runtime local`, `docker`, `modal`, `hud` or a `tcp://` url | `python -m hud.run` with the same `--runtime`; `local` is the default. It takes a file, so export a platform taskset first with `hud sync tasks <name> --export tasks.json` |
-| `hud eval` with no source picks a JSON file | Name the source; `python -m hud.run claude` runs the current directory |
+| `hud eval` with no source picks a JSON file | Name the source; `python -m hud.run claude` runs `tasks.py` |
 | `hud eval --remote` | `hud eval --runtime hosted` |
 | `hud eval --dry-run --json` repeats the command's options | It gives `dry_run`, `action`, `source` and `tasks` |
 | The results of `hud eval --json` | `job_id`, `mean_reward` and `traces`: the platform's row for each run, with `task_slug`, `status`, `reward`, `error` and `grade_error`. A run it never took has the status `refused` |

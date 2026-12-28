@@ -220,7 +220,7 @@ def test_eval_starts_nothing_off_the_platform(
     assert signed_in.requests("api", "POST") == []
 
 
-@pytest.mark.parametrize("argv", [["tasks.py", "none"], [".", "none", "--runtime", "local"]])
+@pytest.mark.parametrize("argv", [["tasks.py", "none"], ["tasks.py", "none", "--runtime", "local"]])
 def test_the_local_command_eval_suggests_runs_the_same_source(
     hud: Hud, tasks: Path, argv: list[str]
 ) -> None:

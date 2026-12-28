@@ -102,9 +102,7 @@ def test_run_fails_when_no_run_is_graded(
     [
         pytest.param(["tasks.py", "pi"], ["solve 0"], id="the-first-by-default"),
         pytest.param(["tasks.py", "pi", "--task-ids", "1"], ["solve 1"], id="by-index"),
-        pytest.param(
-            ["pi", "--all"], ["solve 0", "solve 1"], id="the-current-directory-with-no-source"
-        ),
+        pytest.param(["pi", "--all"], ["solve 0", "solve 1"], id="tasks-py-with-no-source"),
     ],
 )
 def test_only_the_selected_tasks_run(
@@ -294,7 +292,8 @@ NO_ANSWER = (
         pytest.param(["tasks.py", "pi", "--runtime", "hosted"], id="no-such-runtime"),
         pytest.param(["tasks.py", "pi", "--task-ids", "0,7"], id="a-task-that-does-not-exist"),
         pytest.param(["My Tasks", "pi"], id="a-platform-taskset"),
-        pytest.param(["."], id="a-directory-and-no-agent"),
+        pytest.param([".", "pi"], id="a-folder"),
+        pytest.param(["tasks.py", "pi", "--agent-timeout", "0"], id="no-time-for-the-agent"),
         pytest.param(["tasks.py", "glm-5.2"], id="a-model-in-place-of-the-agent"),
     ],
 )
@@ -307,16 +306,12 @@ def test_bad_arguments_start_no_agent(
     assert pi.captures() == []
 
 
-def test_the_none_agent_runs_signed_out_and_a_file_that_cannot_import_is_named(
-    local: Hud,
-) -> None:
-    write_files(local.cwd, {"tasks.py": NO_ANSWER, "train.py": "import missing_dependency\n"})
+def test_the_none_agent_runs_signed_out(local: Hud) -> None:
+    write_files(local.cwd, {"tasks.py": NO_ANSWER})
 
     result = local("none", "--json")
 
     assert (result.exit_code, result.json["mean_reward"]) == (0, 1.0), result
-    assert "train.py" in result.stderr
-    assert "missing_dependency" in result.stderr
 
 
 def test_a_key_in_a_dotfile_does_not_sign_a_local_run_in(

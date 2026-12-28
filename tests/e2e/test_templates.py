@@ -63,7 +63,7 @@ def init_and_check(
     hud: Hud, template: str, directory: Path, *, environment: Path | None, uv: Uv, wheel: Path
 ) -> Project:
     project = generate(hud, template, directory, wheel=wheel, uv=uv, environment=environment)
-    listed = project.hud("eval", ".", "--runtime", "hosted", "--all", "--dry-run", "--json")
+    listed = project.hud("eval", "tasks.py", "--runtime", "hosted", "--all", "--dry-run", "--json")
     assert listed.exit_code == 0, listed
     assert listed.json["tasks"], "the template lists no tasks"
     if (project.root / "tests").is_dir():

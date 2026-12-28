@@ -2,18 +2,12 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
-import logging
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from types import ModuleType
-
-LOGGER = logging.getLogger(__name__)
-
-_SKIP_STEMS = {"conftest", "setup", "__init__", "__main__"}
 
 _source_roots: set[Path] = set()
 
@@ -102,26 +96,3 @@ def load_module(path: str | Path) -> ModuleType:
     finally:
         with contextlib.suppress(ValueError):
             sys.path.remove(parent)
-
-
-def iter_modules(path: str | Path) -> Iterator[ModuleType]:
-    """Import a ``.py`` file, or every ``.py`` in a directory, yielding modules."""
-    target = Path(path).resolve()
-    if target.is_file():
-        yield load_module(target)
-        return
-    if not target.is_dir():
-        raise FileNotFoundError(f"module not found: {path}")
-    for file in sorted(target.glob("*.py")):
-        if file.stem in _SKIP_STEMS:
-            continue
-        name, _ = _module_name(file)
-        module = sys.modules.get(name)
-        if module is None or getattr(module, "__file__", None) != str(file):
-            try:
-                module = load_module(file)
-            except ImportError as exc:
-                LOGGER.warning("skipping %s, which failed to import: %s", file, exc)
-                continue
-            sys.modules[name] = module
-        yield module

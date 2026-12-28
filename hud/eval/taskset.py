@@ -8,7 +8,6 @@ import os
 import uuid
 from collections import Counter
 from pathlib import Path
-from types import ModuleType
 from typing import TYPE_CHECKING, Generic, overload
 
 from pydantic import ValidationError
@@ -16,7 +15,7 @@ from typing_extensions import TypeVar
 
 from hud.telemetry import flush
 from hud.types.task import Task
-from hud.utils.modules import iter_modules
+from hud.utils.modules import load_module
 from hud.utils.validation import validation_problems
 
 from .job import Job, job_enter
@@ -77,35 +76,21 @@ class Taskset(Generic[TaskT_co]):
 
     @classmethod
     def from_file(cls, path: str | Path, task_type: type[Task] = Task) -> Taskset:
-        """The rows of a JSON or JSONL file, or the ``tasks`` of a Python file or a directory's."""
+        """The tasks of a JSON, JSONL or Python file."""
         source = Path(path)
-        if source.suffix == ".py" or source.is_dir():
-            source = source.resolve()
-            found: dict[int, Task] = {}
-            for module in iter_modules(source):
-                tasks = getattr(module, "tasks", None)
-                if tasks is None or isinstance(tasks, ModuleType):
-                    continue
-                if not isinstance(tasks, Taskset | list):
+        if source.suffix == ".py":
+            tasks = getattr(load_module(source), "tasks", None)
+            if not isinstance(tasks, Taskset | list):
+                raise ValueError(f"{source}: list its tasks in a variable `tasks`")
+            for task in tasks:
+                if not isinstance(task, task_type):
                     raise ValueError(
-                        f"{module.__file__}: `tasks` is not a list of tasks or a Taskset"
+                        f"{source}: `tasks` must list {task_type.__name__} rows; it has a "
+                        f"{type(task).__name__}"
                     )
-                for task in tasks:
-                    if not isinstance(task, task_type):
-                        raise ValueError(
-                            f"{module.__file__}: `tasks` must list {task_type.__name__} rows; it "
-                            f"has a {type(task).__name__}"
-                        )
-                    found[id(task)] = task
-                if isinstance(tasks, Taskset) and source.is_file():
-                    return tasks
-            if not found:
-                raise ValueError(
-                    f"{source}: no tasks; list them in a variable `tasks`, a list or a Taskset"
-                )
-            return Taskset(source.stem if source.is_file() else source.name, found.values())
+            return tasks if isinstance(tasks, Taskset) else Taskset(source.stem, tasks)
         if source.suffix not in (".json", ".jsonl"):
-            raise ValueError(f"unsupported taskset source: {source}")
+            raise ValueError(f"{source} is not a tasks file: give a .py, .json or .jsonl file")
         if task_type is Task:
             raise ValueError(
                 f"{source}: its rows do not name their class; pass it, such as "

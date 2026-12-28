@@ -33,8 +33,7 @@ def _provider(runtime: str, source: Path) -> Provider:
         config = task.runtime_config
         if config is not None and (config.image is not None or config.compose is not None):
             return DockerRuntime()(task)
-        folder = source if source.is_dir() else source.parent
-        file = source if source.suffix == ".py" else folder / "env.py"
+        file = source if source.suffix == ".py" else source.with_name("env.py")
         return SubprocessRuntime(file, cast("HudTask", task).env)(task)
 
     match runtime:
@@ -94,8 +93,8 @@ def main() -> None:
     add(
         "source",
         nargs="?",
-        default=".",
-        help="Tasks file (.py, .json, .jsonl), or a folder (default: this one).",
+        default="tasks.py",
+        help="Tasks file: .py, .json or .jsonl (default: tasks.py).",
     )
     add("agent", choices=AGENTS, help="The agent to run.")
     add("--all", action="store_true", help="Run every task instead of only the first.")
@@ -129,7 +128,7 @@ def main() -> None:
     source = Path(options.source)
     if not source.exists():
         parser.error(
-            f"no tasks file or folder at {source}. To run a platform taskset, export it to a "
+            f"no tasks file at {source}. To run a platform taskset, export it to a "
             f"file first: hud sync tasks {shlex.quote(options.source)} --export tasks.json"
         )
     try:
