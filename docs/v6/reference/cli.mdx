@@ -376,19 +376,18 @@ plan and asks before it creates or copies anything; `--yes` skips the question a
 non-interactive terminal.
 
 Each task is copied at its latest version, so only rollouts on that version can come along.
-`--rollout` (`-r`) takes a trace ID, as in `hud download`; `--job` picks a job's rollouts of the
-tasks being copied; both repeat. `--rollout all` takes every rollout of each task instead. A chosen
-rollout on an older version, one whose task is not being copied, or one that has not ended refuses
-the copy before anything is written, with the reason. Tasks are copied in requests of 500, and each
-request puts the rollouts it copies into one new job.
+`--rollout` (`-r`) takes a trace ID, as in `hud download`, and refuses the copy before anything is
+written when the rollout is not on the latest version of a task being copied. `--job` takes the
+job's rollouts on those versions. Both repeat; `--rollout all` takes every rollout of each task
+instead. Tasks are copied in requests of 500, and each request puts the rollouts it copies into one
+new job.
 
 A task on an environment private to another Project brings its own copy of that environment into
 the target's Project, which needs edit access to the environment. `--review-state` keeps each task's
 review state, recorded as your decision. Exit code `1` means some tasks were not copied, for example
 because the target already has their slug; they are listed with the reason, and the rest are copied.
-A failed request is not retried: the command says how many tasks were copied before it, whether the
-failed request's tasks were copied, and how many were not attempted. Check the target taskset before
-copying the rest.
+A failed request is not retried, and the error says how many tasks were copied before it; check the
+target taskset before copying the rest.
 
 ### QA checks
 
