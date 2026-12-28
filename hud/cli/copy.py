@@ -60,7 +60,6 @@ class _JobRecord(_Record):
 class _JobTrace(_Record):
     id: str
     status: str
-    task_slug: str | None = None
     task_version_id: str | None = None
 
 
@@ -345,15 +344,12 @@ def _chosen_rollouts(
     in_source = {task.id: task for task in every_task}
     selected = {task.id for task in tasks}
     latest = {task.latest_version_id: task for task in tasks if task.latest_version_id}
-    selected_slugs = {task.external_id for task in tasks if task.external_id}
+    older_version_task: dict[str, str] = {}
     chosen: dict[str, str] = {}
     problems: list[str] = []
 
     for trace_id in dict.fromkeys(rollout_ids):
-        try:
-            info = platform.get(f"/trace/{uuid.UUID(trace_id)}/info", _TraceInfo)
-        except HudRequestError as exc:
-            raise CliError.from_http(exc, resource="Rollout", input={"rollout": trace_id}) from exc
+        info = _trace_info(platform, trace_id)
         task = in_source.get(info.task_id or "")
         if task is None:
             problems.append(f"{info.id} is not a rollout of a task in {origin.name}")
@@ -373,13 +369,19 @@ def _chosen_rollouts(
             raise CliError.from_http(exc, resource="Job", input={"job": job_id}) from exc
         found = 0
         for trace in _all_pages(platform, f"/jobs/{job.id}/traces", Page[_JobTrace]):
-            task = latest.get(trace.task_version_id or "")
+            if trace.task_version_id is None:
+                continue
+            task = latest.get(trace.task_version_id)
             if task is None:
-                if trace.task_slug in selected_slugs:
+                if trace.task_version_id not in older_version_task:
+                    info = _trace_info(platform, trace.id)
+                    older_version_task[trace.task_version_id] = info.task_id or ""
+                older_task_id = older_version_task[trace.task_version_id]
+                if older_task_id in selected:
                     found += 1
                     problems.append(
                         f"{trace.id} (job {job.name or job.id}) ran on an older version of "
-                        f"{trace.task_slug}"
+                        f"{in_source[older_task_id].slug}"
                     )
                 continue
             found += 1
@@ -407,6 +409,13 @@ def _chosen_rollouts(
             input={"rollout": rollout_ids, "job": jobs},
         )
     return chosen
+
+
+def _trace_info(platform: PlatformClient, trace_id: str) -> _TraceInfo:
+    try:
+        return platform.get(f"/trace/{uuid.UUID(trace_id)}/info", _TraceInfo)
+    except HudRequestError as exc:
+        raise CliError.from_http(exc, resource="Rollout", input={"rollout": trace_id}) from exc
 
 
 def _target(

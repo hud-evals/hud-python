@@ -25,6 +25,7 @@ GREET_TRACE = "22222222-0000-4000-8000-000000000002"
 OLD_TRACE = "22222222-0000-4000-8000-000000000003"
 LIVE_TRACE = "22222222-0000-4000-8000-000000000004"
 OTHER_TRACE = "22222222-0000-4000-8000-000000000005"
+SECOND_OLD_TRACE = "22222222-0000-4000-8000-000000000006"
 
 
 def task_id(index: int) -> str:
@@ -259,13 +260,21 @@ def test_a_job_rollout_on_an_older_version_refuses_the_copy(
         "api",
         "GET",
         f"/v2/jobs/{JOB_ID}/traces",
-        json=page([job_trace(OLD_TRACE, "org/hello-world", OLD_HELLO_VERSION)]),
+        json=page(
+            [
+                job_trace(OLD_TRACE, "Say hello", OLD_HELLO_VERSION),
+                job_trace(SECOND_OLD_TRACE, "Say hello", OLD_HELLO_VERSION),
+            ]
+        ),
     )
 
     result = hud("copy", SOURCE_ID, TARGET_ID, "--job", JOB_ID, "--yes", "--json")
 
     assert result.exit_code != 0, result
-    assert "(job nightly) ran on an older version of org/hello-world" in result.json["message"]
+    message = result.json["message"]
+    assert message.startswith("2 chosen rollouts cannot be copied"), message
+    assert f"{OLD_TRACE} (job nightly) ran on an older version of org/hello-world" in message
+    assert len(platform.requests("api", "GET", "/v2/trace/{trace_id}/info")) == 1
     assert platform.requests("api", "POST") == []
 
 
