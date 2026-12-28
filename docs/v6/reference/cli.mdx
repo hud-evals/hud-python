@@ -364,7 +364,7 @@ hud copy tb2 tb2-hard                             # every task, into tb2-hard
 hud copy tb2 tb2-hard -t fix-bug -t add-test      # only these tasks (slug or ID)
 hud copy tb2 tb2-hard -t fix-bug -r <trace-id>    # a task and one of its rollouts
 hud copy tb2 tb2-hard --job <job-id>              # every task, and a job's rollouts of them
-hud copy tb2 tb2-hard --all-rollouts --comments   # every rollout and comment of each task
+hud copy tb2 tb2-hard -r all --comments           # every rollout and comment of each task
 hud copy tb2 tb2-hard --number-duplicates         # a taken slug gets a numbered one
 hud copy tb2 tb2-hard --dry-run                   # show the plan only
 ```
@@ -377,7 +377,7 @@ non-interactive terminal.
 
 Each task is copied at its latest version, so only rollouts on that version can come along.
 `--rollout` (`-r`) takes a trace ID, as in `hud download`; `--job` picks a job's rollouts of the
-tasks being copied; both repeat. `--all-rollouts` takes every rollout of each task instead. A chosen
+tasks being copied; both repeat. `--rollout all` takes every rollout of each task instead. A chosen
 rollout on an older version, one whose task is not being copied, or one that has not ended refuses
 the copy before anything is written, with the reason. Tasks are copied in requests of 500, and each
 request puts the rollouts it copies into one new job.

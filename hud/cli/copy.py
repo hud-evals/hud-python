@@ -24,6 +24,7 @@ _PAGE_LIMIT = 1000
 _COPY_BATCH = 500
 _ENDED_TRACE_STATUSES = frozenset({"completed", "error", "cancelled"})
 _PROBLEMS_SHOWN = 5
+_ALL = "all"
 
 
 class _Record(BaseModel):
@@ -98,16 +99,17 @@ def copy_command(
         [], "--task", "-t", help="Slug or ID of a task to copy (repeatable); default: every task"
     ),
     rollout_ids: list[str] = typer.Option(
-        [], "--rollout", "-r", help="Rollout (trace) ID to copy along with its task (repeatable)"
+        [],
+        "--rollout",
+        "-r",
+        help="Rollout (trace) ID to copy along with its task (repeatable), "
+        "or 'all' for every rollout of each copied task",
     ),
     jobs: list[str] = typer.Option(
         [],
         "--job",
         "-j",
         help="Job ID whose rollouts of the copied tasks to copy (repeatable)",
-    ),
-    all_rollouts: bool = typer.Option(
-        False, "--all-rollouts", help="Copy every rollout of each copied task"
     ),
     comments: bool = typer.Option(False, "--comments", help="Copy each task's comments"),
     review_state: bool = typer.Option(
@@ -135,7 +137,7 @@ def copy_command(
 
     Each task is copied at its latest version, so only rollouts on that version
     can come along: --rollout picks them one by one, --job picks a job's
-    rollouts of the copied tasks, and --all-rollouts takes all of them. A task on
+    rollouts of the copied tasks, and --rollout all takes all of them. A task on
     an environment private to another Project brings its own copy of that
     environment into the target's Project, which needs edit access to it. Tasks
     the platform refuses (a slug the target already has, no access, another
@@ -147,14 +149,18 @@ def copy_command(
         hud copy tb2 tb2-hard -t fix-bug -t add-test  # only these tasks
         hud copy tb2 tb2-hard -t fix-bug -r <trace>   # a task and one rollout
         hud copy tb2 tb2-hard --job <job-id>          # tasks and a job's rollouts
-        hud copy tb2 tb2-hard --all-rollouts --comments
+        hud copy tb2 tb2-hard -r all --comments       # every rollout and comment
         hud copy tb2 tb2-hard --dry-run               # show the plan only
     """
-    if all_rollouts and (rollout_ids or jobs):
+    all_rollouts = _ALL in rollout_ids
+    if all_rollouts and (len(rollout_ids) > 1 or jobs):
         raise CliError(
             "usage",
-            "--all-rollouts already copies every rollout; drop --rollout and --job, or it.",
+            "--rollout all already copies every rollout; drop the other --rollout and --job.",
+            input={"rollout": rollout_ids, "job": jobs},
         )
+    if all_rollouts:
+        rollout_ids = []
     platform = PlatformClient.from_settings()
     origin = find_taskset(platform, source)
     if origin is None:
