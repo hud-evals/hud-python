@@ -25,8 +25,6 @@ from hud.cli import (
 from hud.utils.exceptions import HudError, HudTimeoutError
 from hud.utils.platform import PlatformClient
 
-_POLL_INTERVAL_SECONDS = 2.0
-_TERMINAL_STATUSES = frozenset({"completed", "error", "cancelled"})
 _VERDICT_STYLES = {"passed": "green", "failed": "red", "unknown": "yellow", "error": "magenta"}
 _SEVERITY_STYLES = {"error": "red", "warning": "yellow"}
 
@@ -126,17 +124,8 @@ def _verdict(result: dict[str, Any], view: _Presentation) -> Text:
     return Text(view.verdict, style=_VERDICT_STYLES.get(view.verdict, "yellow"))
 
 
-def _headline(text: str | None) -> Markdown | str:
-    line = next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
-    return Markdown(line) if line else "-"
-
-
-def _level(result: dict[str, Any]) -> Level:
-    return Level(result["subject_type"])
-
-
 def _subject_id(result: dict[str, Any]) -> str:
-    if _level(result) is Level.task:
+    if result["subject_type"] == Level.task:
         return str(result["subject_task_id"])
     return str(result["subject_trace_id"])
 
@@ -153,19 +142,21 @@ def _print_results(results: list[dict[str, Any]], level: Level) -> None:
     table.add_column("Summary")
     for result in results:
         view = _presentation(result)
+        text = view.summary or result.get("note") or ""
+        first_line = next((line.strip() for line in text.splitlines() if line.strip()), None)
         table.add_row(
             _subject_id(result),
             str(result["check_key"]),
             _verdict(result, view),
-            _headline(view.summary or result.get("note")),
+            Markdown(first_line) if first_line else "-",
         )
     console.stdout.print(table)
-    results_command = (
+    command = (
         "hud qa results --level task <task-id>"
         if level is Level.task
         else "hud qa results <trace-id>"
     )
-    console.stdout.print(f"\n[dim]Tip: {results_command} for summaries and findings[/dim]")
+    console.stdout.print(f"\n[dim]Tip: {command} for summaries and findings[/dim]")
 
 
 def _finding_panel(index: int, finding: _Finding) -> Panel:
@@ -186,7 +177,7 @@ def _finding_panel(index: int, finding: _Finding) -> Panel:
 
 
 def _print_result(result: dict[str, Any], web_url: str) -> None:
-    level = _level(result)
+    level = Level(result["subject_type"])
     subject_id = _subject_id(result)
     view = _presentation(result)
     console.stdout.print(
@@ -348,7 +339,7 @@ def list_command(
         hud qa run failure_analysis <trace-id> --yes --json
         hud qa run failure_analysis <trace-id> --dry-run --json[/not dim]""",
 )
-def run_checks(
+def run_command(
     checks: str = typer.Argument(
         ...,
         help="QA check key from `hud qa list`, or several separated by commas.",
@@ -436,11 +427,11 @@ def run_checks(
     requested = {(subject_id, check_key) for subject_id in subject_ids for check_key in check_keys}
     deadline = time.monotonic() + timeout
     while len(results) < len(requested) or any(
-        result["status"] not in _TERMINAL_STATUSES for result in results
+        result["status"] not in {"completed", "error", "cancelled"} for result in results
     ):
         if time.monotonic() >= deadline:
             raise HudTimeoutError(f"Timed out after {timeout:g}s waiting for QA checks.")
-        time.sleep(_POLL_INTERVAL_SECONDS)
+        time.sleep(2)
         results = [
             result
             for result in _results(platform, level, subject_ids)
@@ -463,7 +454,7 @@ def run_checks(
         hud qa results --level task <task-id>
         hud qa results --level task <task-id> --history --json[/not dim]""",
 )
-def list_results(
+def results_command(
     ids: list[UUID] = typer.Argument(
         ...,
         help="Evaluation trace UUIDs, or task UUIDs with --level task (at most 100).",
@@ -483,8 +474,9 @@ def list_results(
         ),
     ] = False,
 ) -> Any:
+    platform = PlatformClient.from_settings()
     results = _results(
-        PlatformClient.from_settings(),
+        platform,
         level,
         [str(subject_id) for subject_id in ids],
         history=history,
@@ -493,9 +485,8 @@ def list_results(
         console.stdout.print("[yellow]No QA results found.[/yellow]")
         return results
 
-    web_url = PlatformClient.from_settings().web_url
     for index, result in enumerate(results):
         if index:
             console.stdout.print()
-        _print_result(result, web_url)
+        _print_result(result, platform.web_url)
     return results

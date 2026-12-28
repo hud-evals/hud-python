@@ -38,7 +38,7 @@ from hud.cli.harbor_bundle import (
     TaskStatus,
     pack_bundle,
 )
-from hud.cli.project import Placement, Project
+from hud.cli.project import Project, ProjectChoice
 from hud.cli.tasksets import TasksetRecord, find_taskset, get_taskset
 from hud.utils.exceptions import HudRequestError
 from hud.utils.naming import normalize_environment_name
@@ -83,7 +83,7 @@ class _Report(
 @dataclass(frozen=True)
 class _Target:
     name: str
-    destination: str | Placement
+    destination: str | ProjectChoice
 
 
 @harbor_app.command(
@@ -189,7 +189,11 @@ def import_command(
         if isinstance(target.destination, str):
             taskset_id = target.destination
         else:
-            created = _create_taskset(platform, target.name, target.destination)
+            created = platform.post(
+                "/tasksets",
+                TasksetRecord,
+                json={"name": target.name, "project_id": target.destination.project_id},
+            )
             taskset_id = str(created.id)
             plan["taskset"]["id"] = taskset_id
             console.success(f"Created taskset {created.name}")
@@ -232,7 +236,7 @@ def imports_command(
     platform = PlatformClient.from_settings()
     taskset_id = None
     if taskset is not None:
-        taskset_id = str(get_taskset(platform, _normalized(taskset)).id)
+        taskset_id = str(get_taskset(platform, _taskset_name(taskset)).id)
     found, total = imports.list_imports(
         platform, format=IMPORT_FORMAT, taskset_id=taskset_id, limit=limit
     )
@@ -356,7 +360,7 @@ def _given_archive(paths: list[Path]) -> Path | None:
     return archives[0]
 
 
-def _normalized(ref: str) -> str:
+def _taskset_name(ref: str) -> str:
     name = normalize_environment_name(ref, default="")
     if not name:
         raise CliError(
@@ -377,12 +381,12 @@ def _resolve_target(
     name: str,
 ) -> _Target:
     given = taskset or (str(link.taskset_id) if link.taskset_id else name)
-    ref = _normalized(given)
+    ref = _taskset_name(given)
     record = find_taskset(platform, ref)
     if record is None:
-        placement = Placement.resolve(platform, link, flag=project)
-        placement.require_writable()
-        return _Target(name=ref, destination=placement)
+        choice = ProjectChoice.resolve(platform, link, flag=project)
+        choice.require_writable()
+        return _Target(name=ref, destination=choice)
 
     if not record.can_edit:
         raise CliError(
@@ -408,14 +412,6 @@ def _print_plan(target: _Target, bundle: Path, file_count: int | None, size: int
     contents = f"{file_count} files, {decimal(size)}" if file_count is not None else decimal(size)
     plan = {"Taskset": taskset, "Bundle": f"{bundle.name} ({contents})"}
     console.stderr.print(console.key_value_table(plan))
-
-
-def _create_taskset(platform: PlatformClient, name: str, placement: Placement) -> TasksetRecord:
-    return platform.post(
-        "/tasksets",
-        TasksetRecord,
-        json={"name": name, "project_id": placement.project_id},
-    )
 
 
 def _upload(platform: PlatformClient, bundle: Path) -> str:
@@ -461,7 +457,7 @@ def _conclude(platform: PlatformClient, imported: imports.Import, plan: dict[str
     report = _read_report(platform, imported)
     if report is not None:
         _print_report(report)
-    _print_outcome(imported)
+    _print_outcome(platform, imported)
     payload = {
         **plan,
         "import": imported.model_dump(mode="json"),
@@ -503,14 +499,9 @@ def _read_report(platform: PlatformClient, imported: imports.Import) -> ImportRe
     return report
 
 
-def _status(status: TaskStatus) -> str:
+def _status(status: TaskStatus, text: str) -> str:
     style = _STATUS_STYLE[status]
-    return f"[{style}]{status}[/{style}]"
-
-
-def _status_count(count: int, status: TaskStatus) -> str:
-    style = _STATUS_STYLE[status]
-    return f"[{style}]{count} {status}[/{style}]"
+    return f"[{style}]{text}[/{style}]"
 
 
 def _print_report(report: ImportReport) -> None:
@@ -526,7 +517,7 @@ def _print_report(report: ImportReport) -> None:
                 task.name,
                 task.path if task.source == "bundle" and task.path else "HUD",
                 str(task.build_version) if task.build_version is not None else "-",
-                _status(task.status),
+                _status(task.status, task.status),
             )
         out.print(table)
     if report.jobs:
@@ -537,7 +528,9 @@ def _print_report(report: ImportReport) -> None:
         for job in report.jobs:
             counts: Counter[TaskStatus] = Counter(trial.status for trial in job.trials)
             trials = ", ".join(
-                _status_count(counts[status], status) for status in _STATUS_STYLE if counts[status]
+                _status(status, f"{counts[status]} {status}")
+                for status in _STATUS_STYLE
+                if counts[status]
             )
             table.add_row(job.name or job.path, trials or "none", job.job_id or "-")
         out.print(table)
@@ -566,7 +559,7 @@ def _print_report(report: ImportReport) -> None:
         )
 
 
-def _print_outcome(imported: imports.Import) -> None:
+def _print_outcome(platform: PlatformClient, imported: imports.Import) -> None:
     if imported.status == "completed":
         console.success(imported.summary or "Import completed")
     elif imported.status == "stopped":
@@ -575,6 +568,4 @@ def _print_outcome(imported: imports.Import) -> None:
         console.warning("The import was cancelled; rerun it to resume")
     else:
         console.warning(f"The import failed: {imported.error or 'no error was reported'}")
-    console.info(
-        f"Imports: {PlatformClient.from_settings().web_url}/tasksets/{imported.taskset_id}/imports"
-    )
+    console.info(f"Imports: {platform.web_url}/tasksets/{imported.taskset_id}/imports")

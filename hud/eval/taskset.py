@@ -20,7 +20,7 @@ from hud.utils.modules import iter_modules
 from hud.utils.validation import validation_problems
 
 from .job import Job, job_enter
-from .run import configured, rollout
+from .run import plan, rollout
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -34,12 +34,14 @@ logger = logging.getLogger("hud.eval.taskset")
 TaskT_co = TypeVar("TaskT_co", bound=Task, covariant=True, default=Task)
 
 
-def _with_task_paths[TaskT: Task](task: TaskT, convert: Callable[[Path], Path]) -> TaskT:
+def _with_compose_roots[TaskT: Task](task: TaskT, convert: Callable[[Path], Path]) -> TaskT:
     changes: dict[str, RuntimeConfig | Task] = {}
-    if task.runtime_config is not None:
-        changes["runtime_config"] = task.runtime_config.with_paths(convert)
+    config = task.runtime_config
+    if config is not None and config.compose is not None:
+        moved = config.compose.model_copy(update={"root": convert(config.compose.root)})
+        changes["runtime_config"] = config.model_copy(update={"compose": moved})
     if task.verifier is not None:
-        changes["verifier"] = _with_task_paths(task.verifier, convert)
+        changes["verifier"] = _with_compose_roots(task.verifier, convert)
     return task.model_copy(update=changes)
 
 
@@ -129,7 +131,7 @@ class Taskset(Generic[TaskT_co]):
                 task = task_type.model_validate(entry)
             except ValidationError as exc:
                 raise ValueError(f"{source}: task {number}: {validation_problems(exc)}") from exc
-            rows.append(_with_task_paths(task, lambda path: (base / path).resolve()))
+            rows.append(_with_compose_roots(task, lambda path: (base / path).resolve()))
         return Taskset(source.stem, rows)
 
     def to_file(self, path: str | Path) -> Path:
@@ -141,7 +143,7 @@ class Taskset(Generic[TaskT_co]):
         target.parent.mkdir(parents=True, exist_ok=True)
         base = target.parent.resolve()
         data = [
-            _with_task_paths(
+            _with_compose_roots(
                 task, lambda path: Path(os.path.relpath(path.resolve(), base))
             ).model_dump(mode="json", exclude_none=True)
             for task in self
@@ -161,9 +163,6 @@ class Taskset(Generic[TaskT_co]):
 
     def __getitem__(self, slug: str) -> TaskT_co:
         return self.tasks[slug]
-
-    def items(self) -> Iterator[tuple[str, TaskT_co]]:
-        return iter(self.tasks.items())
 
     def filter(self, slugs: Iterable[str]) -> Taskset[TaskT_co]:
         selected = set(slugs)
@@ -193,7 +192,7 @@ class Taskset(Generic[TaskT_co]):
         if group < 1:
             raise ValueError("group must be >= 1")
         for task in self:
-            configured(agent, task, agent_timeout=agent_timeout, rollout_timeout=rollout_timeout)
+            plan(agent, task, agent_timeout=agent_timeout, rollout_timeout=rollout_timeout)
 
         if job is None:
             name = next(iter(self.tasks)) if len(self) == 1 else f"{self.name} ({len(self)} tasks)"

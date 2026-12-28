@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, cast
 from pydantic import BaseModel, computed_field
 
 from hud.agents import AGENTS
+from hud.agents.types import LLMConfig
 from hud.environment.task import HudTask
 from hud.eval.taskset import Taskset
 from hud.runtimes import DockerRuntime, HUDRuntime, ModalRuntime, SubprocessRuntime
@@ -24,11 +25,12 @@ from hud.utils.platform import PlatformClient
 from hud.utils.process import run_until_terminated
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable
+    from collections.abc import Iterable
     from contextlib import AbstractAsyncContextManager
 
     from pydantic import JsonValue
 
+    from hud.types.agent import Agent
     from hud.types.runtime import Provider
     from hud.types.task import Task
 
@@ -40,17 +42,8 @@ CONFIG_HELP = (
 )
 
 
-def show_logs(*, verbose: bool) -> None:
-    """Write an evaluation's progress to stderr, or everything ``hud`` logs."""
-    logging.basicConfig(format="%(message)s")
-    if verbose:
-        logging.getLogger("hud").setLevel(logging.DEBUG)
-    else:
-        logging.getLogger("hud.eval").setLevel(logging.INFO)
-
-
-def agent_settings(pairs: Iterable[str], *, model: str | None) -> dict[str, JsonValue]:
-    """``--model`` and the ``--config`` values, each read as JSON when it parses, else as text."""
+def build_agent(name: str, pairs: Iterable[str], *, model: str | None) -> Agent:
+    """The agent ``name`` with ``--model`` and the ``--config`` pairs as its settings."""
     settings: dict[str, JsonValue] = {"model": model} if model else {}
     for key, text in key_values(pairs, label="--config"):
         try:
@@ -59,25 +52,20 @@ def agent_settings(pairs: Iterable[str], *, model: str | None) -> dict[str, Json
             value = text
         if settings.setdefault(key, value) != value:
             raise ValueError(f"{key} is given two different values")
-    return settings
+    kind = AGENTS[name]
+    return kind(kind.config_cls.model_validate(settings))
 
 
-def split_ids(text: str) -> list[str]:
-    return [item.strip() for item in text.split(",") if item.strip()]
-
-
-def select_rows(
-    taskset: Taskset[HudTask], task_ids: Collection[str], *, every: bool
-) -> Taskset[HudTask]:
-    """The rows ``task_ids`` names by slug, id or index, else the first, or ``every`` one."""
+def select_rows(taskset: Taskset[HudTask], task_ids: str | None, *, all: bool) -> Taskset[HudTask]:
+    """The rows ``task_ids`` names by slug, id or index, else the first, or ``all`` of them."""
     if not taskset:
         raise ValueError(f"No tasks in {taskset.name}")
-    if task_ids:
+    if wanted := {item.strip() for item in (task_ids or "").split(",") if item.strip()}:
         names = {row.slug: {row.slug, row.id, str(index)} for index, row in enumerate(taskset)}
-        if unmatched := set(task_ids).difference(*names.values()):
+        if unmatched := wanted.difference(*names.values()):
             raise ValueError(f"No tasks matching: {', '.join(sorted(unmatched))}")
-        return taskset.filter(slug for slug, own in names.items() if not own.isdisjoint(task_ids))
-    if every or len(taskset) == 1:
+        return taskset.filter(slug for slug, own in names.items() if not own.isdisjoint(wanted))
+    if all or len(taskset) == 1:
         return taskset
     logger.warning(
         "Running only the first of %d tasks. Add --all or --task-ids to run others.", len(taskset)
@@ -155,8 +143,6 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--task-ids",
-        type=split_ids,
-        default=[],
         help="Comma-separated task slugs (or 0-based indices) to run.",
     )
     parser.add_argument(
@@ -222,18 +208,21 @@ def main() -> None:
             f"file first: hud sync tasks {shlex.quote(options.source)} --export tasks.json"
         )
 
-    show_logs(verbose=options.verbose)
+    logging.basicConfig(format="%(message)s")
+    if options.verbose:
+        logging.getLogger("hud").setLevel(logging.DEBUG)
+    else:
+        logging.getLogger("hud.eval").setLevel(logging.INFO)
     try:
         with contextlib.redirect_stdout(sys.stderr):
             provider = _provider(options.runtime, source)
             taskset = select_rows(
-                Taskset.from_file(source, HudTask), options.task_ids, every=options.all
+                Taskset.from_file(source, HudTask), options.task_ids, all=options.all
             )
-            kind = AGENTS[options.agent]
-            settings = agent_settings(options.config, model=options.model)
-            if options.runtime == "hud" or settings.get("gateway"):
+            agent = build_agent(options.agent, options.config, model=options.model)
+            gateway = isinstance(agent.config, LLMConfig) and agent.config.gateway
+            if options.runtime == "hud" or gateway:
                 PlatformClient.from_settings().require_key()
-            agent = kind(kind.config_cls.model_validate(settings))
             started = time.monotonic()
             job = run_until_terminated(
                 taskset.run(

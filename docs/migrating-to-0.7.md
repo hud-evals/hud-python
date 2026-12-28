@@ -24,6 +24,7 @@ trace = await hud.rollout(task, agent, runtime=LocalRuntime(env))
 | `Taskset.from_file("tasks.json")` | `Taskset.from_file("tasks.json", HudTask)`; the rows of a JSON or JSONL file do not name their class. A Python file needs none; if you pass one, each of its tasks must be of that class |
 | A Python tasks file may keep its tasks in any variable | List them in `tasks`, a list or a `Taskset`; no other variable is read |
 | `Taskset.from_api(name)` | `hud sync tasks <name> --export tasks.json`, then `Taskset.from_file("tasks.json", HudTask)`. The file does not hold the taskset's id; `Taskset(name, rows, taskset_id=...)` is how a local run still shows under its taskset on the platform |
+| `taskset.items()` | `taskset.tasks.items()` |
 | `taskset.environment_names()` | Removed; read `env` from each task and its `verifier` |
 | `task.columns` | `task.metadata` |
 | `task.validation` | `task.solution`, a `Solution(actions=[...], answer=...)` |

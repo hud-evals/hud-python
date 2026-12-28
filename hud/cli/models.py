@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Any
 
 import typer
@@ -9,10 +9,9 @@ from rich.panel import Panel
 from rich.table import Table
 
 from hud.cli import CLI, console
-from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import Page, PlatformClient
 
-_AGENTS = {
+_AGENT_OF_TYPE = {
     "claude": "claude",
     "claude_cli": "claude",
     "openai": "codex",
@@ -22,39 +21,25 @@ _AGENTS = {
 }
 
 
-class GatewayProviderInfo(BaseModel):
+class GatewayProvider(BaseModel):
     name: str | None = None
 
 
-class GatewayModelInfo(BaseModel):
+class GatewayModel(BaseModel):
     id: str
     name: str | None = None
     model_name: str
-    sdk_agent_type: Annotated[str | None, BeforeValidator(_AGENTS.get)] = None
+    sdk_agent_type: Annotated[str | None, BeforeValidator(_AGENT_OF_TYPE.get)] = None
     is_trainable: bool = False
-    provider: GatewayProviderInfo = Field(default_factory=GatewayProviderInfo)
+    provider: GatewayProvider = Field(default_factory=GatewayProvider)
     created_at: datetime | None = None
     released_at: datetime | None = None
     deprecated_at: datetime | None = None
 
-    @property
-    def recency(self) -> datetime:
-        return self.released_at or self.created_at or datetime.min.replace(tzinfo=UTC)
 
-
-def list_gateway_models() -> list[GatewayModelInfo]:
+def list_gateway_models(platform: PlatformClient) -> list[GatewayModel]:
     """The platform's whole gateway model catalog."""
-    platform = PlatformClient.from_settings()
-    models: list[GatewayModelInfo] = []
-    while True:
-        page = platform.get(
-            "/models", Page[GatewayModelInfo], params={"limit": 100, "offset": len(models)}
-        )
-        models.extend(page.items)
-        if len(models) >= page.total:
-            return models
-        if not page.items:
-            raise HudRequestError("Models API returned an empty page before the reported total")
+    return platform.get_all("/models", Page[GatewayModel], limit=100)
 
 
 models_app = CLI(
@@ -77,7 +62,7 @@ models_app = CLI(
         hud models list --json
         hud models list --quiet[/not dim]""",
 )
-def list_models(
+def list_command(
     *,
     quiet: Annotated[
         bool,
@@ -86,7 +71,8 @@ def list_models(
         ),
     ] = False,
 ) -> Any:
-    models = sorted(list_gateway_models(), key=lambda m: (m.name or m.id).lower())
+    platform = PlatformClient.from_settings()
+    models = sorted(list_gateway_models(platform), key=lambda m: (m.name or m.id).lower())
     rows = [model.model_dump() for model in models]
     if quiet:
         for model in models:
@@ -114,7 +100,6 @@ def list_models(
             "✓" if model.is_trainable else "",
         )
     console.stdout.print(table)
-    console.stdout.print(f"\n[dim]Gateway: {PlatformClient.from_settings().gateway_url}[/dim]")
-    web = PlatformClient.from_settings().web_url
-    console.stdout.print(f"[dim]View a model in the browser: {web}/models/<id>[/dim]")
+    console.stdout.print(f"\n[dim]Gateway: {platform.gateway_url}[/dim]")
+    console.stdout.print(f"[dim]View a model in the browser: {platform.web_url}/models/<id>[/dim]")
     return rows

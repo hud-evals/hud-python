@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Final, Literal, Protocol, Self
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Mapping
 
     from .task import Task
 
@@ -106,13 +106,6 @@ class RuntimeConfig(BaseModel, extra="forbid", frozen=True):
         elif override.compose is not None:
             changes["image"] = None
         return self.model_copy(update=changes)
-
-    def with_paths(self, convert: Callable[[Path], Path]) -> RuntimeConfig:
-        """This config with ``convert`` applied to its Compose project's root."""
-        if (project := self.compose) is None:
-            return self
-        moved = project.model_copy(update={"root": convert(project.root)})
-        return self.model_copy(update={"compose": moved})
 
 
 class Provider(Protocol):

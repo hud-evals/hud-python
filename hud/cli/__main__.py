@@ -37,10 +37,6 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 _INSTALL_ID_KEY = "HUD_INSTALL_ID"
-_FIRST_RUN_NOTICE = "hud collects anonymous CLI usage. Disable: hud set HUD_CLI_ANALYTICS_ENABLED=0"
-_VERSION_CACHE = Path(".hud") / ".cache" / "version_check.json"
-_VERSION_TTL_S = 6 * 60 * 60
-_PYPI = "https://pypi.org/pypi/hud/json"
 
 
 app = CLI(
@@ -108,13 +104,6 @@ def root_command(
         raise typer.Exit(2)
 
 
-def underlying_error(error: BaseException) -> BaseException | None:
-    current: BaseException | None = error
-    while isinstance(current, (SystemExit, typer.Exit)):
-        current = current.__cause__ or current.__context__
-    return current
-
-
 @contextlib.contextmanager
 def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
     started = time.monotonic()
@@ -127,7 +116,9 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
             exit_code = error.code if isinstance(error.code, int) else 1
         else:
             exit_code = 130 if isinstance(error, KeyboardInterrupt) else 1
-        underlying = underlying_error(error)
+        underlying: BaseException | None = error
+        while isinstance(underlying, (SystemExit, typer.Exit)):
+            underlying = underlying.__cause__ or underlying.__context__
         error_class = type(underlying).__name__ if underlying is not None else None
         raise
     finally:
@@ -160,7 +151,10 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
                 except ValueError:
                     install_id = str(uuid.uuid4())
                     set_env_values({_INSTALL_ID_KEY: install_id})
-                    sys.stderr.write(_FIRST_RUN_NOTICE + "\n")
+                    sys.stderr.write(
+                        "hud collects anonymous CLI usage. Disable: "
+                        "hud set HUD_CLI_ANALYTICS_ENABLED=0\n"
+                    )
                 command, subcommand = tokens
                 payload = {
                     "events": [
@@ -196,13 +190,15 @@ def notify_if_outdated(argv: list[str]) -> None:
     if not any(not arg.startswith("-") for arg in argv[1:]):
         return
     with contextlib.suppress(Exception):
-        cache = Path.home() / _VERSION_CACHE
+        cache = Path.home() / ".hud" / ".cache" / "version_check.json"
         cached: dict[str, Any] = (
             json.loads(cache.read_text()) if cache.exists() else {"checked_at": 0.0}
         )
-        fetched = time.time() - cached["checked_at"] > _VERSION_TTL_S
+        fetched = time.time() - cached["checked_at"] > 6 * 60 * 60
         latest = (
-            httpx2.get(_PYPI, timeout=httpx2.Timeout(1.0, connect=0.5)).json()["info"]["version"]
+            httpx2.get(
+                "https://pypi.org/pypi/hud/json", timeout=httpx2.Timeout(1.0, connect=0.5)
+            ).json()["info"]["version"]
             if fetched
             else cached["latest"]
         )

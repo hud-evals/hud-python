@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 
 import typer
-from pydantic import AliasPath, BaseModel, ConfigDict, Field
+from pydantic import AliasPath, BaseModel, Field
 
 from hud.cli import (
     CLI,
@@ -29,8 +29,6 @@ PROJECT_OPTION_HELP = (
 
 
 class Project(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
     id: str
     name: str
     is_default: bool = False
@@ -69,7 +67,7 @@ class Project(BaseModel):
 
 
 @dataclass(frozen=True)
-class Placement:
+class ProjectChoice:
     """The Project selected for the current directory, and what selected it."""
 
     project: Project | None
@@ -89,7 +87,7 @@ class Placement:
     @classmethod
     def resolve(
         cls, platform: PlatformClient, link: DirectoryLink, *, flag: str | None
-    ) -> Placement:
+    ) -> ProjectChoice:
         for ref, source in (
             (flag, "--project"),
             (str(link.project_id) if link.project_id else None, str(CONFIG_PATH)),
@@ -129,16 +127,7 @@ def list_command(
     ] = False,
 ) -> Any:
     platform = PlatformClient.from_settings()
-    projects: list[Project] = []
-    while True:
-        page = platform.get(
-            "/projects", Page[Project], params={"limit": 500, "offset": len(projects)}
-        )
-        projects.extend(page.items)
-        if len(projects) >= page.total:
-            break
-        if not page.items:
-            raise HudRequestError("Projects API returned an empty page before the reported total")
+    projects = platform.get_all("/projects", Page[Project], limit=500)
     if quiet:
         for project in projects:
             typer.echo(project.id)
@@ -214,7 +203,7 @@ def use_command(
     state = DirectoryState(AuthScope.resolve(platform), ctx.meta["hud_project_directory"] or ".")
     state.load()
     project = Project.resolve(platform, ref)
-    Placement(project, "--project").require_writable()
+    ProjectChoice(project, "--project").require_writable()
     if not dry_run:
         state.update(DirectoryLink(project_id=project.id))
     console.success(f"{'Would use' if dry_run else 'Using'} Project: {project.name} ({project.id})")
@@ -232,10 +221,10 @@ def project_callback(
     platform = PlatformClient.from_settings()
     platform.get("/projects", Page[Project], params={"limit": 1})
     state = DirectoryState(AuthScope.resolve(platform), directory or ".")
-    placement = Placement.resolve(platform, state.load(), flag=None)
-    console.info(f"Project: {placement.label}")
+    choice = ProjectChoice.resolve(platform, state.load(), flag=None)
+    console.info(f"Project: {choice.label}")
     return {
-        "project": placement.project.model_dump(mode="json") if placement.project else None,
-        "source": placement.source,
-        "label": placement.label,
+        "project": choice.project.model_dump(mode="json") if choice.project else None,
+        "source": choice.source,
+        "label": choice.label,
     }

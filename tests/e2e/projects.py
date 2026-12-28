@@ -41,7 +41,7 @@ class Project:
         return Hud(self.root, python=self.python)
 
     @property
-    def hud_eval(self) -> Hud:
+    def hud_run(self) -> Hud:
         return Hud(self.root, python=self.python, module="hud.run")
 
     def run(self, *args: str, timeout: float = 600) -> subprocess.CompletedProcess[str]:

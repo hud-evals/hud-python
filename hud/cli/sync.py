@@ -17,14 +17,12 @@ from hud.cli import (
     console,
 )
 from hud.cli.deploy import RegistryEnvironment
-from hud.cli.project import PROJECT_OPTION_HELP, Placement
+from hud.cli.project import PROJECT_OPTION_HELP, ProjectChoice
 from hud.cli.tasksets import (
     TasksetExport,
-    diff,
     download_taskset,
-    export_taskset,
     find_taskset,
-    get_taskset,
+    plan_sync,
     upload_taskset,
 )
 from hud.environment.task import HudTask
@@ -129,7 +127,7 @@ def sync_tasks_command(
         if link_target:
             raise ValueError("--link cannot be combined with --export")
         console.progress_message("Fetching remote taskset...")
-        remote = download_taskset(platform, get_taskset(platform, target_ref).id)
+        remote = download_taskset(platform, target_ref)
         if not remote:
             console.warning("No tasks found in taskset")
         out = Path(export)
@@ -174,20 +172,21 @@ def sync_tasks_command(
                 f"'{linked_name}': {', '.join(sorted(mismatched))}"
             )
 
-    placement = Placement.resolve(platform, link, flag=project)
+    choice = ProjectChoice.resolve(platform, link, flag=project)
 
     record = find_taskset(platform, target_ref)
+    name = target_ref if record is None else record.name
     if record is None:
-        console.info(f"Taskset '{target_ref}' not found; it will be created")
-        remote = TasksetExport(name=target_ref, tasks=[])
+        console.info(f"Taskset '{name}' not found; it will be created")
+        rows = []
     elif force:
-        remote = TasksetExport(name=record.name, tasks=[])
+        rows = []
     else:
-        remote = export_taskset(platform, record.id)
-    plan = diff(local_taskset, remote)
+        rows = platform.get(f"/tasksets/{record.id}/export", TasksetExport).tasks
+    plan = plan_sync(local_taskset, rows)
 
     plan_payload = {
-        "taskset": plan.taskset_name,
+        "taskset": name,
         "create_count": len(plan.to_create),
         "update_count": len(plan.to_update),
         "unchanged_count": len(plan.unchanged),
@@ -197,7 +196,7 @@ def sync_tasks_command(
     if force:
         console.info(f"\n  --force: uploading all {len(plan.to_apply)} task(s)")
     else:
-        console.info(f"\nSync plan for '{plan.taskset_name}'")
+        console.info(f"\nSync plan for '{name}'")
         console.info(f"  Create: {len(plan.to_create)}")
         console.info(f"  Update: {len(plan.to_update)}")
         console.info(f"  Unchanged: {len(plan.unchanged)}")
@@ -215,19 +214,19 @@ def sync_tasks_command(
         return {**plan_payload, "dry_run": True, "action": "sync_tasks"}
 
     CLI.confirm_or_abort("Proceed?", yes=yes, default=False)
-    placement.require_writable()
+    choice.require_writable()
 
     console.progress_message("Uploading tasks...")
     try:
         result = upload_taskset(
             platform,
-            plan.taskset_name,
+            name,
             plan.to_apply,
-            project_id=placement.project_id,
+            project_id=choice.project_id,
             taskset_id=record.id if record else None,
         )
     except HudRequestError as exc:
-        raise CliError.from_http(exc, input={"taskset": plan.taskset_name}) from exc
+        raise CliError.from_http(exc, input={"taskset": name}) from exc
 
     if link_target or (link.taskset_id is None and project is None):
         if state.update(DirectoryLink(taskset_id=result["taskset_id"])):

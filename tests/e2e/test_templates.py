@@ -77,7 +77,7 @@ async def evaluate(
     project.write_rows(data_file)
     async with fake_screen() as screen:
         hud_env.set(VNC_PORT=str(screen.port))
-        return evaluated(await asyncio.to_thread(project.hud_eval, *EVAL, *model_args, timeout=900))
+        return evaluated(await asyncio.to_thread(project.hud_run, *EVAL, *model_args, timeout=900))
 
 
 @pytest.mark.timeout(1800)
@@ -145,7 +145,7 @@ def test_a_deployed_template_runs_on_hud_and_its_trace_reads_back(
     live.set(HUD_TELEMETRY_ENABLED="1", HUD_TRACE_DIR=str(traces))
 
     run = evaluated(
-        project.hud_eval(*EVAL, *real_model(HOSTED_MODEL), "--runtime", "hud", timeout=900)
+        project.hud_run(*EVAL, *real_model(HOSTED_MODEL), "--runtime", "hud", timeout=900)
     )
 
     assert_lifecycle(steps(run["trace_id"], traces), data_file)

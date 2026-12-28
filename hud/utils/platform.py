@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 from pydantic import BaseModel, Field
 
 from hud.settings import HudSettings
-from hud.utils.exceptions import HudAuthenticationError
+from hud.utils.exceptions import HudAuthenticationError, HudRequestError
 from hud.utils.requests import make_request, make_request_sync
 
 
@@ -99,6 +99,17 @@ class PlatformClient:
         return make_request_sync(
             "GET", self.url(path, params), api_key=self.require_key(), reply=reply
         )
+
+    def get_all[T](self, path: str, reply: type[Page[T]], *, limit: int) -> list[T]:
+        """Every item of a paged route, read ``limit`` at a time."""
+        items: list[T] = []
+        while True:
+            page = self.get(path, reply, params={"limit": limit, "offset": len(items)})
+            items.extend(page.items)
+            if len(items) >= page.total:
+                return items
+            if not page.items:
+                raise HudRequestError(f"{path} returned an empty page before the reported total")
 
     @overload
     def post[T](self, path: str, reply: type[T], *, json: Any | None = None) -> T: ...

@@ -77,7 +77,7 @@ async def _placed(runtime: Provider, task: Task) -> AsyncGenerator[Runtime]:
             raise
 
 
-def configured[TaskT: Task](
+def plan[TaskT: Task](
     agent: Agent,
     task: TaskT,
     *,
@@ -217,9 +217,7 @@ async def rollout(
     rollout_timeout: float | None = None,
 ) -> Trace:
     """Run ``task`` once with ``agent`` on the runtime ``runtime`` provides; return its trace."""
-    agent, task = configured(
-        agent, task, agent_timeout=agent_timeout, rollout_timeout=rollout_timeout
-    )
+    agent, task = plan(agent, task, agent_timeout=agent_timeout, rollout_timeout=rollout_timeout)
     if job_id is None:
         job_id = uuid.uuid4().hex
         await job_enter(job_id, name=task.slug, group=1)

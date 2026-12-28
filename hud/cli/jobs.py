@@ -76,7 +76,8 @@ def list_command(
     ] = False,
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
-    items = PlatformClient.from_settings().get("/jobs", Page[_Row], params={"limit": limit}).items
+    platform = PlatformClient.from_settings()
+    items = platform.get("/jobs", Page[_Row], params={"limit": limit}).items
     if quiet:
         for job in items:
             typer.echo(job["id"])
@@ -101,8 +102,7 @@ def list_command(
             str(job.get("created_at") or ""),
         )
     console.stdout.print(table)
-    web = PlatformClient.from_settings().web_url
-    console.stdout.print(f"\n[dim]View: {web}/jobs[/dim]")
+    console.stdout.print(f"\n[dim]View: {platform.web_url}/jobs[/dim]")
     console.stdout.print("[dim]Tip: hud jobs get <id> to see traces for a specific job[/dim]")
     return items
 
@@ -127,10 +127,10 @@ def get_command(
     ] = False,
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
-    client = PlatformClient.from_settings()
+    platform = PlatformClient.from_settings()
     job_id = str(UUID(job_id))
     try:
-        items = client.get(f"/jobs/{job_id}/traces", Page[_Row], params={"limit": limit}).items
+        items = platform.get(f"/jobs/{job_id}/traces", Page[_Row], params={"limit": limit}).items
     except HudRequestError as exc:
         raise CliError.from_http(exc, resource="Job", input={"job_id": job_id}) from exc
     if quiet:
@@ -138,7 +138,7 @@ def get_command(
             typer.echo(trace["id"])
         return items
 
-    view = f"{PlatformClient.from_settings().web_url}/jobs/{job_id}"
+    view = f"{platform.web_url}/jobs/{job_id}"
     if not items:
         console.stdout.print("[yellow]No traces found for this job.[/yellow]")
         console.stdout.print(f"[dim]View: {view}[/dim]")

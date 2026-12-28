@@ -5,7 +5,7 @@ import logging
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal, cast
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import AliasChoices, BaseModel, Field, JsonValue, ValidationError
 
 from hud.capabilities import Command, File, MCPCall
 from hud.environment.task import HudTask
@@ -28,7 +28,7 @@ def stored_config(config: RuntimeConfig) -> dict[str, Any]:
     return fields
 
 
-def _config_from(stored: dict[str, Any], slug: str) -> RuntimeConfig:
+def _loaded_config(stored: dict[str, Any], slug: str) -> RuntimeConfig:
     try:
         match stored:
             case {"compose": {"document": _, "root": {"compose_path": file}, **rest}}:
@@ -43,9 +43,7 @@ def _config_from(stored: dict[str, Any], slug: str) -> RuntimeConfig:
         raise ValueError(f"runtime_config of task {slug!r}: {validation_problems(exc)}") from exc
 
 
-class _StoredFile(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class _StoredFile(BaseModel, extra="forbid"):
     path: str
     content: str
     encoding: Literal["utf-8", "base64"] = "utf-8"
@@ -80,9 +78,7 @@ class _StoredFile(BaseModel):
         )
 
 
-class _StoredCommand(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class _StoredCommand(BaseModel, extra="forbid"):
     kind: Literal["ssh"] = "ssh"
     capability: str | None = None
     files: list[_StoredFile] = []
@@ -98,9 +94,7 @@ class _StoredCommand(BaseModel):
         )
 
 
-class _StoredCall(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class _StoredCall(BaseModel, extra="forbid"):
     kind: Literal["mcp"] = "mcp"
     capability: str | None = None
     tool: str
@@ -110,7 +104,7 @@ class _StoredCall(BaseModel):
         return MCPCall(capability=self.capability, name=self.tool, arguments=self.arguments)
 
 
-def _stored(action: Command | MCPCall) -> _StoredCommand | _StoredCall:
+def _stored_action(action: Command | MCPCall) -> _StoredCommand | _StoredCall:
     match action:
         case Command():
             return _StoredCommand(
@@ -125,9 +119,7 @@ def _stored(action: Command | MCPCall) -> _StoredCommand | _StoredCall:
             )
 
 
-class _StoredSolution(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class _StoredSolution(BaseModel, extra="forbid"):
     kind: Literal["solution"] = "solution"
     steps: list[_StoredCommand | _StoredCall] = []
     answer: str | None = None
@@ -143,7 +135,9 @@ class _StoredSolution(BaseModel):
             raise ValueError(
                 f"the hosted oracle cannot run task {slug!r}'s solution: {validation_problems(exc)}"
             ) from exc
-        return cls(steps=[_stored(action) for action in runnable.actions], answer=runnable.answer)
+        return cls(
+            steps=[_stored_action(action) for action in runnable.actions], answer=runnable.answer
+        )
 
     def solution(self, slug: str) -> Solution:
         if self.setup_args:
@@ -223,7 +217,7 @@ class PlatformRow(BaseModel):
             metadata=self.columns or {},
             runtime_config=None
             if self.runtime_config is None
-            else _config_from(self.runtime_config, self.slug),
+            else _loaded_config(self.runtime_config, self.slug),
             solution=_StoredSolution.model_validate(solutions[0]).solution(self.slug)
             if solutions
             else None,

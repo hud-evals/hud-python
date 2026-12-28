@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import shlex
 import sys
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -12,27 +14,25 @@ import typer
 
 from hud.agents import AGENTS
 from hud.cli import CLI, Result, console
-from hud.cli.hosted import run_hosted, submissions
+from hud.cli.hosted import Submission, run_hosted, submissions
 from hud.cli.models import list_gateway_models
-from hud.cli.tasksets import download_taskset, get_taskset
+from hud.cli.tasksets import download_taskset
 from hud.environment.task import HudTask
 from hud.eval.taskset import Taskset
-from hud.run import (
-    CONFIG_HELP,
-    JobReport,
-    agent_settings,
-    select_rows,
-    show_logs,
-    split_ids,
-)
+from hud.run import CONFIG_HELP, JobReport, build_agent, select_rows
 from hud.utils.platform import PlatformClient
 from hud.utils.process import run_until_terminated
 
 
-def _pick_model(agent: str) -> str | None:
+def _pick_model(platform: PlatformClient, agent: str) -> str | None:
+    newest_first = sorted(
+        list_gateway_models(platform),
+        key=lambda entry: entry.released_at or entry.created_at or datetime.min.replace(tzinfo=UTC),
+        reverse=True,
+    )
     models = {
         f"{entry.name or entry.model_name} ({entry.model_name})": entry.model_name
-        for entry in sorted(list_gateway_models(), key=lambda entry: entry.recency, reverse=True)
+        for entry in newest_first
         if entry.sdk_agent_type == agent and entry.deprecated_at is None
     }
     return console.select("Select a model:", models) if models else None
@@ -76,7 +76,7 @@ def eval_command(
         30, "--max-concurrent", min=1, help="Runs the platform works on at once"
     ),
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show detailed logs")] = False,
-    group_size: int = typer.Option(1, "--group", min=1, help="Runs per task"),
+    group: int = typer.Option(1, "--group", min=1, help="Runs per task"),
     task_ids: str | None = typer.Option(
         None,
         "--task-ids",
@@ -116,33 +116,29 @@ def eval_command(
     platform = PlatformClient.from_settings()
     if not dry_run:
         platform.require_key()
-    show_logs(verbose=verbose)
+    if verbose:
+        logging.basicConfig(format="%(message)s")
+        logging.getLogger("hud").setLevel(logging.DEBUG)
 
-    if is_file:
-        taskset = Taskset.from_file(source, HudTask)
-    else:
-        taskset = download_taskset(platform, get_taskset(platform, source).id)
-    taskset = select_rows(taskset, split_ids(task_ids or ""), every=all)
+    taskset = Taskset.from_file(source, HudTask) if is_file else download_taskset(platform, source)
+    taskset = select_rows(taskset, task_ids, all=all)
 
-    if agent is None and dry_run:
-        return _list_rows(source, taskset)
-
-    settings = agent_settings(config or [], model=model)
-    if agent is None:
+    if agent is None and not dry_run:
         if not sys.stdin.isatty():
             raise ValueError(f"name an agent to run: {', '.join(AGENTS)}")
         agent = console.select("Select an agent:", {name: name for name in AGENTS})
-        if "model" not in settings and (picked := _pick_model(agent)):
-            settings["model"] = picked
-    kind = AGENTS[agent]
-    chosen = kind(kind.config_cls.model_validate(settings))
-
-    runs = submissions(taskset, chosen, group=group_size, agent_timeout=agent_timeout)
+        chosen = build_agent(agent, config or [], model=model)
+        if "model" not in chosen.config.model_fields_set:
+            model = _pick_model(platform, agent)
+    runs: list[Submission] = []
+    if agent is not None:
+        chosen = build_agent(agent, config or [], model=model)
+        runs = submissions(taskset, chosen, group=group, agent_timeout=agent_timeout)
 
     if dry_run:
         return _list_rows(source, taskset)
     CLI.confirm_or_abort(
-        f"Run {len(taskset)} task(s), {group_size} time(s) each, with {agent}?",
+        f"Run {len(taskset)} task(s), {group} time(s) each, with {agent}?",
         yes=yes,
         default=True,
     )

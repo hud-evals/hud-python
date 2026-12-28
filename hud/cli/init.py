@@ -49,7 +49,7 @@ def init_command(
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
     ] = False,
-    preset: str | None = typer.Option(
+    example: str | None = typer.Option(
         None,
         "--template",
         "-t",
@@ -57,43 +57,43 @@ def init_command(
         "a NAME use coding.",
     ),
 ) -> Any:
-    if preset is None:
+    if example is None:
         if not dry_run and sys.stdin.isatty() and sys.stdout.isatty():
-            preset = console.select(
+            example = console.select(
                 "Choose an example environment",
-                {label: example for example, label in EXAMPLES.items()},
+                {label: key for key, label in EXAMPLES.items()},
                 spaced=True,
             )
         elif name is not None:
-            preset = "coding"
+            example = "coding"
         else:
             raise CliError(
                 error="usage",
                 message="Nothing to create. Pass a name (hud init my-env) or --template, or "
                 "run in an interactive terminal to choose an example environment.",
             )
-    if preset not in EXAMPLES:
+    if example not in EXAMPLES:
         raise CliError(
             error="usage",
-            message=f"Unknown example environment {preset!r}. Available: {', '.join(EXAMPLES)}",
+            message=f"Unknown example environment {example!r}. Available: {', '.join(EXAMPLES)}",
         )
 
-    target = Path(directory) / (name if name is not None else preset)
+    target = Path(directory) / (name if name is not None else example)
     if target.exists() and any(target.iterdir()) and not force:
         raise CliError(
             error="conflict", message=f"{target} already exists and is not empty (use --force)"
         )
     if dry_run:
         console.info(f"--dry-run: would create {target}")
-        return {"dry_run": True, "action": "init", "path": str(target), "preset": preset}
+        return {"dry_run": True, "action": "init", "path": str(target), "preset": example}
 
     console.header(f"HUD Init: {target.name}")
-    console.info(f"Preparing the {preset} example from the HUD SDK …")
+    console.info(f"Preparing the {example} example from the HUD SDK …")
     created = not target.exists()
     try:
         if target.is_symlink():
             raise ValueError(f"cannot copy an example environment over symlink {target}")
-        local_source = Path(__file__).resolve().parents[2] / "environments" / preset
+        local_source = Path(__file__).resolve().parents[2] / "environments" / example
         if local_source.is_dir():
             if any(path.is_symlink() for path in target.rglob("*")):
                 raise ValueError(f"cannot copy an example environment over symlinks in {target}")
@@ -119,7 +119,7 @@ def init_command(
             response.raise_for_status()
             target.mkdir(parents=True, exist_ok=True)
             target_root = target.resolve()
-            source_parts = ("environments", preset)
+            source_parts = ("environments", example)
             with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as archive:
                 for member in archive.getmembers():
                     parts = PurePosixPath(member.name).parts[1:]
@@ -139,7 +139,7 @@ def init_command(
                         if member.mode & 0o111:
                             destination.chmod(destination.stat().st_mode | (member.mode & 0o111))
 
-        source_name = normalize_environment_name(preset)
+        source_name = normalize_environment_name(example)
         target_name = normalize_environment_name(target.name)
         if source_name != target_name:
             env_path = target / "env.py"
@@ -156,9 +156,9 @@ def init_command(
             shutil.rmtree(target, ignore_errors=True)
         raise CliError(
             error="failure",
-            message=f"Failed to prepare example environment {preset!r}: {exc}",
+            message=f"Failed to prepare example environment {example!r}: {exc}",
         ) from exc
-    console.success(f"environments/{preset}")
+    console.success(f"environments/{example}")
 
     console.section_title("Next Steps")
     console.info("")
@@ -176,4 +176,4 @@ def init_command(
     console.info("")
     console.info("Tip: Install the HUD skill so your coding agent can help you build:")
     console.command_example("npx skills add docs.hud.ai", "Install HUD skill")
-    return {"path": str(target), "preset": preset, "created": True}
+    return {"path": str(target), "preset": example, "created": True}

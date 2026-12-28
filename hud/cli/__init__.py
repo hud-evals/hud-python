@@ -13,7 +13,7 @@ from uuid import UUID
 
 import typer
 from dotenv import set_key
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from typer._click.exceptions import UsageError
 from typer.core import TyperCommand, TyperGroup
 
@@ -38,9 +38,7 @@ class Identity(BaseModel):
     role: str
 
 
-class AuthScope(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class AuthScope(BaseModel, extra="forbid", frozen=True):
     origin: str
     user_id: UUID
     team_id: UUID
@@ -63,8 +61,6 @@ class AuthScope(BaseModel):
 class DirectoryLink(BaseModel):
     """``.hud/config.json``: platform ids plus the credentials that wrote them."""
 
-    model_config = ConfigDict(extra="ignore")
-
     version: Literal[1] = 1
     scope: AuthScope | None = None
     registry_id: UUID | None = None
@@ -82,32 +78,9 @@ class DirectoryState:
         return Path(self.directory) / CONFIG_PATH
 
     def load(self) -> DirectoryLink:
-        stored = self._read()
-        return stored if stored is not None else DirectoryLink()
-
-    def update(self, changes: DirectoryLink) -> bool:
-        current = self.load()
-        updated = DirectoryLink.model_validate(
-            {**current.model_dump(), **changes.model_dump(exclude_unset=True), "scope": self.scope}
-        )
-        if updated == current:
-            return False
-        path = self.path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".config-")
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(updated.model_dump_json(indent=2) + "\n")
-                stream.flush()
-            Path(temporary).replace(path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
-        return True
-
-    def _read(self) -> DirectoryLink | None:
         path = self.path
         if not path.exists():
-            return None
+            return DirectoryLink()
         try:
             stored = DirectoryLink.model_validate_json(path.read_text(encoding="utf-8"))
         except ValueError as exc:
@@ -140,6 +113,25 @@ class DirectoryState:
                 suggestion="Switch credentials, or delete the file and run the command again.",
             )
         return stored
+
+    def update(self, changes: DirectoryLink) -> bool:
+        current = self.load()
+        updated = DirectoryLink.model_validate(
+            {**current.model_dump(), **changes.model_dump(exclude_unset=True), "scope": self.scope}
+        )
+        if updated == current:
+            return False
+        path = self.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".config-")
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(updated.model_dump_json(indent=2) + "\n")
+                stream.flush()
+            Path(temporary).replace(path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return True
 
 
 @final
@@ -410,36 +402,6 @@ class CLI(typer.Typer):
     def command(self, *args: Any, **kwargs: Any) -> Any:
         kwargs["cls"] = kwargs.get("cls") or CLICommand
         return super().command(*args, **kwargs)
-
-    @staticmethod
-    def json_object(value: str, *, option: str) -> dict[str, Any]:
-        key = option.lstrip("-")
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError as exc:
-            raise CliError(
-                error="usage",
-                message=f"{option} must be valid JSON: {exc}",
-                input={key: value},
-                suggestion=f'Pass a JSON object, e.g. {option} \'{{"key": "value"}}\'.',
-            ) from exc
-        if isinstance(parsed, dict):
-            return parsed
-        raise CliError(error="usage", message=f"{option} must be a JSON object", input={key: value})
-
-    @staticmethod
-    def read_text(path: str) -> str:
-        if path == "-":
-            return sys.stdin.read()
-        try:
-            return Path(path).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            raise CliError(
-                error="not_found",
-                message=f"File not found: {path}",
-                input={"path": path},
-                suggestion="Check the path, or pass - to read from stdin.",
-            ) from None
 
     @staticmethod
     def confirm_or_abort(message: str, *, yes: bool = False, default: bool = False) -> None:

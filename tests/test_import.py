@@ -13,8 +13,8 @@ for name in [n for n in sys.modules if n == "hud" or n.startswith("hud.")]:
     del sys.modules[name]
 
 sys.platform = "win32"
-sys.modules["pty"] = None  # a Windows interpreter has no pty module to import
-socketserver.__dict__.pop("ThreadingUnixStreamServer", None)  # nor this server
+sys.modules["pty"] = None
+socketserver.__dict__.pop("ThreadingUnixStreamServer", None)
 
 import hud
 

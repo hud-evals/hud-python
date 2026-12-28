@@ -11,7 +11,7 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, NotRequired
+from typing import Annotated, Any, Literal, NotRequired
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
@@ -33,7 +33,7 @@ from hud.cli import (
     console,
 )
 from hud.cli.platform_row import stored_config
-from hud.cli.project import PROJECT_OPTION_HELP, Placement
+from hud.cli.project import PROJECT_OPTION_HELP, ProjectChoice
 from hud.types.runtime import RuntimeConfig
 from hud.utils.arguments import key_values
 from hud.utils.exceptions import HudRequestError
@@ -41,9 +41,9 @@ from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import PlatformClient
 from hud.utils.process import inherit_environment, run_until_terminated
 
-SENSITIVE_EXCLUDES = ["**/.git", "**/.env", "**/.env.*", "**/*.env"]
+_SENSITIVE_EXCLUDES = ["**/.git", "**/.env", "**/.env.*", "**/*.env"]
 
-DEFAULT_EXCLUDES = [
+_DEFAULT_EXCLUDES = [
     "**/__pycache__",
     "**/*.pyc",
     "**/*.pyo",
@@ -68,13 +68,8 @@ _UNSEARCHED_DIRS = {
     ".ruff_cache",
 }
 
-_REGISTRY_RUNTIMES = ("hud", "modal")
-
 
 class RegistryEnvironment(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    id: UUID
     name: str
 
 
@@ -183,9 +178,10 @@ def deploy_command(
         "--project",
         help=PROJECT_OPTION_HELP,
     ),
-    runtime: str | None = typer.Option(
+    runtime: Literal["hud", "modal"] | None = typer.Option(
         None,
         "--runtime",
+        case_sensitive=False,
         help="Persist a registry default runtime for tasks that do not specify one: hud or modal",
     ),
     runtime_config: str | None = typer.Option(
@@ -273,27 +269,23 @@ def deploy_command(
             )
     state = DirectoryState(AuthScope.resolve(platform), env_dir)
     link = state.load()
-    placement = Placement.resolve(platform, link, flag=project)
-    placement.require_writable()
+    choice = ProjectChoice.resolve(platform, link, flag=project)
+    choice.require_writable()
     first_deploy = link.registry_id is None and registry_id is None
     env_file_path = Path(env_file) if env_file else None
     dotenv_pending = (
         (env_dir / ".env").is_file() and not no_env and env_file_path is None and first_deploy
     )
-    resolved_runtime = runtime.lower() if runtime is not None else None
-    if resolved_runtime is not None and resolved_runtime not in _REGISTRY_RUNTIMES:
-        raise CliError(
-            "usage",
-            f"Unknown runtime {runtime!r}. Choose one of: {', '.join(_REGISTRY_RUNTIMES)}.",
-            input={"runtime": runtime},
-        )
     config_path = Path(runtime_config).expanduser() if runtime_config else None
     if config_path is None:
         resolved_runtime_config = None
     else:
-        declared = RuntimeConfig.model_validate(json.loads(config_path.read_text(encoding="utf-8")))
-        compose = declared.with_paths(lambda root: config_path.parent / root).compose
-        if compose is not None and (root := compose.root.resolve()) != env_dir:
+        declared = RuntimeConfig.model_validate_json(config_path.read_text(encoding="utf-8"))
+        compose = declared.compose
+        if (
+            compose is not None
+            and (root := (config_path.parent / compose.root).resolve()) != env_dir
+        ):
             raise ValueError(
                 f"--runtime-config has the Compose root {root}, but hud deploy uploads {env_dir}, "
                 "and the platform finds the Compose file by its place there; set root to that "
@@ -380,7 +372,7 @@ def deploy_command(
             console.info("Seeding registry secrets from .env requires --env-file or confirmation.")
         return {
             **result,
-            "runtime": resolved_runtime,
+            "runtime": runtime,
             "env_var_keys": sorted(env_vars),
             "build_arg_keys": sorted(parsed_build_args),
             "dotenv_pending": dotenv_pending,
@@ -391,9 +383,9 @@ def deploy_command(
     dockerignore = env_dir / ".dockerignore"
     rules: list[tuple[re.Pattern[str], bool]] = []
     for line in (
-        *DEFAULT_EXCLUDES,
+        *_DEFAULT_EXCLUDES,
         *(dockerignore.read_text(encoding="utf-8").splitlines() if dockerignore.is_file() else ()),
-        *SENSITIVE_EXCLUDES,
+        *_SENSITIVE_EXCLUDES,
     ):
         line = line.strip()
         if not line or line.startswith("#"):
@@ -421,23 +413,27 @@ def deploy_command(
         tarball.unlink(missing_ok=True)
         raise
     console.success(f"Created tarball: {tarball.stat().st_size} bytes")
-    optional: dict[str, Any] = {
+    settings = {
         "registry_id": registry_id,
-        "project_id": placement.project_id,
-        "runtime_provider": resolved_runtime,
+        "project_id": choice.project_id,
+        "runtime_provider": runtime,
         "runtime_config": resolved_runtime_config,
         "environment_variables": env_vars,
         "build_args": parsed_build_args,
         "build_secrets": build_secrets,
+    }
+    build_request: dict[str, Any] = {
+        "source": "direct",
+        "name": name,
+        "no_cache": no_cache,
+        **{key: value for key, value in settings.items() if value},
     }
     try:
         build, status = run_until_terminated(
             _upload_and_build(
                 platform,
                 tarball,
-                name=name,
-                no_cache=no_cache,
-                optional=optional,
+                build_request,
                 link=state if registry_id is None and project is None else None,
             )
         )
@@ -456,10 +452,8 @@ def deploy_command(
 async def _upload_and_build(
     platform: PlatformClient,
     tarball: Path,
+    build_request: dict[str, Any],
     *,
-    name: str,
-    no_cache: bool,
-    optional: dict[str, Any],
     link: DirectoryState | None,
 ) -> tuple[_Build, _BuildStatus]:
     console.progress_message("Getting upload URL...")
@@ -485,13 +479,7 @@ async def _upload_and_build(
     build = await platform.apost(
         "/builds/trigger",
         _Build,
-        json={
-            "source": "direct",
-            "build_id": upload["build_id"],
-            "name": name,
-            "no_cache": no_cache,
-            **{key: value for key, value in optional.items() if value},
-        },
+        json={"build_id": upload["build_id"], **build_request},
     )
     console.success(f"Build triggered [{time.time() - started:.1f}s]")
     if link is not None:
@@ -552,7 +540,7 @@ async def _upload_and_build(
     tasks = [task["id"] for task in manifest.get("tasks") or []]
     capabilities = [capability["name"] for capability in manifest.get("capabilities") or []]
     summary = {
-        "Environment": name,
+        "Environment": build_request["name"],
         "Status": status["status"],
         "Version": str(status.get("version") or "unknown"),
     }

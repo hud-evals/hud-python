@@ -85,7 +85,7 @@ def prompts(stub: clis.Stub) -> list[str]:
         pytest.param(["--task-ids", "1"], 1, [None], id="no-run-graded"),
     ],
 )
-def test_eval_reports_every_run_and_fails_when_none_was_graded(
+def test_run_reports_every_run_and_fails_when_none_was_graded(
     local: Hud, pi: clis.Stub, selection: list[str], exit_code: int, rewards: list[float | None]
 ) -> None:
     (local.cwd / "tasks.py").write_text(tasks_source("0.0 if n == 0 else 1 / 0"))
@@ -107,7 +107,7 @@ def test_eval_reports_every_run_and_fails_when_none_was_graded(
         ),
     ],
 )
-def test_eval_runs_the_tasks_it_selects(
+def test_only_the_selected_tasks_run(
     local: Hud, pi: clis.Stub, tasks: Path, argv: list[str], expected: list[str]
 ) -> None:
     run(local, *argv)
@@ -208,7 +208,7 @@ LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float | None, int]]] = 
 
 
 @pytest.mark.parametrize(("files", "source", "outcome"), LAYOUTS.values(), ids=LAYOUTS.keys())
-def test_eval_runs_a_projects_rows_in_the_environments_they_name(
+def test_a_projects_rows_run_in_the_environments_they_name(
     local: Hud,
     pi: clis.Stub,
     tmp_path: Path,
@@ -234,7 +234,9 @@ def alive(pid: int) -> bool:
     return True
 
 
-def test_terminating_eval_tears_down_the_environments_it_spawned(local: Hud, pi: clis.Stub) -> None:
+def test_terminating_a_run_tears_down_the_environments_it_spawned(
+    local: Hud, pi: clis.Stub
+) -> None:
     pi.hang = True
     pi.install()
     pids = local.cwd / "env.pids"
@@ -265,7 +267,7 @@ def test_terminating_eval_tears_down_the_environments_it_spawned(local: Hud, pi:
     assert process.returncode == 128 + signal.SIGTERM
 
 
-def test_eval_stops_an_agent_at_the_timeout_it_is_given_and_grades_the_task(
+def test_run_stops_an_agent_at_the_timeout_it_is_given_and_grades_the_task(
     local: Hud, pi: clis.Stub, tasks: Path
 ) -> None:
     pi.hang = True
@@ -324,6 +326,6 @@ def test_a_key_in_a_dotfile_does_not_sign_a_local_run_in(
     write_files(hud_env.home / ".hud", {".env": "HUD_API_KEY=from-hud-set\n"})
     write_files(local.cwd, {".env": "HUD_API_KEY=from-project\n", "tasks.py": NO_ANSWER})
 
-    result = local("tasks.py", "none", *argv)
+    result = local("tasks.py", "pi", *argv)
 
     assert (result.exit_code, result.stdout, services.requests()) == (1, "", []), result

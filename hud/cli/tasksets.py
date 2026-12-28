@@ -36,16 +36,15 @@ class SyncPlan:
     to_update: list[HudTask]
     unchanged: list[HudTask]
     remote_only: list[PlatformRow]
-    taskset_name: str
 
     @property
     def to_apply(self) -> list[HudTask]:
         return [*self.to_create, *self.to_update]
 
 
-def diff(local: Taskset[HudTask], remote: TasksetExport) -> SyncPlan:
-    """Classify local tasks against a remote taskset: matched by slug, compared by content."""
-    remote_by_slug = {row.slug: row for row in remote.tasks}
+def plan_sync(local: Taskset[HudTask], remote: Sequence[PlatformRow]) -> SyncPlan:
+    """Classify local tasks against a taskset's rows: matched by slug, compared by content."""
+    remote_by_slug = {row.slug: row for row in remote}
     to_create: list[HudTask] = []
     to_update: list[HudTask] = []
     unchanged: list[HudTask] = []
@@ -69,7 +68,6 @@ def diff(local: Taskset[HudTask], remote: TasksetExport) -> SyncPlan:
         to_update=to_update,
         unchanged=unchanged,
         remote_only=list(remote_by_slug.values()),
-        taskset_name=remote.name,
     )
 
 
@@ -84,23 +82,21 @@ def upload_taskset(
     """Upload tasks to a platform taskset, creating it if needed."""
     payload: dict[str, Any] = {
         "taskset_name": name,
-        "tasks": [task_upload_payload(task) for task in tasks],
+        "tasks": [
+            {
+                "name": row.slug,
+                "env": {"name": row.env},
+                "task_id": row.id,
+                **row.model_dump(mode="json", exclude_none=True, exclude={"slug", "env", "id"}),
+            }
+            for row in map(PlatformRow.of, tasks)
+        ],
     }
     if project_id:
         payload["project_id"] = project_id
     if taskset_id:
         payload["taskset_id"] = str(taskset_id)
     return platform.post("/tasks/upload", TaskUploadResult, json=payload)
-
-
-def task_upload_payload(task: HudTask) -> dict[str, Any]:
-    fields = PlatformRow.of(task).model_dump(mode="json", exclude_none=True)
-    return {
-        "name": fields.pop("slug"),
-        "env": {"name": fields.pop("env")},
-        "task_id": fields.pop("id"),
-        **fields,
-    }
 
 
 class TasksetRecord(BaseModel):
@@ -133,7 +129,9 @@ def find_taskset(platform: PlatformClient, name_or_id: str) -> TasksetRecord | N
         return platform.get(f"/tasksets/{taskset_id}", TasksetRecord)
     except HudRequestError as exc:
         if exc.status_code == 404:
-            raise _not_found(name_or_id) from exc
+            raise CliError.from_http(
+                exc, resource="Taskset", input={"taskset": name_or_id}
+            ) from exc
         raise
 
 
@@ -141,12 +139,10 @@ def get_taskset(platform: PlatformClient, name_or_id: str) -> TasksetRecord:
     """The platform taskset with this id or name, which must exist."""
     record = find_taskset(platform, name_or_id)
     if record is None:
-        raise _not_found(name_or_id)
+        raise CliError(
+            "not_found", f"Taskset not found: {name_or_id}", input={"taskset": name_or_id}
+        )
     return record
-
-
-def _not_found(name_or_id: str) -> CliError:
-    return CliError("not_found", f"Taskset not found: {name_or_id}", input={"taskset": name_or_id})
 
 
 class TasksetExport(BaseModel):
@@ -156,12 +152,8 @@ class TasksetExport(BaseModel):
     tasks: list[PlatformRow]
 
 
-def export_taskset(platform: PlatformClient, taskset_id: uuid.UUID) -> TasksetExport:
-    """The platform taskset with this id, its rows as the platform stores them."""
-    return platform.get(f"/tasksets/{taskset_id}/export", TasksetExport)
-
-
-def download_taskset(platform: PlatformClient, taskset_id: uuid.UUID) -> Taskset[HudTask]:
-    """The platform taskset with this id, and every row of it."""
-    export = export_taskset(platform, taskset_id)
-    return Taskset(export.name, [row.task() for row in export.tasks], taskset_id=str(taskset_id))
+def download_taskset(platform: PlatformClient, name_or_id: str) -> Taskset[HudTask]:
+    """The platform taskset with this id or name, and every row of it."""
+    record = get_taskset(platform, name_or_id)
+    export = platform.get(f"/tasksets/{record.id}/export", TasksetExport)
+    return Taskset(export.name, [row.task() for row in export.tasks], taskset_id=str(record.id))
