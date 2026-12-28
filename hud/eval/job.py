@@ -115,13 +115,12 @@ async def trace_exit(
     assert trace.trace_id is not None
     # A step error the agent recovered from isn't a trace error.
     error = trace.error if trace.is_error else None
+    grade = None if trace.grade == Grade.ungraded() else trace.grade
     outcome: JsonObject = {
         "status": trace.status or "completed",
-        "reward": trace.reward,
+        "reward": grade.reward if grade is not None else None,
         "error": error,
-        "evaluation_result": (
-            None if trace.grade == Grade.ungraded() else trace.grade.to_summary()
-        ),
+        "evaluation_result": grade.to_summary() if grade is not None else None,
         "stop_reason": trace.stop_reason,
         "metadata": trace.extra or None,
     }

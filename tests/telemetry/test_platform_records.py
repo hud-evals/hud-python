@@ -179,7 +179,7 @@ async def test_a_rollout_whose_agent_raised_reports_its_error_beside_its_grade(
     )
 
 
-async def test_a_rollout_that_never_launched_reports_where_it_failed(
+async def test_a_rollout_that_never_launched_reports_where_it_failed_and_no_reward(
     reporting: FakeServices,
 ) -> None:
     @asynccontextmanager
@@ -190,7 +190,8 @@ async def test_a_rollout_that_never_launched_reports_where_it_failed(
     await rollout(Task(env="checked", id="check"), ScriptedAgent("yes"), runtime=unavailable)
 
     (exited,) = reporting.bodies("api", "POST", TRACE_EXIT)
-    assert (exited["status"], exited["reward"]) == ("error", 0.0)
+    assert exited["status"] == "error"
+    assert "reward" not in exited
     assert "evaluation_result" not in exited
     assert exited["error"].startswith("[provisioning] ")
     assert "no host" in exited["error"]
