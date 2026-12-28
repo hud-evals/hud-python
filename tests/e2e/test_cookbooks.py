@@ -124,7 +124,7 @@ def test_a_cookbook_completes_its_local_run(
     hud_env.set(HUD_API_KEY="k")
     models.respond(scripted)
 
-    result = Hud(COOKBOOKS / cookbook, module="hud.eval")(source, "claude", "--json")
+    result = Hud(COOKBOOKS / cookbook, module="hud.run")(source, "claude", "--json")
 
     run = evaluated(result)
     assert_clean_lifecycle(steps(run["trace_id"]))

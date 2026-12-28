@@ -13,7 +13,7 @@ test patches, test commands, and expected results.
 ```bash
 uv sync --upgrade-package hud
 export HUD_API_KEY=your-key-here
-uv run python -m hud.eval tasks.py claude --task-ids flask-4992,flask-5063
+uv run python -m hud.run tasks.py claude --task-ids flask-4992,flask-5063
 ```
 
 ## Adapt the environment

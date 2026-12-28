@@ -176,22 +176,19 @@ type = "layers"
 containers = ["hud"]
 layers = [
     "__main__",
-    "cli | eval.__main__",
-    "eval.command",
+    "cli",
+    "run",
     "integrations",
     "environment",
     "agents | runtimes",
     "capabilities | graders",
-    "eval.taskset",
-    "eval.run",
-    "eval.job",
+    "eval",
     "telemetry",
     "utils",
     "settings",
     "types | version",
 ]
 exhaustive = true
-exhaustive_ignores = ["eval"]
 
 [tool.ty.src]
 include = ["hud", "scripts", "tests"]

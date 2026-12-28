@@ -201,7 +201,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 
 Only the `hud` command reads the current directory's `.env` and `~/.hud/.env`, where `hud set` saves,
 and it takes only the names that start with `HUD_`.
-A script that imports `hud`, and `python -m hud.eval`, read the process environment alone, so without
+A script that imports `hud`, and `python -m hud.run`, read the process environment alone, so without
 `HUD_API_KEY` there they run signed out. Export the variables, or start with
 `uv run --env-file .env`.
 
@@ -234,7 +234,7 @@ need their value: `isinstance(block, ContentBlock.__value__)`.
 hud eval tasks.py claude
 
 # 0.7
-python -m hud.eval tasks.py claude                # on this machine
+python -m hud.run tasks.py claude                 # on this machine
 hud eval tasks.py claude --runtime hosted         # on the platform
 ```
 
@@ -243,14 +243,14 @@ A platform taskset still runs hosted by default.
 
 | 0.6 | 0.7 |
 |---|---|
-| `hud eval --runtime local`, `docker`, `modal`, `hud` or a `tcp://` url | `python -m hud.eval` with the same `--runtime`; `local` is the default. It takes a file, so export a platform taskset first with `hud sync tasks <name> --export tasks.json` |
-| `hud eval` with no source picks a JSON file | Name the source; `python -m hud.eval claude` runs the current directory |
+| `hud eval --runtime local`, `docker`, `modal`, `hud` or a `tcp://` url | `python -m hud.run` with the same `--runtime`; `local` is the default. It takes a file, so export a platform taskset first with `hud sync tasks <name> --export tasks.json` |
+| `hud eval` with no source picks a JSON file | Name the source; `python -m hud.run claude` runs the current directory |
 | `hud eval --remote` | `hud eval --runtime hosted` |
 | `hud eval --dry-run --json` repeats the command's options | It gives `dry_run`, `action`, `source` and `tasks` |
 | `hud eval --full` | `--all` |
 | `hud eval --group-size` | `--group` |
 | `hud eval --verbose` shows the agent's log, `--very-verbose` more of it | `--verbose` shows everything `hud` logs |
-| `hud eval --yes`, `--dry-run` on a local run | `python -m hud.eval` asks nothing; `hud eval <source> --runtime hosted --all --dry-run` lists the rows |
+| `hud eval --yes`, `--dry-run` on a local run | `python -m hud.run` asks nothing; `hud eval <source> --runtime hosted --all --dry-run` lists the rows |
 | `hud eval` prints tables of its settings and of each run's prompt and answer | It prints a line for each run, with its reward, task and trace; `hud trace get <id>` prints the rest |
 | `hud eval <source> <model>` | `hud eval <source> <agent> --model <model>`; `hud models list` shows the agent for each model |
 | The last `--config` value for a key wins, and `--model` wins over `--config model=` | A setting given two different values is refused |
@@ -261,7 +261,7 @@ A platform taskset still runs hosted by default.
 | `.hud_eval.toml` | Flags and `--config key=<json>` |
 | `hud init --preset`, `-p` | `--template`, `-t` |
 | `hud task list` | `hud eval <source> --runtime hosted --all --dry-run` |
-| `hud task start`, `hud task grade` | `hud serve`, then `python -m hud.eval <source> <agent> --runtime tcp://host:port` |
+| `hud task start`, `hud task grade` | `hud serve`, then `python -m hud.run <source> <agent> --runtime tcp://host:port` |
 | `hud sync env` | Removed; `hud deploy` links the directory it deploys |
 | `hud jobs <id>`, `hud trace <id>` | `hud jobs get <id>`, `hud trace get <id>` |
 | `hud jobs`, `hud qa`, `hud sync` on their own | `hud jobs list`, `hud qa list`, `hud sync tasks` |

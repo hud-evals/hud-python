@@ -21,7 +21,7 @@ condensed HUD-side walkthrough is
 | `env.py` | The environment: a workspace, one task, a grader |
 | `runtime.py` | `DaytonaRuntime`: the provider that places each rollout in a sandbox |
 | `bugs.py` | 24 deterministic bug variants (4/5/6 broken functions); no function calls another, so each bug fails only its own tests |
-| `tasks.py` | Task list for `python -m hud.eval` |
+| `tasks.py` | Task list for `python -m hud.run` |
 | `pool.py` | Warm-pool helpers (create, wait until really full, drop) over Daytona's generated `WarmPoolsApi` client, since the `daytona` SDK has no warm pools; used by `bench/warmpool.py` |
 | `snapshot.py` | Content-addressed snapshot naming |
 | `bench/` | Repro receipts behind the guide's numbers |
@@ -40,7 +40,7 @@ place of `DAYTONA_API_KEY`; the warm-pool scripts need `DAYTONA_API_KEY`.
 ## Run
 
 ```bash
-uv run python -m hud.eval tasks.py claude                  # one local rollout, no Daytona
+uv run python -m hud.run tasks.py claude                   # one local rollout, no Daytona
 PYTHONPATH=. uv run bench/baseline.py --max-concurrent 24  # every variant on Daytona
 PYTHONPATH=. uv run bench/reap.py --delete                 # clean up stray sandboxes
 ```

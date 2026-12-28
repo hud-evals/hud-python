@@ -229,8 +229,8 @@ def test_the_local_command_eval_suggests_runs_the_same_source(
 ) -> None:
     refused = hud("eval", *argv, "--json")
 
-    _, _, command = refused.json["message"].partition("python -m hud.eval ")
-    result = Hud(hud.cwd, module="hud.eval")(*shlex.split(command))
+    _, _, command = refused.json["message"].partition("python -m hud.run ")
+    result = Hud(hud.cwd, module="hud.run")(*shlex.split(command))
 
     assert (refused.exit_code, result.exit_code) == (2, 0), result
 

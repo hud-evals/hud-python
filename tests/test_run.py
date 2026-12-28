@@ -45,13 +45,13 @@ def tasks_source(grade: str = '1.0 if answer == "ok" else 0.0') -> str:
 
 
 @pytest.fixture
-def hud_eval(tmp_path: Path) -> Hud:
-    return Hud(tmp_path / "work", module="hud.eval")
+def local(tmp_path: Path) -> Hud:
+    return Hud(tmp_path / "work", module="hud.run")
 
 
 @pytest.fixture
-def pi(hud_eval: Hud, hud_env: HudEnv, services: FakeServices) -> clis.Stub:
-    root = hud_eval.cwd / "ws"
+def pi(local: Hud, hud_env: HudEnv, services: FakeServices) -> clis.Stub:
+    root = local.cwd / "ws"
     stub = clis.Stub(root / ".stub", "pi", stdout=clis.answer("pi", "ok"))
     stub.install()
     hud_env.set(
@@ -62,14 +62,14 @@ def pi(hud_eval: Hud, hud_env: HudEnv, services: FakeServices) -> clis.Stub:
 
 
 @pytest.fixture
-def tasks(hud_eval: Hud, pi: clis.Stub) -> Path:
-    path = hud_eval.cwd / "tasks.py"
+def tasks(local: Hud, pi: clis.Stub) -> Path:
+    path = local.cwd / "tasks.py"
     path.write_text(tasks_source())
     return path
 
 
-def run(hud_eval: Hud, *argv: str) -> Any:
-    result = hud_eval(*argv, "--json")
+def run(local: Hud, *argv: str) -> Any:
+    result = local(*argv, "--json")
     assert result.exit_code == 0, result
     return result.json
 
@@ -86,11 +86,11 @@ def prompts(stub: clis.Stub) -> list[str]:
     ],
 )
 def test_eval_reports_every_run_and_fails_when_none_was_graded(
-    hud_eval: Hud, pi: clis.Stub, selection: list[str], exit_code: int, rewards: list[float | None]
+    local: Hud, pi: clis.Stub, selection: list[str], exit_code: int, rewards: list[float | None]
 ) -> None:
-    (hud_eval.cwd / "tasks.py").write_text(tasks_source("0.0 if n == 0 else 1 / 0"))
+    (local.cwd / "tasks.py").write_text(tasks_source("0.0 if n == 0 else 1 / 0"))
 
-    result = hud_eval("tasks.py", "pi", *selection, "--json")
+    result = local("tasks.py", "pi", *selection, "--json")
 
     assert result.exit_code == exit_code, result
     assert [run["reward"] for run in result.json["runs"]] == rewards
@@ -108,9 +108,9 @@ def test_eval_reports_every_run_and_fails_when_none_was_graded(
     ],
 )
 def test_eval_runs_the_tasks_it_selects(
-    hud_eval: Hud, pi: clis.Stub, tasks: Path, argv: list[str], expected: list[str]
+    local: Hud, pi: clis.Stub, tasks: Path, argv: list[str], expected: list[str]
 ) -> None:
-    run(hud_eval, *argv)
+    run(local, *argv)
 
     assert prompts(pi) == expected
 
@@ -133,7 +133,7 @@ def test_eval_runs_the_tasks_it_selects(
     ],
 )
 def test_the_agent_reaches_its_model_with_the_right_key_and_settings(
-    hud_eval: Hud,
+    local: Hud,
     pi: clis.Stub,
     models: Models,
     hud_env: HudEnv,
@@ -147,7 +147,7 @@ def test_the_agent_reaches_its_model_with_the_right_key_and_settings(
     custom = models.url.replace("127.0.0.1", "localhost")
     hud_env.set(**{name: value.replace("URL", custom) for name, value in env.items()})
 
-    run(hud_eval, "tasks.py", *argv)
+    run(local, "tasks.py", *argv)
 
     (request,) = models.requests()
     observed = {
@@ -209,7 +209,7 @@ LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float | None, int]]] = 
 
 @pytest.mark.parametrize(("files", "source", "outcome"), LAYOUTS.values(), ids=LAYOUTS.keys())
 def test_eval_runs_a_projects_rows_in_the_environments_they_name(
-    hud_eval: Hud,
+    local: Hud,
     pi: clis.Stub,
     tmp_path: Path,
     files: dict[str, str],
@@ -219,7 +219,7 @@ def test_eval_runs_a_projects_rows_in_the_environments_they_name(
     project = tmp_path / "project"
     write_files(project, files)
 
-    result = hud_eval(str(project / source), "pi", "--all", "--json")
+    result = local(str(project / source), "pi", "--all", "--json")
 
     assert result.exit_code == (outcome[2] > 0), result
     document = result.json
@@ -234,24 +234,22 @@ def alive(pid: int) -> bool:
     return True
 
 
-def test_terminating_eval_tears_down_the_environments_it_spawned(
-    hud_eval: Hud, pi: clis.Stub
-) -> None:
+def test_terminating_eval_tears_down_the_environments_it_spawned(local: Hud, pi: clis.Stub) -> None:
     pi.hang = True
     pi.install()
-    pids = hud_eval.cwd / "env.pids"
-    (hud_eval.cwd / "tasks.py").write_text(
+    pids = local.cwd / "env.pids"
+    (local.cwd / "tasks.py").write_text(
         f"import os\n{tasks_source()}\n\n@env.initialize\nasync def record_pid() -> None:\n"
         f"    with open({str(pids)!r}, 'a') as out:\n"
         "        out.write(f'{os.getpid()}\\n')\n"
     )
-    process = hud_eval.start("tasks.py", "pi", "--group", "2")
+    process = local.start("tasks.py", "pi", "--group", "2")
 
     try:
         deadline = time.monotonic() + 60
         while len(pi.captures()) < 2:
             assert process.poll() is None, process.communicate()
-            assert time.monotonic() < deadline, "hud eval never started pi"
+            assert time.monotonic() < deadline, "the run never started pi"
             time.sleep(0.05)
         process.send_signal(signal.SIGTERM)
         process.communicate(timeout=30)
@@ -268,12 +266,12 @@ def test_terminating_eval_tears_down_the_environments_it_spawned(
 
 
 def test_eval_stops_an_agent_at_the_timeout_it_is_given_and_grades_the_task(
-    hud_eval: Hud, pi: clis.Stub, tasks: Path
+    local: Hud, pi: clis.Stub, tasks: Path
 ) -> None:
     pi.hang = True
     pi.install()
 
-    document = run(hud_eval, "tasks.py", "pi", "--agent-timeout", "1")
+    document = run(local, "tasks.py", "pi", "--agent-timeout", "1")
 
     (ran,) = document["runs"]
     assert (ran["is_error"], ran["trace_error"]) == (False, "agent timed out after 1s")
@@ -299,20 +297,20 @@ NO_ANSWER = (
     ],
 )
 def test_arguments_that_name_no_run_are_refused_before_an_agent_starts(
-    hud_eval: Hud, pi: clis.Stub, tasks: Path, argv: list[str]
+    local: Hud, pi: clis.Stub, tasks: Path, argv: list[str]
 ) -> None:
-    result = hud_eval(*argv)
+    result = local(*argv)
 
     assert (result.exit_code, result.stdout) == (2, ""), result
     assert pi.captures() == []
 
 
 def test_the_none_agent_runs_signed_out_and_a_file_that_cannot_import_is_named(
-    hud_eval: Hud,
+    local: Hud,
 ) -> None:
-    write_files(hud_eval.cwd, {"tasks.py": NO_ANSWER, "train.py": "import missing_dependency\n"})
+    write_files(local.cwd, {"tasks.py": NO_ANSWER, "train.py": "import missing_dependency\n"})
 
-    result = hud_eval("none", "--json")
+    result = local("none", "--json")
 
     assert (result.exit_code, result.json["mean_reward"]) == (0, 1.0), result
     assert "train.py" in result.stderr
@@ -321,11 +319,11 @@ def test_the_none_agent_runs_signed_out_and_a_file_that_cannot_import_is_named(
 
 @pytest.mark.parametrize("argv", [["--runtime", "hud"], ["-c", "gateway=true"]])
 def test_a_key_in_a_dotfile_does_not_sign_a_local_run_in(
-    hud_eval: Hud, hud_env: HudEnv, services: FakeServices, argv: list[str]
+    local: Hud, hud_env: HudEnv, services: FakeServices, argv: list[str]
 ) -> None:
     write_files(hud_env.home / ".hud", {".env": "HUD_API_KEY=from-hud-set\n"})
-    write_files(hud_eval.cwd, {".env": "HUD_API_KEY=from-project\n", "tasks.py": NO_ANSWER})
+    write_files(local.cwd, {".env": "HUD_API_KEY=from-project\n", "tasks.py": NO_ANSWER})
 
-    result = hud_eval("tasks.py", "none", *argv)
+    result = local("tasks.py", "none", *argv)
 
     assert (result.exit_code, result.stdout, services.requests()) == (1, "", []), result

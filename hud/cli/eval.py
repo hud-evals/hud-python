@@ -17,7 +17,8 @@ from hud.cli.hud_console import HUDConsole
 from hud.cli.models import list_gateway_models
 from hud.cli.tasksets import download_taskset, get_taskset
 from hud.environment.task import HudTask
-from hud.eval.command import (
+from hud.eval.taskset import Taskset
+from hud.run import (
     CONFIG_HELP,
     JobReport,
     agent_settings,
@@ -25,7 +26,6 @@ from hud.eval.command import (
     show_logs,
     split_ids,
 )
-from hud.eval.taskset import Taskset
 from hud.utils.platform import PlatformClient
 from hud.utils.process import run_until_terminated
 
@@ -53,7 +53,7 @@ def _list_rows(source: str, taskset: Taskset[HudTask]) -> dict[str, Any]:
 EVAL_HELP = """Run an agent over a taskset on the HUD platform.
 
 A tasks file (tasks.py, a directory, or JSON/JSONL) needs --runtime hosted.
-To run one on this machine, use python -m hud.eval tasks.py claude.
+To run one on this machine, use python -m hud.run tasks.py claude.
 
 [not dim]Examples:
     hud eval "My Tasks" claude --model claude-sonnet-4-6 --all
@@ -111,7 +111,7 @@ def eval_command(
     is_file = Path(source).exists()
     if runtime != "hosted" and (is_file or runtime):
         placement = ["--runtime", runtime] if runtime else []
-        command = ["python", "-m", "hud.eval", source, agent or "AGENT", *placement]
+        command = ["python", "-m", "hud.run", source, agent or "AGENT", *placement]
         raise ValueError(
             "hud eval runs only on the platform, and a tasks file only with --runtime hosted; to "
             f"run on this machine, with your other options: {shlex.join(command)}"

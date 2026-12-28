@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, JsonValue
 
 from hud.agents import OracleAgent
 from hud.cli.platform_row import PlatformRow
-from hud.eval.command import RunReport
+from hud.run import RunReport
 from hud.types.trace import TraceStatus
 from hud.utils.exceptions import HudError, HudRequestError
 from hud.utils.platform import Page
@@ -65,7 +65,7 @@ def submissions(
         raise ValueError(
             "a hosted oracle carries out the solutions a platform taskset stores: upload these "
             "tasks with `hud sync tasks` and run that taskset, or run the oracle on this machine "
-            "with `python -m hud.eval`"
+            "with `python -m hud.run`"
         )
     runs: list[Submission] = []
     for task in taskset:

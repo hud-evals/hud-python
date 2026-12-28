@@ -73,7 +73,7 @@ models_app = CLI(
     "list",
     help="""List models available through the HUD inference gateway.
 
-    Give one to hud eval or python -m hud.eval with --model.
+    Give one to hud eval or python -m hud.run with --model.
 
     [not dim]Examples:
         hud models list
