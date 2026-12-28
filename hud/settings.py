@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings
 
 
-class HudSettings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore")
+class HudSettings(BaseSettings, extra="ignore"):
+    pass

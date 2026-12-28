@@ -61,8 +61,7 @@ def _check_siblings(file: Path, import_root: Path) -> None:
             )
 
 
-def load_module(path: str | Path) -> ModuleType:
-    """Import a Python file as a throwaway module and return it."""
+def _load_module(path: str | Path) -> ModuleType:
     file = Path(path).resolve()
     if not file.is_file():
         raise FileNotFoundError(f"module not found: {path}")
@@ -105,7 +104,7 @@ def iter_modules(path: str | Path) -> Iterator[ModuleType]:
     """Import a ``.py`` file, or every ``.py`` in a directory, yielding modules."""
     target = Path(path).resolve()
     if target.is_file():
-        yield load_module(target)
+        yield _load_module(target)
         return
     if not target.is_dir():
         raise FileNotFoundError(f"module not found: {path}")
@@ -116,7 +115,7 @@ def iter_modules(path: str | Path) -> Iterator[ModuleType]:
         module = sys.modules.get(name)
         if module is None or getattr(module, "__file__", None) != str(file):
             try:
-                module = load_module(file)
+                module = _load_module(file)
             except ImportError as exc:
                 LOGGER.warning("skipping %s, which failed to import: %s", file, exc)
                 continue

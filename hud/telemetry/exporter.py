@@ -36,8 +36,6 @@ _UPLOAD_WORKERS = 8
 
 _local_lock = threading.Lock()
 _warned_unwritable: set[Path] = set()
-_BATCH_MAX_SPANS = 100
-_BATCH_MAX_BYTES = 4 * 1024 * 1024
 
 
 class _Upload(NamedTuple):
@@ -180,7 +178,7 @@ class _Uploader:
                 continue
             batch.append(item)
             nbytes += len(json.dumps(item))
-            if len(batch) >= _BATCH_MAX_SPANS or nbytes >= _BATCH_MAX_BYTES:
+            if len(batch) >= 100 or nbytes >= 4 * 1024 * 1024:
                 batch, nbytes = self._dispatch(batch)
 
     def _dispatch(self, batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
