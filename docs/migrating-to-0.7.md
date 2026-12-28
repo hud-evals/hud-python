@@ -111,6 +111,7 @@ A task that cannot supply a parameter ends as an error before the agent runs.
 | Subscores that do not add up to the grade's reward | An error, where 0.6 warned |
 | `combine` with positive weights that do not sum to 1.0 | `ValueError`, where 0.6 warned |
 | `LLMJudgeGrader` with a negative weight | `ValueError`, where 0.6 warned |
+| `LLMJudgeGrader` scores 0.0 when every weight is 0 | `ValueError` |
 | A Harbor verifier that times out or writes no numeric reward leaves the run ungraded | It scores 0, with the reason in the grade |
 
 ## Results and traces

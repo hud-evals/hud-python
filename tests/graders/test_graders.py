@@ -270,8 +270,11 @@ async def test_the_judge_asks_once_per_criterion_and_weighs_each_verdict(
     assert [request.credential for request in models.requests()] == ["k"] * len(criteria)
 
 
-async def test_a_negative_criterion_is_a_grading_error_without_asking_the_judge(
-    models: Models, hud_env: HudEnv
+@pytest.mark.parametrize(
+    ("weight", "error"), [(-1.0, "weights of 0 or more"), (0.0, "a weight above 0")]
+)
+async def test_a_rubric_the_judge_cannot_weigh_is_a_grading_error_without_asking_it(
+    weight: float, error: str, models: Models, hud_env: HudEnv
 ) -> None:
     hud_env.set(HUD_API_KEY="k")
     env = Environment("graders")
@@ -280,13 +283,13 @@ async def test_a_negative_criterion_is_a_grading_error_without_asking_the_judge(
     async def check():
         answer = yield "Name the capital of France."
         yield await combine(
-            LLMJudgeGrader.grade(weight=1.0, answer=answer, criteria=[("invents facts", -1.0)])
+            LLMJudgeGrader.grade(weight=1.0, answer=answer, criteria=[("invents facts", weight)])
         )
 
     trace = await rollout(check(), ScriptedAgent(ANSWER), runtime=LocalRuntime(env))
 
     assert trace.grade is None
-    assert "weights of 0 or more" in (trace.error or "")
+    assert error in (trace.error or "")
     assert models.requests() == []
 
 

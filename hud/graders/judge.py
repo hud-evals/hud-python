@@ -61,14 +61,14 @@ class LLMJudgeGrader(Grader):
             (str(item[0]), float(item[1])) if isinstance(item, tuple) else (str(item), 1.0)
             for item in criteria or []
         ]
-        if not weighted:
-            raise ValueError("LLMJudgeGrader needs at least one criterion; got none")
         if penalties := [requirement for requirement, weight in weighted if weight < 0]:
             raise ValueError(
                 f"LLMJudgeGrader criteria need weights of 0 or more, got negative weights for "
                 f"{penalties!r}; grade each penalty as its own negative-weight subscore in "
                 "`combine`"
             )
+        if not any(weight for _, weight in weighted):
+            raise ValueError("LLMJudgeGrader needs at least one criterion with a weight above 0")
 
         platform = PlatformClient.from_settings()
         client = AsyncOpenAI(
@@ -108,7 +108,7 @@ class LLMJudgeGrader(Grader):
         earned = sum(verdict.value * verdict.weight for verdict in verdicts)
         return SubScore(
             name=cls.name,
-            value=earned / total if total else 0.0,
+            value=earned / total,
             children=verdicts,
             info={"model": model},
         )
