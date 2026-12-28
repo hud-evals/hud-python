@@ -75,7 +75,13 @@ class MCPClient:
             case "streamable-http":
                 client = fastmcp.Client(StreamableHttpTransport(url, auth=auth))
         stack = AsyncExitStack()
-        await stack.enter_async_context(client)
+        try:
+            await stack.enter_async_context(client)
+        except RuntimeError as exc:
+            raise ConnectionError(
+                f"cannot reach MCP server {cap.name!r} on {cap.url.host}:{cap.url.port} "
+                f"from the agent's process: {exc}"
+            ) from exc
         return cls(cap, client, stack)
 
     async def list_tools(self) -> list[Tool]:

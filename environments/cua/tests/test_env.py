@@ -16,7 +16,7 @@ PASS = {"name": "ok", "command": "true", "weight": 1.0}
 
 @asynccontextmanager
 async def served(row: HudTask):
-    async with SubprocessRuntime(ENV_SOURCE)(row) as runtime, row.session(runtime, "run") as client:
+    async with row.session(SubprocessRuntime(ENV_SOURCE), "run") as client:
         yield client
 
 

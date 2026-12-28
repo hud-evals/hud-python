@@ -138,15 +138,24 @@ def test_a_task_whose_argument_changes_type_uploads_again(platform: FakeServices
     assert [[t["name"] for t in u["tasks"]] for u in uploads(platform)] == [[ONE]]
 
 
-def test_sync_refuses_a_solution_with_a_custom_action(platform: FakeServices, hud: Hud) -> None:
-    solution = {"actions": [{"protocol": "mqtt", "topic": "door"}]}
-    row = {"env": "example", "id": "solve", "slug": "strict", "solution": solution}
+@pytest.mark.parametrize(
+    ("holds", "named"),
+    [
+        ({"solution": {"actions": [{"protocol": "mqtt", "topic": "door"}]}}, "mqtt"),
+        ({"then": [{"env": "example", "id": "solve"}]}, "several tasks"),
+    ],
+    ids=["a custom action", "tasks done after it"],
+)
+def test_sync_refuses_a_row_the_platform_cannot_store(
+    platform: FakeServices, hud: Hud, holds: dict[str, Any], named: str
+) -> None:
+    row = {"env": "example", "id": "solve", "slug": "strict", **holds}
     (hud.cwd / "rows.json").write_text(json.dumps([row]))
 
     result = hud("sync", "tasks", "demo", "rows.json", "--yes", "--json")
 
     assert result.exit_code == 2, result
-    assert "mqtt" in result.stderr + result.stdout
+    assert named in result.stderr + result.stdout
     assert uploads(platform) == []
 
 
@@ -309,9 +318,7 @@ def test_an_exported_taskset_loads_as_the_tasks_the_platform_holds(
             slug="two",
             solution=solution,
             runtime_config=RuntimeConfig(
-                compose=ComposeProject(
-                    root=hud.cwd.resolve(), file="app/compose.yaml", service_access=False
-                )
+                compose=ComposeProject(root=hud.cwd.resolve(), file="app/compose.yaml")
             ),
         ),
     ]
@@ -333,7 +340,7 @@ def test_sync_replaces_a_copied_compose_file(platform: FakeServices, hud: Hud) -
     assert result.exit_code == 0, result
     (upload,) = platform.bodies("api", "POST", "/v2/tasks/upload")
     (sent,) = upload["tasks"]
-    assert sent["runtime_config"]["compose"] == {"file": "compose.yaml", "service_access": False}
+    assert sent["runtime_config"]["compose"] == {"file": "compose.yaml"}
 
 
 @pytest.mark.parametrize("ref", ["demo", TASKSET_ID], ids=["by-name", "by-id"])

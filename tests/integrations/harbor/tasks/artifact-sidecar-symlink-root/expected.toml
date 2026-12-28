@@ -1,4 +1,3 @@
 base = "sidecar-reachability"
-
-graded = false
-error = "artifact /link contains a symbolic link"
+reward = 0.0
+error = "/link in 'workspace': 'link' is a link to an absolute path"

@@ -56,7 +56,7 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
             env="compose",
             id="solve",
             runtime_config=RuntimeConfig(
-                compose=ComposeProject(root=project, file="app/compose.yaml", service_access=True)
+                compose=ComposeProject(root=project, file="app/compose.yaml")
             ),
         ),
     ]
@@ -76,7 +76,9 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
 
 
 def test_a_data_file_holds_rows_of_the_class_it_is_given(tmp_path: Path) -> None:
-    rows = [Quiz(slug="capital", question="Capital of France?", expected="Paris")]
+    check = Quiz(slug="check", question="", expected="Paris")
+    later = Quiz(slug="river", question="Its river?", expected="Seine", verifier=check)
+    rows = [Quiz(slug="capital", question="Capital of France?", expected="Paris", then=(later,))]
     written = Taskset("quiz", rows).to_file(tmp_path / "quiz.json")
 
     assert list(Taskset.from_file(written, Quiz)) == rows

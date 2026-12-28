@@ -1,5 +1,0 @@
-base = "agent-answer"
-
-[[runtime.bind_mounts]]
-source = "managed/codex"
-target = "/usr/local/lib/agents/codex"

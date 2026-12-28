@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Self
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+    from contextlib import AbstractAsyncContextManager
 
     from hud.types.runtime import Provider, Runtime
     from hud.types.task import Task
@@ -24,7 +25,7 @@ class Shared:
         self._boot = asyncio.Lock()
         self._semaphores: dict[str, asyncio.Semaphore] = {}
         self._addresses: dict[str, Runtime] = {}
-        self._contexts: dict[str, contextlib.AsyncExitStack] = {}
+        self._hosts = contextlib.AsyncExitStack()
         self._deadlines: dict[str, float] = {}
         self._opens = 0
 
@@ -35,17 +36,26 @@ class Shared:
     async def __aexit__(self, *exc: object) -> None:
         self._opens -= 1
         if self._opens == 0:
-            contexts, self._contexts = self._contexts, {}
+            hosts, self._hosts = self._hosts, contextlib.AsyncExitStack()
             self._addresses.clear()
             self._deadlines.clear()
             self._semaphores.clear()
-            stack = contextlib.AsyncExitStack()
-            for context in contexts.values():
-                stack.push_async_callback(context.aclose)
-            await stack.aclose()
+            await hosts.aclose()
+
+    def __call__(self, task: Task, /) -> AbstractAsyncContextManager[Runtime]:
+        if not task.ports:
+            raise ValueError(
+                f"Shared needs a task whose environment serves several runs at once; "
+                f"give {type(task).__name__} {task.slug!r} a runtime of its own"
+            )
+        if any(each.verifier and each.verifier.runtime_config for each in (task, *task.then)):
+            raise ValueError("Shared cannot run a task whose verifier has a runtime of its own")
+        return self._lease(task, self.inner(task))
 
     @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
+    async def _lease(
+        self, task: Task, opening: AbstractAsyncContextManager[Runtime]
+    ) -> AsyncGenerator[Runtime]:
         if self._opens == 0:
             raise RuntimeError(
                 "Shared hosts outlive single rollouts; lease inside the scope "
@@ -67,13 +77,10 @@ class Shared:
                 if deadline is not None and deadline <= asyncio.get_running_loop().time():
                     self._addresses.pop(key)
                     self._deadlines.pop(key)
-                    await self._contexts.pop(key).aclose()
                 if key not in self._addresses:
-                    context = contextlib.AsyncExitStack()
-                    address = await context.enter_async_context(self.inner(task))
-                    self._contexts[key] = context
+                    address = await self._hosts.enter_async_context(opening)
                     self._addresses[key] = address
-                    limits = address.config.limits if address.config is not None else None
+                    limits = address.config.limits
                     if limits is not None and limits.run_timeout_s is not None:
                         self._deadlines[key] = (
                             asyncio.get_running_loop().time() + limits.run_timeout_s

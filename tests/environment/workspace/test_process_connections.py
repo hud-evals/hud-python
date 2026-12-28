@@ -270,8 +270,7 @@ async def test_only_the_process_a_connection_was_requested_for_reaches_it(
         results: dict[str, tuple[int | None, str]] = {}
         task = scenario(env)
         async with (
-            LocalRuntime(env)(task) as runtime,
-            task.session(runtime, "run") as client,
+            task.session(LocalRuntime(env), "run") as client,
             task.setup(client) as setup,
             published_shell(setup).open() as ssh,
         ):
@@ -343,8 +342,7 @@ async def test_a_connection_on_a_process_in_a_running_sandbox_reaches_its_upstre
         )
         task = scenario(env)
         async with (
-            LocalRuntime(env)(task) as runtime,
-            task.session(runtime, "run") as client,
+            task.session(LocalRuntime(env), "run") as client,
             task.setup(client) as setup,
             published_shell(setup).open() as ssh,
         ):
@@ -375,8 +373,7 @@ async def test_a_connection_naming_the_protocol_instead_of_the_capability_is_ref
     )
     task = scenario(env)
     async with (
-        LocalRuntime(env)(task) as runtime,
-        task.session(runtime, "run") as client,
+        task.session(LocalRuntime(env), "run") as client,
         task.setup(client) as setup,
         published_shell(setup).open() as ssh,
     ):
@@ -407,8 +404,7 @@ async def test_a_process_with_a_connection_runs_as_the_shell_uid_and_still_reach
         )
         task = scenario(env)
         async with (
-            LocalRuntime(env)(task) as runtime,
-            task.session(runtime, "run") as client,
+            task.session(LocalRuntime(env), "run") as client,
             task.setup(client) as setup,
             published_shell(setup).open() as ssh,
         ):
@@ -441,8 +437,7 @@ async def test_a_connection_is_held_by_one_process_and_ends_with_it(tmp_path: Pa
         )
         task = scenario(env)
         async with (
-            LocalRuntime(env)(task) as runtime,
-            task.session(runtime, "run") as client,
+            task.session(LocalRuntime(env), "run") as client,
             task.setup(client) as setup,
             published_shell(setup).open() as ssh,
         ):

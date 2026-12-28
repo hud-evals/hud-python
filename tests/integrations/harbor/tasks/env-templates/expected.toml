@@ -1,4 +1,4 @@
 base = "agent-answer"
-[runtime.env_vars]
+[env]
 HARBOR_GREETING = ""
 HARBOR_JUDGE_KEY = "judge-secret"

@@ -14,12 +14,12 @@ from pydantic import (
     create_model,
 )
 
-from hud.runtimes.serve import PORT_ANNOUNCEMENT
+from hud.runtimes.local import PORT_ANNOUNCEMENT
+from hud.runtimes.streams import splice
 from hud.utils.futures import settle
 from hud.utils.validation import validation_problems
 
 from .session import Session
-from .streams import splice
 from .wire import (
     CONTROL_FRAME_LIMIT_BYTES,
     OBSERVATION_FRAME_LIMIT_BYTES,

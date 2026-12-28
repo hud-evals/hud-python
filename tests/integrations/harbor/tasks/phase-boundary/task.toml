@@ -19,10 +19,6 @@ retries = 5
 network_mode = "allowlist"
 allowed_hosts = ["example.com"]
 
-[agent.env]
-AGENT_ONLY = "secret"
-PHASE = "agent"
-
 [verifier]
 timeout_sec = 180
 

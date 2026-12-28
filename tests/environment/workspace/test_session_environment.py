@@ -69,8 +69,7 @@ async def bound_connection_session(root: Path) -> dict[str, str]:
     )
     task = scenario(env)
     async with (
-        LocalRuntime(env)(task) as runtime,
-        task.session(runtime, "run") as client,
+        task.session(LocalRuntime(env), "run") as client,
         task.setup(client) as setup,
         published_shell(setup).open() as ssh,
     ):

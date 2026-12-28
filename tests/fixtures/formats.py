@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Sequence
 
     from hud import Trace
-    from hud.types import Observation, Runtime
+    from hud.types import Observation, Provider
 
 
 class Quiz(Task, frozen=True):
@@ -17,8 +17,9 @@ class Quiz(Task, frozen=True):
     expected: str
 
     @asynccontextmanager
-    async def session(self, runtime: Runtime, run_id: str, /) -> AsyncGenerator[list[str]]:
-        yield []
+    async def session(self, place: Provider, run_id: str, /) -> AsyncGenerator[list[str]]:
+        async with place(self):
+            yield []
 
     @asynccontextmanager
     async def setup(

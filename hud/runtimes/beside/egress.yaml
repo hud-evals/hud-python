@@ -1,0 +1,34 @@
+services:
+  - name: egress
+    addr: ":12345"
+    bypass: hosts
+    metadata: {so_mark: "114514"}
+    handler:
+      type: red
+      metadata: {sniffing: true, sniffing.timeout: 5s, sniffing.fallback: true}
+    listener: {type: red}
+  - name: dns-udp
+    addr: ":12353"
+    bypass: names
+    metadata: {so_mark: "114514"}
+    handler: {type: dns, metadata: {ttl: "-1s"}}
+    listener: {type: dns, metadata: {mode: udp}}
+    forwarder:
+      nodes:
+        - {name: resolver, addr: "udp://127.0.0.11:53", bypass: names}
+  - name: dns-tcp
+    addr: ":12353"
+    bypass: names
+    metadata: {so_mark: "114514"}
+    handler: {type: dns, metadata: {ttl: "-1s"}}
+    listener: {type: dns, metadata: {mode: tcp}}
+    forwarder:
+      nodes:
+        - {name: resolver, addr: "tcp://127.0.0.11:53", bypass: names}
+bypasses:
+  - name: hosts
+    whitelist: true
+    file: {path: /run/hosts}
+  - name: names
+    whitelist: true
+    file: {path: /run/names}

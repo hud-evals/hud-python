@@ -7,7 +7,7 @@ import shlex
 import subprocess
 from abc import abstractmethod
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import ClassVar, Literal, cast, final
 
 import asyncssh
@@ -21,6 +21,7 @@ from hud.capabilities import MCP, RFB, SSH, Connection, SSHClient
 from hud.capabilities.ssh import powershell, powershell_quote
 from hud.telemetry.context import get_trace_headers
 from hud.types.agent import Agent, Run
+from hud.types.runtime import Shell
 from hud.utils.platform import PlatformClient
 
 CLIConfigT_co = TypeVar("CLIConfigT_co", bound=CLIConfig, covariant=True, default=CLIConfig)
@@ -65,13 +66,20 @@ class _ProviderSettings(BaseSettings):
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelEndpoint:
-    """Where a CLI calls its model; ``connection`` carries it to keep the key out of the sandbox."""
+    """Where a CLI calls its model; ``relayed`` when the real key stays out of its sandbox."""
 
     url: str
     key: str
-    headers: dict[str, str]
-    gateway: bool
-    connection: Connection | None = None
+    key_header: Literal["Authorization", "x-api-key"]
+    headers: dict[str, str] = field(default_factory=dict)
+    gateway: bool = False
+    relayed: bool = False
+
+    @property
+    def relay_headers(self) -> dict[str, str]:
+        """What a relay adds to each call, the key among it."""
+        bearer = "Bearer " if self.key_header == "Authorization" else ""
+        return {**self.headers, self.key_header: f"{bearer}{self.key}"}
 
 
 @final
@@ -100,10 +108,34 @@ class CLIAgent(Agent[CLIConfigT_co]):
         shell: SSH,
         tools: list[MCP],
         screens: list[RFB],
+        machines: list[Shell],
     ) -> None:
-        endpoint = resolve_model_endpoint(shell, self.provider, gateway=self.config.gateway)
-        connection = endpoint.connection if endpoint is not None else None
+        endpoint = resolve_model_endpoint(self.provider, gateway=self.config.gateway)
+        connection = None
+        if endpoint is not None and not machines:
+            if endpoint.gateway and shell.process_connections:
+                connection = Connection(
+                    name="inference",
+                    capability=shell.name,
+                    url=endpoint.url,
+                    headers=endpoint.relay_headers,
+                )
+            elif shell.isolation != "none":
+                raise RuntimeError(
+                    f"the {shell.name!r} workspace is sandboxed, so it isn't given the agent's "
+                    "model key: give the workspace its own network (network=False or "
+                    "allowed_hosts) on a host with a process guard, so the agent relays its "
+                    "gateway key to the CLI's process"
+                )
         async with shell.open() as ssh, contextlib.AsyncExitStack() as cleanup:
+            if endpoint is not None and (connection is not None or machines):
+                if connection is not None:
+                    url = connection.client_url
+                else:
+                    relay = machines[0].relay(endpoint.url, endpoint.relay_headers)
+                    url = await cleanup.enter_async_context(relay)
+                placeholder = secrets.token_urlsafe(32)
+                endpoint = replace(endpoint, url=url, key=placeholder, headers={}, relayed=True)
             executable = await resolve_executable(ssh, self.executable, self.managed_paths)
             if connection is not None and not ssh.is_windows:
                 head = await ssh.run(
@@ -172,47 +204,25 @@ class CLIAgent(Agent[CLIConfigT_co]):
 
 
 def resolve_model_endpoint(
-    shell: SSH,
-    provider: Literal["anthropic", "openai"],
-    *,
-    gateway: bool,
+    provider: Literal["anthropic", "openai"], *, gateway: bool
 ) -> ModelEndpoint | None:
-    """Where the CLI calls its model, or ``None`` to use the workspace's own login."""
+    """The model a CLI calls, or ``None`` to use the workspace's own login."""
     providers = _ProviderSettings()
-    own = {"anthropic": providers.anthropic_api_key, "openai": providers.openai_api_key}[provider]
     platform = PlatformClient.from_settings()
+    own = {"anthropic": providers.anthropic_api_key, "openai": providers.openai_api_key}[provider]
+    key_header = "x-api-key" if provider == "anthropic" else "Authorization"
     if gateway or (not own and platform.api_key):
-        key = platform.require_key()
-        if shell.process_connections:
-            connection = Connection(
-                name="inference",
-                capability=shell.name,
-                url=platform.gateway_url,
-                headers={"Authorization": f"Bearer {key}", **get_trace_headers()},
-            )
-            return ModelEndpoint(
-                url=connection.client_url,
-                key=secrets.token_urlsafe(32),
-                headers={},
-                gateway=True,
-                connection=connection,
-            )
-        endpoint = ModelEndpoint(
-            url=platform.gateway_url, key=key, headers=get_trace_headers(), gateway=True
+        return ModelEndpoint(
+            url=platform.gateway_url,
+            key=platform.require_key(),
+            key_header=key_header,
+            headers=get_trace_headers(),
+            gateway=True,
         )
-    elif own:
-        url = {"anthropic": providers.anthropic_base_url, "openai": providers.openai_base_url}
-        endpoint = ModelEndpoint(url=url[provider], key=own, headers={}, gateway=False)
-    else:
+    if not own:
         return None
-    if shell.isolation != "none":
-        raise RuntimeError(
-            f"the {shell.name!r} workspace is sandboxed, so it isn't given the agent's model "
-            "key: give the workspace its own network (network=False or allowed_hosts) on a "
-            "host with a process guard, so the agent relays its gateway key to the CLI's "
-            "process"
-        )
-    return endpoint
+    url = providers.anthropic_base_url if provider == "anthropic" else providers.openai_base_url
+    return ModelEndpoint(url=url, key=own, key_header=key_header)
 
 
 async def resolve_executable(

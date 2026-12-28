@@ -1,330 +1,320 @@
 from __future__ import annotations
 
 import asyncio
-import logging
+import contextlib
 import math
-import shlex
+import re
+import socket
 import sys
-import tempfile
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, cast
+from ipaddress import ip_network
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import urlsplit
 
-from hud.types.runtime import (
-    Runtime,
-    RuntimeConfig,
-    RuntimeLimits,
-    RuntimeResources,
-)
-from hud.utils.process import finish_output, stream_output
+from hud.types.runtime import Process, Runtime, RuntimeConfig, RuntimeLimits, RuntimeResources
+from hud.utils.futures import settle
+from hud.utils.process import finish_output, inherit_environment, stream_output
 
-from .compose import SECCOMP_PROFILE, load_compose, stage
-from .resources import require_support
-from .serve import CONTROL_PORT, SESSION_STATE_ROOT, serve_command
+from .docker import run_project
+from .files import require_free_disk, tar_in, tar_out
+from .process import grouped
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
+    from contextlib import AbstractAsyncContextManager
 
     import modal
+    from modal.io_streams import StreamReader
 
+    from hud.types.runtime import Streams, Terminal
     from hud.types.task import Task
 
-logger = logging.getLogger("hud.runtimes")
+_AS_USER: Final = """
+user=${1%%:*}; group=${1#"$user"}; group=${group#:}; shift
+IFS=: read -r name _ uid gid _ HOME _ <<END
+$(grep -E "^$user:|^[^:]*:[^:]*:$user:" /etc/passwd)
+END
+export HOME="${HOME:-/}"
+if setpriv --help 2>&1 | grep -q reuid; then
+  groups=--clear-groups
+  [ -z "$name" ] || [ -n "$group" ] || groups=--init-groups
+  exec setpriv --reuid "${uid:-$user}" --regid "${group:-${gid:-0}}" "$groups" -- "$@"
+fi
+[ -z "$group" ] || { echo "running as $user:$group needs setpriv from util-linux" >&2; exit 1; }
+exec su -s /bin/sh -c 'exec "$0" "$@"' -- "${name:-$user}" "$@"
+"""
 
-_SESSION_ARCHIVE = "/runtime/session.tar.gz"
+
+class _Sandbox(Runtime):
+    def __init__(self, sandbox: modal.Sandbox, config: RuntimeConfig) -> None:
+        self.name = f"modal://{sandbox.object_id}"
+        self.config = config
+        self._sandbox = sandbox
+        self._allowed: list[str] | None = None
+        self._relayed: list[modal.OutboundRoute] = []
+
+    @contextlib.asynccontextmanager
+    async def start(
+        self,
+        argv: Sequence[str],
+        /,
+        *,
+        service: str = "main",
+        user: str | int | None = None,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        terminal: Terminal | None = None,
+    ) -> AsyncGenerator[Process]:
+        from modal.exception import Error
+
+        if service != "main":
+            raise ValueError(f"{self.name} runs no services, so it has no {service!r}")
+        variables: dict[str, str | None] = {**(env or {})}
+        begin = 'echo $$; exec "$@"'
+        if terminal is not None:
+            variables["TERM"] = terminal.kind
+            begin = f"stty rows {terminal.rows} cols {terminal.columns}; {begin}"
+        command = ["sh", "-c", begin, "sh", *argv]
+        if user is not None:
+            command = ["sh", "-c", _AS_USER, "sh", str(user), *command]
+        running = await self._sandbox.exec.aio(
+            *command, workdir=cwd, env=variables, text=False, pty=terminal is not None
+        )
+        here, there = socket.socketpair()
+        stdout, stdin = await asyncio.open_connection(sock=here)
+        typed, printed = await asyncio.open_connection(sock=there, limit=2**20)
+        stderr = asyncio.StreamReader()
+
+        async def type_in() -> None:
+            with contextlib.suppress(Error):
+                while chunk := await typed.read(2**20):
+                    running.stdin.write(chunk)
+                    await running.stdin.drain.aio()
+                running.stdin.write_eof()
+                await running.stdin.drain.aio()
+
+        async def print_out(source: StreamReader[bytes]) -> None:
+            async for chunk in source:
+                printed.write(chunk)
+                await printed.drain()
+            printed.write_eof()
+
+        async def print_errors(source: StreamReader[bytes]) -> None:
+            async for chunk in source:
+                stderr.feed_data(chunk)
+            stderr.feed_eof()
+
+        async def kill(command: str) -> None:
+            killing = await self._sandbox.exec.aio("sh", "-c", command)
+            if await killing.wait.aio():
+                problem = (await killing.stderr.read.aio()).strip()
+                raise RuntimeError(f"{self.name}: cannot end a command: {problem}")
+
+        carrying = [
+            asyncio.create_task(type_in()),
+            asyncio.create_task(print_out(running.stdout)),
+            asyncio.create_task(print_errors(running.stderr)),
+        ]
+        try:
+            process = Process(stdin, stdout, stderr, running.wait.aio)
+            async with grouped(process, self.name, kill) as started:
+                yield started
+        finally:
+            for task in carrying:
+                task.cancel()
+            await settle(carrying)
+            stdin.close()
+            printed.close()
+            stderr.feed_eof()
+
+    async def copy_in(self, source: Path, target: str, /) -> None:
+        await tar_in(self, source, target)
+
+    async def copy_out(
+        self, source: str, target: Path, /, *, service: str = "main", exclude: Sequence[str] = ()
+    ) -> None:
+        await tar_out(self, source, target, service=service, exclude=exclude)
+
+    async def connect(self, port: int, /) -> Streams:
+        code = await self._sandbox.poll.aio()
+        if code is not None:
+            raise RuntimeError(f"{self.name} exited with code {code} before it served port {port}")
+        host, public = (await self._sandbox.tunnels.aio())[port].tcp_socket
+        return await asyncio.open_connection(host, public)
+
+    async def use_network(self, name: str, /) -> None:
+        self._allowed = self.config.networks[name]
+        await self._sandbox.set_outbound_policy.aio(_policy(self._allowed, self._relayed))
+
+    @contextlib.asynccontextmanager
+    async def relay(self, url: str, headers: Mapping[str, str], /) -> AsyncGenerator[str]:
+        import modal
+
+        target = urlsplit(url)
+        if target.scheme != "https" or target.port not in (None, 443) or target.hostname is None:
+            raise ValueError(f"Modal relays only https on port 443, not {url!r}")
+        if self.config.resources is not None and self.config.resources.gpu is not None:
+            raise ValueError("Modal cannot relay a model to a sandbox with a GPU")
+        added = {name: value.replace("$", "$$") for name, value in headers.items()}
+        route = modal.OutboundRoute.https(
+            domains=[target.hostname], header_replacements=[{"headers": added}]
+        )
+        self._relayed.append(route)
+        try:
+            await self._sandbox.set_outbound_policy.aio(_policy(self._allowed, self._relayed))
+            yield url
+        finally:
+            self._relayed.remove(route)
+            await self._sandbox.set_outbound_policy.aio(_policy(self._allowed, self._relayed))
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class ModalEndpoint(Runtime):
-    sandbox: modal.Sandbox
+def _policy(
+    allowed: Sequence[str] | None, relayed: Sequence[modal.OutboundRoute]
+) -> modal.OutboundPolicy:
+    import modal
 
-
-@dataclass(frozen=True, slots=True)
-class ModalSessions:
-    sandbox: modal.Sandbox
-    compose_command: str | None
-
-    async def _exec(self, command: str) -> str:
-        if self.compose_command is not None:
-            command = f"CONTAINER=$({self.compose_command} ps --quiet main); {command}"
-        process = await self.sandbox.exec.aio("sh", "-c", command)
-        returncode = await process.wait.aio()
-        stdout = await process.stdout.read.aio()
-        if returncode != 0:
-            raise RuntimeError((await process.stderr.read.aio()).strip())
-        return stdout
-
-    @asynccontextmanager
-    async def snapshot(self, session_id: str) -> AsyncGenerator[Path | None]:
-        session = str(SESSION_STATE_ROOT / session_id)
-        with tempfile.TemporaryDirectory(prefix="hud-session-") as directory:
-            destination = Path(directory) / "session.tar.gz"
-            if self.compose_command is None:
-                root = session
-                command = ""
-                check = f"if [ -d {root} ]; then printf 1; fi"
-            else:
-                root = "/runtime/session-export"
-                command = (
-                    f"rm -rf {root} && mkdir -p {root} && "
-                    f'docker cp "$CONTAINER":{session}/. {root} && '
-                )
-                check = f'docker exec "$CONTAINER" test -d {session} && printf 1 || true'
-            if not (await self._exec(check)).strip():
-                yield None
-                return
-            command += (
-                f"if find {root} -mindepth 1 ! -type f ! -type d -print -quit | grep -q .; "
-                "then echo 'runtime session contains an unsupported entry' >&2; exit 1; fi; "
-                f"tar -czf {_SESSION_ARCHIVE} -C {root} ."
-            )
-            await self._exec(command)
-            await self.sandbox.filesystem.copy_to_local.aio(_SESSION_ARCHIVE, destination)
-            yield destination
-
-    async def restore(self, session_id: str, source: Path) -> None:
-        session = str(SESSION_STATE_ROOT / session_id)
-        await self.sandbox.filesystem.copy_from_local.aio(source, _SESSION_ARCHIVE)
-        if self.compose_command is None:
-            command = (
-                f"rm -rf {session} && mkdir -p {session} && "
-                f"tar -xzf {_SESSION_ARCHIVE} -C {session}"
-            )
-        else:
-            command = (
-                "rm -rf /runtime/session-import && mkdir -p /runtime/session-import && "
-                f"tar -xzf {_SESSION_ARCHIVE} -C /runtime/session-import && "
-                f'docker exec "$CONTAINER" sh -c "rm -rf {session} && mkdir -p {session}" && '
-                f'docker cp /runtime/session-import/. "$CONTAINER":{session}'
-            )
-        await self._exec(command)
+    others = modal.OutboundRoute.any()
+    routes = [*relayed]
+    if allowed is not None:
+        others = others.block()
+        addresses: list[str] = []
+        domains: list[str] = []
+        for host in allowed:
+            try:
+                addresses.append(str(ip_network(host)))
+            except ValueError:
+                domains.append(host)
+        if domains:
+            routes.append(modal.OutboundRoute.tls(domains=domains))
+        if addresses:
+            routes.append(modal.OutboundRoute.ip(cidrs=addresses))
+    return modal.OutboundPolicy(routes=[*routes, others], allow_tls_decryption=True)
 
 
 class ModalRuntime:
-    """Each acquisition creates a fresh Modal ``Sandbox``, terminated on exit."""
+    """Makes each runtime a Modal sandbox, a virtual machine of its own for a Compose project."""
 
     def __init__(
         self,
-        image_name: str | None = None,
+        image: modal.Image | str | None = None,
         *,
-        image: modal.Image | None = None,
-        command: Sequence[str] | None = None,
-        app: modal.App | None = None,
-        app_name: str | None = None,
-        workdir: str | None = None,
-        port: int = CONTROL_PORT,
-        runtime_config: RuntimeConfig | dict[str, Any] | None = None,
-        env_vars: Mapping[str, str] | None = None,
-        sandbox_secrets: Sequence[modal.Secret] | None = None,
+        app: modal.App | str = "hud-envs",
+        runtime_config: RuntimeConfig | None = None,
+        secrets: Sequence[modal.Secret] = (),
         registry_secret: modal.Secret | None = None,
     ) -> None:
-        if app is not None and app_name is not None:
-            raise ValueError("ModalRuntime accepts either app or app_name, not both")
-        self.image_name = image_name
-        self.port = port
-        self.env_vars = dict(env_vars or {})
-        self.sandbox_secrets = tuple(sandbox_secrets or ())
-        self.registry_secret = registry_secret
-        self.workdir = workdir
-        self.command = (
-            tuple(command)
-            if command is not None
-            else ("sh", "-c", f'PATH="$PWD/.venv/bin:$PATH" {serve_command("env.py", port)}')
-        )
+        base = RuntimeConfig(image=image) if isinstance(image, str) else RuntimeConfig()
+        self.runtime_config = base.with_overrides(runtime_config)
+        self.image = None if isinstance(image, str) else image
         self.app = app
-        self.app_name = "hud-envs" if app_name is None else app_name
-        config = None
-        if runtime_config is not None:
-            config = RuntimeConfig.model_validate(runtime_config)
-        self.runtime_config = config
-        self._image = image
-        self._resolved: modal.Image | None = None
-        self._image_lock = asyncio.Lock()
+        self.secrets = secrets
+        self.registry_secret = registry_secret
 
-    @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
+    def __call__(self, task: Task, /) -> AbstractAsyncContextManager[Runtime]:
         import modal
 
-        config = (self.runtime_config or RuntimeConfig()).with_overrides(task.runtime_config)
+        config = self.runtime_config.with_overrides(task.runtime_config)
+        resources = config.resources or RuntimeResources()
+        if config.compose is not None:
+            image = modal.Image.from_registry("docker:28.3.3-dind")
+        elif config.image is None:
+            image = self.image
+        elif config.image.startswith("modal://"):
+            image = modal.Image.from_id(config.image.removeprefix("modal://"))
+        else:
+            image = modal.Image.from_registry(config.image, secret=self.registry_secret)
+        if image is None:
+            raise ValueError("ModalRuntime needs an image or a Compose project")
+        if refused := [name for name in ("os", "tpu") if getattr(resources, name) is not None]:
+            raise ValueError(f"Modal cannot provide {' or '.join(refused)}")
         if config.volumes is not None:
             raise ValueError("ModalRuntime does not support runtime_config.volumes")
-        resources = config.resources or RuntimeResources()
-        require_support(resources, provider="ModalRuntime", supported={"cpu", "memory_mb", "gpu"})
-        gpu = resources.gpu
-        gpu_type = gpu.type if gpu is not None else None
-        if isinstance(gpu_type, list):
-            if len(gpu_type) > 1:
-                raise ValueError("ModalRuntime does not support alternative GPU types")
-            gpu_type = gpu_type[0]
-        project = config.compose
-        if project is not None and gpu is not None:
-            raise ValueError(
-                "ModalRuntime cannot attach GPUs to services inside Docker-in-Docker; "
-                "use a materialized image or omit runtime_config.compose"
-            )
-        if project is not None and self.sandbox_secrets:
-            raise ValueError(
-                "ModalRuntime sandbox secrets require an image runtime; attaching them to "
-                "the outer Docker-in-Docker sandbox would not expose them to main"
-            )
-        awaited = (
-            load_compose(project.root / project.file).healthchecked_services()
-            if project is not None
-            else []
-        )
-        if project is not None:
-            image = modal.Image.from_registry("docker:28.3.3-dind")
-        elif config.image is not None:
-            image = (
-                modal.Image.from_id(config.image.removeprefix("modal://"))
-                if config.image.startswith("modal://")
-                else modal.Image.from_registry(config.image, secret=self.registry_secret)
-            )
-        elif self.image_name is not None:
-            image = modal.Image.from_name(self.image_name)
-        elif self._image is None:
-            raise ValueError(
-                "ModalRuntime requires image=, image_name=, runtime_config.image, "
-                "or runtime_config.compose"
-            )
-        else:
-            image = self._resolved
+        if config.compose is not None and resources.gpu is not None:
+            raise ValueError("Modal cannot give a GPU to a Compose project")
+        if config.compose is not None and self.secrets:
+            raise ValueError("ModalRuntime's secrets do not reach a Compose project")
+        return self._run(image, config, resources, task)
 
-        app = self.app
-        if app is None:
-            app = await modal.App.lookup.aio(self.app_name, create_if_missing=True)
-        if image is None:
-            image = cast("modal.Image", self._image)
-            if self._resolved is None:
-                async with self._image_lock:
-                    if self._resolved is None:
-                        await image.build.aio(app=app)
-                        self._resolved = image
-
-        sandbox_kwargs: dict[str, Any] = {}
-        if project is not None:
-            sandbox_kwargs["cpu"] = max(resources.cpu or 0, 4.0)
-            sandbox_kwargs["memory"] = max(resources.memory_mb or 0, 8192)
-        else:
-            if resources.cpu is not None:
-                sandbox_kwargs["cpu"] = resources.cpu
-            if resources.memory_mb is not None:
-                sandbox_kwargs["memory"] = resources.memory_mb
-            if self.env_vars:
-                sandbox_kwargs["env"] = self.env_vars
-            if self.sandbox_secrets:
-                sandbox_kwargs["secrets"] = self.sandbox_secrets
-        if gpu is not None:
-            gpu_type = gpu_type or "any"
-            sandbox_kwargs["gpu"] = gpu_type if gpu.count == 1 else f"{gpu_type}:{gpu.count}"
+    @contextlib.asynccontextmanager
+    async def _run(
+        self, image: modal.Image, config: RuntimeConfig, resources: RuntimeResources, task: Task
+    ) -> AsyncGenerator[Runtime]:
+        import modal
 
         limits = config.limits or RuntimeLimits()
-        run_timeout = limits.run_timeout_s or 3600 + math.ceil(task.timeout or 0)
-        startup_timeout = limits.startup_timeout_s
+        steps = (task, *task.then)
+        turns = sum((each.timeout or 0) + each.grading_timeout for each in steps)
+        options: dict[str, Any] = {
+            "timeout": limits.run_timeout_s or 3600 + math.ceil(turns),
+            "cpu": resources.cpu,
+            "memory": resources.memory_mb,
+        }
+        if config.compose is not None:
+            options["cpu"] = max(resources.cpu or 0, 4.0)
+            options["memory"] = max(resources.memory_mb or 0, 8192)
+            options["runtime"] = "vm"
+        else:
+            options["env"] = config.env
+            options["secrets"] = self.secrets
+            options["unencrypted_ports"] = task.ports
+            options["outbound_policy"] = _policy(None, ())
+            if (gpu := resources.gpu) is not None:
+                kinds = gpu.type if isinstance(gpu.type, list) else [gpu.type or "any"]
+                options["gpu"] = [f"{kind}:{gpu.count}" for kind in kinds]
+        app = self.app
+        if isinstance(app, str):
+            app = await modal.App.lookup.aio(app, create_if_missing=True)
+        command = () if config.compose else config.command or ()
+        await image.build.aio(app)
+        creating = asyncio.create_task(
+            modal.Sandbox.create.aio(*command, app=app, image=image, **options)
+        )
+        printing: list[asyncio.Task[None]] = []
 
-        command = (
-            ()
-            if project is not None
-            else (
-                "sh",
-                "-c",
-                f'mkdir -p {SESSION_STATE_ROOT} && exec "$@"',
-                "hud-runtime",
-                *self.command,
-            )
-        )
-        sb = await modal.Sandbox.create.aio(
-            *command,
-            app=app,
-            image=image,
-            workdir=None if project is not None else self.workdir,
-            unencrypted_ports=[self.port],
-            readiness_probe=(None if project is not None else modal.Probe.with_tcp(self.port)),
-            timeout=run_timeout,
-            runtime="vm" if project is not None else None,
-            **sandbox_kwargs,
-        )
-        output_tasks: tuple[asyncio.Task[None], ...] = ()
-        if project is None:
-            output_tasks = (
-                asyncio.create_task(stream_output(sb.stdout, sys.stdout)),
-                asyncio.create_task(stream_output(sb.stderr, sys.stderr)),
-            )
-        compose_command: str | None = None
+        async def end() -> None:
+            await (await asyncio.shield(creating)).terminate.aio()
+
         try:
-            if project is None:
-                await sb.wait_until_ready.aio(timeout=startup_timeout)
-            else:
-                compose_path = PurePosixPath("/hud/project") / project.file
-                compose_command = (
-                    f"docker compose --project-directory {shlex.quote(str(compose_path.parent))} "
-                    f"--file {shlex.quote(str(compose_path))} "
-                    "--file /hud/override.json --file /hud/ports.yaml"
-                )
-                with stage(
-                    config,
-                    f"{self.port}:{self.port}",
-                    seccomp="/hud/docker-seccomp.json",
-                    service_socket=("/var/run/docker.sock" if project.service_access else None),
-                    env_vars=self.env_vars,
-                    archive=True,
-                ) as files:
-                    for name in ("project.tar.gz", "override.json", "ports.yaml"):
-                        await sb.filesystem.copy_from_local.aio(files / name, f"/hud/{name}")
-                    await sb.filesystem.copy_from_local.aio(
-                        SECCOMP_PROFILE, "/hud/docker-seccomp.json"
-                    )
-                command = (
-                    "mkdir -p /hud/project /runtime && "
-                    "tar -xzf /hud/project.tar.gz -C /hud/project && "
-                    "until docker info >/dev/null 2>&1; do sleep 1; done && "
-                    f"{compose_command} up --detach --build --remove-orphans"
-                ) + (
-                    f" && {compose_command} up --wait --no-deps --no-recreate --no-build "
-                    f"{shlex.join(awaited)}"
-                    if awaited
-                    else ""
-                )
-                try:
-                    async with asyncio.timeout(startup_timeout):
-                        process = await sb.exec.aio("sh", "-c", command, timeout=startup_timeout)
-                        returncode = await process.wait.aio()
-                except TimeoutError:
-                    raise TimeoutError(
-                        f"Modal Compose startup timed out after {startup_timeout} seconds"
-                    ) from None
-                if returncode != 0:
-                    error = (await process.stderr.read.aio()).strip()
-                    raise RuntimeError(f"Modal Compose startup failed: {error}")
-                logs = await sb.exec.aio(
-                    "sh", "-c", f"exec {compose_command} logs --follow --no-color"
-                )
-                output_tasks = (
-                    asyncio.create_task(stream_output(logs.stdout, sys.stdout)),
-                    asyncio.create_task(stream_output(logs.stderr, sys.stderr)),
-                )
-            host, port = (await sb.tunnels.aio())[self.port].tcp_socket
-            yield ModalEndpoint(
-                url=f"tcp://{host}:{port}",
-                config=config if config != RuntimeConfig() else None,
-                sessions=ModalSessions(sb, compose_command),
-                sandbox=sb,
-            )
-        finally:
-            if compose_command is not None:
-                try:
-                    process = await sb.exec.aio(
-                        "sh",
-                        "-c",
-                        f"exec {compose_command} down --volumes --remove-orphans",
-                        timeout=30,
-                    )
-                    await process.wait.aio()
-                except Exception:
-                    logger.warning("Modal Compose teardown failed", exc_info=True)
+            sandbox = await asyncio.shield(creating)
+            printing = [
+                asyncio.create_task(stream_output(sandbox.stdout, sys.stdout)),
+                asyncio.create_task(stream_output(sandbox.stderr, sys.stderr)),
+            ]
+            runtime = _Sandbox(sandbox, config)
             try:
-                await sb.terminate.aio()
-            except Exception:
-                logger.warning("Modal sandbox termination failed", exc_info=True)
-            await finish_output(*output_tasks)
+                await sandbox.wait_until_ready.aio(timeout=limits.startup_timeout_s)
+            except (modal.exception.ConflictError, modal.exception.NotFoundError) as exc:
+                await sandbox.wait.aio(raise_on_termination=False)
+                raise RuntimeError(
+                    f"{runtime.name} exited with code {sandbox.returncode} as it started; "
+                    "its image, or RuntimeConfig.command, must name a command that keeps running"
+                ) from exc
+            if config.compose is None:
+                if resources.storage_mb is not None:
+                    await require_free_disk(runtime, resources.storage_mb)
+                yield runtime
+                return
+            there = Path("/hud/project")
+            await runtime.copy_in(config.compose.root, str(there))
+            up = ("sh", "-c", "until docker info >/dev/null 2>&1; do sleep 0.5; done")
+            if (await runtime.run(up, timeout=limits.startup_timeout_s)).timed_out:
+                raise RuntimeError(f"{runtime.name}: its Docker daemon did not start")
+            moved = config.compose.model_copy(update={"root": there})
+            text = (config.compose.root / config.compose.file).read_text("utf-8")
+            named = re.findall(r"\$\{?([A-Za-z_]\w*)", text)
+            ours = inherit_environment()
+            variables = {name: ours[name] for name in named if name in ours}
+            config = config.model_copy(update={"compose": moved})
+            nested = task.nested_sandbox
+            async with run_project(
+                runtime, config, nested=nested, ports=(), variables=variables
+            ) as main:
+                yield main
+        finally:
+            try:
+                await end()
+            except asyncio.CancelledError:
+                await end()
+                raise
+            finally:
+                await finish_output(*printing)

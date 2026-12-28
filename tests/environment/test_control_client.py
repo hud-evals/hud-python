@@ -7,13 +7,12 @@ import pytest
 
 from hud import HudTask, Setup, rollout
 from hud.environment import HudProtocolError
-from hud.environment.client import connect
-from hud.types import Runtime, RuntimeConfig, RuntimeLimits
+from hud.types import RuntimeLimits
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.control_peer import Action, control_peer
 from tests.fixtures.environments import checked
-from tests.serving import serving
+from tests.serving import connected, serving
 
 HELLO: dict[str, Any] = {}
 CAPABILITIES: list[dict[str, Any]] = [
@@ -35,10 +34,6 @@ def started(capabilities: list[dict[str, Any]]) -> Action:
     )
 
 
-def within(seconds: int) -> RuntimeConfig:
-    return RuntimeConfig(limits=RuntimeLimits(startup_timeout_s=seconds))
-
-
 @pytest.mark.parametrize("immediately", [True, False], ids=["on-accept", "during-hello"])
 async def test_connect_retries_an_env_that_hangs_up_until_it_answers_hello(
     *,
@@ -48,7 +43,7 @@ async def test_connect_retries_an_env_that_hangs_up_until_it_answers_hello(
 
     async with (
         control_peer(not_ready, not_ready, [Action("answer", result=HELLO)]) as peer,
-        connect(Runtime(peer.url, within(10)), "run"),
+        connected(peer.url, limits=RuntimeLimits(startup_timeout_s=10)),
     ):
         pass
 
@@ -68,9 +63,7 @@ async def test_connect_retries_a_port_that_refuses_until_the_env_starts_listenin
 
     later = asyncio.create_task(serve_later())
     trace = await rollout(
-        HudTask(env="checked", id="check"),
-        ScriptedAgent("yes"),
-        runtime=Runtime(f"tcp://127.0.0.1:{port}", within(10)),
+        HudTask(env="checked", id="check").at(f"tcp://127.0.0.1:{port}"), ScriptedAgent("yes")
     )
     later.cancel()
 
@@ -85,7 +78,7 @@ async def test_an_env_that_keeps_hanging_up_is_given_up_on_at_the_runtimes_start
     async with control_peer([Action("hang_up")]) as peer:
         started = loop.time()
         with pytest.raises(EOFError, match="the peer closed the stream during 'hello'"):
-            async with connect(Runtime(peer.url, within(1)), "run"):
+            async with connected(peer.url, limits=RuntimeLimits(startup_timeout_s=1)):
                 pass
 
     assert loop.time() - started < 5
@@ -96,7 +89,7 @@ async def test_a_hello_the_env_refuses_closes_the_connection_it_was_sent_on() ->
 
     async with control_peer([refused]) as peer:
         with pytest.raises(HudProtocolError) as refusal:
-            async with connect(Runtime(peer.url, within(10)), "run"):
+            async with connected(peer.url, limits=RuntimeLimits(startup_timeout_s=10)):
                 pass
         await eventually(lambda: not peer.handlers, within=5)
 
@@ -127,7 +120,7 @@ async def test_each_capability_resolves_to_its_own_local_tunnel(name: str, schem
                     for name, server in upstreams.items()
                 },
             ) as peer,
-            connect(Runtime(peer.url), "run") as client,
+            connected(peer.url) as client,
             HudTask(env="peer", id="task").setup(client) as setup,
         ):
             routed = next(cap for cap in setup.capabilities if cap.name == name)
@@ -144,7 +137,7 @@ async def test_each_capability_resolves_to_its_own_local_tunnel(name: str, schem
 async def test_a_stream_the_env_refuses_ends_the_local_connection() -> None:
     async with (
         control_peer([Action("answer", result=HELLO), started(CAPABILITIES[:1])]) as peer,
-        connect(Runtime(peer.url), "run") as client,
+        connected(peer.url) as client,
         HudTask(env="peer", id="task").setup(client) as setup,
     ):
         local = next(cap for cap in setup.capabilities if cap.name == "shell")

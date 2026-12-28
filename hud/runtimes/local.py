@@ -6,10 +6,9 @@ import sys
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, Protocol, cast
 from weakref import WeakValueDictionary
 
-from hud.types.runtime import Runtime
 from hud.utils.process import (
     OUTPUT_DRAIN_TIMEOUT,
     create_process_group_exec,
@@ -18,14 +17,22 @@ from hud.utils.process import (
     stream_output,
 )
 
-from .serve import PORT_ANNOUNCEMENT
+from .machine import ThisMachine
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
+    from contextlib import AbstractAsyncContextManager
 
+    from hud.types.runtime import Runtime
     from hud.types.task import Task
 
-    from .serve import Servable
+PORT_ANNOUNCEMENT: Final = "HUD_SERVE_PORT="
+
+
+class Servable(Protocol):
+    def serve(self, *, host: str, port: int) -> AbstractAsyncContextManager[int]:
+        """Serve the control channel on ``host``:``port`` until the block exits; yields the port."""
+        ...
 
 
 _TURNS: WeakValueDictionary[tuple[Servable, asyncio.AbstractEventLoop], asyncio.Lock] = (
@@ -48,16 +55,19 @@ class LocalRuntime:
             cast("Callable[[Task], Servable]", source) if callable(source) else lambda _task: source
         )
 
-    @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
+    def __call__(self, task: Task, /) -> AbstractAsyncContextManager[Runtime]:
         if task.runtime_config is not None:
             raise ValueError("LocalRuntime does not support task runtime_config")
+        return self._serve(task)
+
+    @asynccontextmanager
+    async def _serve(self, task: Task) -> AsyncGenerator[Runtime]:
         servable = self._build(task)
         turn = _TURNS.setdefault((servable, asyncio.get_running_loop()), asyncio.Lock())
         async with turn, contextlib.AsyncExitStack() as stack:
             async with asyncio.timeout(self.ready_timeout):
                 port = await stack.enter_async_context(servable.serve(host="127.0.0.1", port=0))
-            yield Runtime(f"tcp://127.0.0.1:{port}")
+            yield ThisMachine(ports=dict.fromkeys(task.ports, port))
 
 
 class SubprocessRuntime:
@@ -74,10 +84,13 @@ class SubprocessRuntime:
         self.env = env
         self.ready_timeout = ready_timeout
 
-    @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
+    def __call__(self, task: Task, /) -> AbstractAsyncContextManager[Runtime]:
         if task.runtime_config is not None:
             raise ValueError("SubprocessRuntime does not support task runtime_config")
+        return self._serve(task)
+
+    @asynccontextmanager
+    async def _serve(self, task: Task) -> AsyncGenerator[Runtime]:
         if not self.source.is_file():
             raise FileNotFoundError(f"SubprocessRuntime: no file at {self.source}")
         target = f"{self.source.name}:{self.env}" if self.env else self.source.name
@@ -160,7 +173,7 @@ class SubprocessRuntime:
                 )
 
             stdout_drain = asyncio.create_task(stream_output(output, sys.stdout))
-            yield Runtime(f"tcp://127.0.0.1:{port}")
+            yield ThisMachine(ports=dict.fromkeys(task.ports, port))
         finally:
             await proc.terminate()
             await finish_output(

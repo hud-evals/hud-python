@@ -13,9 +13,10 @@ from hud.types.trace import Observation
 from hud.utils.validation import validation_problems
 
 if TYPE_CHECKING:
-    from hud.runtimes.dial import Streams
+    from hud.types.runtime import Streams
 
 
+CONTROL_PORT = 8765
 CONTROL_FRAME_LIMIT_BYTES = 16 * 1024 * 1024
 OBSERVATION_FRAME_LIMIT_BYTES = 160 * 1024 * 1024
 

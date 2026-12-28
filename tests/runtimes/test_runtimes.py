@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
-import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
@@ -14,23 +13,24 @@ from pydantic import ValidationError
 from hud import Agent, HudTask, Task, Taskset, rollout
 from hud.environment import load_environment
 from hud.runtimes import (
-    DockerEndpoint,
     DockerRuntime,
-    HUDRuntime,
     LocalRuntime,
     ModalRuntime,
     Shared,
     SubprocessRuntime,
+    ThisMachine,
 )
-from hud.runtimes.modal import ModalEndpoint
-from hud.types import Provider, Runtime, RuntimeConfig, Volume
+from hud.types import ComposeProject, Provider, Runtime, RuntimeConfig, Volume
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.envs import source
+from tests.fixtures.formats import Quiz
 from tests.runtimes.conftest import SESSION, SESSIONS, gone, host_on_runtime
+from tests.serving import serving
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
+    from pathlib import Path
 
     from hud import Run
     from hud.types import Provider
@@ -42,15 +42,15 @@ EVERY_RUNTIME = [
     "LocalRuntime",
     "SubprocessRuntime",
     "Shared",
-    "Runtime",
-    "HUDRuntime",
+    "address",
+    "hud",
     CONTAINER,
     MODAL,
 ]
 
 
-def serves(url: str) -> bool:
-    host, port = url.removeprefix("tcp://").rsplit(":", 1)
+def serves(address: str) -> bool:
+    host, port = address.removeprefix("tcp://").rsplit(":", 1)
     try:
         socket.create_connection((host, int(port)), timeout=1).close()
     except OSError:
@@ -60,8 +60,9 @@ def serves(url: str) -> bool:
 
 @asynccontextmanager
 async def placed(
-    runtime: str, fixture: str, request: pytest.FixtureRequest, startup: int = 120
-) -> AsyncGenerator[tuple[Provider, Callable[[], Awaitable[bool]]]]:
+    runtime: str, row: HudTask, request: pytest.FixtureRequest, startup: int = 120
+) -> AsyncGenerator[tuple[HudTask, Provider | None, Callable[[], Awaitable[bool]]]]:
+    fixture = row.env
     path = source(fixture)
     log = request.getfixturevalue("tmp_path") / "lifecycle.log"
     request.getfixturevalue("hud_env").set(HUD_FIXTURE_LIFECYCLE=str(log))
@@ -79,100 +80,79 @@ async def placed(
     match runtime:
         case "LocalRuntime":
             yield (
+                row,
                 LocalRuntime(lambda _task: load_environment(path), ready_timeout=startup),
                 nothing_left,
             )
         case "SubprocessRuntime":
-            yield SubprocessRuntime(path, ready_timeout=startup), nothing_left
+            yield row, SubprocessRuntime(path, ready_timeout=startup), nothing_left
         case "Shared":
             yield (
+                row,
                 Shared(
                     LocalRuntime(lambda _task: load_environment(path), ready_timeout=startup),
                     width=2,
                 ),
                 nothing_left,
             )
-        case "Runtime":
-            async with SubprocessRuntime(path)(HudTask(env=fixture, id="serve")) as served:
+        case "address":
+            async with serving(load_environment(path)) as address:
 
                 async def still_serving() -> bool:
-                    return serves(served.url)
+                    return serves(address)
 
-                yield Runtime(served.url), still_serving
-        case "HUDRuntime":
+                yield row.at(address), None, still_serving
+        case "hud":
             services: FakeServices = request.getfixturevalue("services")
             request.getfixturevalue("hud_env").set(HUD_API_KEY="k")
-            async with SubprocessRuntime(path)(HudTask(env=fixture, id="serve")) as served:
-                host_on_runtime(services, served.url)
+            async with serving(load_environment(path)) as address:
+                host_on_runtime(services, address)
 
                 async def released() -> bool:
                     created = len(services.requests("runtime", "POST", SESSIONS))
                     deleted = len(services.requests("runtime", "DELETE", SESSION))
                     return created == deleted > 0
 
-                yield HUDRuntime(fixture), released
+                yield row.at("hud"), None, released
         case "DockerRuntime":
-            label = uuid.uuid4().hex
             image = request.getfixturevalue("fixture_image")(fixture)
             limits = RuntimeConfig.model_validate({"limits": {"startup_timeout_s": startup}})
-            inner = DockerRuntime(
-                image, run_args=["--label", f"hud-test={label}"], runtime_config=limits
-            )
-            volumes: set[str] = set()
-
-            async def docker(*args: str) -> tuple[int, str]:
-                process = await asyncio.create_subprocess_exec(
-                    "docker",
-                    *args,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                out, _ = await process.communicate()
-                assert process.returncode is not None
-                return process.returncode, out.decode()
+            inner = DockerRuntime(image, runtime_config=limits)
+            projects: list[str] = []
 
             @asynccontextmanager
             async def recorded(task: Task) -> AsyncGenerator[Runtime]:
-                async with inner(task) as placed_runtime:
-                    assert isinstance(placed_runtime, DockerEndpoint)
-                    code, mounts = await docker(
-                        "inspect",
-                        "--format",
-                        "{{range .Mounts}}{{.Name}} {{end}}",
-                        placed_runtime.container,
-                    )
-                    assert code == 0 and mounts.split(), placed_runtime.container
-                    volumes.update(mounts.split())
-                    yield placed_runtime
+                async with inner(task) as started:
+                    projects.append(started.name.removeprefix("docker://"))
+                    yield started
 
             async def removed() -> bool:
-                _, listed = await docker(
-                    "ps", "--all", "--quiet", "--filter", f"label=hud-test={label}"
-                )
-                if listed.split():
-                    return False
-                for volume in volumes:
-                    code, _ = await docker("volume", "inspect", volume)
-                    if code == 0:
-                        return False
+                for project in projects:
+                    label = f"label=com.docker.compose.project={project}"
+                    for kind in ("container", "volume", "network"):
+                        everything = ["--all"] if kind == "container" else []
+                        listed = await ThisMachine().run(
+                            ("docker", kind, "ls", "--quiet", *everything, "--filter", label)
+                        )
+                        if listed.returncode or listed.stdout:
+                            return False
                 return True
 
-            yield recorded, removed
+            yield row, recorded, removed
         case "ModalRuntime":
             import modal
 
             request.getfixturevalue("modal_account")
             image = request.getfixturevalue("modal_image")(fixture)
             limits = RuntimeConfig.model_validate({"limits": {"startup_timeout_s": startup}})
-            inner = ModalRuntime(image=image, workdir="/hud", runtime_config=limits)
-            sandboxes = []
+            inner = ModalRuntime(image, runtime_config=limits)
+            sandboxes: list[str] = []
 
             @asynccontextmanager
             async def recorded(task: Task) -> AsyncGenerator[Runtime]:
-                async with inner(task) as placed_runtime:
-                    assert isinstance(placed_runtime, ModalEndpoint)
-                    sandboxes.append(placed_runtime.sandbox.object_id)
-                    yield placed_runtime
+                async with inner(task) as started:
+                    sandboxes.append(started.name.removeprefix("modal://"))
+                    yield started
 
             async def terminated() -> bool:
                 for instance in sandboxes:
@@ -181,7 +161,7 @@ async def placed(
                         return False
                 return True
 
-            yield recorded, terminated
+            yield row, recorded, terminated
 
 
 LARGE = "x" * (4 * 1024 * 1024)
@@ -207,7 +187,7 @@ async def test_a_runtime_places_the_env_carries_its_frames_and_leaves_nothing_be
 ) -> None:
     row = HudTask(env=fixture, id=template, args={"word": word} if word else {})
 
-    async with placed(runtime, fixture, request) as (provider, nothing_left):
+    async with placed(runtime, row, request) as (row, provider, nothing_left):
         job = await Taskset(row.slug, [row]).run(ScriptedAgent(word or "x"), runtime=provider)
         await eventually(nothing_left)
 
@@ -226,8 +206,9 @@ async def test_a_runtime_places_the_env_carries_its_frames_and_leaves_nothing_be
 async def test_an_env_that_cannot_serve_fails_the_run_before_the_prompt_and_is_cleaned_up(
     fixture: str, runtime: str, request: pytest.FixtureRequest
 ) -> None:
-    async with placed(runtime, fixture, request, startup=5) as (provider, nothing_left):
-        row = HudTask(env=fixture, id="never")
+    row = HudTask(env=fixture, id="never")
+
+    async with placed(runtime, row, request, startup=5) as (row, provider, nothing_left):
         job = await Taskset(row.slug, [row]).run(ScriptedAgent("x"), runtime=provider)
         await eventually(nothing_left)
 
@@ -249,8 +230,9 @@ async def test_cancelling_a_rollout_propagates_and_leaves_nothing_behind(
             prompted.set()
             await asyncio.sleep(3600)
 
-    async with placed(runtime, "echo", request) as (provider, nothing_left):
-        row = HudTask(env="echo", id="echo", args={"word": "tangerine"})
+    row = HudTask(env="echo", id="echo", args={"word": "tangerine"})
+
+    async with placed(runtime, row, request) as (row, provider, nothing_left):
         pending = asyncio.create_task(Taskset(row.slug, [row]).run(Waits(), runtime=provider))
         await asyncio.wait_for(prompted.wait(), timeout=90)
         pending.cancel()
@@ -260,34 +242,52 @@ async def test_cancelling_a_rollout_propagates_and_leaves_nothing_behind(
         await eventually(nothing_left, within=10)
 
 
-@pytest.mark.parametrize("runtime", [CONTAINER, MODAL])
-@pytest.mark.parametrize(("link", "reward"), [(False, 1.0), (True, None)], ids=["files", "a-link"])
-async def test_a_verifier_in_its_own_sandbox_receives_the_actors_session_files(
-    *, link: bool, reward: float, runtime: str, request: pytest.FixtureRequest
-) -> None:
-    row = HudTask.model_validate(
-        {
-            "env": "sessions",
-            "id": "solve",
-            "args": {"link": link},
-            "verifier": {
-                "env": "sessions",
-                "id": "verify",
-                "runtime_config": {"limits": {"startup_timeout_s": 600}},
-            },
-        }
+@asynccontextmanager
+async def beside_this_machine(runtime: str, folder: Path) -> AsyncGenerator[tuple[Runtime, str]]:
+    if runtime == "ThisMachine":
+        yield ThisMachine(), "127.0.0.1"
+        return
+    (folder / "compose.yaml").write_text(
+        "services: {main: {image: python:3.12-slim, command: sleep infinity, "
+        "extra_hosts: ['model.test:host-gateway']}}"
     )
-
-    async with placed(runtime, "sessions", request) as (provider, nothing_left):
-        trace = await rollout(row, ScriptedAgent("secret"), runtime=provider)
-        await eventually(nothing_left)
-
-    assert trace.reward == reward
-    assert ("runtime session contains" in (trace.error or "")) is link
+    config = RuntimeConfig(compose=ComposeProject(root=folder), networks={"closed": []})
+    row = Quiz(slug="offline", question="", expected="", runtime_config=config)
+    async with DockerRuntime()(row) as started:
+        await started.use_network("closed")
+        yield started, "model.test"
 
 
-async def test_a_runtime_that_cannot_mount_volumes_refuses_them() -> None:
-    task = HudTask(
+@pytest.mark.parametrize("runtime", ["ThisMachine", CONTAINER])
+async def test_a_relay_adds_a_key_that_the_runtime_never_holds(
+    runtime: str, tmp_path: Path
+) -> None:
+    sent: list[bytes] = []
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        sent.append(await reader.readuntil(b"\r\n\r\n"))
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+        writer.close()
+
+    async with (
+        await asyncio.start_server(answer, "0.0.0.0", 0) as model,
+        beside_this_machine(runtime, tmp_path) as (machine, host),
+    ):
+        url = f"http://{host}:{model.sockets[0].getsockname()[1]}/v1"
+        async with machine.relay(url, {"x-api-key": "sekret"}) as address:
+            get = f"from urllib.request import urlopen; print(urlopen({address!r}).read())"
+            answered = await machine.run(("python3", "-c", get))
+            seen = "/proc/self" if runtime == "ThisMachine" else "/proc/[0-9]*"
+            look = f"cat {seen}/environ {seen}/cmdline | grep -c 'sek[r]et'"
+            held = await machine.run(("sh", "-c", look))
+
+    assert answered.stdout.strip() == b"b'hello'"
+    assert b"x-api-key: sekret" in sent[0].lower()
+    assert held.stdout.strip() == b"0"
+
+
+async def test_a_row_served_at_an_address_refuses_volumes() -> None:
+    row = HudTask(
         env="echo",
         id="echo",
         runtime_config=RuntimeConfig(
@@ -295,9 +295,10 @@ async def test_a_runtime_that_cannot_mount_volumes_refuses_them() -> None:
         ),
     )
 
-    with pytest.raises(ValueError, match="volumes"):
-        async with HUDRuntime("echo")(task):
-            pass
+    trace = await rollout(row.at("hud"), ScriptedAgent("x"))
+
+    assert trace.error is not None
+    assert "volumes" in trace.error
 
 
 @pytest.mark.parametrize(

@@ -25,6 +25,7 @@ from .runtime import (
     RuntimeLimits,
     RuntimeResources,
     RuntimeTPU,
+    Shell,
     Volume,
 )
 from .task import Solution
@@ -58,6 +59,7 @@ __all__ = [
     "RuntimeLimits",
     "RuntimeResources",
     "RuntimeTPU",
+    "Shell",
     "Solution",
     "Step",
     "SubScore",

@@ -1,4 +1,3 @@
 base = "sidecar-reachability"
-
-graded = false
-error = "artifact /app/main.html is a symbolic link"
+reward = 0.0
+error = "/app/main.html in 'main': 'main.html' is a link to an absolute path"

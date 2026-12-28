@@ -1,0 +1,6 @@
+services:
+  door:
+    image: python:3.12-slim
+    command: ["python3", "/door/server.py"]
+    volumes:
+      - ./door:/door:ro

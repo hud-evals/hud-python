@@ -8,7 +8,6 @@ __pycache__
 dist/
 build/
 *.egg-info/
-!tests/integrations/harbor/cases/**/.env
 
 *.jpg
 *.jpeg

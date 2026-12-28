@@ -1,0 +1,19 @@
+add table inet hud
+delete table inet hud
+table inet hud {
+  chain divert {
+    type nat hook output priority -101; policy accept;
+    meta mark 114514 return
+    ip daddr 127.0.0.11 meta l4proto { tcp, udp } th dport 53 redirect to :12353
+    fib daddr type local return
+    ip daddr $project return
+    meta l4proto tcp redirect to :12345
+  }
+  chain hold {
+    type filter hook output priority 0; policy drop;
+    meta mark 114514 accept
+    ip daddr 127.0.0.11 drop
+    fib daddr type local accept
+    ip daddr $project accept
+  }
+}

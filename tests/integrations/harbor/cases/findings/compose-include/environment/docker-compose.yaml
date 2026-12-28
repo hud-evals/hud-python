@@ -1,3 +1,0 @@
-include: [other.yaml]
-services:
-  main: {}

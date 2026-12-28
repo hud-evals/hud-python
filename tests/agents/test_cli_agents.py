@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shlex
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -10,14 +12,16 @@ import pytest
 from fastmcp import FastMCP
 from pydantic import ValidationError
 
-from hud import Agent, Environment
+from hud import Agent, Environment, Grade, Setup, Task
 from hud.agents import AGENTS, ClaudeCLIAgent, CodexCLIAgent, PiAgent
 from hud.agents.types import AgentStep, CodexCLIConfig, PiConfig, ToolStep, Usage
 from hud.capabilities import MCP, RFB, SSH
 from hud.environment.egress import ANY_HOST
 from hud.environment.workspace import usable_bwrap
 from hud.eval.run import rollout
-from hud.runtimes import LocalRuntime, Shared
+from hud.runtimes import LocalRuntime, Shared, ThisMachine
+from hud.runtimes.shell import open_shell
+from hud.runtimes.ssh import serve_ssh
 from hud.telemetry.context import get_mcp_trace_id
 from tests.conftest import SANDBOX
 from tests.fixtures import clis
@@ -26,7 +30,12 @@ from tests.fixtures.environments import workspace_task
 from tests.fixtures.screen import fake_screen
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Callable, Sequence
+
+    from hud import Trace
+    from hud.types import Observation, Provider, Runtime
     from tests.conftest import HudEnv
+    from tests.fixtures.services import FakeServices
 
 UNSANDBOXED = pytest.mark.skipif(
     usable_bwrap() is not None, reason="this host sandboxes the workspace"
@@ -321,6 +330,50 @@ async def test_in_a_sandbox_the_cli_is_handed_the_relay_and_never_the_hud_key(
     assert trace.status == "completed"
     assert MODEL_KEY[cli] in capture["env"]
     assert "hud-key" not in str(capture)
+
+
+class OnThisMachine(Task, frozen=True):
+    @asynccontextmanager
+    async def session(self, place: Provider, run_id: str, /) -> AsyncGenerator[Runtime]:
+        async with place(self) as machine:
+            yield machine
+
+    @asynccontextmanager
+    async def setup(
+        self, session: Runtime, /, *, observe: Callable[[Observation], None] | None = None
+    ) -> AsyncGenerator[Setup]:
+        async with (
+            open_shell(session, user=None, cwd=None) as shell,
+            serve_ssh(shell, cwd=None) as ssh,
+        ):
+            yield Setup("Do the task.", shell=shell, capabilities=[ssh])
+
+    async def grade(self, session: Runtime, rollouts: Sequence[Trace], /) -> list[Grade]:
+        return [Grade(reward=float(rollout.content == "done")) for rollout in rollouts]
+
+
+async def test_claude_reaches_the_gateway_through_a_relay_with_the_hud_key_alone(
+    services: FakeServices, hud_env: HudEnv
+) -> None:
+    services.route("gateway", "POST", "/v1/messages")
+    answer = shlex.quote(clis.answer("claude", "done"))
+    claude = hud_env.home / "claude"
+    claude.write_text(
+        '#!/bin/sh\ncurl -s -o /dev/null -d "{}" -H "X-Api-Key: $ANTHROPIC_API_KEY" '
+        f'"$ANTHROPIC_BASE_URL/v1/messages"\nprintf %s {answer}\n'
+    )
+    claude.chmod(0o755)
+    hud_env.set(HUD_API_KEY="hud-key", PATH=f"{hud_env.home}:/usr/bin:/bin")
+
+    @asynccontextmanager
+    async def place(task: Task) -> AsyncGenerator[Runtime]:
+        yield ThisMachine()
+
+    trace = await rollout(OnThisMachine(slug="relayed"), ClaudeCLIAgent(), runtime=place)
+
+    assert (trace.error, trace.reward) == (None, 1.0)
+    (request,) = services.requests("gateway")
+    assert (request.headers["x-api-key"], request.bearer) == ("hud-key", None)
 
 
 @pytest.mark.e2e

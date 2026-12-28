@@ -12,7 +12,7 @@ from hud.cli import console
 from hud.command import key_values
 from hud.environment.env import load_environment
 from hud.environment.server import serve
-from hud.runtimes.serve import CONTROL_PORT
+from hud.environment.wire import CONTROL_PORT
 from hud.utils.process import run_until_terminated
 
 SERVE_HELP = """Serve an Environment's control channel locally over TCP.

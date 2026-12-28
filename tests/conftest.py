@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
-IMAGE_FIXTURES = ("echo", "faulty", "sessions", "broken", "stalls")
+IMAGE_FIXTURES = ("echo", "faulty", "broken", "stalls")
 
 SANDBOX = (pytest.mark.e2e, pytest.mark.sandbox)
 
@@ -351,6 +351,8 @@ def modal_image(sdk_wheel: Path) -> Callable[[str], Any]:
             .add_local_file(sdk_wheel, f"/tmp/{sdk_wheel.name}", copy=True)
             .run_commands(f"pip install /tmp/{sdk_wheel.name}")
             .add_local_file(FIXTURES / "envs" / f"{name}.py", "/hud/env.py", copy=True)
+            .workdir("/hud")
+            .cmd(["python", "-m", "hud.environment", "--host", "0.0.0.0", "--port", "8765"])
         )
 
     return image

@@ -132,7 +132,7 @@ def test_deploy_uploads_a_compose_project_and_names_its_file(
 
     assert result.exit_code == 0, result
     sent = triggered(builds)["runtime_config"]["compose"]
-    assert sent == {"file": "app/compose.yaml", "service_access": False}
+    assert sent == {"file": "app/compose.yaml"}
     assert "app/compose.yaml" in uploaded(builds)
 
 

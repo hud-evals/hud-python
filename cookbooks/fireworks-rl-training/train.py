@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import functools
 import json
 import math
 import os
@@ -17,7 +16,7 @@ from fireworks.training.sdk import FiretitanServiceClient
 from hud import Agent, HudTask, Run, Taskset, Trace
 from hud.agents.types import AgentStep, Sample, Usage
 from hud.environment import load_environment
-from hud.runtimes import HUDRuntime, LocalRuntime
+from hud.runtimes import LocalRuntime
 from hud.types import PromptMessage, Provider, TextContent, UserStep
 from tinker_cookbook.renderers import get_renderer, get_text_content
 from tinker_cookbook.tokenizer_utils import get_tokenizer
@@ -134,21 +133,21 @@ def split_taskset(
 
 def resolve_rollout_source(
     args: argparse.Namespace,
-) -> tuple[Taskset, Taskset, Provider]:
-    """Resolve the bundled tasks or a tasks file, and the runtime they run on."""
+) -> tuple[Taskset, Taskset, Provider | None]:
+    """The bundled tasks or a tasks file, and their runtime: ``None`` where they are deployed."""
     eval_count = 0 if args.calibrate else args.eval_tasks
     if args.tasks_file:
         source = Taskset.from_file(args.tasks_file, HudTask)
+        if not args.env_path:
+            source = Taskset(source.name, [row.at("hud") for row in source])
         train, evaluation = split_taskset(
             source,
             train_count=args.tasks_per_step,
             eval_count=eval_count,
             seed=args.seed,
         )
-        if args.env_path:
-            return train, evaluation, LocalRuntime(load_environment(Path(args.env_path)))
-        deployed = functools.cache(HUDRuntime)
-        return train, evaluation, lambda task: deployed(task.env)(task)
+        local = LocalRuntime(load_environment(Path(args.env_path))) if args.env_path else None
+        return train, evaluation, local
 
     source = make_taskset(
         count=args.tasks_per_step + eval_count,
@@ -334,7 +333,7 @@ async def run_rollouts(
     renderer: Any,
     snapshot_name: str,
     taskset: Taskset,
-    runtime: Provider,
+    runtime: Provider | None,
     group_size: int,
     max_concurrent: int,
     max_tokens: int,
@@ -387,7 +386,7 @@ async def evaluate_policy(
     renderer: Any,
     snapshot_name: str,
     taskset: Taskset,
-    runtime: Provider,
+    runtime: Provider | None,
     args: argparse.Namespace,
     output_path: Path,
 ) -> tuple[float, str]:

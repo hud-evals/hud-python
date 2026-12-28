@@ -168,22 +168,81 @@ A run that was never graded is no longer reported as a run that scored 0.
 |---|---|
 | `LocalRuntime("env.py")` | `LocalRuntime(env)` with the environment imported, or `SubprocessRuntime("env.py")` |
 | `SubprocessRuntime(env)`, or a folder | `SubprocessRuntime("env.py")`; add the environment's name when the file has several |
-| `HUDRuntime()` | `HUDRuntime(name)` |
+| `HUDRuntime()` | `hud.rollout(task.at("hud"), agent)`, with no `runtime=` |
 | `HUDRuntime(runtime_url=...)` | The `HUD_RUNTIME_URL` variable |
 | `Shared` keeps one host per environment and runtime config | One host per runtime config; use one `Shared` per environment |
+| `Shared` runs Harbor tasks on one host | Refused, because one run would see another's files and network limits. Each run of a Harbor task gets a runtime of its own |
+| `Shared` stops a host that reached its `run_timeout_s` before it starts the next | The host takes no new runs, and stops when the `Shared` closes |
 | `taskset.run(agent, runtime=HostedRuntime())` | `hud eval <source> <agent> --runtime hosted`, which takes `--agent-timeout` and no `rollout_timeout` |
-| `Runtime(url, params)` | `Runtime(url, headers=...)` |
-| `Runtime.snapshot_session`, `Runtime.restore_session` | `Runtime.sessions`, with `snapshot` and `restore` |
+| `Runtime(url)` for an environment that is already served | `hud.rollout(task.at("tcp://host:port"), agent)`, with no `runtime=` |
+| A runtime of your own yields `Runtime(url)` | It yields a `Runtime` subclass, a machine that runs commands, copies files and opens connections, as the [Daytona cookbook](../cookbooks/daytona) has |
+| `Runtime.snapshot_session`, `Runtime.restore_session` | Removed; see the next row |
+| A verifier with its own `runtime_config` starts after the agent's environment stops, and finds the files of its session | It starts while the agent's environment still runs. It gets the agent's answer and no files, so a grader that reads files belongs in the agent's environment: leave out the verifier's `runtime_config` |
 | Changing a `RuntimeConfig` after it is built | It is frozen; use `with_overrides(...)` |
-| `ComposeConfig.from_file(path)` | `load_compose(path)` from `hud.runtimes.compose` |
+| `ComposeConfig.from_file(path)` | Removed; Docker Compose reads the file |
 | `ComposeProject(document="app/compose.yaml", root=".")` | `ComposeProject(root=Path("."), file="app/compose.yaml")`. `root` is required, and `file` is `compose.yaml` when left out |
 | `hud deploy` and hosted runs send the Compose file's contents, filled in from the `.env` beside it | They send the file's place in the deployed folder, which must be the Compose root. Set the file's variables with `hud deploy --env-file` |
 | A Compose task uploaded without a `root` | `hud` can no longer download it; upload it again from its source with `hud sync tasks` |
-| `hud.connect`, `hud.clients` | `connect(runtime, run_id)` from `hud.environment.client`; `HudProtocolError` from `hud.environment` |
+| `hud.connect`, `hud.clients` | `async with task.session(runtime, run_id) as client`; `HudProtocolError` from `hud.environment` |
 | `client.start_task(...)`, `client.grade(payload)` | `client.setup(task_id, args)`, `client.grade(task_id, args, rollouts)` |
-| `DockerBindMount(source, target, False)` | `DockerBindMount(source, target, read_only=False)` |
-| `ModalRuntime` starts the image with `hud serve` | It starts it with `python -m hud.environment`, so `python` in the image must be one that imports `hud` |
+| `DockerRuntime(env_vars=...)` | `RuntimeConfig(env=...)`, in the runtime's `runtime_config` or the task's |
+| `DockerRuntime(bind_mounts=...)` | `RuntimeConfig(volumes=[Volume(...)])`, which mounts named Docker volumes read-only |
+| `DockerRuntime(run_args=...)` | Removed; put what the container needs in a Compose file |
+| `DockerRuntime(compose_service_socket=...)`, `ComposeProject(service_access=...)` | Removed; mount the socket in the Compose file |
+| `ModalRuntime("name")`, an image published on Modal | `ModalRuntime(modal.Image.from_name("name"))`; a string is now a registry image |
+| `ModalRuntime(image=...)` | `ModalRuntime(image)` |
+| `ModalRuntime(command=..., env_vars=..., workdir=...)` | `RuntimeConfig(command=[...], env=...)`; set the folder in the image |
+| `ModalRuntime(app_name=...)`, `sandbox_secrets=` | `app=`, a name or a `modal.App`; `secrets=` |
+| `DockerRuntime(port=...)`, `ModalRuntime(port=...)` | Removed; the environment serves on 8765 |
+| `ModalRuntime` starts the image with `hud serve` | The image's own command starts, as on Docker. Give an image that has none a command, or set `RuntimeConfig(command=[...])` |
 | `hud.settings.settings` | `PlatformClient.from_settings()` from `hud.utils.platform` |
+
+## Harbor tasks
+
+`harbor.load` replaces `harbor.adapt`. A task runs on its own image, with no HUD image around it, and
+its `task.toml` is followed as Harbor follows it.
+
+```python
+# 0.6
+taskset = harbor.adapt("tasks/say-hello").taskset
+
+# 0.7: docker build --tag say-hello tasks/say-hello/environment
+folder = Path("tasks/say-hello")
+task = harbor.load(folder, {folder / "environment": "say-hello"})
+trace = await hud.rollout(task, agent, runtime=DockerRuntime())
+```
+
+| 0.6 | 0.7 |
+|---|---|
+| `adapt` builds each task's images | Build each `Dockerfile` that has no `docker_image` in `task.toml`, and give `load` the image of its folder. Compose builds the services that say `build:` |
+| `adapt(folder)` takes a dataset | `load` takes one task's folder |
+| A task of several steps is refused | Its steps run in order in one container |
+| A verifier with a container of its own starts after the task's stops | It starts while the task's still runs |
+| Processes that the agent left behind are stopped before the tests | They keep running, as in Harbor, so tests can call a server the agent started. One can also write the reward file, so a task that cannot trust its agent needs a separate verifier |
+| Artifacts are made readable to the verifier's user | They keep the mode the agent gave them, and belong to root |
+| A symbolic link among the artifacts, or a failed `collect` command, leaves the run ungraded | An artifact that is itself a link out of its folder scores 0, and such a link inside a folder is left out; a failed `collect` command is in the trace, and grading goes on |
+| A `collect` command with no `timeout_sec` gets 600 seconds | It gets 60, as in Harbor |
+| Variables in `[agent.env]` reach the agent | They are ignored, as in Harbor; set them in `[environment.env]` |
+| An agent outside the container can use the task's MCP servers | Only one that runs in the container can, such as the CLI agents |
+
+A task that limits its network limits every Compose service that declares no `networks` or
+`network_mode` of its own, as Harbor does. These services share one network with `main` for the
+whole run, so two of them cannot listen on the same port, and only `main` can set `hostname`, `dns`
+or `extra_hosts`. None of them can use `links`. They reach each other by name or on `127.0.0.1`. A
+service that declares its own network stays open, so an agent may reach the internet through one
+that forwards for it. A task is refused when a limited service could lift the limits: with
+`privileged`, the Docker socket, or a capability such as `NET_ADMIN`. It is also refused when `main`
+uses `network_mode: host` or another container's network.
+
+A step's `workdir` files are copied in with their modes and belong to root. A file that an agent with
+another user must change needs a mode that allows it; `setup.sh` runs as that user and cannot change it.
+
+On Modal, an allowed host is reached only over TLS on port 443. On Docker any port works.
+
+`load` refuses what it does not follow yet: `memory` and `storage` written as text, `tpu`, `skills_dir`,
+MCP servers that use `stdio` or `headers`, `min_reward` for a reward other than `reward`, and a step
+that starts from a `trajectory.json`. A Compose file that mounts the log folders by Harbor's older
+variables, such as `HOST_VERIFIER_LOGS_PATH`, does not start.
 
 ## Import paths
 

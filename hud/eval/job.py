@@ -87,7 +87,9 @@ async def reporting(trace: Trace) -> AsyncGenerator[None]:
             await _report(f"/trace/{trace.trace_id}/enter", identity)
         try:
             yield
+            trace.status = trace.status or "completed"
         except asyncio.CancelledError:
+            trace.status = "cancelled"
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(_report_end(trace, identity, started_at), timeout=5.0)
             raise
@@ -99,7 +101,7 @@ async def _report_end(
 ) -> None:
     error = trace.error if trace.is_error else None
     outcome: dict[str, JsonValue] = {
-        "status": trace.status or "completed",
+        "status": trace.status,
         "reward": trace.reward,
         "error": error,
         "evaluation_result": None if trace.grade is None else trace.grade.to_summary(),

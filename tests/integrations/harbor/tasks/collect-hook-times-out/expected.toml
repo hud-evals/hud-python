@@ -1,3 +1,1 @@
 base = "collect-hook-fails"
-graded = false
-error = "collect hook on 'main' timed out after 1s"

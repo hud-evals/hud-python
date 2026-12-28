@@ -194,10 +194,8 @@ async def test_a_new_session_starts_the_sandbox_before_its_first_command(tmp_pat
     env = Environment("warm")
     env.workspace(tmp_path, track_files=False, require_isolation=True)
     task = HudTask(env=env.name, id="scenario")
-    async with LocalRuntime(env)(task) as runtime:
-        assert sandboxes_over(tmp_path) == []
-        async with task.session(runtime, "run"):
-            assert sandboxes_over(tmp_path) != []
+    async with task.session(LocalRuntime(env), "run"):
+        assert sandboxes_over(tmp_path) != []
 
 
 HELD_SANDBOX = """
@@ -388,7 +386,6 @@ async def test_ending_the_sessions_keeps_environment_processes_and_the_sandbox()
                 ["sh", "-c", "id -u; id -g; exec sleep 300"],
                 identity=(1000, 2000),
                 no_new_privs=False,
-                persistent=True,
                 scope="environment",
             )
             ids = [await infrastructure.stdout.readline() for _ in range(2)]

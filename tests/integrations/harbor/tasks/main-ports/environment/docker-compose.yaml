@@ -1,5 +1,13 @@
 services:
-  main: {}
+  main:
+    build:
+      context: ${CONTEXT_DIR}
+    image: ${MAIN_IMAGE_NAME}
+    deploy:
+      resources:
+        limits:
+          cpus: ${CPUS}
+          memory: ${MEMORY}
   observer:
     image: python:3.11-alpine
     command: ["python", "-m", "http.server", "9000"]

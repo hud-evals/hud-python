@@ -12,12 +12,12 @@ from pydantic_core import to_jsonable_python
 from hud import Environment, HudTask
 from hud.capabilities import SSHClient
 from hud.runtimes import LocalRuntime
-from hud.types import Runtime
 from tests.capabilities.conftest import relayed
 from tests.conftest import eventually
 from tests.fixtures.control_peer import Action, control_peer
 from tests.fixtures.environments import published_shell, scenario
 from tests.fixtures.relay import FlakyRelay, relay
+from tests.serving import connected
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -35,8 +35,7 @@ async def shell(tmp_path: Path) -> AsyncGenerator[tuple[SSHClient, FlakyRelay, P
     environment.workspace(root, guest_path=str(root), track_files=False)
     task = scenario(environment)
     async with (
-        LocalRuntime(environment)(task) as runtime,
-        task.session(runtime, "run") as control,
+        task.session(LocalRuntime(environment), "run") as control,
         task.setup(control) as setup,
         relayed(published_shell(setup)) as (
             capability,
@@ -110,8 +109,7 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
     env.workspace(root, track_files=False)
     task = scenario(env)
     async with (
-        LocalRuntime(env)(task) as runtime,
-        task.session(runtime, "run") as workspace,
+        task.session(LocalRuntime(env), "run") as workspace,
         task.setup(workspace) as setup,
     ):
         served = next(cap for cap in setup.capabilities if cap.name == "shell")
@@ -124,7 +122,7 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
                 upstreams={"shell": ("127.0.0.1", flaky.port)},
             ) as peer:
                 async with (
-                    row.session(Runtime(peer.url), "run") as client,
+                    connected(peer.url) as client,
                     row.setup(client) as tunneled,
                     published_shell(tunneled).open() as opened,
                 ):

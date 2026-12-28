@@ -1,2 +1,0 @@
-[task.implicit-main]
-services = ["cache", "hud-base", "main", "redis", "seed", "worker"]

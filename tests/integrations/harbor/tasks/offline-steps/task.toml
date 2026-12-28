@@ -1,0 +1,24 @@
+[environment]
+network_mode = "no-network"
+
+[verifier]
+timeout_sec = 30
+
+[verifier.env]
+FIRST = "${FIRST_REWARD}"
+SETTING = "task"
+
+[[steps]]
+name = "first"
+min_reward = 1.0
+
+[steps.verifier.env]
+STEP = "first"
+SETTING = "step"
+
+[[steps]]
+name = "second"
+
+[steps.verifier.env]
+STEP = "second"
+SETTING = "step"

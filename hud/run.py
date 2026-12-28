@@ -13,9 +13,8 @@ from hud.agents import AGENTS
 from hud.command import read_settings, select_tasks
 from hud.environment.task import HudTask
 from hud.eval.taskset import Taskset
-from hud.runtimes import DockerRuntime, HUDRuntime, ModalRuntime, SubprocessRuntime
+from hud.runtimes import DockerRuntime, ModalRuntime, SubprocessRuntime
 from hud.telemetry import trace_dir
-from hud.types.runtime import Runtime
 from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.platform import PlatformClient
 from hud.utils.process import run_until_terminated
@@ -24,7 +23,7 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
     from hud.eval.job import Job
-    from hud.types.runtime import Provider
+    from hud.types.runtime import Provider, Runtime
     from hud.types.task import Task
 
 
@@ -43,10 +42,6 @@ def _provider(runtime: str, source: Path) -> Provider:
             return DockerRuntime()
         case "modal":
             return ModalRuntime()
-        case "hud":
-            return lambda task: HUDRuntime(cast("HudTask", task).env)(task)
-        case _ if runtime.startswith("tcp://"):
-            return Runtime(runtime)
         case _:
             raise ValueError(
                 f"--runtime takes local, docker, modal, hud or a tcp:// url, got {runtime!r}"
@@ -136,6 +131,12 @@ def main() -> None:
             taskset = select_tasks(
                 Taskset.from_file(source, HudTask), options.task_ids, all=options.all
             )
+            provider = None
+            if options.runtime == "hud" or options.runtime.startswith("tcp://"):
+                rows = [row.at(options.runtime) for row in taskset]
+                taskset = Taskset(taskset.name, rows, taskset_id=taskset.taskset_id)
+            else:
+                provider = _provider(options.runtime, source)
             kind = AGENTS[options.agent]
             settings = read_settings(options.config, options.model)
             agent = kind(kind.config_cls.model_validate(settings))
@@ -144,7 +145,7 @@ def main() -> None:
             job = run_until_terminated(
                 taskset.run(
                     agent,
-                    runtime=_provider(options.runtime, source),
+                    runtime=provider,
                     group=options.group,
                     max_concurrent=options.max_concurrent,
                     agent_timeout=options.agent_timeout,

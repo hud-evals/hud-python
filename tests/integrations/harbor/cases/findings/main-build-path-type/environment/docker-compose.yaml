@@ -1,5 +1,0 @@
-services:
-  main:
-    build:
-      context: .
-      dockerfile: [Dockerfile]

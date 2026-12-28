@@ -26,7 +26,9 @@ def stored_config(config: RuntimeConfig) -> dict[str, Any]:
     """``config`` as the platform stores it; its Compose root is the environment's own folder."""
     fields = config.model_dump(mode="json", exclude_unset=True)
     if config.compose is not None:
-        fields["compose"] = config.compose.model_dump(mode="json", exclude={"root"})
+        fields["compose"] = config.compose.model_dump(
+            mode="json", exclude={"root"}, exclude_none=True
+        )
     return fields
 
 
@@ -34,12 +36,13 @@ def _loaded_config(stored: dict[str, Any], slug: str) -> RuntimeConfig:
     try:
         match stored:
             case {"compose": {"document": _, "root": {"compose_path": file}, **rest}}:
-                access = bool(rest.get("service_access"))
-                compose = {**rest, "file": file, "service_access": access}
+                compose = {**rest, "file": file}
             case {"compose": {**compose}}:
                 pass
             case _:
                 return RuntimeConfig.model_validate(stored)
+        if not compose.get("service_access"):
+            compose.pop("service_access", None)
         return RuntimeConfig.model_validate({**stored, "compose": {"root": ".", **compose}})
     except ValidationError as exc:
         raise ValueError(f"runtime_config of task {slug!r}: {validation_problems(exc)}") from exc
@@ -162,6 +165,10 @@ class PlatformRow(BaseModel):
     @classmethod
     def of(cls, task: HudTask) -> PlatformRow:
         """``task`` in the platform's fields; its solution is its one ``validation`` entry."""
+        if task.then:
+            raise ValueError(
+                f"{task.slug!r} is a run of several tasks, which the platform cannot store yet"
+            )
         settings: dict[str, JsonValue] = {}
         if task.agent_config is not None:
             settings = task.agent_config.model_dump(mode="json", exclude_unset=True)

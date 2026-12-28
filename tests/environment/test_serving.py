@@ -9,11 +9,11 @@ import pytest
 
 from hud import Environment, HudTask
 from hud.runtimes import LocalRuntime
-from hud.types import Runtime
 from hud.utils.process import inherit_environment
 from tests.conftest import write_files
 from tests.environment.conftest import wire
 from tests.fixtures.environments import published_shell
+from tests.serving import connected
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -140,9 +140,8 @@ async def test_hud_serve_keeps_saved_keys_out_of_the_agents_shell(
     )
     task = HudTask(env="shell", id="idle")
     try:
-        runtime = Runtime(f"tcp://127.0.0.1:{await announced_port(process)}")
         async with (
-            task.session(runtime, "run") as session,
+            connected(f"tcp://127.0.0.1:{await announced_port(process)}") as session,
             task.setup(session) as setup,
             published_shell(setup).open() as shell,
         ):
@@ -180,8 +179,7 @@ async def test_initialize_hooks_finish_before_hello_and_shutdown_hooks_run_in_re
 
     task = HudTask(env=env.name, id="scenario")
     async with (
-        LocalRuntime(env)(task) as runtime,
-        task.session(runtime, "run"),
+        task.session(LocalRuntime(env), "run"),
     ):
         seen_at_hello = list(log)
 

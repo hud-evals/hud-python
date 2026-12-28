@@ -17,8 +17,9 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import asyncssh
 
-from hud.environment.streams import forward_output, splice
-from hud.utils.process import ProcessGroup, ProcessOutput, ProcessResult, create_process_group_exec
+from hud.runtimes.streams import forward_output, splice
+from hud.types.runtime import ProcessResult
+from hud.utils.process import ProcessGroup, ProcessOutput, create_process_group_exec
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

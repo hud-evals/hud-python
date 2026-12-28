@@ -1,0 +1,11 @@
+[[case]]
+name = "both steps"
+reward = 1.0
+scores = { offline-steps = 1.0, second = 1.0 }
+env = { FIRST_REWARD = "1" }
+
+[[case]]
+name = "a first step below its minimum"
+reward = 0.5
+scores = { offline-steps = 0.5 }
+env = { FIRST_REWARD = "0.5" }

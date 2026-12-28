@@ -14,7 +14,7 @@ from hud import Agent, Environment, HudTask, Run, Setup, Task, Taskset, Trace, r
 from hud.agents.none import NoneAgent
 from hud.agents.types import LLMConfig, SystemPrompt, ToolStep
 from hud.capabilities import MCP
-from hud.runtimes import LocalRuntime
+from hud.runtimes import LocalRuntime, ThisMachine
 from hud.types import (
     AgentConfig,
     Capability,
@@ -71,7 +71,7 @@ async def test_a_row_format_of_its_own_runs_and_its_verifier_grades_on_the_actor
     @asynccontextmanager
     async def place(task: Task) -> AsyncGenerator[Runtime]:
         placed.append(task.slug)
-        yield Runtime("memory://quiz")
+        yield ThisMachine()
 
     task = Quiz(
         slug="capital",
@@ -112,8 +112,8 @@ async def test_a_run_capability_replaces_the_environments_for_that_run() -> None
         async def __call__(self, run: Run, prompt: str, robot: OpenPI) -> None:
             read.append((prompt, robot.token))
 
-    async with serving(env) as served:
-        trace = await rollout(claim(), Robot(), runtime=Runtime(served.url))
+    async with serving(env) as address:
+        trace = await rollout(claim().at(address), Robot())
 
     (recorded,) = [
         step.task_call.result
@@ -597,8 +597,8 @@ async def test_a_rollout_cancelled_on_an_env_served_elsewhere_closes_its_task_th
             events.append("prompted")
             await asyncio.sleep(30)
 
-    async with serving(env) as served:
-        pending = asyncio.create_task(rollout(wait(), Waits(), runtime=Runtime(served.url)))
+    async with serving(env) as address:
+        pending = asyncio.create_task(rollout(wait().at(address), Waits()))
         await eventually(lambda: events == ["prompted"])
         pending.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -636,18 +636,18 @@ async def test_a_rollout_timed_out_on_an_env_served_elsewhere_closes_its_task_th
             await asyncio.sleep(30)
 
     task = HudTask(env="served", id=template)
-    async with serving(env) as served:
-        trace = await rollout(task, Waits(), runtime=Runtime(served.url), rollout_timeout=0.3)
+    async with serving(env) as address:
+        trace = await rollout(task.at(address), Waits(), rollout_timeout=0.3)
 
         await eventually(lambda: events == ["task closed"])
-    assert (trace.status, trace.runtime) == ("timeout", served.url)
+    assert (trace.status, trace.runtime) == ("timeout", address)
 
 
 async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
     @asynccontextmanager
     async def never_ready(task: Task) -> AsyncGenerator[Runtime]:
         await asyncio.sleep(30)
-        yield Runtime("tcp://127.0.0.1:1")
+        yield ThisMachine()
 
     task = HudTask(env="checked", id="check")
     trace = await rollout(task, ScriptedAgent("yes"), runtime=never_ready, rollout_timeout=0.3)
@@ -684,7 +684,7 @@ async def test_a_placement_failure_shows_the_notes_its_provider_attached() -> No
         error = RuntimeError("env exited")
         error.add_note("env output: no module named sums")
         raise error
-        yield Runtime("tcp://127.0.0.1:1")
+        yield ThisMachine()
 
     trace = await rollout(
         HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=fails_to_start
@@ -695,11 +695,14 @@ async def test_a_placement_failure_shows_the_notes_its_provider_attached() -> No
 
 
 async def test_a_limit_the_placed_runtime_applied_that_does_not_fit_errors_the_run() -> None:
-    applied = RuntimeConfig(limits=RuntimeLimits(run_timeout_s=600))
-    placed = Runtime("tcp://127.0.0.1:1", config=applied)
+    @asynccontextmanager
+    async def limited(task: Task) -> AsyncGenerator[Runtime]:
+        machine = ThisMachine()
+        machine.config = RuntimeConfig(limits=RuntimeLimits(run_timeout_s=600))
+        yield machine
 
     trace = await rollout(
-        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=placed, agent_timeout=600
+        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=limited, agent_timeout=600
     )
 
     assert trace.status == "error"
@@ -729,5 +732,5 @@ async def test_a_rollout_timeout_in_teardown_keeps_the_grade_and_lets_teardown_f
 
     assert (trace.reward, trace.status) == (1.0, "timeout")
     assert trace.error is not None
-    assert "during actor cleanup" in trace.error
+    assert "during cleanup" in trace.error
     await eventually(lambda: events == ["torn down"])

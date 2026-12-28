@@ -63,6 +63,8 @@ def submissions(
     """The runs of ``taskset``, ``group`` for each task."""
     runs: list[Submission] = []
     for task in taskset:
+        if task.then:
+            raise ValueError(f"{task.slug!r} is a run of several tasks, which HUD cannot host yet")
         if kind is OracleAgent and (taskset.taskset_id is None or task.solution is None):
             raise ValueError(
                 "a hosted oracle carries out the solutions a platform taskset stores, and it has "

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar, override
@@ -21,8 +20,6 @@ if TYPE_CHECKING:
 
     from hud.capabilities import MCP, RFB, SSHClient
     from hud.types.agent import Run
-
-logger = logging.getLogger(__name__)
 
 
 def _toml(value: object) -> str:
@@ -221,7 +218,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
         tools: list[MCP],
         screens: list[RFB],
     ) -> AsyncGenerator[CLILaunch]:
-        connection = endpoint.connection if endpoint is not None else None
+        relayed = endpoint is not None and endpoint.relayed
         env: dict[str, str] = {}
         user_settings: list[str] = []
         for name, value in self.config.cli_settings.items():
@@ -235,7 +232,7 @@ class CodexCLIAgent(CLIAgent[CodexCLIConfig]):
             "--color",
             "never",
             "--sandbox",
-            "danger-full-access" if connection is not None else self.config.sandbox,
+            "danger-full-access" if relayed else self.config.sandbox,
             "--model",
             self.config.model,
             *user_settings,

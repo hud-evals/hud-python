@@ -11,11 +11,9 @@ from pydantic import BaseModel, Field
 from hud import Environment, HudTask, Setup, Trace
 from hud.capabilities import MCP
 from hud.environment import HudProtocolError
-from hud.environment.client import connect
-from hud.runtimes import LocalRuntime
 from hud.types import Capability
 from tests.environment.conftest import CONTROL_FRAME_LIMIT_BYTES, encode, session, wire
-from tests.serving import serving
+from tests.serving import connected, serving
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
@@ -53,7 +51,7 @@ def typed() -> Environment:
 async def test_setup_arguments_arrive_as_their_annotated_types(
     args: dict[str, Any], prompt: str
 ) -> None:
-    async with serving(typed()) as runtime, session(runtime.url) as peer:
+    async with serving(typed()) as address, session(address) as peer:
         started = await peer.call("tasks.setup", {"id": "shout", "args": args})
 
     assert started["result"] == {
@@ -65,7 +63,7 @@ async def test_setup_arguments_arrive_as_their_annotated_types(
 async def test_an_argument_sent_as_a_json_string_is_refused_naming_it() -> None:
     args = {"mode": "upper", "payload": '{"text": "hello"}'}
 
-    async with serving(typed()) as runtime, session(runtime.url) as peer:
+    async with serving(typed()) as address, session(address) as peer:
         refused = await peer.call("tasks.setup", {"id": "shout", "args": args})
 
     assert "argument 'payload'" in refused["error"]["message"], refused
@@ -79,7 +77,7 @@ async def test_a_template_return_annotation_may_name_a_type_checking_only_import
         yield "Count to one."
         yield 1.0
 
-    async with serving(env) as runtime, session(runtime.url) as peer:
+    async with serving(env) as address, session(address) as peer:
         started = await peer.call("tasks.setup", {"id": "count"})
 
     assert started["result"]["prompt"] == [
@@ -87,8 +85,7 @@ async def test_a_template_return_annotation_may_name_a_type_checking_only_import
     ]
 
 
-@pytest.mark.parametrize("placement", ["in-process", "served"])
-async def test_a_session_refuses_the_same_way_in_process_and_served(placement: str) -> None:
+async def test_a_session_refuses_an_unknown_task_and_one_whose_setup_raises() -> None:
     env = Environment("refuses")
 
     @env.template()
@@ -96,13 +93,8 @@ async def test_a_session_refuses_the_same_way_in_process_and_served(placement: s
         raise ValueError("no fixture data")
         yield
 
-    host = (
-        LocalRuntime(env)(HudTask(env="refuses", id="broken"))
-        if placement == "in-process"
-        else serving(env)
-    )
     refusals = []
-    async with host as runtime, connect(runtime, "run") as environment:
+    async with serving(env) as address, connected(address) as environment:
         for task_id in ("missing", "broken"):
             with pytest.raises(HudProtocolError) as refused:
                 async with HudTask(env="refuses", id=task_id).setup(environment):
@@ -136,8 +128,8 @@ async def test_a_declared_return_type_parses_the_answer_and_keeps_it_raw(
         }
 
     async with (
-        serving(env) as runtime,
-        session(runtime.url) as peer,
+        serving(env) as address,
+        session(address) as peer,
     ):
         await peer.call("tasks.setup", {"id": "point"})
         graded = (await peer.call("tasks.grade", {"answer": answer}))["result"]
@@ -171,7 +163,7 @@ async def test_ending_a_sessions_task_closes_its_template(
         finally:
             events.append(f"closed {name}")
 
-    async with serving(env) as runtime, session(runtime.url) as peer:
+    async with serving(env) as address, session(address) as peer:
         await peer.call("tasks.setup", {"id": "hold", "args": {"name": "first"}})
         answered = await peer.call(method, params)
         closed = list(events)
@@ -196,8 +188,8 @@ def stalled(events: list[str]) -> Environment:
 
 async def test_a_grade_still_running_ends_with_its_session() -> None:
     events: list[str] = []
-    async with serving(stalled(events)) as runtime:
-        async with session(runtime.url) as peer:
+    async with serving(stalled(events)) as address:
+        async with session(address) as peer:
             await peer.call("tasks.setup", {"id": "stall"})
             await peer.send("tasks.grade", {"answer": "x"})
             await peer.hang_up()
@@ -217,7 +209,7 @@ async def test_a_template_whose_cleanup_fails_still_returns_its_grade() -> None:
         finally:
             raise RuntimeError("cleanup failed")
 
-    async with serving(env) as runtime, session(runtime.url) as peer:
+    async with serving(env) as address, session(address) as peer:
         await peer.call("tasks.setup", {"id": "messy"})
         graded = await peer.call("tasks.grade", {"answer": "x"})
 
@@ -244,7 +236,7 @@ async def test_a_request_at_the_frame_limit_reaches_its_task() -> None:
         yield 1.0
 
     frame = start_of_size(CONTROL_FRAME_LIMIT_BYTES)
-    async with serving(env) as runtime, session(runtime.url) as peer:
+    async with serving(env) as address, session(address) as peer:
         await peer.write(encode(frame))
         started = await peer.read()
         graded = await peer.call("tasks.grade", {"answer": "done"})
@@ -270,7 +262,7 @@ async def test_a_setup_whose_prompt_is_past_the_frame_limit_closes_its_template(
         finally:
             events.append("closed")
 
-    async with serving(env) as runtime, session(runtime.url) as peer:
+    async with serving(env) as address, session(address) as peer:
         refused = await peer.call("tasks.setup", {"id": "flood"})
         closed = list(events)
 
@@ -289,7 +281,7 @@ def tagged() -> Environment:
 
 
 async def test_grading_other_args_than_the_held_run_grades_a_run_of_those_args() -> None:
-    async with serving(tagged()) as runtime, connect(runtime, "run") as client:
+    async with serving(tagged()) as address, connected(address) as client:
         async with HudTask(env="sessions", id="echo", args={"tag": "a"}).setup(client):
             pass
         (grade,) = await HudTask(env="sessions", id="echo", args={"tag": "b"}).grade(
@@ -300,7 +292,7 @@ async def test_grading_other_args_than_the_held_run_grades_a_run_of_those_args()
 
 
 async def test_grading_the_held_run_after_a_failed_setup_sets_it_up_again() -> None:
-    async with serving(tagged()) as runtime, connect(runtime, "run") as client:
+    async with serving(tagged()) as address, connected(address) as client:
         async with HudTask(env="sessions", id="echo", args={"tag": "a"}).setup(client):
             pass
         with pytest.raises(HudProtocolError, match="bad args"):
@@ -315,9 +307,9 @@ async def test_grading_the_held_run_after_a_failed_setup_sets_it_up_again() -> N
 
 async def test_concurrent_sessions_each_grade_their_own_task() -> None:
     async with (
-        serving(tagged()) as runtime,
-        session(runtime.url) as a,
-        session(runtime.url) as b,
+        serving(tagged()) as address,
+        session(address) as a,
+        session(address) as b,
     ):
         await a.call("tasks.setup", {"id": "echo", "args": {"tag": "a"}})
         await b.call("tasks.setup", {"id": "echo", "args": {"tag": "b"}})
@@ -330,9 +322,9 @@ async def test_concurrent_sessions_each_grade_their_own_task() -> None:
 
 async def test_a_retried_hello_opens_its_run_while_the_dropped_connection_lingers() -> None:
     async with (
-        serving(tagged()) as runtime,
-        wire(runtime.url) as dropped,
-        wire(runtime.url) as retried,
+        serving(tagged()) as address,
+        wire(address) as dropped,
+        wire(address) as retried,
     ):
         await dropped.call("hello", {"run_id": "run"})
         await retried.call("hello", {"run_id": "run"})
@@ -345,9 +337,9 @@ async def test_a_retried_hello_opens_its_run_while_the_dropped_connection_linger
 
 async def test_a_connection_cannot_set_up_a_run_another_connection_holds() -> None:
     async with (
-        serving(tagged()) as runtime,
-        wire(runtime.url) as a,
-        wire(runtime.url) as b,
+        serving(tagged()) as address,
+        wire(address) as a,
+        wire(address) as b,
     ):
         await a.call("hello", {"run_id": "run"})
         await a.call("tasks.setup", {"id": "echo", "args": {"tag": "a"}})
@@ -405,8 +397,8 @@ async def test_concurrent_tunnel_streams_do_not_interleave(echo_port: int) -> No
 
     env = echo_env(echo_port)
     async with (
-        serving(env) as runtime,
-        connect(runtime, "run") as client,
+        serving(env) as address,
+        connected(address) as client,
         HudTask(env=env.name, id="echo").setup(client) as setup,
     ):
         binding = next(cap for cap in setup.capabilities if cap.name == "echo")
@@ -432,8 +424,8 @@ async def test_raw_bytes_sent_with_the_preface_reach_the_daemon(
     env = echo_env(echo_port)
 
     async with (
-        serving(env) as runtime,
-        wire(runtime.url) as stream,
+        serving(env) as address,
+        wire(address) as stream,
     ):
         await stream.write(encode(preface) + b"raw bytes")
         opened = await stream.read()
@@ -453,8 +445,8 @@ async def test_a_tunneled_stream_its_client_resets_ends_at_the_daemon() -> None:
 
     server = await asyncio.start_server(daemon, "127.0.0.1", 0)
     try:
-        async with serving(echo_env(server.sockets[0].getsockname()[1])) as runtime:
-            async with wire(runtime.url) as stream:
+        async with serving(echo_env(server.sockets[0].getsockname()[1])) as address:
+            async with wire(address) as stream:
                 opened = await stream.call("tunnel.open", {"capability": "echo"})
                 linger = struct.pack("ii", 1, 0)
                 stream.writer.get_extra_info("socket").setsockopt(
@@ -474,13 +466,13 @@ async def test_malformed_frames_close_only_their_connection_without_a_traceback(
     frame: bytes, *, after_hello: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     env = Environment("malformed")
-    async with serving(env) as runtime:
-        async with wire(runtime.url) as peer:
+    async with serving(env) as address:
+        async with wire(address) as peer:
             if after_hello:
                 await peer.call("hello", {"run_id": "malformed"})
             await peer.write(frame)
             assert await peer.read() is None
-        async with wire(runtime.url) as healthy:
+        async with wire(address) as healthy:
             response = await healthy.call("hello", {"run_id": "healthy"})
             assert response["result"] == {}
 
@@ -502,7 +494,7 @@ async def test_a_capability_a_run_adds_is_reachable_only_inside_its_setup(echo_p
         yield Setup("go", capabilities=[slot])
         yield 1.0
 
-    async with serving(env) as runtime, connect(runtime, "run") as client:
+    async with serving(env) as address, connected(address) as client:
         async with HudTask(env=env.name, id="claim").setup(client) as setup:
             (slot,) = setup.capabilities
             echoed = await round_trip(*slot.address, b"ping")
@@ -519,7 +511,7 @@ async def test_the_manifest_lists_a_capability_without_its_address_or_credential
         MCP(name="tools", url=url, auth_token="secret-token", observations={"calls": "v1"})
     )
 
-    async with serving(env) as runtime, session(runtime.url) as peer:
+    async with serving(env) as address, session(address) as peer:
         listed = await peer.call("manifest")
 
     assert listed["result"]["capabilities"] == [
@@ -535,7 +527,7 @@ async def test_a_template_that_yields_a_frame_dict_is_told_to_yield_a_setup() ->
         yield {"prompt": "go", "data_files": []}
         yield 1.0
 
-    async with serving(env) as runtime, connect(runtime, "run") as client:
+    async with serving(env) as address, connected(address) as client:
         with pytest.raises(HudProtocolError, match=r"first yielded dict; yield a `hud.Setup`"):
             async with HudTask(env=env.name, id="framed").setup(client):
                 pass
@@ -552,7 +544,7 @@ async def test_the_manifest_publishes_each_argument_schema_with_its_authors_hint
         yield prompt
         yield 1.0
 
-    async with serving(env) as runtime, session(runtime.url) as peer:
+    async with serving(env) as address, session(address) as peer:
         listed = await peer.call("manifest")
 
     (task,) = listed["result"]["tasks"]

@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 from starlette.responses import Response
 
 from hud import HudTask, Taskset, rollout
-from hud.runtimes import HUDRuntime
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked
@@ -23,13 +22,11 @@ if TYPE_CHECKING:
 async def test_a_reported_run_opens_its_hosted_environment_under_its_trace(
     reporting: FakeServices,
 ) -> None:
-    row = HudTask(env="checked", id="check")
+    row = HudTask(env="checked", id="check").at("hud")
 
     async with serving(checked()) as served:
-        host_on_runtime(reporting, served.url)
-        job = await Taskset("remote", [row], taskset_id="ts-1").run(
-            ScriptedAgent("yes"), runtime=HUDRuntime("checked")
-        )
+        host_on_runtime(reporting, served)
+        job = await Taskset("remote", [row], taskset_id="ts-1").run(ScriptedAgent("yes"))
 
     (trace,) = job.traces
     assert trace.reward == 1.0
@@ -48,13 +45,11 @@ async def test_with_telemetry_off_the_hosted_environment_opens_without_a_trace(
     services: FakeServices, hud_env: HudEnv
 ) -> None:
     hud_env.set(HUD_API_KEY="k", HUD_TELEMETRY_ENABLED="0")
-    row = HudTask(env="checked", id="check")
+    row = HudTask(env="checked", id="check").at("hud")
 
     async with serving(checked()) as served:
-        host_on_runtime(services, served.url)
-        job = await Taskset("remote", [row], taskset_id="ts-1").run(
-            ScriptedAgent("yes"), runtime=HUDRuntime("checked")
-        )
+        host_on_runtime(services, served)
+        job = await Taskset("remote", [row], taskset_id="ts-1").run(ScriptedAgent("yes"))
 
     (trace,) = job.traces
     assert trace.reward == 1.0
@@ -76,9 +71,7 @@ async def test_a_refused_session_fails_the_run_with_the_platform_reason(
         json={"error": "bad_request", "source": "user", "detail": reason},
     )
 
-    trace = await rollout(
-        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=HUDRuntime("checked")
-    )
+    trace = await rollout(HudTask(env="checked", id="check").at("hud"), ScriptedAgent("yes"))
 
     assert trace.grade is None
     assert trace.error is not None
@@ -100,15 +93,14 @@ async def test_a_tunnel_that_keeps_dropping_ends_at_the_deadline_and_releases_th
     services.websocket("runtime", TUNNEL, dropped)
 
     trace = await rollout(
-        HudTask(env="checked", id="check"),
+        HudTask(env="checked", id="check").at("hud"),
         ScriptedAgent("yes"),
-        runtime=HUDRuntime("checked"),
         rollout_timeout=2,
     )
 
     assert trace.status == "timeout"
     assert trace.error is not None
-    assert "during starting task" in trace.error
+    assert "during provisioning" in trace.error
     await eventually(lambda: len(services.requests("runtime", "DELETE", SESSION)) == 1)
 
 
@@ -120,7 +112,7 @@ async def test_a_tunnel_that_answers_503_while_warming_up_is_dialed_again_until_
     services.route("runtime", "DELETE", SESSION, json={})
 
     async with serving(checked()) as served:
-        forward = tunnel(int(served.url.rsplit(":", 1)[1]))
+        forward = tunnel(int(served.rsplit(":", 1)[1]))
 
         async def warming(websocket: WebSocket, params: dict[str, str]) -> None:
             if len(services.requests("runtime", "WS")) == 1:
@@ -129,8 +121,6 @@ async def test_a_tunnel_that_answers_503_while_warming_up_is_dialed_again_until_
             await forward(websocket, params)
 
         services.websocket("runtime", TUNNEL, warming)
-        trace = await rollout(
-            HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=HUDRuntime("checked")
-        )
+        trace = await rollout(HudTask(env="checked", id="check").at("hud"), ScriptedAgent("yes"))
 
     assert trace.reward == 1.0

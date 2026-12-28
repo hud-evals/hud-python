@@ -1,2 +1,0 @@
-[task.task-a]
-placement = { resources = { cpu = 2.0, memory_mb = 4096 } }

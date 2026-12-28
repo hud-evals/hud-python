@@ -13,7 +13,7 @@ from fastmcp import FastMCP
 from hud import Agent, Environment, HudTask, Job, Task, Taskset
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
-from hud.runtimes import LocalRuntime
+from hud.runtimes import LocalRuntime, ThisMachine
 from hud.telemetry import flush
 from hud.telemetry.context import set_trace_context
 from hud.types import AgentConfig, Runtime
@@ -186,7 +186,7 @@ async def test_a_rollout_that_never_launched_reports_where_it_failed(
     @asynccontextmanager
     async def unavailable(task: Task) -> AsyncGenerator[Runtime]:
         raise RuntimeError("no host")
-        yield Runtime("tcp://127.0.0.1:1")
+        yield ThisMachine()
 
     await rollout(HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=unavailable)
 

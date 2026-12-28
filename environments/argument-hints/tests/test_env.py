@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from hud import HudTask, Trace
 from hud.environment import HudProtocolError
-from hud.runtimes import SubprocessRuntime
+from hud.runtimes import Shared, SubprocessRuntime
 
 from env import review_files
 
@@ -29,7 +29,7 @@ def row(attachments: list[dict] | None = None, criteria: list[dict] | None = Non
 
 @asynccontextmanager
 async def served(task: HudTask):
-    async with SubprocessRuntime(ENV_SOURCE)(task) as runtime, task.session(runtime, "run") as client:
+    async with task.session(SubprocessRuntime(ENV_SOURCE), "run") as client:
         yield client
 
 
@@ -181,9 +181,9 @@ async def test_concurrent_sessions_grade_with_the_runtime_key(rejected, platform
     second = first.model_copy(update={"args": {**first.args, "prompt": "Name two primes."}})
 
     async with (
-        SubprocessRuntime(ENV_SOURCE)(first) as runtime,
-        first.session(runtime, "first") as one,
-        second.session(runtime, "second") as two,
+        Shared(SubprocessRuntime(ENV_SOURCE), width=2) as host,
+        first.session(host, "first") as one,
+        second.session(host, "second") as two,
     ):
         async with first.setup(one):
             pass

@@ -1,2 +1,3 @@
 base = "agent-answer"
-startup_error = "HARBOR_MISSING_KEY"
+graded = false
+error = "HARBOR_MISSING_KEY"

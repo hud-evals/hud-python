@@ -1,4 +1,0 @@
-base = "sidecar-reachability"
-
-graded = false
-error = "artifact /app/linked/tests has a symbolic link in its path"

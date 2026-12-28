@@ -1,3 +1,0 @@
-services:
-  main:
-    expose: [3128, 3129, 8765, 8080]

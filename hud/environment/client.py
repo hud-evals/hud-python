@@ -11,13 +11,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import AnyUrl
 
-from hud.runtimes.dial import dialer
+from hud.runtimes.streams import splice
 from hud.types.grade import Grade
-from hud.types.runtime import RuntimeConfig, RuntimeLimits
+from hud.types.runtime import RuntimeLimits
 from hud.types.task import Setup
 from hud.utils.futures import settle
 
-from .streams import splice
 from .wire import (
     CONTROL_FRAME_LIMIT_BYTES,
     OBSERVATION_FRAME_LIMIT_BYTES,
@@ -39,9 +38,8 @@ if TYPE_CHECKING:
 
     from pydantic import BaseModel
 
-    from hud.runtimes.dial import Streams
     from hud.types.capability import Capability
-    from hud.types.runtime import Runtime
+    from hud.types.runtime import Streams
     from hud.types.trace import Observation
 
 LOGGER = logging.getLogger("hud.environment.client")
@@ -52,7 +50,11 @@ class HudClient:
     """A served environment's session over its control channel; open one with ``connect``."""
 
     def __init__(
-        self, streams: Streams, run_id: str, *, dial: Callable[[], Awaitable[Streams]]
+        self,
+        streams: Streams,
+        run_id: str,
+        *,
+        dial: Callable[[], Awaitable[Streams]],
     ) -> None:
         self._streams = streams
         self._run_id = run_id
@@ -232,12 +234,15 @@ async def _open[Result: BaseModel](
 
 
 @asynccontextmanager
-async def connect(runtime: Runtime, run_id: str) -> AsyncGenerator[HudClient]:
-    """Open the session of the run ``run_id`` on the environment ``runtime`` places."""
-    dial = dialer(runtime.url, runtime.headers)
+async def connect(
+    dial: Callable[[], Awaitable[Streams]],
+    run_id: str,
+    *,
+    limits: RuntimeLimits | None = None,
+) -> AsyncGenerator[HudClient]:
+    """Open the session of the run ``run_id`` on the environment that ``dial`` reaches."""
     loop = asyncio.get_running_loop()
-    limits = (runtime.config or RuntimeConfig()).limits or RuntimeLimits()
-    deadline = loop.time() + limits.startup_timeout_s
+    deadline = loop.time() + (limits or RuntimeLimits()).startup_timeout_s
     while True:
         try:
             streams, _ = await _open(dial, Method.HELLO, Hello(run_id=run_id), Opened)

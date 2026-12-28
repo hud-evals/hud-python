@@ -1,3 +1,0 @@
-services:
-  main:
-    image: authored/main:latest

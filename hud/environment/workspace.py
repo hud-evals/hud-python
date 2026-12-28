@@ -44,11 +44,11 @@ from hud.environment.namespace import (
     unshare,
 )
 from hud.environment.process_guard import ProcessConnectionGuard, process_connections_supported
-from hud.environment.streams import forward_output
+from hud.runtimes.streams import forward_output
+from hud.types.runtime import ProcessResult
 from hud.utils.process import (
     ProcessGroup,
     ProcessOutput,
-    ProcessResult,
     create_process_group_exec,
     inherit_environment,
 )
@@ -894,7 +894,6 @@ class Workspace:
         identity: int | tuple[int, int] | Literal["workspace"] | None = "workspace",
         inherit_workspace_env: bool = True,
         no_new_privs: bool = True,
-        persistent: bool = False,
         scope: Literal["session", "environment"] = "session",
     ) -> NamespaceProcess:
         """Launch a process in the workspace network and selected process scope."""
@@ -916,7 +915,6 @@ class Workspace:
                 bind_devices=True,
                 mounts=mounts,
             ),
-            persistent=persistent,
             scope=scope,
             privileges=self._privileges(identity, no_new_privs=no_new_privs),
         )
