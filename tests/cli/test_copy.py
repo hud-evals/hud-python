@@ -96,9 +96,9 @@ def test_tasks_and_chosen_rollouts_are_copied_into_an_existing_taskset(
         SOURCE_ID,
         TARGET_ID,
         "-r",
-        HELLO_TRACE,
+        f"{{{HELLO_TRACE}}}",
         "--job",
-        JOB_ID,
+        JOB_ID.upper(),
         "--comments",
         "--yes",
         "--json",
@@ -229,19 +229,28 @@ def test_a_dry_run_or_an_unconfirmed_copy_changes_nothing(platform: FakeServices
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
-        (["-t", "Say hello"], "has no task Say hello"),
-        (["-r", OLD_TRACE], "did not run on the latest version of a task being copied"),
-        (["-t", "greet", "-r", HELLO_TRACE], "did not run on the latest version"),
-        (["-r", "all", "--job", JOB_ID], "--rollout all already copies every rollout"),
-        (["-r", "ALL"], "--rollout takes an ID, not 'ALL'"),
-        (["--project", "other"], "--project only places a new target"),
+        ([TARGET_ID, "-t", "Say hello"], "has no task Say hello"),
+        ([TARGET_ID, "-r", OLD_TRACE], "did not run on the latest version of a task being copied"),
+        ([TARGET_ID, "-t", "greet", "-r", HELLO_TRACE], "did not run on the latest version"),
+        ([TARGET_ID, "-r", "all", "--job", JOB_ID], "--rollout all already copies every rollout"),
+        ([TARGET_ID, "-r", "ALL"], "--rollout takes an ID, not 'ALL'"),
+        ([TARGET_ID, "--project", "other"], "--project only places a new target"),
+        ([SOURCE_ID], "The source and target are the same taskset"),
     ],
-    ids=["display-name", "old-rollout", "task-not-copied", "all-and-job", "bad-id", "project"],
+    ids=[
+        "display-name",
+        "old-rollout",
+        "task-not-copied",
+        "all-and-job",
+        "bad-id",
+        "project",
+        "same-taskset",
+    ],
 )
 def test_nothing_is_copied_when_the_request_is_refused_up_front(
     argv: list[str], error: str, platform: FakeServices, hud: Hud
 ) -> None:
-    result = hud("copy", SOURCE_ID, TARGET_ID, *argv, "--yes", "--json")
+    result = hud("copy", SOURCE_ID, *argv, "--yes", "--json")
 
     assert result.exit_code != 0, result
     assert error in result.json["message"]

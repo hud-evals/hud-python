@@ -110,20 +110,14 @@ def copy_command(
         hud copy tb2 tb2-hard --dry-run               # show the plan only
     """
     all_rollouts = _ALL in rollout_ids
-    trace_ids = [ref for ref in rollout_ids if ref != _ALL]
-    if all_rollouts and (trace_ids or jobs):
+    trace_ids = _ids("rollout", [ref for ref in rollout_ids if ref != _ALL])
+    job_ids = _ids("job", jobs)
+    if all_rollouts and (trace_ids or job_ids):
         raise CliError(
             "usage",
             "--rollout all already copies every rollout; drop the other --rollout and --job.",
             input={"rollout": rollout_ids, "job": jobs},
         )
-    for flag, refs in (("rollout", trace_ids), ("job", jobs)):
-        if malformed := [ref for ref in refs if not _is_id(ref)]:
-            raise CliError(
-                "usage",
-                f"--{flag} takes an ID, not {', '.join(map(repr, malformed))}.",
-                input={flag: malformed},
-            )
 
     platform = PlatformClient.from_settings()
     origin = find_taskset(platform, source)
@@ -144,7 +138,7 @@ def copy_command(
         raise CliError(
             "not_found", f"Taskset {origin.name} has no tasks.", input={"source": source}
         )
-    rollouts = _chosen_rollouts(platform, tasks, trace_ids, jobs)
+    rollouts = _chosen_rollouts(platform, tasks, trace_ids, job_ids)
 
     existing = find_taskset(platform, target)
     placement: Placement | None = None
@@ -156,6 +150,10 @@ def copy_command(
         )
         placement.require_writable()
         into = f"{target} (new, in {placement.label})"
+    elif existing.id == origin.id:
+        raise CliError(
+            "usage", "The source and target are the same taskset.", input={"target": target}
+        )
     elif project is not None:
         raise CliError(
             "usage",
@@ -312,6 +310,16 @@ def _all_pages(platform: PlatformClient, path: str, reply: type[Page[_R]]) -> li
         items.extend(page.items)
         if not page.items or len(items) >= page.total:
             return items
+
+
+def _ids(flag: str, refs: list[str]) -> list[str]:
+    if malformed := [ref for ref in refs if not _is_id(ref)]:
+        raise CliError(
+            "usage",
+            f"--{flag} takes an ID, not {', '.join(map(repr, malformed))}.",
+            input={flag: malformed},
+        )
+    return [str(uuid.UUID(ref)) for ref in refs]
 
 
 def _is_id(ref: str) -> bool:
