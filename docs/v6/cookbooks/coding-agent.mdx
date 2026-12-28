@@ -76,7 +76,7 @@ from env import coding_task
 
 _fix_parser = coding_task(
     description="Fix the parser without breaking existing inputs.",
-    test_command="python -m pytest -q test_parser.py --junitxml={junit_path}",
+    test_command="python -m pytest --noconftest -q test_parser.py --junitxml={junit_path}",
     test_patch="""diff --git a/test_parser.py b/test_parser.py
 --- a/test_parser.py
 +++ b/test_parser.py
@@ -96,6 +96,8 @@ _fix_parser.slug = "fix-parser"
 
 tasks = [_fix_parser]
 ```
+
+`--noconftest` prevents pytest from loading agent-created `conftest.py` files, whose hooks could otherwise interfere with grading.
 
 `test_command` runs from the repository root and must write JUnit XML to `{junit_path}`; a run that
 times out or leaves no readable report scores 0. The default reward is the fraction of selected tests
