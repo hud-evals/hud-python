@@ -241,6 +241,8 @@ def test_chosen_rollouts_go_with_their_tasks(platform: FakeServices, hud: Hud) -
         ),
         pytest.param(["-r", "all", "-r", HELLO_TRACE], "--rollout all", id="all-and-id"),
         pytest.param(["-r", "all", "--job", JOB_ID], "--rollout all", id="all-and-job"),
+        pytest.param(["-r", "ALL"], "--rollout takes a rollout (trace) ID or 'all'", id="bad-id"),
+        pytest.param(["--job", "nightly"], "--job takes a job ID, not 'nightly'", id="bad-job"),
     ],
 )
 def test_a_rollout_that_cannot_come_along_refuses_the_copy(

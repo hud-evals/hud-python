@@ -152,21 +152,22 @@ def copy_command(
         hud copy tb2 tb2-hard --dry-run               # show the plan only
     """
     all_rollouts = _ALL in rollout_ids
-    if all_rollouts and (len(rollout_ids) > 1 or jobs):
+    trace_refs = [ref for ref in rollout_ids if ref != _ALL]
+    if all_rollouts and (trace_refs or jobs):
         raise CliError(
             "usage",
             "--rollout all already copies every rollout; drop the other --rollout and --job.",
             input={"rollout": rollout_ids, "job": jobs},
         )
-    if all_rollouts:
-        rollout_ids = []
+    _require_ids("--rollout", trace_refs, "a rollout (trace) ID or 'all'")
+    _require_ids("--job", jobs, "a job ID")
     platform = PlatformClient.from_settings()
     origin = find_taskset(platform, source)
     if origin is None:
         raise CliError("not_found", f"Taskset not found: {source}", input={"source": source})
     every_task = _all_pages(platform, f"/tasksets/{origin.id}/tasks", Page[_TaskRow])
     tasks = _selected_tasks(origin, every_task, task_refs)
-    rollouts = _chosen_rollouts(platform, origin, every_task, tasks, rollout_ids, jobs)
+    rollouts = _chosen_rollouts(platform, origin, every_task, tasks, trace_refs, jobs)
     existing, placement = _target(platform, target, project=project, origin=origin)
 
     if existing is not None:
@@ -295,6 +296,21 @@ def copy_command(
         "comments_copied": reply.comments_copied,
     }
     return Result(result) if reply.failures else result
+
+
+def _require_ids(flag: str, refs: list[str], expected: str) -> None:
+    malformed = []
+    for ref in refs:
+        try:
+            uuid.UUID(ref)
+        except ValueError:
+            malformed.append(ref)
+    if malformed:
+        raise CliError(
+            "usage",
+            f"{flag} takes {expected}, not {', '.join(map(repr, malformed))}.",
+            input={flag.removeprefix("--"): malformed},
+        )
 
 
 def _all_pages(platform: PlatformClient, path: str, reply: type[Page[_R]]) -> list[_R]:
