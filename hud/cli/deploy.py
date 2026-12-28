@@ -302,7 +302,7 @@ def deploy_command(
         resolved_runtime_config = stored_config(declared)
         if not resolved_runtime_config:
             raise ValueError("--runtime-config must set at least one field.")
-    parsed_build_args = dict(key_values(build_args or [], option="--build-arg"))
+    parsed_build_args = dict(key_values(build_args or [], label="--build-arg"))
 
     console.info(f"Environment name: {name}")
     if env_file:
@@ -329,7 +329,7 @@ def deploy_command(
             for key, value in dotenv_values(env_file_path, interpolate=False).items()
             if value is not None
         }
-    env_vars.update(key_values(env or [], option="--env"))
+    env_vars.update(key_values(env or [], label="--env"))
 
     build_secrets: dict[str, str] = {}
     for secret_spec in secrets or []:

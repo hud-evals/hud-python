@@ -52,7 +52,7 @@ def show_logs(*, verbose: bool) -> None:
 def agent_settings(pairs: Iterable[str], *, model: str | None) -> dict[str, JsonValue]:
     """``--model`` and the ``--config`` values, each read as JSON when it parses, else as text."""
     settings: dict[str, JsonValue] = {"model": model} if model else {}
-    for key, text in key_values(pairs, option="--config"):
+    for key, text in key_values(pairs, label="--config"):
         try:
             value = json.loads(text)
         except json.JSONDecodeError:

@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from hud.types.capability import Capability
-from hud.utils.arguments import key_values
 from hud.utils.modules import iter_modules
 
 from .file_tracker import OBSERVATION
@@ -20,7 +19,7 @@ from .task import HudTask
 from .workspace import Workspace
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
     from .file_tracker import ObservationCall, ObservationRecord
 
@@ -239,26 +238,25 @@ class Environment:
             await workspace.sandbox_pid()
 
 
-def load_environment(
-    target: str | Path,
-    *,
-    name: str | None = None,
-    args: dict[str, Any] | None = None,
-) -> Environment:
-    """Resolve an environment reference to the one ``Environment`` it names."""
-    path = Path(target)
-    if not path.exists() and path.suffix != ".py" and Path(f"{target}.py").exists():
-        path = Path(f"{target}.py")
+def load_environment(target: str | Path, args: Mapping[str, Any] | None = None) -> Environment:
+    """The environment ``target`` names: a source path or module, then ``:name`` to pick one."""
+    source, name = target, None
+    if isinstance(target, str):
+        source, _, chosen = target.partition(":")
+        name = chosen or None
+    path = Path(source)
+    if not path.exists() and path.suffix != ".py" and Path(f"{source}.py").exists():
+        path = Path(f"{source}.py")
 
     package_attribute = (
         (name is not None or bool(args))
-        and not isinstance(target, Path)
-        and "/" not in str(target)
+        and isinstance(source, str)
+        and "/" not in source
         and (path / "__init__.py").is_file()
     )
     if path.exists() and not package_attribute:
         if args:
-            raise ValueError(f"args= applies to factory targets, not source path {target}")
+            raise ValueError(f"args= applies to factory targets, not source path {source}")
         modules = list(iter_modules(path))
         matched = {
             id(env): env
@@ -291,21 +289,13 @@ def load_environment(
             raise ValueError(f"multiple Environments in {path}; select one by name")
         return next(iter(matched.values()))
 
-    if path.suffix == ".py" or "/" in str(target):
-        raise FileNotFoundError(f"no environment source at {target}")
-    obj = getattr(importlib.import_module(str(target)), name or "env")
+    if path.suffix == ".py" or "/" in str(source):
+        raise FileNotFoundError(f"no environment source at {source}")
+    obj = getattr(importlib.import_module(str(source)), name or "env")
     env = obj if isinstance(obj, Environment) or not callable(obj) else obj(**args or {})
     if not isinstance(env, Environment):
-        raise ValueError(f"{target}:{name or 'env'} resolved to {env!r}, not an Environment")
+        raise ValueError(f"{source}:{name or 'env'} resolved to {env!r}, not an Environment")
     return env
-
-
-def load_target(target: str, arguments: Iterable[str]) -> Environment:
-    """The environment a command line names as ``source:name``, with its ``--arg`` values."""
-    source, _, name = target.partition(":")
-    return load_environment(
-        source, name=name or None, args=dict(key_values(arguments, option="--arg"))
-    )
 
 
 HudTask.model_rebuild()

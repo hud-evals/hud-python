@@ -57,7 +57,7 @@ def set_command(
         ..., help="One or more KEY=VALUE pairs to persist in ~/.hud/.env"
     ),
 ) -> dict[str, object]:
-    updates = dict(key_values(assignments, option="hud set"))
+    updates = dict(key_values(assignments, label="hud set"))
     if unread := [name for name in updates if not name.startswith("HUD_")]:
         raise CliError(
             "usage",

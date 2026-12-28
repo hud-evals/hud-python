@@ -219,6 +219,10 @@ newer base image, such as `python:3.12-slim`.
 `ContentBlock` and `TraceStatus` in `hud.types` are now `type` aliases, so `isinstance` and `get_args`
 need their value: `isinstance(block, ContentBlock.__value__)`.
 
+`load_environment(path, name="judge")` is `load_environment("env.py:judge")`, the form `hud serve` takes. It
+reads what follows a colon in a string as a name, so pass a path that holds one, such as `C:\envs\env.py`,
+as a `Path`.
+
 ## Training
 
 `hud.train`, `TrainingClient`, the `train` extra, `HUD_RL_URL` and `hud models fork`, `checkpoints` and

@@ -7,9 +7,10 @@ import typer
 from rich.markup import escape
 
 from hud.cli import console
-from hud.environment.env import load_target
+from hud.environment.env import load_environment
 from hud.environment.server import serve
 from hud.types.runtime import CONTROL_PORT
+from hud.utils.arguments import key_values
 from hud.utils.process import run_until_terminated
 
 SERVE_HELP = """Serve an Environment's control channel locally over TCP.
@@ -42,7 +43,7 @@ def serve_command(
     if verbose:
         logging.basicConfig(level=logging.INFO)
 
-    env = load_target(target, arg or [])
+    env = load_environment(target, dict(key_values(arg or [], label="--arg")))
 
     console.section_title("Environment")
     for line in (

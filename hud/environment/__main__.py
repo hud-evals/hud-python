@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import argparse
 
+from hud.utils.arguments import key_values
 from hud.utils.process import run_until_terminated
 
-from .env import load_target
+from .env import load_environment
 from .server import serve
 
 
@@ -32,7 +33,7 @@ def main() -> None:
     )
     parser.add_argument("--port", type=int, default=0, help="Port to bind (0 = ephemeral).")
     options = parser.parse_args()
-    env = load_target(options.target, options.arg)
+    env = load_environment(options.target, dict(key_values(options.arg, label="--arg")))
     run_until_terminated(serve(env, options.host, options.port))
 
 
