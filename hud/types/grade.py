@@ -43,7 +43,9 @@ class Grade(BaseModel):
         serialize_by_alias=True,
     )
 
-    reward: float = Field(alias="score", strict=True, allow_inf_nan=False)
+    reward: float = Field(
+        validation_alias="score", serialization_alias="score", strict=True, allow_inf_nan=False
+    )
     done: bool = True
     content: str | None = None
     info: dict[str, Any] = Field(default_factory=dict)
