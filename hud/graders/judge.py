@@ -6,8 +6,11 @@ import logging
 import re
 from typing import Any
 
+from openai import AsyncOpenAI
+
+from hud.telemetry.context import get_trace_headers
 from hud.types.grade import SubScore
-from hud.utils.gateway import build_gateway_client
+from hud.utils.platform import PlatformClient
 
 from .base import Grader
 
@@ -67,7 +70,13 @@ class LLMJudgeGrader(Grader):
                 "`combine`"
             )
 
-        client = build_gateway_client()
+        platform = PlatformClient.from_settings()
+        client = AsyncOpenAI(
+            api_key=platform.require_key(),
+            base_url=platform.gateway_url,
+            max_retries=6,
+            default_headers=get_trace_headers(),
+        )
         query = f"<query>\n{question}\n</query>\n\n" if question else ""
 
         async def judge(requirement: str, weight: float) -> SubScore:

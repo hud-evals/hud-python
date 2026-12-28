@@ -15,10 +15,10 @@ import fastmcp
 from fastmcp.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import Field
+from pydantic_settings import BaseSettings
 
 from hud.agents.cli import PROCESS_CLOSE_TIMEOUT_S
 from hud.capabilities.rfb import RFB, RFBClient, ScreenshotEncoding
-from hud.settings import HudSettings
 from hud.utils.process import inherit_environment
 
 if TYPE_CHECKING:
@@ -215,7 +215,7 @@ def create_computer_mcp(rfb: RFBClient, encoding: ScreenshotEncoding) -> fastmcp
 
 
 @final
-class _BridgeSettings(HudSettings):
+class _BridgeSettings(BaseSettings):
     capability: RFB = Field(validation_alias="HUD_RFB_CAPABILITY")
     encoding: ScreenshotEncoding = Field(validation_alias="HUD_SCREENSHOT_ENCODING")
 

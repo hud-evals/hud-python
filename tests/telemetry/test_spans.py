@@ -76,16 +76,6 @@ async def test_spans_are_written_where_the_configuration_says(
     assert bool(reporting.requests("telemetry", "POST", UPLOAD)) is uploaded
 
 
-async def test_the_old_trace_directory_setting_still_places_local_files(
-    hud_env: HudEnv, tmp_path: Path
-) -> None:
-    hud_env.set(HUD_TELEMETRY_LOCAL_DIR=str(tmp_path / "old"))
-
-    trace = await rollout(TASK, ScriptedAgent("ok"), runtime=LocalRuntime(spans_env()))
-
-    assert spans(trace.trace_id, tmp_path / "old") != []
-
-
 async def test_a_recorded_tool_result_has_snake_case_field_names(
     hud_env: HudEnv, tmp_path: Path
 ) -> None:

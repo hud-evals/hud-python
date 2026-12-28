@@ -21,8 +21,14 @@ trace = await hud.rollout(task, agent, runtime=LocalRuntime(env))
 | `task.run(agent, runtime=...)` | `hud.rollout(task, agent, runtime=...)`, which returns the `Trace`, or `Taskset.run` |
 | `taskset.run(agent)` | `taskset.run(agent, runtime=...)`; `runtime=` is required |
 | `Taskset.from_module(path)` | `Taskset.from_file(path)` |
+| `Taskset.from_file("tasks.json")` | `Taskset.from_file("tasks.json", HudTask)`; the rows of a JSON or JSONL file do not name their class. A Python file needs none; if you pass one, each of its tasks must be of that class |
+| A Python tasks file may keep its tasks in any variable | List them in `tasks`, a list or a `Taskset`; no other variable is read |
+| A folder in place of a tasks file, in `Taskset.from_file`, `hud eval` and `hud sync tasks` | Give the file. With tasks in several files, list them all in one `tasks.py`, which is the default of `hud sync tasks` and `python -m hud.run` |
+| `Taskset.from_api(name)` | `hud sync tasks <name> --export tasks.json`, then `Taskset.from_file("tasks.json", HudTask)`. The file does not hold the taskset's id; `Taskset(name, rows, taskset_id=...)` is how a local run still shows under its taskset on the platform |
+| `taskset.items()` | `taskset.tasks.items()` |
+| `taskset.environment_names()` | Removed; read `env` from each task and its `verifier` |
 | `task.columns` | `task.metadata` |
-| `task.validation` | `task.solution`, a `Solution(actions=[...], answer=...)` |
+| `task.validation` | `task.solution`, a `Solution(actions=[...], answer=...)` of `Command` and `MCPCall` actions; any other action, or a misspelled field, is refused when the row loads |
 | Changing a task's fields after it is built | Tasks are frozen; use `task.model_copy(update={...})` |
 | `timeout_seconds` in an agent's config or a task's `agent_config` | `Task.timeout`, `agent_timeout=` or `hud eval --agent-timeout` |
 | `agent_config={"model": ...}` on a task, applied only in hosted runs | `agent_config=LLMConfig(model=...)`, applied in every run |
@@ -36,10 +42,10 @@ a workspace needs an agent of your own.
 
 | 0.6 | 0.7 |
 |---|---|
-| `ClaudeAgent`, `ClaudeConfig` (agent type `claude`) | `ClaudeCLIAgent`, `ClaudeCLIConfig`; `claude` runs Claude Code |
-| `OpenAIAgent`, `OpenAIConfig` (`openai`) | `CodexCLIAgent`, `CodexCLIConfig`; `openai` runs Codex |
-| `OpenAIChatAgent`, `OpenAIChatConfig` (`openai_compatible`) | `PiAgent`, `PiConfig`; `openai_compatible` runs Pi. `base_url` and `api_key` move to `OPENAI_BASE_URL` and `OPENAI_API_KEY` |
-| `GeminiAgent`, `GeminiConfig` (`gemini`) | Removed; `gemini` is refused |
+| `ClaudeAgent`, `ClaudeConfig` (agent type `claude`) | `ClaudeCLIAgent`, `ClaudeCLIConfig`; `claude` runs Claude Code, and `claude_cli` is gone |
+| `OpenAIAgent`, `OpenAIConfig` (`openai`) | `CodexCLIAgent`, `CodexCLIConfig`; `codex` replaces `openai` and `codex_cli` |
+| `OpenAIChatAgent`, `OpenAIChatConfig` (`openai_compatible`) | `PiAgent`, `PiConfig`; `pi` replaces `openai_compatible`. `base_url` and `api_key` move to `OPENAI_BASE_URL` and `OPENAI_API_KEY` |
+| `GeminiAgent`, `GeminiConfig` (`gemini`) | Removed; there is no Gemini CLI agent |
 | `NoopAgent`, `NoopConfig` (`noop`) | `NoneAgent` (`none`), which ignores its settings |
 | `OracleAgent`, `OracleConfig` (`oracle`), which reads `task.validation` | `OracleAgent`, which ignores its settings and reads `task.solution`; a task without one is refused before anything runs |
 | `SSHStep(files=..., command=..., env=...)`, `MCPStep(tool=..., arguments=...)` | `Command(files=..., command=..., env=...)`, `MCPCall(name=..., arguments=...)` from `hud.capabilities` |
@@ -52,7 +58,9 @@ a workspace needs an agent of your own.
 | `env` in a CLI agent's config | `cli_settings`, the CLI's own settings under its own names: Claude Code's `settings.json` (variables go in its `env`), Codex's `config.toml` or Pi's `settings.json`. Where the agent sets the same thing, such as the model, the agent's value is used, except for variables in Claude Code's `env` |
 | A setting a built-in agent does not have is ignored | It is refused by name, in a task's `agent_config` too |
 | `system_prompt="..."` replaces Claude Code's own prompt | It is added to it; `SystemPrompt(text="...", replace=True)` replaces it |
-| `build_model_client`, `build_gateway_client(provider)` | `build_gateway_client()` |
+| `AgentType` | `AGENTS` from `hud.agents`, each agent's class by its name |
+| `create_agent("claude-sonnet-4-6")` | `ClaudeCLIAgent(ClaudeCLIConfig(model="claude-sonnet-4-6"))`, with the config from `hud.agents.types`. An agent uses your provider key when one is set, else the HUD gateway; `gateway=True` in its config always uses the gateway |
+| `build_model_client`, `build_gateway_client(provider)` | The provider's own client with your provider key, or `openai.AsyncOpenAI(base_url="https://inference.hud.ai", api_key=...)` with your `HUD_API_KEY` |
 | The `bedrock` extra, `GEMINI_API_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` | Removed with the agents that read them |
 
 ### Your own agent
@@ -83,7 +91,7 @@ A task that cannot supply a parameter ends as an error before the agent runs.
 | `run.prompt_messages` | A `list[PromptMessage]` parameter |
 | `run.client.open(protocol)` | A parameter typed `SSH`, `MCP` or `RFB`, opened with its `open()`; `list[MCP]` takes any number |
 | `run.client.binding(protocol)` | The same parameter's `url` |
-| The oracle alone receives the task's solution | A parameter typed `Solution`, or `Solution[Command]` to take only those actions |
+| The oracle alone receives the task's solution | A parameter typed `Solution` |
 | `register_client` | A `Capability` subclass for your protocol, with its own `open()` |
 | `config_cls = MyConfig` | `class MyAgent(Agent[MyConfig])` |
 | A live object or a secret in an agent's config | An attribute the agent sets in its `__init__`. Settings are data: one the config does not declare must be a JSON value |
@@ -114,7 +122,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `trace.reward` is 0.0 on an ungraded run | `trace.reward` and `trace.grade` are `None` |
 | `Grade.is_error`, `Grade.ungraded()` | `trace.grade is None` |
 | `Job.reward` is 0.0 when nothing was graded | `ValueError` |
-| `hud eval --json` reports 0.0 for `reward` and `mean_reward` when nothing was graded | `null` |
+| `hud eval --json` reports 0.0 for `reward` and `mean_reward` when nothing was graded | `mean_reward` is `null`; a hosted run whose grader failed has a `grade_error` |
 | `trace.stop_reason == "timeout"` | `trace.status == "timeout"` |
 | A local run reports its agent's model | It reports all of the agent's settings, custom agents' included, and keeps them in `trace.agent`. They are stored as written, and anyone who can open the trace can read them. A secret the agent's shell needs goes in `env.workspace(env=...)`; a custom agent reads its own in its `__init__`, and a `SecretStr` setting is saved masked |
 | `trace.is_truncated`, `AgentStep.stop_reason` | The step's `finish_reason`: `stop`, `length`, `tool_calls`, `refusal` or `error`, for every agent |
@@ -148,6 +156,9 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `HUD_FILE_TRACKING_ENABLED`, `HUD_FILE_TRACKING_INTERVAL` | `env.workspace(..., track_files=False)` turns tracking off |
 | A `Mount` option its kind does not use is ignored | `ValueError`: `optional` is for `ro` and `rw`, `mode` for `tmpfs` |
 | A `guest_path` is ignored where bubblewrap cannot run | An error at start; leave it unset to serve the root at its own path |
+| `load_environment("env.py", name="judge")` | `load_environment("env.py:judge")` |
+| `load_environment("envs")`, a folder or a module | `load_environment("envs/env.py")`, or `"envs:env"` for the `env` of a module |
+| An environment is found through the tasks and templates of a file | It is found in the file, then in the `env.py` beside it; import it there |
 | `RFBClient.screenshot(encoding)` | `RFBClient.screenshot(mime_type, quality=..., region=...)` |
 
 ## Runtimes and clients
@@ -155,19 +166,23 @@ A run that was never graded is no longer reported as a run that scored 0.
 | 0.6 | 0.7 |
 |---|---|
 | `LocalRuntime("env.py")` | `LocalRuntime(env)` with the environment imported, or `SubprocessRuntime("env.py")` |
-| `SubprocessRuntime(env)` | `SubprocessRuntime("env.py")`; add the environment's name when the file has several |
+| `SubprocessRuntime(env)`, or a folder | `SubprocessRuntime("env.py")`; add the environment's name when the file has several |
 | `HUDRuntime()` | `HUDRuntime(name)` |
 | `HUDRuntime(runtime_url=...)` | The `HUD_RUNTIME_URL` variable |
 | `Shared` keeps one host per environment and runtime config | One host per runtime config; use one `Shared` per environment |
+| `taskset.run(agent, runtime=HostedRuntime())` | `hud eval <source> <agent> --runtime hosted`, which takes `--agent-timeout` and no `rollout_timeout` |
 | `Runtime(url, params)` | `Runtime(url, headers=...)` |
 | `Runtime.snapshot_session`, `Runtime.restore_session` | `Runtime.sessions`, with `snapshot` and `restore` |
 | Changing a `RuntimeConfig` after it is built | It is frozen; use `with_overrides(...)` |
 | `ComposeConfig.from_file(path)` | `load_compose(path)` from `hud.runtimes.compose` |
+| `ComposeProject(document="app/compose.yaml", root=".")` | `ComposeProject(root=Path("."), file="app/compose.yaml")`. `root` is required, and `file` is `compose.yaml` when left out |
+| `hud deploy` and hosted runs send the Compose file's contents, filled in from the `.env` beside it | They send the file's place in the deployed folder, which must be the Compose root. Set the file's variables with `hud deploy --env-file` |
+| A Compose task uploaded without a `root` | `hud` can no longer download it; upload it again from its source with `hud sync tasks` |
 | `hud.connect`, `hud.clients` | `connect(runtime, run_id)` from `hud.environment.client`; `HudProtocolError` from `hud.environment` |
 | `client.start_task(...)`, `client.grade(payload)` | `client.setup(task_id, args)`, `client.grade(task_id, args, rollouts)` |
 | `DockerBindMount(source, target, False)` | `DockerBindMount(source, target, read_only=False)` |
+| `ModalRuntime` starts the image with `hud serve` | It starts it with `python -m hud.environment`, so `python` in the image must be one that imports `hud` |
 | `hud.settings.settings` | `PlatformClient.from_settings()` from `hud.utils.platform` |
-| `HUDConsole` flags by position, such as `console.info("done", False)` | By name: `console.info("done", stderr=False)` |
 
 ## Import paths
 
@@ -181,10 +196,25 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `Connection` | `hud` | `hud.capabilities` |
 | `SubScore` | `hud.graders` | `hud.types` |
 | `Tool` | `hud.types` | `hud.capabilities` |
-| `AgentType` | `hud.types` | `hud.agents` |
 | `Peer` | `hud.environment` | `hud.environment.egress` |
+| `taskset_id_for` | `hud.eval.taskset` | `hud.cli.tasksets`, as `find_taskset`, which returns the taskset's record |
 | `DEFAULT_SYSTEM_MOUNTS`, `MountKind` | `hud.environment` | `hud.environment.workspace` |
 | `SyncPlan` | `hud`, `hud.eval`, `hud.eval.sync` | `hud.cli.tasksets` |
+| `HUDConsole` | `hud.utils.hud_console` | The functions of `hud.cli.console`: `console.info("done")` writes to stderr, and `console.stdout` is the Rich console for stdout. `select` takes a dictionary of labels to values, and starts on the first |
+
+## Settings
+
+Only the `hud` command reads the current directory's `.env` and `~/.hud/.env`, where `hud set` saves,
+and it takes only the names that start with `HUD_`.
+A script that imports `hud`, and `python -m hud.run`, read the process environment alone, so without
+`HUD_API_KEY` there they run signed out. Export the variables, or start with
+`uv run --env-file .env`.
+
+| 0.6 | 0.7 |
+|---|---|
+| `HUD_TELEMETRY_LOCAL_DIR` | `HUD_TRACE_DIR` |
+| `hud set ANTHROPIC_API_KEY=...` | Refused, as is any other name that does not start with `HUD_`; export the variable instead |
+| `HUD_SKIP_VERSION_CHECK` | Removed; `hud` checks for a new version only in a terminal, and never under `CI` |
 
 ## Python
 
@@ -202,15 +232,47 @@ need their value: `isinstance(block, ContentBlock.__value__)`.
 
 ## Command line
 
+`hud eval` starts runs only on the HUD platform. A command in the library runs them on your machine:
+
+```bash
+# 0.6
+hud eval tasks.py claude
+
+# 0.7
+python -m hud.run tasks.py claude                 # on this machine
+hud eval tasks.py claude --runtime hosted         # on the platform
+```
+
+`hud eval` refuses a tasks file without `--runtime hosted`, so an old command never starts a paid run.
+A platform taskset still runs hosted by default.
+
 | 0.6 | 0.7 |
 |---|---|
-| `hud eval --remote` | `--runtime hosted` |
+| `hud eval --runtime local`, `docker`, `modal`, `hud` or a `tcp://` url | `python -m hud.run` with the same `--runtime`; `local` is the default. It takes a file, so export a platform taskset first with `hud sync tasks <name> --export tasks.json` |
+| `hud eval` with no source picks a JSON file | Name the source; `python -m hud.run claude` runs `tasks.py` |
+| `hud eval --remote` | `hud eval --runtime hosted` |
+| `hud eval --dry-run --json` repeats the command's options | It gives `dry_run`, `action`, `source` and `tasks` |
+| The results of `hud eval --json` | `job_id`, `mean_reward` and `traces`: the platform's row for each run, with `task_slug`, `status`, `reward`, `error` and `grade_error`. A run it never took has the status `refused` |
+| `source`, `elapsed_seconds` and each run's `task_id` in the results of a local run | Removed from `python -m hud.run --json`, which keeps the rest of the old form |
 | `hud eval --full` | `--all` |
 | `hud eval --group-size` | `--group` |
-| `.hud_eval.toml` | `hud eval` flags and `--config key=<json>` |
+| `hud eval --verbose` shows the agent's log, `--very-verbose` more of it | `--verbose` shows everything `hud` logs |
+| `hud eval --yes`, `--dry-run` on a local run | `python -m hud.run` asks nothing; `hud eval <source> --runtime hosted --all --dry-run` lists the rows |
+| `hud eval` prints tables of its settings and of each run's prompt and answer | It prints a line for each run, with its reward, task and trace; `hud trace get <id>` prints the rest |
+| `hud eval <source> <model>` | `hud eval <source> <agent> --model <model>`; `hud models list` shows the agent for each model |
+| The last `--config` value for a key wins, and `--model` wins over `--config model=` | A setting given two different values is refused |
+| `hud eval --gateway`, `-g` | `--config gateway=true` |
+| `hud models list` shows `openai` or `openai_compatible` as a model's agent | It shows the agent that runs it, such as `codex` or `pi`, or none; with `--json`, `agent` replaces `sdk_agent_type` |
+| `--config <agent>.key=value` | `--config key=value`; drop the agent's name |
+| `--task-ids` takes a task's slug, index or id, and leaves out one that matches no task | It takes a slug or an index, and refuses one that matches no task |
+| `hud serve env`, `hud serve <folder>` | `hud serve env.py`, the default, or `hud serve env:env` |
+| `hud deploy` looks for `Environment("...")` in every Python file of the folder | It reads the folder's `env.py`, or the file you give it. Pass `--name` when the name is computed |
+| `hud deploy --json` gives the same keys with and without `--dry-run` | A deploy leaves out `dry_run`, `runtime`, `env_var_keys`, `build_arg_keys` and `dotenv_pending`; a dry run leaves out `success`, `build_id`, `status` and `details` |
+| `.hud_eval.toml` | Flags and `--config key=<json>` |
 | `hud init --preset`, `-p` | `--template`, `-t` |
-| `hud task list` | `hud eval <source> --all --dry-run` |
-| `hud task start`, `hud task grade` | `hud eval <source> --runtime tcp://host:port` |
+| `hud task list` | `hud eval <source> --runtime hosted --all --dry-run` |
+| `hud task start`, `hud task grade` | `hud serve`, then `python -m hud.run <source> <agent> --runtime tcp://host:port` |
+| `hud sync env` | Removed; `hud deploy` links the directory it deploys |
 | `hud jobs <id>`, `hud trace <id>` | `hud jobs get <id>`, `hud trace get <id>` |
 | `hud jobs`, `hud qa`, `hud sync` on their own | `hud jobs list`, `hud qa list`, `hud sync tasks` |
 | `hud project create -C <dir>`, `hud project use -C <dir>` | `hud project -C <dir> create`, `hud project -C <dir> use` |

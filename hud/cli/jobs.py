@@ -7,18 +7,17 @@ import typer
 from pydantic import ConfigDict, with_config
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 from typing_extensions import TypedDict
 
 from hud.cli import (
     CLI,
     CliError,
+    console,
     map_exception,
 )
 from hud.utils.exceptions import HudError, HudRequestError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import Page, PlatformClient
-
-hud_console = HUDConsole()
 
 
 @with_config(ConfigDict(extra="allow"))
@@ -78,16 +77,17 @@ def list_command(
     ] = False,
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
-    items = PlatformClient.from_settings().get("/jobs", Page[_Row], params={"limit": limit}).items
+    platform = PlatformClient.from_settings()
+    items = platform.get("/jobs", Page[_Row], params={"limit": limit}).items
     if quiet:
         for job in items:
             typer.echo(job["id"])
         return items
     if not items:
-        hud_console.stdout.print("[yellow]No jobs found.[/yellow]")
+        console.stdout.print("No jobs found.", style="yellow")
         return items
 
-    hud_console.stdout.print(Panel.fit("[bold cyan]Recent Jobs[/bold cyan]", border_style="cyan"))
+    console.stdout.print(Panel.fit(Text("Recent Jobs", style="bold cyan"), border_style="cyan"))
     table = Table()
     table.add_column("ID", style="blue", no_wrap=True)
     table.add_column("Name", style="cyan")
@@ -102,10 +102,9 @@ def list_command(
             job.get("status") or "-",
             str(job.get("created_at") or ""),
         )
-    hud_console.stdout.print(table)
-    web = PlatformClient.from_settings().web_url
-    hud_console.stdout.print(f"\n[dim]View: {web}/jobs[/dim]")
-    hud_console.stdout.print("[dim]Tip: hud jobs get <id> to see traces for a specific job[/dim]")
+    console.stdout.print(table)
+    console.stdout.print(f"\nView: {platform.web_url}/jobs", style="dim")
+    console.stdout.print("Tip: hud jobs get <id> to see traces for a specific job", style="dim")
     return items
 
 
@@ -129,10 +128,10 @@ def get_command(
     ] = False,
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
-    client = PlatformClient.from_settings()
+    platform = PlatformClient.from_settings()
     job_id = str(UUID(job_id))
     try:
-        items = client.get(f"/jobs/{job_id}/traces", Page[_Row], params={"limit": limit}).items
+        items = platform.get(f"/jobs/{job_id}/traces", Page[_Row], params={"limit": limit}).items
     except HudRequestError as exc:
         raise CliError.from_http(exc, resource="Job", input={"job_id": job_id}) from exc
     if quiet:
@@ -140,14 +139,16 @@ def get_command(
             typer.echo(trace["id"])
         return items
 
-    view = f"{PlatformClient.from_settings().web_url}/jobs/{job_id}"
+    view = f"{platform.web_url}/jobs/{job_id}"
     if not items:
-        hud_console.stdout.print("[yellow]No traces found for this job.[/yellow]")
-        hud_console.stdout.print(f"[dim]View: {view}[/dim]")
+        console.stdout.print("No traces found for this job.", style="yellow")
+        console.stdout.print(f"View: {view}", style="dim")
         return items
 
-    hud_console.stdout.print(
-        Panel.fit(f"[bold cyan]Job Traces[/bold cyan] [dim]{job_id}[/dim]", border_style="cyan")
+    console.stdout.print(
+        Panel.fit(
+            Text.assemble(("Job Traces", "bold cyan"), " ", (job_id, "dim")), border_style="cyan"
+        )
     )
     table = Table()
     table.add_column("Trace ID", style="blue", no_wrap=True)
@@ -164,11 +165,9 @@ def get_command(
             str(tr.get("start_time") or tr.get("created_at") or ""),
             (tr.get("error") or "")[:40],
         )
-    hud_console.stdout.print(table)
-    hud_console.stdout.print(f"\n[dim]View: {view}[/dim]")
-    hud_console.stdout.print(
-        "[dim]Tip: hud trace get <trace_id> to inspect a specific rollout[/dim]"
-    )
+    console.stdout.print(table)
+    console.stdout.print(f"\nView: {view}", style="dim")
+    console.stdout.print("Tip: hud trace get <trace_id> to inspect a specific rollout", style="dim")
     return items
 
 
@@ -221,11 +220,11 @@ def cancel_job_command(
 
     action = "cancel_all" if all_jobs else "cancel_trace" if trace_id else "cancel_job"
     if dry_run:
-        hud_console.info(f"--dry-run: would {action.replace('_', ' ')}")
+        console.info(f"--dry-run: would {action.replace('_', ' ')}")
         if job_id:
-            hud_console.info(f"  job_id: {job_id}")
+            console.info(f"  job_id: {job_id}")
         if trace_id:
-            hud_console.info(f"  trace_id: {trace_id}")
+            console.info(f"  trace_id: {trace_id}")
         return {
             "dry_run": True,
             "action": action,
@@ -237,42 +236,42 @@ def cancel_job_command(
     platform = PlatformClient.from_settings()
     try:
         if all_jobs:
-            CLI.confirm_or_abort(
+            console.confirm_or_abort(
                 "This will cancel ALL your active jobs. Continue?", yes=yes, default=False
             )
-            hud_console.info("Cancelling all active jobs...")
+            console.info("Cancelling all active jobs...")
             result = platform.post("/rollouts/cancel_user_jobs", _AllCancelled, json={})
             jobs_cancelled = result["jobs_cancelled"]
             if jobs_cancelled == 0:
-                hud_console.info("No active jobs found.")
+                console.info("No active jobs found.")
             else:
-                hud_console.success(
+                console.success(
                     f"Cancelled {jobs_cancelled} job(s), "
                     f"{result['total_tasks_cancelled']} task(s) total."
                 )
                 for job in result["job_details"]:
-                    hud_console.info(f"  • {job['job_id']}: {job['cancelled']} tasks cancelled")
+                    console.info(f"  • {job['job_id']}: {job['cancelled']} tasks cancelled")
         elif trace_id:
-            CLI.confirm_or_abort(
+            console.confirm_or_abort(
                 f"Cancel trace {trace_id} in job {job_id}?", yes=yes, default=False
             )
-            hud_console.info(f"Cancelling trace {trace_id} in job {job_id}...")
+            console.info(f"Cancelling trace {trace_id} in job {job_id}...")
             result = platform.post(
                 "/rollouts/cancel", _TraceCancelled, json={"job_id": job_id, "trace_id": trace_id}
             )
             if result["status"] == "accepted":
-                hud_console.success("Task cancellation requested.")
+                console.success("Task cancellation requested.")
             else:
-                hud_console.warning("Task not found or already finished.")
+                console.warning("Task not found or already finished.")
         else:
-            CLI.confirm_or_abort(f"Cancel all tasks in job {job_id}?", yes=yes, default=False)
-            hud_console.info(f"Cancelling job {job_id}...")
+            console.confirm_or_abort(f"Cancel all tasks in job {job_id}?", yes=yes, default=False)
+            console.info(f"Cancelling job {job_id}...")
             result = platform.post("/rollouts/cancel_job", _JobCancelled, json={"job_id": job_id})
             cancelled = result["cancelled"]
             if cancelled == 0:
-                hud_console.warning(f"No active tasks found for job {job_id}")
+                console.warning(f"No active tasks found for job {job_id}")
             else:
-                hud_console.success(f"Cancellation requested for {cancelled} task(s).")
+                console.success(f"Cancellation requested for {cancelled} task(s).")
     except HudError as exc:
         raise map_exception(exc, input={"job_id": job_id, "trace_id": trace_id}) from exc
     return {"action": action, "job_id": job_id, "trace_id": trace_id, **result}

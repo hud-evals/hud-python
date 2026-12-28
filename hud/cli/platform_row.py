@@ -3,54 +3,49 @@ from __future__ import annotations
 import base64
 import logging
 from pathlib import PurePosixPath
-from typing import Annotated, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import AliasChoices, BaseModel, Field, JsonValue, ValidationError
 
-from hud.agents.types import SystemPrompt
 from hud.capabilities import Command, File, MCPCall
 from hud.environment.task import HudTask
-from hud.runtimes.compose import load_compose
 from hud.types.agent import AgentConfig
-from hud.types.capability import Action
 from hud.types.runtime import RuntimeConfig
 from hud.types.task import Solution
 from hud.utils.validation import validation_problems
 
-logger = logging.getLogger("hud.eval")
+if TYPE_CHECKING:
+    from hud.types.capability import Action
+
+logger = logging.getLogger("hud.cli.platform_row")
 
 _SOLUTION_ROOT = PurePosixPath("/solution")
 
 
 def stored_config(config: RuntimeConfig) -> dict[str, Any]:
-    """``config`` as the platform stores it, with its Compose file's contents and location."""
+    """``config`` as the platform stores it; its Compose root is the environment's own folder."""
     fields = config.model_dump(mode="json", exclude_unset=True)
-    if (project := config.compose) is None:
-        return fields
-    document, root, contents = project.document, project.root, project.contents
-    if contents is None:
-        document = document.resolve()
-        root = None if root is None else root.resolve()
-        contents = load_compose(document).model_dump(mode="json", exclude_none=True)
-    compose = {**fields["compose"], "document": contents}
-    compose.pop("contents", None)
-    if root is not None:
-        compose["root"] = {"compose_path": document.relative_to(root).as_posix()}
-    return {**fields, "compose": compose}
+    if config.compose is not None:
+        fields["compose"] = config.compose.model_dump(mode="json", exclude={"root"})
+    return fields
 
 
-def _config_from(stored: dict[str, Any]) -> RuntimeConfig:
-    if (compose := stored.get("compose")) is None:
-        return RuntimeConfig.model_validate(stored)
-    project = {**compose, "document": "compose.yaml", "contents": compose["document"]}
-    if (root := compose.get("root")) is not None:
-        project |= {"document": root["compose_path"], "root": "."}
-    return RuntimeConfig.model_validate({**stored, "compose": project})
+def _loaded_config(stored: dict[str, Any], slug: str) -> RuntimeConfig:
+    try:
+        match stored:
+            case {"compose": {"document": _, "root": {"compose_path": file}, **rest}}:
+                access = bool(rest.get("service_access"))
+                compose = {**rest, "file": file, "service_access": access}
+            case {"compose": {**compose}}:
+                pass
+            case _:
+                return RuntimeConfig.model_validate(stored)
+        return RuntimeConfig.model_validate({**stored, "compose": {"root": ".", **compose}})
+    except ValidationError as exc:
+        raise ValueError(f"runtime_config of task {slug!r}: {validation_problems(exc)}") from exc
 
 
-class _StoredFile(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class _StoredFile(BaseModel, extra="forbid"):
     path: str
     content: str
     encoding: Literal["utf-8", "base64"] = "utf-8"
@@ -85,16 +80,14 @@ class _StoredFile(BaseModel):
         )
 
 
-class _StoredCommand(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class _StoredCommand(BaseModel, extra="forbid"):
     kind: Literal["ssh"] = "ssh"
     capability: str | None = None
     files: list[_StoredFile] = []
     command: str | None = None
     env: dict[str, str] = {}
 
-    def action(self) -> Action:
+    def action(self) -> Command:
         return Command(
             capability=self.capability,
             files=[file.file() for file in self.files],
@@ -103,19 +96,17 @@ class _StoredCommand(BaseModel):
         )
 
 
-class _StoredCall(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class _StoredCall(BaseModel, extra="forbid"):
     kind: Literal["mcp"] = "mcp"
     capability: str | None = None
     tool: str
     arguments: dict[str, JsonValue] = {}
 
-    def action(self) -> Action:
+    def action(self) -> MCPCall:
         return MCPCall(capability=self.capability, name=self.tool, arguments=self.arguments)
 
 
-def _stored(action: Command | MCPCall) -> _StoredCommand | _StoredCall:
+def _stored_action(action: Action) -> _StoredCommand | _StoredCall:
     match action:
         case Command():
             return _StoredCommand(
@@ -128,29 +119,23 @@ def _stored(action: Command | MCPCall) -> _StoredCommand | _StoredCall:
             return _StoredCall(
                 capability=action.capability, tool=action.name, arguments=action.arguments
             )
+        case _:
+            raise ValueError(f"the platform stores Command and MCPCall actions, not {action!r}")
 
 
-class _StoredSolution(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class _StoredSolution(BaseModel, extra="forbid"):
     kind: Literal["solution"] = "solution"
     steps: list[_StoredCommand | _StoredCall] = []
     answer: str | None = None
     setup_args: dict[str, JsonValue] = {}
 
     @classmethod
-    def of(cls, solution: Solution, slug: str) -> _StoredSolution:
-        try:
-            runnable = Solution[
-                Annotated[Command | MCPCall, Field(discriminator="protocol")]
-            ].model_validate_json(solution.model_dump_json())
-        except ValidationError as exc:
-            raise ValueError(
-                f"the hosted oracle cannot run task {slug!r}'s solution: {validation_problems(exc)}"
-            ) from exc
-        return cls(steps=[_stored(action) for action in runnable.actions], answer=runnable.answer)
+    def of(cls, solution: Solution) -> _StoredSolution:
+        return cls(
+            steps=[_stored_action(action) for action in solution.actions], answer=solution.answer
+        )
 
-    def solution(self, slug: str) -> Solution:
+    def solution(self, slug: str) -> Solution[Command | MCPCall]:
         if self.setup_args:
             logger.warning(
                 "task %r: dropped its solution's setup_args %s; uploading the task again "
@@ -180,8 +165,6 @@ class PlatformRow(BaseModel):
         settings: dict[str, JsonValue] = {}
         if task.agent_config is not None:
             settings = task.agent_config.model_dump(mode="json", exclude_unset=True)
-        if prompt := settings.get("system_prompt"):
-            settings["system_prompt"] = SystemPrompt.model_validate(prompt).model_dump()
         if task.timeout is not None:
             settings["timeout_seconds"] = task.timeout
         return cls(
@@ -196,11 +179,7 @@ class PlatformRow(BaseModel):
             else stored_config(task.runtime_config),
             validation=None
             if task.solution is None
-            else [
-                _StoredSolution.of(task.solution, task.slug).model_dump(
-                    mode="json", exclude_none=True
-                )
-            ],
+            else [_StoredSolution.of(task.solution).model_dump(mode="json", exclude_none=True)],
             verifier=None if task.verifier is None else cls.of(task.verifier),
         )
 
@@ -230,7 +209,7 @@ class PlatformRow(BaseModel):
             metadata=self.columns or {},
             runtime_config=None
             if self.runtime_config is None
-            else _config_from(self.runtime_config),
+            else _loaded_config(self.runtime_config, self.slug),
             solution=_StoredSolution.model_validate(solutions[0]).solution(self.slug)
             if solutions
             else None,

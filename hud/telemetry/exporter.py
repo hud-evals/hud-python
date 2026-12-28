@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, final
 
 import httpx2
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings
 
-from hud.settings import HudSettings
 from hud.telemetry.span import (
     PAYLOAD_ATTRIBUTE,
     SCHEMA_ATTRIBUTE,
@@ -48,7 +48,7 @@ class _Upload(NamedTuple):
 
 
 @final
-class _TelemetrySettings(HudSettings):
+class _TelemetrySettings(BaseSettings):
     telemetry_enabled: bool = Field(
         default=True,
         description="Upload runs and their traces to the HUD platform",
@@ -57,7 +57,7 @@ class _TelemetrySettings(HudSettings):
     trace_dir: Path | None = Field(
         default_factory=lambda: Path.home() / ".hud" / "traces",
         description="Directory for local trace files; empty writes none.",
-        validation_alias=AliasChoices("HUD_TRACE_DIR", "HUD_TELEMETRY_LOCAL_DIR"),
+        validation_alias="HUD_TRACE_DIR",
     )
 
     @field_validator("trace_dir", mode="before")

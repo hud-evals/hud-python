@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Annotated, Any, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
-from hud.types.task import Task
+from hud.capabilities import Command, MCPCall
+from hud.types.task import Solution, Task
 
 from .client import HudClient, connect
 
@@ -31,6 +32,7 @@ class HudTask(Task, frozen=True):
     id: str = Field(min_length=1)
     args: dict[str, Any] = Field(default_factory=dict)
     slug: str = Field(default="", min_length=1)
+    solution: Solution[Annotated[Command | MCPCall, Field(discriminator="protocol")]] | None = None
     verifier: HudTask | None = None
     environment: Environment | None = Field(default=None, exclude=True, repr=False)
 

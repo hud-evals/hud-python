@@ -32,10 +32,13 @@ NO_SCRIPTED_CLI = (
     "temporary: this lane has no stand-in agent CLI inside a generated template's workspace; "
     "the live and hosted lanes run the rollout until agent-ready templates ship one"
 )
-EVAL = ("eval", ROWS, "claude", "-y", "--json")
+EVAL = (ROWS, "claude", "--json")
 LIVE_MODEL = "claude-haiku-5-5"
 HOSTED_MODEL = "claude-sonnet-5-5"
-REAL_MODEL = ("--gateway",)
+
+
+def real_model(name: str) -> tuple[str, ...]:
+    return ("-c", "gateway=true", "--model", name)
 
 
 ROWS_BY_TEMPLATE = [
@@ -60,7 +63,7 @@ def init_and_check(
     hud: Hud, template: str, directory: Path, *, environment: Path | None, uv: Uv, wheel: Path
 ) -> Project:
     project = generate(hud, template, directory, wheel=wheel, uv=uv, environment=environment)
-    listed = project.hud("eval", ".", "--all", "--dry-run", "--json")
+    listed = project.hud("eval", "tasks.py", "--runtime", "hosted", "--all", "--dry-run", "--json")
     assert listed.exit_code == 0, listed
     assert listed.json["tasks"], "the template lists no tasks"
     if (project.root / "tests").is_dir():
@@ -74,7 +77,7 @@ async def evaluate(
     project.write_rows(data_file)
     async with fake_screen() as screen:
         hud_env.set(VNC_PORT=str(screen.port))
-        return evaluated(await asyncio.to_thread(project.hud, *EVAL, *model_args, timeout=900))
+        return evaluated(await asyncio.to_thread(project.hud_run, *EVAL, *model_args, timeout=900))
 
 
 @pytest.mark.timeout(1800)
@@ -117,9 +120,7 @@ async def test_a_template_runs_against_a_real_model_through_the_gateway(
     if template not in AGENT_READY:
         pytest.skip(NO_AGENT)
 
-    run = await evaluate(
-        project, *REAL_MODEL, "--model", LIVE_MODEL, data_file=data_file, hud_env=live
-    )
+    run = await evaluate(project, *real_model(LIVE_MODEL), data_file=data_file, hud_env=live)
 
     assert_lifecycle(steps(run["trace_id"]), data_file)
 
@@ -144,7 +145,7 @@ def test_a_deployed_template_runs_on_hud_and_its_trace_reads_back(
     live.set(HUD_TELEMETRY_ENABLED="1", HUD_TRACE_DIR=str(traces))
 
     run = evaluated(
-        project.hud(*EVAL, *REAL_MODEL, "--model", HOSTED_MODEL, "--runtime", "hud", timeout=900)
+        project.hud_run(*EVAL, *real_model(HOSTED_MODEL), "--runtime", "hud", timeout=900)
     )
 
     assert_lifecycle(steps(run["trace_id"], traces), data_file)

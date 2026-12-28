@@ -14,24 +14,21 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from hud.types.runtime import (
-    SESSION_STATE_ROOT,
     Runtime,
     RuntimeConfig,
     RuntimeLimits,
     RuntimeResources,
 )
-from hud.utils.docker import docker as _docker
 from hud.utils.process import create_process_group_exec, finish_output, stream_output
 
 from .compose import (
     SECCOMP_PROFILE,
     DockerBindMount,
     load_compose,
-    local_compose,
     stage,
 )
 from .resources import require_support
-from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
+from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT, SESSION_STATE_ROOT
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
@@ -48,6 +45,30 @@ _DOCKER_SECURITY_ARGS = (
     "--security-opt",
     "apparmor=unconfined",
 )
+
+
+async def _docker(
+    *args: str, check: bool = True, timeout_s: float | None = None
+) -> tuple[str, str]:
+    group = await create_process_group_exec(
+        "docker",
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    process = group.process
+    try:
+        out, err = await asyncio.wait_for(process.communicate(), timeout=timeout_s)
+    except TimeoutError:
+        await group.terminate()
+        raise RuntimeError(f"docker {' '.join(args)} timed out after {timeout_s:.0f}s") from None
+    except asyncio.CancelledError:
+        await group.terminate()
+        raise
+    if check and process.returncode != 0:
+        detail = err.decode("utf-8", "replace").strip() or out.decode("utf-8", "replace").strip()
+        raise RuntimeError(f"docker {' '.join(args)} failed ({process.returncode}): {detail}")
+    return out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
 async def _require_free_disk(exec_in_main: Sequence[str], storage_mb: int) -> None:
@@ -186,9 +207,9 @@ class DockerRuntime:
         )
         compose_project = config.compose
         if compose_project is not None:
-            compose = local_compose(compose_project)
             if self.run_args:
                 raise ValueError("DockerRuntime run_args apply only to image environments")
+            compose = compose_project.root / compose_project.file
             compose_config = load_compose(compose)
             port_service = compose_config.network_owner("main")
             if resources.gpu is not None and resources.gpu.type is not None:

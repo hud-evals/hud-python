@@ -61,7 +61,7 @@ class LocalRuntime:
 
 
 class SubprocessRuntime:
-    """Serve the environment ``env`` from ``source`` in a child process."""
+    """Serve an environment of the file ``source`` in a child process."""
 
     def __init__(
         self,
@@ -78,17 +78,18 @@ class SubprocessRuntime:
     async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
         if task.runtime_config is not None:
             raise ValueError("SubprocessRuntime does not support task runtime_config")
-        if not self.source.exists():
-            raise FileNotFoundError(f"SubprocessRuntime: source not found: {self.source}")
-        cmd = [sys.executable, "-m", "hud.environment", str(self.source)]
-        if self.env is not None:
-            cmd += ["--env", self.env]
+        if not self.source.is_file():
+            raise FileNotFoundError(f"SubprocessRuntime: no file at {self.source}")
+        target = f"{self.source.name}:{self.env}" if self.env else self.source.name
         proc = await create_process_group_exec(
-            *cmd,
+            sys.executable,
+            "-m",
+            "hud.environment",
+            target,
             term_timeout=10.0,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            cwd=self.source if self.source.is_dir() else self.source.parent,
+            cwd=self.source.parent,
         )
         output = cast("asyncio.StreamReader", proc.stdout)
         error = cast("asyncio.StreamReader", proc.stderr)

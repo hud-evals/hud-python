@@ -1,35 +1,33 @@
 from __future__ import annotations
 
 import logging
+import sys
+from pathlib import Path
 from typing import Annotated
 
 import typer
-from rich.markup import escape
+from rich.text import Text
 
-from hud.cli import parse_key_value
-from hud.environment import load_environment
+from hud.cli import console
+from hud.command import key_values
+from hud.environment.env import load_environment
 from hud.environment.server import serve
 from hud.runtimes.serve import CONTROL_PORT
-from hud.utils.hud_console import HUDConsole
 from hud.utils.process import run_until_terminated
-
-hud_console = HUDConsole()
-
 
 SERVE_HELP = """Serve an Environment's control channel locally over TCP.
 
 [not dim]Examples:
-    hud serve                # auto-detect env.py
-    hud serve env:env        # explicit module:attribute
+    hud serve                # the environment in env.py
+    hud serve env.py:judge   # one of several in a file
     hud serve env.py -p 9000 # serve on a specific port
     hud serve pkg.mod:make_env --arg name=demo  # call a factory[/not dim]"""
 
 
 def serve_command(
-    module: str | None = typer.Argument(
-        None,
-        help="An env source ('env:env', 'env', 'env.py') or a factory "
-        "('pkg.mod:make_env' with --arg).",
+    target: str = typer.Argument(
+        "env.py",
+        help="The environment: file.py, file.py:name, or module:attribute (may be a factory).",
     ),
     port: int = typer.Option(
         CONTROL_PORT, "--port", "-p", help="Port to serve the environment control channel on."
@@ -38,7 +36,7 @@ def serve_command(
         "127.0.0.1", "--host", help="Interface to bind (use 0.0.0.0 inside containers)."
     ),
     arg: list[str] | None = typer.Option(
-        None, "--arg", help="key=value passed to a factory target (repeatable)."
+        None, "--arg", help="An argument of the factory, as key=value (repeatable)."
     ),
     *,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show detailed logs.")] = False,
@@ -46,24 +44,18 @@ def serve_command(
     if verbose:
         logging.basicConfig(level=logging.INFO)
 
-    factory_args: dict[str, str] = {}
-    for pair in arg or []:
-        parsed = parse_key_value(pair)
-        if parsed is None:
-            raise ValueError(f"--arg expects key=value, got {pair!r}")
-        factory_args[parsed[0]] = parsed[1]
-    target, _, name = (module or "env").partition(":")
-    env = load_environment(target, name=name or None, args=factory_args or None)
+    sys.path.insert(0, str(Path.cwd()))
+    env = load_environment(target, dict(key_values(arg or [], label="--arg")))
 
-    hud_console.section_title("Environment")
-    hud_console.print(f"{hud_console.sym.ITEM} {escape(env.name)}", highlight=False)
-    hud_console.print(f"{hud_console.sym.ITEM} serving on tcp://{host}:{port}", highlight=False)
-    hud_console.print(
-        f"{hud_console.sym.ITEM} {len(env.tasks)} task(s), {len(env.capabilities)} capability(ies)",
-        highlight=False,
-    )
-    hud_console.hint("Press Ctrl+C to stop.")
+    console.section_title("Environment")
+    for line in (
+        env.name,
+        f"serving on tcp://{host}:{port}",
+        f"{len(env.tasks)} task(s), {len(env.capabilities)} capability(ies)",
+    ):
+        console.stderr.print(Text.assemble(("•", console.GOLD), f" {line}"))
+    console.hint("Press Ctrl+C to stop.")
     try:
         run_until_terminated(serve(env, host, port))
     except KeyboardInterrupt:
-        hud_console.info("Stopped.")
+        console.info("Stopped.")

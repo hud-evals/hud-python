@@ -13,13 +13,12 @@ from uuid import UUID
 
 import typer
 from dotenv import set_key
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings
 from typer._click.exceptions import UsageError
 from typer.core import TyperCommand, TyperGroup
 
-from hud.settings import HudSettings
 from hud.utils.exceptions import HudAuthenticationError, HudRequestError, HudTimeoutError
-from hud.utils.hud_console import HUDConsole
 
 if TYPE_CHECKING:
     from hud.utils.platform import PlatformClient
@@ -38,9 +37,7 @@ class Identity(BaseModel):
     role: str
 
 
-class AuthScope(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class AuthScope(BaseModel, extra="forbid", frozen=True):
     origin: str
     user_id: UUID
     team_id: UUID
@@ -63,8 +60,6 @@ class AuthScope(BaseModel):
 class DirectoryLink(BaseModel):
     """``.hud/config.json``: platform ids plus the credentials that wrote them."""
 
-    model_config = ConfigDict(extra="ignore")
-
     version: Literal[1] = 1
     scope: AuthScope | None = None
     registry_id: UUID | None = None
@@ -82,32 +77,9 @@ class DirectoryState:
         return Path(self.directory) / CONFIG_PATH
 
     def load(self) -> DirectoryLink:
-        stored = self._read()
-        return stored if stored is not None else DirectoryLink()
-
-    def update(self, changes: DirectoryLink) -> bool:
-        current = self.load()
-        updated = DirectoryLink.model_validate(
-            {**current.model_dump(), **changes.model_dump(exclude_unset=True), "scope": self.scope}
-        )
-        if updated == current:
-            return False
-        path = self.path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".config-")
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(updated.model_dump_json(indent=2) + "\n")
-                stream.flush()
-            Path(temporary).replace(path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
-        return True
-
-    def _read(self) -> DirectoryLink | None:
         path = self.path
         if not path.exists():
-            return None
+            return DirectoryLink()
         try:
             stored = DirectoryLink.model_validate_json(path.read_text(encoding="utf-8"))
         except ValueError as exc:
@@ -121,7 +93,7 @@ class DirectoryState:
                 "failure",
                 f"{path} is in the hud 0.6.17 format (camelCase ids, no scope), which hud no "
                 "longer reads.",
-                suggestion="Delete the file, then link this directory again with hud sync env, "
+                suggestion="Delete the file, then link this directory again with hud deploy, "
                 "hud sync tasks or hud project use.",
             )
         if stored.scope != self.scope:
@@ -141,9 +113,28 @@ class DirectoryState:
             )
         return stored
 
+    def update(self, changes: DirectoryLink) -> bool:
+        current = self.load()
+        updated = current.model_copy(
+            update={**changes.model_dump(exclude_unset=True), "scope": self.scope}
+        )
+        if updated == current:
+            return False
+        path = self.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".config-")
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(updated.model_dump_json(indent=2) + "\n")
+                stream.flush()
+            Path(temporary).replace(path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return True
+
 
 @final
-class CLISettings(HudSettings):
+class CLISettings(BaseSettings):
     default_project: str | None = Field(
         default=None,
         description="Default HUD Project name or ID for directories without a saved Project",
@@ -153,11 +144,6 @@ class CLISettings(HudSettings):
         default=True,
         description="Send anonymous HUD CLI usage analytics",
         validation_alias="HUD_CLI_ANALYTICS_ENABLED",
-    )
-    skip_version_check: bool = Field(
-        default=False,
-        description="Skip the check for a newer hud release",
-        validation_alias="HUD_SKIP_VERSION_CHECK",
     )
     ci: str | None = Field(
         default=None, description="Set by CI systems; any value means CI", validation_alias="CI"
@@ -170,14 +156,6 @@ class CLISettings(HudSettings):
         description="Token for fetching examples from GitHub",
         validation_alias="GITHUB_TOKEN",
     )
-
-
-def parse_key_value(item: str) -> tuple[str, str] | None:
-    key, sep, value = item.partition("=")
-    key = key.strip()
-    if not sep or not key:
-        return None
-    return key, value.strip()
 
 
 def set_env_values(values: dict[str, str]) -> Path:
@@ -333,34 +311,10 @@ class CLICommand(TyperCommand):
 class CLIGroup(TyperGroup):
     context_class = CLIContext
 
-    help_order = (
-        "init",
-        "serve",
-        "deploy",
-        "eval",
-        "project",
-        "sync",
-        "harbor",
-        "qa",
-        "jobs",
-        "trace",
-        "models",
-        "set",
-        "whoami",
-        "version",
-    )
-
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         if self.name != "hud":
             self.params.append(_json_option())
-
-    def list_commands(self, ctx: Any) -> list[str]:
-        names = super().list_commands(ctx)
-        if ctx is not None and ctx.parent is not None:
-            return names
-        rank = {name: index for index, name in enumerate(self.help_order)}
-        return sorted(names, key=lambda name: (rank.get(name, len(rank)), name))
 
     def get_help_option_names(self, ctx: Any) -> list[str]:
         if ctx.parent is None:
@@ -423,48 +377,3 @@ class CLI(typer.Typer):
     def command(self, *args: Any, **kwargs: Any) -> Any:
         kwargs["cls"] = kwargs.get("cls") or CLICommand
         return super().command(*args, **kwargs)
-
-    @staticmethod
-    def json_object(value: str, *, option: str) -> dict[str, Any]:
-        key = option.lstrip("-")
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError as exc:
-            raise CliError(
-                error="usage",
-                message=f"{option} must be valid JSON: {exc}",
-                input={key: value},
-                suggestion=f'Pass a JSON object, e.g. {option} \'{{"key": "value"}}\'.',
-            ) from exc
-        if isinstance(parsed, dict):
-            return parsed
-        raise CliError(error="usage", message=f"{option} must be a JSON object", input={key: value})
-
-    @staticmethod
-    def read_text(path: str) -> str:
-        if path == "-":
-            return sys.stdin.read()
-        try:
-            return Path(path).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            raise CliError(
-                error="not_found",
-                message=f"File not found: {path}",
-                input={"path": path},
-                suggestion="Check the path, or pass - to read from stdin.",
-            ) from None
-
-    @staticmethod
-    def confirm_or_abort(message: str, *, yes: bool = False, default: bool = False) -> None:
-        if yes:
-            return
-        if not sys.stdin.isatty():
-            raise CliError(
-                error="usage",
-                message="Confirmation required in a non-interactive terminal.",
-                suggestion="Re-run with --yes to continue.",
-            )
-        hud_console = HUDConsole()
-        if not hud_console.confirm(message, default=default):
-            hud_console.info("Cancelled.")
-            raise typer.Exit(ExitCode.SUCCESS)

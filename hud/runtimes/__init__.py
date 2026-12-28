@@ -1,6 +1,5 @@
 from .compose import DockerBindMount
 from .docker import DockerEndpoint, DockerRuntime
-from .hosted import HostedRuntime
 from .hud import HUDRuntime
 from .local import LocalRuntime, SubprocessRuntime
 from .modal import ModalEndpoint, ModalRuntime
@@ -12,7 +11,6 @@ __all__ = [
     "DockerEndpoint",
     "DockerRuntime",
     "HUDRuntime",
-    "HostedRuntime",
     "LocalRuntime",
     "ModalEndpoint",
     "ModalRuntime",

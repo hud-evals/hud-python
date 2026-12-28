@@ -13,12 +13,12 @@ from typing import ClassVar, Literal, cast, final
 import asyncssh
 from pydantic import Field, field_validator
 from pydantic_core import PydanticUseDefault
+from pydantic_settings import BaseSettings
 from typing_extensions import TypeVar
 
 from hud.agents.types import CLIConfig
 from hud.capabilities import MCP, RFB, SSH, Connection, SSHClient
 from hud.capabilities.ssh import powershell, powershell_quote
-from hud.settings import HudSettings
 from hud.telemetry.context import get_trace_headers
 from hud.types.agent import Agent, Run
 from hud.utils.platform import PlatformClient
@@ -32,7 +32,7 @@ MCP_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 @final
-class _ProviderSettings(HudSettings):
+class _ProviderSettings(BaseSettings):
     anthropic_api_key: str | None = Field(
         default=None,
         description="API key for Anthropic models",

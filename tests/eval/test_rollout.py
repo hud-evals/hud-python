@@ -155,12 +155,12 @@ async def test_an_agent_with_a_parameter_no_run_can_supply_is_refused_before_any
 @pytest.mark.parametrize(
     ("prompt", "robots", "refusal"),
     [
-        pytest.param("go", 0, "needs exactly one openpi capability for 'robot'", id="no-robot"),
-        pytest.param("go", 2, "needs exactly one openpi capability for 'robot'", id="two-robots"),
+        pytest.param("go", 0, "'robot': expected exactly one openpi capability", id="no-robot"),
+        pytest.param("go", 2, "'robot': expected exactly one openpi capability", id="two-robots"),
         pytest.param(
             [{"role": "user", "content": {"type": "image", "data": "aW1n", "mime_type": "x"}}],
             1,
-            "takes a prompt of one user text turn; this task's is not",
+            "'prompt': the prompt is not one text message from the user",
             id="an-image-prompt",
         ),
     ],
@@ -187,7 +187,7 @@ async def test_a_task_that_cannot_supply_what_the_agent_declares_never_runs_it(
 
     assert (trace.status, ran) == ("error", [])
     assert trace.error is not None
-    assert f"Robot {refusal}" in trace.error
+    assert f"Robot cannot take {refusal}" in trace.error
 
 
 @pytest.mark.parametrize(
@@ -401,7 +401,7 @@ async def test_a_saved_rows_settings_go_over_the_agents_for_that_row_only(tmp_pa
         HudTask(env="checked", id="check", slug="plain"),
         HudTask(env="checked", id="check", slug="warm", agent_config=warm),
     ]
-    saved = Taskset.from_file(Taskset("rows", rows).to_file(tmp_path / "rows.json"))
+    saved = Taskset.from_file(Taskset("rows", rows).to_file(tmp_path / "rows.json"), HudTask)
     agent = Policy(PolicyConfig(checkpoint="step-1", temperature=0.5))
 
     await saved.run(agent, runtime=LocalRuntime(checked()))
@@ -434,10 +434,10 @@ async def test_a_rows_system_prompt_adds_to_the_agents_unless_it_replaces(
     source = tmp_path / "rows.json"
     row = {"env": "checked", "id": "check", "agent_config": {"system_prompt": row_prompt}}
     source.write_text(json.dumps([row]))
-    saved = Taskset.from_file(Taskset.from_file(source).to_file(tmp_path / "saved.json"))
+    saved = Taskset.from_file(source, HudTask).to_file(tmp_path / "saved.json")
     agent = Records(LLMConfig(system_prompt=SystemPrompt(text="Cite files.", replace=True)))
 
-    await saved.run(agent, runtime=LocalRuntime(checked()))
+    await Taskset.from_file(saved, HudTask).run(agent, runtime=LocalRuntime(checked()))
 
     assert seen == [used]
 
@@ -699,14 +699,13 @@ async def test_a_limit_the_placed_runtime_applied_that_does_not_fit_errors_the_r
     placed = Runtime("tcp://127.0.0.1:1", config=applied)
 
     trace = await rollout(
-        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=placed, rollout_timeout=60
+        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=placed, agent_timeout=600
     )
 
     assert trace.status == "error"
     assert trace.error is not None
-    assert "runtime_config.limits.run_timeout_s (600s) must be less than rollout_timeout" in (
-        trace.error
-    )
+    assert "agent timeout (600s)" in trace.error
+    assert "limits.run_timeout_s (600s)" in trace.error
 
 
 async def test_a_rollout_timeout_in_teardown_keeps_the_grade_and_lets_teardown_finish() -> None:

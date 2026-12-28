@@ -15,10 +15,10 @@ from dotenv import dotenv_values
 from pydantic import BaseModel, Field, field_validator
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from hud.types.runtime import SESSION_STATE_ROOT
+from .serve import SESSION_STATE_ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping, Sequence
+    from collections.abc import Generator, Mapping, Sequence
 
     from hud.types.runtime import ComposeProject, RuntimeConfig
 
@@ -250,26 +250,6 @@ def load_compose(path: Path, *, variables: Mapping[str, str] | None = None) -> C
     return config
 
 
-def local_compose(project: ComposeProject) -> Path:
-    """The Compose file on this machine; a downloaded project has only its contents."""
-    if project.contents is not None:
-        raise ValueError(
-            f"Compose project {project.document} was downloaded without the files it needs; "
-            "run it with HostedRuntime or HUDRuntime, or load the task from its source"
-        )
-    return project.document.resolve()
-
-
-def with_paths(config: RuntimeConfig, convert: Callable[[Path], Path]) -> RuntimeConfig:
-    """``config`` with ``convert`` applied to its Compose project's paths."""
-    if (project := config.compose) is None:
-        return config
-    paths = {"document": convert(project.document)}
-    if project.root is not None:
-        paths["root"] = convert(project.root)
-    return config.model_copy(update={"compose": project.model_copy(update=paths)})
-
-
 @dataclass(frozen=True, slots=True)
 class DockerBindMount:
     source: Path
@@ -313,8 +293,7 @@ def stage(
 ) -> Generator[Path]:
     """The files that launch ``config``'s project; ``archive`` adds it as ``project.tar.gz``."""
     project = cast("ComposeProject", config.compose)
-    compose = local_compose(project)
-    document = load_compose(compose)
+    document = load_compose(project.root / project.file)
     port_service = document.network_owner("main")
     mounts: list[dict[str, Any]] = [
         {"type": "volume", "source": "hud-runtime-sessions", "target": str(SESSION_STATE_ROOT)}
@@ -392,14 +371,12 @@ def stage(
             encoding="utf-8",
         )
         if archive:
-            project_root = compose.parent if project.root is None else project.root.resolve()
-            compose_path = compose.relative_to(project_root).as_posix()
 
             def omit_authored_compose(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
-                return None if info.name == compose_path else info
+                return None if info.name == project.file else info
 
             with tarfile.open(root / "project.tar.gz", "w:gz") as tar:
-                for entry in project_root.iterdir():
+                for entry in project.root.iterdir():
                     tar.add(entry, arcname=entry.name, filter=omit_authored_compose)
-                tar.add(normalized, arcname=compose_path)
+                tar.add(normalized, arcname=project.file)
         yield root

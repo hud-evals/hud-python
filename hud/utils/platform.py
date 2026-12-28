@@ -5,9 +5,9 @@ from typing import Any, final, overload
 from urllib.parse import urlencode
 
 from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings
 
-from hud.settings import HudSettings
-from hud.utils.exceptions import HudAuthenticationError
+from hud.utils.exceptions import HudAuthenticationError, HudRequestError
 from hud.utils.requests import make_request, make_request_sync
 
 
@@ -17,7 +17,7 @@ class Page[T](BaseModel):
 
 
 @final
-class _PlatformSettings(HudSettings):
+class _PlatformSettings(BaseSettings):
     api_key: str | None = Field(
         default=None,
         description="API key for authentication with the HUD API",
@@ -100,6 +100,17 @@ class PlatformClient:
             "GET", self.url(path, params), api_key=self.require_key(), reply=reply
         )
 
+    def get_all[T](self, path: str, reply: type[Page[T]], *, limit: int) -> list[T]:
+        """Every item of a paged route."""
+        items: list[T] = []
+        while True:
+            page = self.get(path, reply, params={"limit": limit, "offset": len(items)})
+            items.extend(page.items)
+            if len(items) >= page.total:
+                return items
+            if not page.items:
+                raise HudRequestError(f"{path} returned an empty page before the reported total")
+
     @overload
     def post[T](self, path: str, reply: type[T], *, json: Any | None = None) -> T: ...
     @overload
@@ -126,6 +137,17 @@ class PlatformClient:
         return await make_request(
             "GET", self.url(path, params), api_key=self.require_key(), reply=reply
         )
+
+    async def aget_all[T](self, path: str, reply: type[Page[T]], *, limit: int) -> list[T]:
+        """The async form of ``get_all``."""
+        items: list[T] = []
+        while True:
+            page = await self.aget(path, reply, params={"limit": limit, "offset": len(items)})
+            items.extend(page.items)
+            if len(items) >= page.total:
+                return items
+            if not page.items:
+                raise HudRequestError(f"{path} returned an empty page before the reported total")
 
     @overload
     async def apost[T](self, path: str, reply: type[T], *, json: Any | None = None) -> T: ...

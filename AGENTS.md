@@ -145,7 +145,8 @@ to `.github` lands on both, except where it depends on code only one of them has
   its sessions, in process or over the control channel) → `hud/eval/`
   (engine: rollout, jobs) placing work through `hud/runtimes/` (providers and
   transport) → `hud/agents/` (harnesses), connected by `hud/capabilities/`.
-- `hud/cli/` is the Typer surface over the same modules.
+- `hud/run.py` is `python -m hud.run`, which runs tasks locally. `hud/cli/` is the `hud` command,
+  the Typer surface over the platform.
 - `hud/integrations/` holds adapters for external task formats.
 - `tests/` mirrors the SDK's subsystems; `tests/fixtures` holds fixture
   environments and fakes for what CI cannot reach.

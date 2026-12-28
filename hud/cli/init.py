@@ -11,8 +11,7 @@ import httpx2
 import typer
 from packaging.version import Version
 
-from hud.cli import CliError, CLISettings
-from hud.utils.hud_console import HUDConsole
+from hud.cli import CliError, CLISettings, console
 from hud.utils.naming import normalize_environment_name
 from hud.version import __version__
 
@@ -58,14 +57,11 @@ def init_command(
         "a NAME use coding.",
     ),
 ) -> Any:
-    hud_console = HUDConsole()
-
     if preset is None:
         if not dry_run and sys.stdin.isatty() and sys.stdout.isatty():
-            preset = hud_console.select(
+            preset = console.select(
                 "Choose an example environment",
-                [{"name": label, "value": example} for example, label in EXAMPLES.items()],
-                default=0,
+                {label: example for example, label in EXAMPLES.items()},
                 spaced=True,
             )
         elif name is not None:
@@ -88,11 +84,11 @@ def init_command(
             error="conflict", message=f"{target} already exists and is not empty (use --force)"
         )
     if dry_run:
-        hud_console.info(f"--dry-run: would create {target}")
+        console.info(f"--dry-run: would create {target}")
         return {"dry_run": True, "action": "init", "path": str(target), "preset": preset}
 
-    hud_console.header(f"HUD Init: {target.name}")
-    hud_console.info(f"Preparing the {preset} example from the HUD SDK …")
+    console.header(f"HUD Init: {target.name}")
+    console.info(f"Preparing the {preset} example from the HUD SDK …")
     created = not target.exists()
     try:
         if target.is_symlink():
@@ -162,19 +158,22 @@ def init_command(
             error="failure",
             message=f"Failed to prepare example environment {preset!r}: {exc}",
         ) from exc
-    hud_console.status_item(f"environments/{preset}", "✓")
+    console.success(f"environments/{preset}")
 
-    hud_console.section_title("Next Steps")
-    hud_console.info("")
-    hud_console.command_example(f"cd {target}", "1. Enter the package")
-    hud_console.info("")
-    hud_console.info("2. Read the README for this environment's setup + tasks.")
-    hud_console.info("")
-    hud_console.command_example("hud eval tasks.py claude", "3. Run an agent over the tasks")
-    hud_console.info("")
-    hud_console.info("4. Deploy for scale")
-    hud_console.info("   hud deploy, then run many evals in parallel.")
-    hud_console.info("")
-    hud_console.info("Tip: Install the HUD skill so your coding agent can help you build:")
-    hud_console.command_example("npx skills add docs.hud.ai", "Install HUD skill")
+    console.section_title("Next Steps")
+    console.info("")
+    console.command_example(f"cd {target}", "1. Enter the package")
+    console.info("")
+    console.info("2. Read the README for this environment's setup + tasks.")
+    console.info("")
+    console.command_example(
+        "uv run python -m hud.run tasks.py claude",
+        "3. Export HUD_API_KEY and run an agent over the tasks on this machine",
+    )
+    console.info("")
+    console.info("4. Deploy for scale")
+    console.info("   hud deploy, then run many evals in parallel.")
+    console.info("")
+    console.info("Tip: Install the HUD skill so your coding agent can help you build:")
+    console.command_example("npx skills add docs.hud.ai", "Install HUD skill")
     return {"path": str(target), "preset": preset, "created": True}

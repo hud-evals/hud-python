@@ -7,12 +7,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import HudTask
 from hud.integrations import harbor
 from tests.integrations.harbor.cases import assemble_case, read_expected
 
 if TYPE_CHECKING:
-    from hud import Task
+    from hud import HudTask
     from hud.types import RuntimeConfig
     from tests.conftest import HudEnv
 
@@ -43,13 +42,11 @@ def file_tree(root: Path) -> dict[str, bytes | str]:
     }
 
 
-def observed(row: Task) -> dict[str, Any]:
-    assert isinstance(row, HudTask)
+def observed(row: HudTask) -> dict[str, Any]:
     config = row.runtime_config
     assert config is not None and config.compose is not None
-    root, document = config.compose.root, config.compose.document
-    assert isinstance(root, Path) and isinstance(document, Path)
-    services = json.loads(document.read_text("utf-8"))["services"]
+    root = config.compose.root
+    services = json.loads((root / config.compose.file).read_text("utf-8"))["services"]
     verifier = row.verifier
     return {
         "placement": placement(config),
@@ -137,7 +134,6 @@ def test_adapting_a_dataset_writes_the_projects_and_findings_its_case_expects(
     for slug, row in rows.items():
         assert row.runtime_config is not None and row.runtime_config.compose is not None
         root = row.runtime_config.compose.root
-        assert isinstance(root, Path)
         assert file_tree(root / "compose-project" / "environment") == file_tree(
             dataset / slug / "environment"
         )
@@ -151,7 +147,6 @@ def test_adapting_a_dataset_writes_the_projects_and_findings_its_case_expects(
     if "projects" in spec:
         groups: dict[str, list[str]] = {}
         for slug, row in sorted(rows.items()):
-            assert isinstance(row, HudTask)
             groups.setdefault(row.env, []).append(slug)
         assert sorted(groups.values()) == sorted(spec["projects"])
     for slug, fields in spec.get("task", {}).items():
@@ -179,8 +174,8 @@ def test_a_host_variable_does_not_override_what_a_compose_files_dotenv_sets(
 def main_image(dataset: Path, requirement: str) -> str:
     (row,) = harbor.adapt(dataset, hud_requirement=requirement).taskset
     assert row.runtime_config is not None and row.runtime_config.compose is not None
-    assert isinstance(row.runtime_config.compose.document, Path)
-    compose = json.loads(row.runtime_config.compose.document.read_text("utf-8"))
+    project = row.runtime_config.compose
+    compose = json.loads((project.root / project.file).read_text("utf-8"))
     return compose["services"]["main"]["image"]
 
 

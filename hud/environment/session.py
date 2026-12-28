@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING, Any, final
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from hud.runtimes.serve import SESSION_STATE_ROOT
 from hud.types.grade import Grade
-from hud.types.runtime import SESSION_STATE_ROOT
 from hud.types.task import Setup
 from hud.types.trace import Observation
 from hud.utils.validation import validation_problems

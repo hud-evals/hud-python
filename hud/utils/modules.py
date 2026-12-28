@@ -2,18 +2,12 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
-import logging
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from types import ModuleType
-
-LOGGER = logging.getLogger(__name__)
-
-_SKIP_STEMS = {"conftest", "setup", "__init__", "__main__"}
 
 _source_roots: set[Path] = set()
 
@@ -62,12 +56,15 @@ def _check_siblings(file: Path, import_root: Path) -> None:
 
 
 def load_module(path: str | Path) -> ModuleType:
-    """Import a Python file as a throwaway module and return it."""
+    """Import a ``.py`` file."""
     file = Path(path).resolve()
     if not file.is_file():
-        raise FileNotFoundError(f"module not found: {path}")
+        raise FileNotFoundError(f"no file at {path}")
 
     mod_name, import_root = _module_name(file)
+    imported = sys.modules.get(mod_name)
+    if imported is not None and getattr(imported, "__file__", None) == str(file):
+        return imported
     _check_siblings(file, import_root)
     _source_roots.add(import_root)
     spec = importlib.util.spec_from_file_location(mod_name, file)
@@ -94,29 +91,8 @@ def load_module(path: str | Path) -> ModuleType:
                 sys.modules.pop(mod_name, None)
             else:
                 sys.modules[mod_name] = previous
+    except ValueError as exc:
+        raise ValueError(f"{file}: {exc}") from exc
     finally:
         with contextlib.suppress(ValueError):
             sys.path.remove(parent)
-
-
-def iter_modules(path: str | Path) -> Iterator[ModuleType]:
-    """Import a ``.py`` file, or every ``.py`` in a directory, yielding modules."""
-    target = Path(path).resolve()
-    if target.is_file():
-        yield load_module(target)
-        return
-    if not target.is_dir():
-        raise FileNotFoundError(f"module not found: {path}")
-    for file in sorted(target.glob("*.py")):
-        if file.stem in _SKIP_STEMS:
-            continue
-        name, _ = _module_name(file)
-        module = sys.modules.get(name)
-        if module is None or getattr(module, "__file__", None) != str(file):
-            try:
-                module = load_module(file)
-            except ImportError:
-                LOGGER.debug("skipping %s (failed to import)", file.name)
-                continue
-            sys.modules[name] = module
-        yield module

@@ -11,7 +11,7 @@ from fastmcp import FastMCP
 from pydantic import ValidationError
 
 from hud import Agent, Environment
-from hud.agents import AgentType, ClaudeCLIAgent, CodexCLIAgent, PiAgent
+from hud.agents import AGENTS, ClaudeCLIAgent, CodexCLIAgent, PiAgent
 from hud.agents.types import AgentStep, CodexCLIConfig, PiConfig, ToolStep, Usage
 from hud.capabilities import MCP, RFB, SSH
 from hud.environment.egress import ANY_HOST
@@ -31,14 +31,7 @@ if TYPE_CHECKING:
 UNSANDBOXED = pytest.mark.skipif(
     usable_bwrap() is not None, reason="this host sandboxes the workspace"
 )
-EVERY_CLI = pytest.mark.parametrize(
-    ("agent_type", "cli"),
-    [
-        pytest.param("claude_cli", "claude", id="claude_cli"),
-        pytest.param("codex_cli", "codex", id="codex_cli"),
-        pytest.param("pi", "pi", id="pi"),
-    ],
-)
+EVERY_CLI = pytest.mark.parametrize("cli", ["claude", "codex", "pi"])
 MODEL_KEY = {"claude": "ANTHROPIC_API_KEY", "codex": "INFERENCE_API_KEY", "pi": "INFERENCE_API_KEY"}
 CONFIG_HOME = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "pi": "PI_CODING_AGENT_DIR"}
 BACKINGS = pytest.mark.parametrize(
@@ -61,11 +54,11 @@ def signed_in(hud_env: HudEnv) -> None:
 
 @EVERY_CLI
 async def test_one_agent_drives_concurrent_rollouts_each_with_its_own_cli(
-    agent_type: str, cli: str, tmp_path: Path
+    cli: str, tmp_path: Path
 ) -> None:
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
-    task, agent = workspace_task(tmp_path / "ws", env=stub.shell_env()), AgentType(agent_type).cls()
+    task, agent = workspace_task(tmp_path / "ws", env=stub.shell_env()), AGENTS[cli]()
 
     traces = await asyncio.gather(
         rollout(task(prompt="first"), agent, runtime=LocalRuntime(task.env)),
@@ -81,9 +74,9 @@ async def test_one_agent_drives_concurrent_rollouts_each_with_its_own_cli(
 
 @EVERY_CLI
 async def test_the_agent_timeout_ends_the_run_and_the_cli_while_the_workspace_lives_on(
-    agent_type: str, cli: str, tmp_path: Path
+    cli: str, tmp_path: Path
 ) -> None:
-    kind = AgentType(agent_type).cls
+    kind = AGENTS[cli]
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
     started = time.monotonic()
@@ -238,16 +231,14 @@ async def test_pi_on_a_text_only_model_is_refused_a_screen(tmp_path: Path) -> No
 
 @UNSANDBOXED
 @EVERY_CLI
-async def test_without_a_sandbox_the_cli_holds_its_model_key(
-    agent_type: str, cli: str, tmp_path: Path
-) -> None:
+async def test_without_a_sandbox_the_cli_holds_its_model_key(cli: str, tmp_path: Path) -> None:
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
     task = workspace_task(tmp_path / "ws", env=stub.shell_env())
 
     trace = await rollout(
         task(),
-        AgentType(agent_type).cls(),
+        AGENTS[cli](),
         runtime=LocalRuntime(task.env),
     )
 
@@ -259,7 +250,7 @@ async def test_without_a_sandbox_the_cli_holds_its_model_key(
 @UNSANDBOXED
 @EVERY_CLI
 async def test_the_cli_calls_the_tools_of_the_environments_mcp_server_under_its_trace(
-    agent_type: str, cli: str, tmp_path: Path
+    cli: str, tmp_path: Path
 ) -> None:
     received: list[tuple[str, str | None]] = []
     notes = FastMCP("notes")
@@ -275,7 +266,7 @@ async def test_the_cli_calls_the_tools_of_the_environments_mcp_server_under_its_
 
     async with mcp_server(notes, name="notes") as tools:
         task = workspace_task(tmp_path / "ws", env=stub.shell_env(), capabilities=(tools,))
-        trace = await rollout(task(), AgentType(agent_type).cls(), runtime=LocalRuntime(task.env))
+        trace = await rollout(task(), AGENTS[cli](), runtime=LocalRuntime(task.env))
 
     (capture,) = stub.captures()
     assert trace.status == "completed"
@@ -285,14 +276,14 @@ async def test_the_cli_calls_the_tools_of_the_environments_mcp_server_under_its_
 @UNSANDBOXED
 @EVERY_CLI
 async def test_a_cli_given_the_hud_key_reads_no_login_or_settings_from_the_users_home(
-    agent_type: str, cli: str, tmp_path: Path
+    cli: str, tmp_path: Path
 ) -> None:
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
     shell_env = stub.shell_env()
     task = workspace_task(tmp_path / "ws", env=shell_env)
 
-    trace = await rollout(task(), AgentType(agent_type).cls(), runtime=LocalRuntime(task.env))
+    trace = await rollout(task(), AGENTS[cli](), runtime=LocalRuntime(task.env))
 
     (capture,) = stub.captures()
     config_home = Path(capture["env"][CONFIG_HOME[cli]])
@@ -305,7 +296,7 @@ async def test_a_cli_given_the_hud_key_reads_no_login_or_settings_from_the_users
 @pytest.mark.sandbox
 @EVERY_CLI
 async def test_in_a_sandbox_the_cli_is_handed_the_relay_and_never_the_hud_key(
-    agent_type: str, cli: str, tmp_path: Path
+    cli: str, tmp_path: Path
 ) -> None:
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
@@ -324,7 +315,7 @@ async def test_in_a_sandbox_the_cli_is_handed_the_relay_and_never_the_hud_key(
         yield "Do the task."
         yield 1.0
 
-    trace = await rollout(task(), AgentType(agent_type).cls(), runtime=LocalRuntime(env))
+    trace = await rollout(task(), AGENTS[cli](), runtime=LocalRuntime(env))
 
     (capture,) = stub.captures()
     assert trace.status == "completed"
@@ -336,7 +327,7 @@ async def test_in_a_sandbox_the_cli_is_handed_the_relay_and_never_the_hud_key(
 @pytest.mark.sandbox
 @EVERY_CLI
 async def test_cli_rollouts_one_after_another_on_a_shared_sandbox_get_the_relay_and_no_old_home(
-    agent_type: str, cli: str, tmp_path: Path
+    cli: str, tmp_path: Path
 ) -> None:
     stub = clis.Stub(tmp_path / "ws" / ".stub", cli, stdout=clis.answer(cli, "done"))
     stub.install()
@@ -349,7 +340,7 @@ async def test_cli_rollouts_one_after_another_on_a_shared_sandbox_get_the_relay_
     )
 
     async with Shared(LocalRuntime(task.env), width=1) as runtime:
-        agent = AgentType(agent_type).cls()
+        agent = AGENTS[cli]()
         traces = [await rollout(task(), agent, runtime=runtime) for _ in range(2)]
 
     assert [trace.status for trace in traces] == ["completed", "completed"]
@@ -707,9 +698,9 @@ async def test_pi_records_each_model_call_with_its_token_usage(tmp_path: Path) -
     )
 
 
-@pytest.mark.parametrize(("agent_type", "cli"), [("pi", "pi"), ("codex_cli", "codex")])
+@pytest.mark.parametrize("cli", ["pi", "codex"])
 async def test_the_cli_calls_the_environments_mcp_tools_with_a_token_kept_out_of_its_argv(
-    agent_type: str, cli: str, tmp_path: Path
+    cli: str, tmp_path: Path
 ) -> None:
     server = FastMCP(name="lookup")
 
@@ -745,7 +736,7 @@ async def test_the_cli_calls_the_environments_mcp_tools_with_a_token_kept_out_of
                 ),
             ),
         )
-        trace = await rollout(task(), AgentType(agent_type).cls(), runtime=LocalRuntime(task.env))
+        trace = await rollout(task(), AGENTS[cli](), runtime=LocalRuntime(task.env))
 
     (capture,) = stub.captures()
     assert trace.status == "completed"

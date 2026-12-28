@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from hud.types.capability import Capability
-from hud.utils.modules import iter_modules
+from hud.utils.modules import load_module
 
 from .file_tracker import OBSERVATION
 from .server import bind
@@ -19,7 +19,7 @@ from .task import HudTask
 from .workspace import Workspace
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
     from .file_tracker import ObservationCall, ObservationRecord
 
@@ -238,65 +238,35 @@ class Environment:
             await workspace.sandbox_pid()
 
 
-def load_environment(
-    target: str | Path,
-    *,
-    name: str | None = None,
-    args: dict[str, Any] | None = None,
-) -> Environment:
-    """Resolve an environment reference to the one ``Environment`` it names."""
-    path = Path(target)
-    if not path.exists() and path.suffix != ".py" and Path(f"{target}.py").exists():
-        path = Path(f"{target}.py")
-
-    package_attribute = (
-        (name is not None or bool(args))
-        and not isinstance(target, Path)
-        and "/" not in str(target)
-        and (path / "__init__.py").is_file()
-    )
-    if path.exists() and not package_attribute:
-        if args:
-            raise ValueError(f"args= applies to factory targets, not source path {target}")
-        modules = list(iter_modules(path))
-        matched = {
-            id(env): env
-            for module in modules
-            for attr, env in vars(module).items()
-            if isinstance(env, Environment) and (name is None or name in (attr, env.name))
-        }
-        for module in modules:
-            for value in vars(module).values():
-                for task in value if isinstance(value, list | tuple) else (value,):
-                    if not isinstance(task, HudTask):
-                        continue
-                    for row in (task, task.verifier):
-                        if (
-                            row is not None
-                            and (env := row.environment) is not None
-                            and (name is None or name == env.name)
-                        ):
-                            matched[id(env)] = env
-        if not matched:
-            matched = {
-                id(template.env): template.env
-                for module in modules
-                for template in vars(module).values()
-                if isinstance(template, TaskTemplate) and name in (None, template.env.name)
-            }
-        if not matched:
-            raise ValueError(f"no Environment{f' named {name!r}' if name else ''} found in {path}")
-        if len(matched) > 1:
-            raise ValueError(f"multiple Environments in {path}; select one by name")
-        return next(iter(matched.values()))
-
-    if path.suffix == ".py" or "/" in str(target):
-        raise FileNotFoundError(f"no environment source at {target}")
-    obj = getattr(importlib.import_module(str(target)), name or "env")
-    env = obj if isinstance(obj, Environment) or not callable(obj) else obj(**args or {})
-    if not isinstance(env, Environment):
-        raise ValueError(f"{target}:{name or 'env'} resolved to {env!r}, not an Environment")
-    return env
+def load_environment(target: str | Path, args: Mapping[str, str] | None = None) -> Environment:
+    """The environment that ``file.py``, ``file.py:name`` or ``module:attribute`` names."""
+    text = str(target)
+    source, _, name = (text, "", "") if text.endswith(".py") else text.rpartition(":")
+    if not source:
+        raise ValueError(f"{text!r} is not an environment: give file.py or module:attribute")
+    if not source.endswith(".py"):
+        named = getattr(importlib.import_module(source), name)
+        env = named(**args or {}) if args or not isinstance(named, Environment) else named
+        if not isinstance(env, Environment):
+            raise ValueError(f"{text} is {env!r}, not an Environment")
+        return env
+    if args:
+        raise ValueError(f"only a factory, as module:attribute, takes arguments; got {text}")
+    file = Path(source)
+    beside = file.with_name("env.py")
+    for path in (file, beside) if beside.is_file() else (file,):
+        values = vars(load_module(path)).values()
+        found = {id(env): env for env in values if isinstance(env, Environment)}
+        chosen = [env for env in found.values() if name in ("", env.name)]
+        if len(chosen) > 1:
+            names = ", ".join(env.name for env in chosen)
+            raise ValueError(
+                f"{path} has several environments ({names}); select one by name: {path}:NAME"
+            )
+        if chosen:
+            return chosen[0]
+    wanted = f"environment named {name!r}" if name else "Environment"
+    raise ValueError(f"no {wanted} in {file} or the env.py beside it")
 
 
 HudTask.model_rebuild()

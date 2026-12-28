@@ -1,17 +1,48 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any
 
 import typer
+from pydantic import BaseModel, BeforeValidator, Field
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
-from hud.cli import CLI
-from hud.utils.gateway import list_gateway_models
-from hud.utils.hud_console import HUDConsole
-from hud.utils.platform import PlatformClient
+from hud.cli import CLI, console
+from hud.utils.platform import Page, PlatformClient
 
-hud_console = HUDConsole()
+_AGENT_OF_TYPE = {
+    "claude": "claude",
+    "claude_cli": "claude",
+    "openai": "codex",
+    "codex_cli": "codex",
+    "openai_compatible": "pi",
+    "pi": "pi",
+}
+
+
+class GatewayProvider(BaseModel):
+    name: str | None = None
+
+
+class GatewayModel(BaseModel):
+    id: str
+    name: str | None = None
+    model_name: str
+    agent: Annotated[str | None, BeforeValidator(_AGENT_OF_TYPE.get)] = Field(
+        default=None, validation_alias="sdk_agent_type"
+    )
+    is_trainable: bool = False
+    provider: GatewayProvider = Field(default_factory=GatewayProvider)
+    created_at: datetime | None = None
+    released_at: datetime | None = None
+    deprecated_at: datetime | None = None
+
+
+def list_gateway_models(platform: PlatformClient) -> list[GatewayModel]:
+    """The platform's whole gateway model catalog."""
+    return platform.get_all("/models", Page[GatewayModel], limit=100)
 
 
 models_app = CLI(
@@ -27,7 +58,7 @@ models_app = CLI(
     "list",
     help="""List models available through the HUD inference gateway.
 
-    These are the models create_agent and hud eval resolve names against.
+    Give one to hud eval or python -m hud.run with --model.
 
     [not dim]Examples:
         hud models list
@@ -43,18 +74,19 @@ def list_models(
         ),
     ] = False,
 ) -> Any:
-    models = sorted(list_gateway_models(), key=lambda m: (m.name or m.id).lower())
+    platform = PlatformClient.from_settings()
+    models = sorted(list_gateway_models(platform), key=lambda m: (m.name or m.id).lower())
     rows = [model.model_dump() for model in models]
     if quiet:
         for model in models:
             typer.echo(model.model_name)
         return rows
     if not models:
-        hud_console.stdout.print("[yellow]No models found[/yellow]")
+        console.stdout.print("No models found", style="yellow")
         return rows
 
-    hud_console.stdout.print(
-        Panel.fit("[bold cyan]Available Models[/bold cyan]", border_style="cyan")
+    console.stdout.print(
+        Panel.fit(Text("Available Models", style="bold cyan"), border_style="cyan")
     )
     table = Table()
     table.add_column("Name", style="cyan")
@@ -69,11 +101,12 @@ def list_models(
             model.model_name,
             model.id,
             model.provider.name or "-",
-            model.sdk_agent_type or "-",
+            model.agent or "-",
             "✓" if model.is_trainable else "",
         )
-    hud_console.stdout.print(table)
-    hud_console.stdout.print(f"\n[dim]Gateway: {PlatformClient.from_settings().gateway_url}[/dim]")
-    web = PlatformClient.from_settings().web_url
-    hud_console.stdout.print(f"[dim]View a model in the browser: {web}/models/<id>[/dim]")
+    console.stdout.print(table)
+    console.stdout.print(f"\nGateway: {platform.gateway_url}", style="dim")
+    console.stdout.print(
+        f"View a model in the browser: {platform.web_url}/models/<id>", style="dim"
+    )
     return rows

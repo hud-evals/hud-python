@@ -116,25 +116,40 @@ def test_a_redeploy_keeps_the_registrys_variables_unless_given_new_ones(
     ]
 
 
-def test_a_deployed_runtime_config_carries_its_compose_files_contents(
+def test_deploy_uploads_a_compose_project_and_names_its_file(
     builds: FakeServices, hud: Hud
 ) -> None:
-    project = {"document": "app/compose.yaml", "root": "."}
     write_files(
         hud.cwd,
         {
             "app/compose.yaml": "services:\n  main:\n    image: app:${TAG}\n",
             "app/.env": "TAG=2\n",
-            "runtime.json": json.dumps({"compose": project}),
+            "runtime.json": json.dumps({"compose": {"root": ".", "file": "app/compose.yaml"}}),
         },
     )
 
     result = hud("deploy", "--no-env", "--runtime-config", "runtime.json", "--yes", "--json")
 
     assert result.exit_code == 0, result
-    compose = triggered(builds)["runtime_config"]["compose"]
-    assert compose["document"]["services"]["main"]["image"] == "app:2"
-    assert compose["root"] == {"compose_path": "app/compose.yaml"}
+    sent = triggered(builds)["runtime_config"]["compose"]
+    assert sent == {"file": "app/compose.yaml", "service_access": False}
+    assert "app/compose.yaml" in uploaded(builds)
+
+
+def test_deploy_refuses_a_compose_root_outside_its_folder(builds: FakeServices, hud: Hud) -> None:
+    write_files(
+        hud.cwd,
+        {
+            "other/compose.yaml": "services:\n  main:\n    image: app\n",
+            "runtime.json": json.dumps({"compose": {"root": "other"}}),
+        },
+    )
+
+    result = hud("deploy", "--no-env", "--runtime-config", "runtime.json", "--yes", "--json")
+
+    assert (result.exit_code, result.json["error"]) == (2, "usage"), result
+    assert str(hud.cwd / "other") in result.json["message"]
+    assert builds.requests("api", "POST") == []
 
 
 def test_the_build_context_follows_dockerignore_and_never_holds_secrets(
@@ -202,7 +217,7 @@ def test_the_build_decides_the_exit_and_no_context_is_left_behind(
 
 @pytest.mark.parametrize(
     "files",
-    [{}, {"a.py": 'a = Environment("a")\n', "b.py": 'b = Environment("b")\n'}],
+    [{}, {"env.py": 'a = Environment("a")\nb = Environment("b")\n'}],
     ids=["no-environment-declared", "several-environments-and-no-name"],
 )
 def test_a_deploy_that_cannot_tell_what_to_build_is_a_usage_error(

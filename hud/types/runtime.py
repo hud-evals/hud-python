@@ -6,14 +6,12 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field, JsonValue, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from .task import Task
-
-SESSION_STATE_ROOT = PurePosixPath("/runtime/sessions")
 
 
 class RuntimeGPU(BaseModel, extra="forbid", frozen=True):
@@ -60,18 +58,17 @@ class Volume(BaseModel, extra="forbid", frozen=True):
 
 
 class ComposeProject(BaseModel, extra="forbid", frozen=True):
-    document: Path
-    root: Path | None = None
-    service_access: bool | None = None
-    contents: dict[str, JsonValue] | None = None
+    root: Path
+    file: str = "compose.yaml"
+    service_access: bool = False
 
-    @model_validator(mode="after")
-    def _document_is_in_root(self) -> Self:
-        if self.root is not None and not self.document.resolve().is_relative_to(
-            self.root.resolve()
-        ):
-            raise ValueError(f"Compose file {self.document} must be inside its root {self.root}")
-        return self
+    @field_validator("file")
+    @classmethod
+    def _is_inside_root(cls, value: str) -> str:
+        path = PurePosixPath(value)
+        if not path.parts or path.is_absolute() or ".." in path.parts:
+            raise ValueError(f"Compose file {value!r} must name a file inside root")
+        return path.as_posix()
 
 
 class RuntimeConfig(BaseModel, extra="forbid", frozen=True):

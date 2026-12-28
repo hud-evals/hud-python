@@ -15,9 +15,9 @@ from hud.cli import (
     CLISettings,
     DirectoryLink,
     DirectoryState,
+    console,
 )
 from hud.utils.exceptions import HudRequestError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import Page, PlatformClient
 
@@ -129,21 +129,11 @@ def list_command(
     ] = False,
 ) -> Any:
     platform = PlatformClient.from_settings()
-    projects: list[Project] = []
-    while True:
-        page = platform.get(
-            "/projects", Page[Project], params={"limit": 500, "offset": len(projects)}
-        )
-        projects.extend(page.items)
-        if len(projects) >= page.total:
-            break
-        if not page.items:
-            raise HudRequestError("Projects API returned an empty page before the reported total")
+    projects = platform.get_all("/projects", Page[Project], limit=500)
     if quiet:
         for project in projects:
             typer.echo(project.id)
         return [project.model_dump(mode="json") for project in projects]
-    console = HUDConsole()
     for project in projects:
         tags = " (default)" if project.is_default else ""
         tags += " (read-only)" if not project.can_create else ""
@@ -182,7 +172,7 @@ def create_command(
     if description:
         payload["description"] = description
     if dry_run:
-        HUDConsole().info(f"Would create Project {name}")
+        console.info(f"Would create Project {name}")
         return {"dry_run": True, "action": "create_project", **payload}
     state = (
         None
@@ -191,11 +181,11 @@ def create_command(
     )
     if state is not None:
         state.load()
-    CLI.confirm_or_abort(f"Create Project {name}?", yes=yes, default=True)
+    console.confirm_or_abort(f"Create Project {name}?", yes=yes, default=True)
     created = platform.post("/projects", Project, json=payload)
     if state is not None:
         state.update(DirectoryLink(project_id=created.id))
-    HUDConsole().success(f"Created Project: {created.name} ({created.id})")
+    console.success(f"Created Project: {created.name} ({created.id})")
     return created.model_dump(mode="json")
 
 
@@ -218,9 +208,7 @@ def use_command(
     Placement(project, "--project").require_writable()
     if not dry_run:
         state.update(DirectoryLink(project_id=project.id))
-    HUDConsole().success(
-        f"{'Would use' if dry_run else 'Using'} Project: {project.name} ({project.id})"
-    )
+    console.success(f"{'Would use' if dry_run else 'Using'} Project: {project.name} ({project.id})")
     return {**project.model_dump(mode="json"), "dry_run": dry_run}
 
 
@@ -236,7 +224,7 @@ def project_callback(
     platform.get("/projects", Page[Project], params={"limit": 1})
     state = DirectoryState(AuthScope.resolve(platform), directory or ".")
     placement = Placement.resolve(platform, state.load(), flag=None)
-    HUDConsole().info(f"Project: {placement.label}")
+    console.info(f"Project: {placement.label}")
     return {
         "project": placement.project.model_dump(mode="json") if placement.project else None,
         "source": placement.source,

@@ -13,8 +13,8 @@ for name in [n for n in sys.modules if n == "hud" or n.startswith("hud.")]:
     del sys.modules[name]
 
 sys.platform = "win32"
-sys.modules["pty"] = None  # a Windows interpreter has no pty module to import
-socketserver.__dict__.pop("ThreadingUnixStreamServer", None)  # nor this server
+sys.modules["pty"] = None
+socketserver.__dict__.pop("ThreadingUnixStreamServer", None)
 
 import hud
 
@@ -33,8 +33,8 @@ def test_the_package_imports_where_unix_sockets_do_not_exist() -> None:
 
 def test_the_sdk_imports_without_the_cli() -> None:
     loaded = (
-        "import sys, hud; "
-        "print([m for m in ('typer', 'hud.cli', 'hud.utils.hud_console') if m in sys.modules])"
+        "import sys, hud, hud.environment.__main__, hud.run; "
+        "print([m for m in ('typer', 'hud.cli') if m in sys.modules])"
     )
 
     result = subprocess.run(

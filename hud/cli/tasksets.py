@@ -2,22 +2,22 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, with_config
 from typing_extensions import TypedDict
 
 from hud.cli import CliError
-from hud.eval.platform_row import PlatformRow
-from hud.eval.taskset import hud_rows, taskset_id_for
+from hud.cli.platform_row import PlatformRow
+from hud.eval.taskset import Taskset
 from hud.utils.exceptions import HudRequestError
+from hud.utils.platform import Page
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from hud.environment.task import HudTask
-    from hud.eval.taskset import Taskset
     from hud.utils.platform import PlatformClient
 
 
@@ -25,27 +25,26 @@ if TYPE_CHECKING:
 class TaskUploadResult(TypedDict):
     """What ``POST /tasks/upload`` did, with every other field of its reply."""
 
-    taskset_id: str
+    taskset_id: uuid.UUID
     tasks_created: int
     tasks_updated: int
 
 
 @dataclass(slots=True)
 class SyncPlan:
-    to_create: list[HudTask] = field(default_factory=list)
-    to_update: list[HudTask] = field(default_factory=list)
-    unchanged: list[HudTask] = field(default_factory=list)
-    remote_only: list[HudTask] = field(default_factory=list)
-    taskset_name: str = ""
+    to_create: list[HudTask]
+    to_update: list[HudTask]
+    unchanged: list[HudTask]
+    remote_only: list[PlatformRow]
 
     @property
     def to_apply(self) -> list[HudTask]:
         return [*self.to_create, *self.to_update]
 
 
-def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
-    """Classify local tasks against a remote taskset: matched by slug, compared by content."""
-    remote_by_slug = {task.slug: task for task in hud_rows(remote)}
+def plan_sync(local: Taskset[HudTask], remote: Sequence[PlatformRow]) -> SyncPlan:
+    """Classify local tasks against a taskset's rows: matched by slug, compared by content."""
+    remote_by_slug = {row.slug: row for row in remote}
     to_create: list[HudTask] = []
     to_update: list[HudTask] = []
     unchanged: list[HudTask] = []
@@ -56,7 +55,8 @@ def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
             to_create.append(task)
             continue
         local_row, remote_row = (
-            json.dumps(task_upload_payload(row), sort_keys=True) for row in (task, existing)
+            json.dumps(row.model_dump(mode="json", exclude_none=True), sort_keys=True)
+            for row in (PlatformRow.of(task), existing)
         )
         if local_row == remote_row:
             unchanged.append(task)
@@ -68,7 +68,6 @@ def diff(local: Sequence[HudTask], remote: Taskset) -> SyncPlan:
         to_update=to_update,
         unchanged=unchanged,
         remote_only=list(remote_by_slug.values()),
-        taskset_name=remote.name,
     )
 
 
@@ -78,41 +77,30 @@ def upload_taskset(
     tasks: Sequence[HudTask],
     *,
     project_id: str | None = None,
-    taskset_id: str | None = None,
+    taskset_id: uuid.UUID | None = None,
 ) -> TaskUploadResult:
     """Upload tasks to a platform taskset, creating it if needed."""
     payload: dict[str, Any] = {
         "taskset_name": name,
-        "tasks": [task_upload_payload(task) for task in tasks],
+        "tasks": [
+            {
+                "name": row.slug,
+                "env": {"name": row.env},
+                "task_id": row.id,
+                **row.model_dump(mode="json", exclude_none=True, exclude={"slug", "env", "id"}),
+            }
+            for row in map(PlatformRow.of, tasks)
+        ],
     }
     if project_id:
         payload["project_id"] = project_id
     if taskset_id:
-        payload["taskset_id"] = taskset_id
+        payload["taskset_id"] = str(taskset_id)
     return platform.post("/tasks/upload", TaskUploadResult, json=payload)
 
 
-def task_upload_payload(task: HudTask) -> dict[str, Any]:
-    row = PlatformRow.of(task)
-    if isinstance((row.agent_config or {}).get("system_prompt"), dict):
-        raise CliError(
-            "usage",
-            f"task {task.slug!r} replaces the agent's system prompt, which the platform "
-            "cannot store.",
-            suggestion="Drop replace from the row's system_prompt to add to the agent's own, or "
-            "set the replacement on the agent with hud eval --config.",
-        )
-    fields = row.model_dump(mode="json", exclude_none=True)
-    return {
-        "name": fields.pop("slug"),
-        "env": {"name": fields.pop("env")},
-        "task_id": fields.pop("id"),
-        **fields,
-    }
-
-
 class TasksetRecord(BaseModel):
-    """A taskset as ``GET /tasksets/{id}`` and ``POST /tasksets`` return it."""
+    """A taskset as the platform lists, returns and creates it."""
 
     id: uuid.UUID
     name: str
@@ -121,12 +109,51 @@ class TasksetRecord(BaseModel):
 
 
 def find_taskset(platform: PlatformClient, name_or_id: str) -> TasksetRecord | None:
-    taskset_id = taskset_id_for(platform, name_or_id)
+    """The platform taskset with this id or name, or ``None``."""
+    try:
+        taskset_id = uuid.UUID(name_or_id)
+    except ValueError:
+        taskset_id = None
     if taskset_id is None:
-        return None
+        named = platform.get(
+            "/tasksets", Page[TasksetRecord], params={"name": name_or_id, "limit": 2}
+        ).items
+        if len(named) > 1:
+            ids = " and ".join(str(taskset.id) for taskset in named)
+            raise ValueError(
+                f"Taskset name {name_or_id!r} matches more than one taskset, including {ids}; "
+                "pass the taskset id instead."
+            )
+        return named[0] if named else None
     try:
         return platform.get(f"/tasksets/{taskset_id}", TasksetRecord)
     except HudRequestError as exc:
         if exc.status_code == 404:
-            return None
+            raise CliError.from_http(
+                exc, resource="Taskset", input={"taskset": name_or_id}
+            ) from exc
         raise
+
+
+def get_taskset(platform: PlatformClient, name_or_id: str) -> TasksetRecord:
+    """The platform taskset with this id or name, which must exist."""
+    record = find_taskset(platform, name_or_id)
+    if record is None:
+        raise CliError(
+            "not_found", f"Taskset not found: {name_or_id}", input={"taskset": name_or_id}
+        )
+    return record
+
+
+class TasksetExport(BaseModel):
+    """A taskset's name and rows."""
+
+    name: str
+    tasks: list[PlatformRow]
+
+
+def download_taskset(platform: PlatformClient, name_or_id: str) -> Taskset[HudTask]:
+    """The platform taskset with this id or name, with its tasks."""
+    record = get_taskset(platform, name_or_id)
+    export = platform.get(f"/tasksets/{record.id}/export", TasksetExport)
+    return Taskset(export.name, [row.task() for row in export.tasks], taskset_id=str(record.id))

@@ -19,13 +19,11 @@ from hud.cli import (
     CLI,
     CliError,
     Result,
+    console,
     map_exception,
 )
 from hud.utils.exceptions import HudError, HudTimeoutError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
-
-hud_console = HUDConsole()
 
 _POLL_INTERVAL_SECONDS = 2.0
 _TERMINAL_STATUSES = frozenset({"completed", "error", "cancelled"})
@@ -145,9 +143,9 @@ def _subject_id(result: dict[str, Any]) -> str:
 
 def _print_results(results: list[dict[str, Any]], level: Level) -> None:
     if not results:
-        hud_console.stdout.print("[yellow]No QA results found.[/yellow]")
+        console.stdout.print("No QA results found.", style="yellow")
         return
-    hud_console.stdout.print(Panel.fit("[bold cyan]QA Results[/bold cyan]", border_style="cyan"))
+    console.stdout.print(Panel.fit(Text("QA Results", style="bold cyan"), border_style="cyan"))
     table = Table()
     table.add_column(level.value.capitalize(), style="blue", no_wrap=True)
     table.add_column("Check", style="cyan", no_wrap=True)
@@ -161,13 +159,13 @@ def _print_results(results: list[dict[str, Any]], level: Level) -> None:
             _verdict(result, view),
             _headline(view.summary or result.get("note")),
         )
-    hud_console.stdout.print(table)
+    console.stdout.print(table)
     results_command = (
         "hud qa results --level task <task-id>"
         if level is Level.task
         else "hud qa results <trace-id>"
     )
-    hud_console.stdout.print(f"\n[dim]Tip: {results_command} for summaries and findings[/dim]")
+    console.stdout.print(f"\nTip: {results_command} for summaries and findings", style="dim")
 
 
 def _finding_panel(index: int, finding: _Finding) -> Panel:
@@ -191,14 +189,14 @@ def _print_result(result: dict[str, Any], web_url: str) -> None:
     level = _level(result)
     subject_id = _subject_id(result)
     view = _presentation(result)
-    hud_console.stdout.print(
+    console.stdout.print(
         Panel.fit(
             Text.assemble((str(result["check_key"]), "bold cyan"), " ", (subject_id, "dim")),
             border_style="cyan",
         )
     )
     label = "Status" if view.kind == "pending" else "Verdict"
-    hud_console.stdout.print(Text.assemble((f"{label}: ", "bold"), _verdict(result, view)))
+    console.stdout.print(Text.assemble((f"{label}: ", "bold"), _verdict(result, view)))
 
     details: list[tuple[str, str]] = []
     if level is Level.task:
@@ -210,10 +208,10 @@ def _print_result(result: dict[str, Any], web_url: str) -> None:
     if result.get("note"):
         details.append(("Note", str(result["note"])))
     for name, value in details:
-        hud_console.stdout.print(Text(f"{name}: {value}", style="dim"))
+        console.stdout.print(Text(f"{name}: {value}", style="dim"))
 
     if view.summary:
-        hud_console.stdout.print(
+        console.stdout.print(
             Panel(
                 Markdown(view.summary),
                 title=Text("Summary", style="bold"),
@@ -223,7 +221,7 @@ def _print_result(result: dict[str, Any], web_url: str) -> None:
             )
         )
     for index, finding in enumerate(view.findings, start=1):
-        hud_console.stdout.print(_finding_panel(index, finding))
+        console.stdout.print(_finding_panel(index, finding))
 
     links: list[str] = []
     if level is Level.trace:
@@ -231,9 +229,9 @@ def _print_result(result: dict[str, Any], web_url: str) -> None:
     if result.get("analysis_trace_id"):
         links.append(f"Analysis: {web_url}/trace/{result['analysis_trace_id']}")
     if links:
-        hud_console.stdout.print()
+        console.stdout.print()
     for link in links:
-        hud_console.stdout.print(f"[dim]{link}[/dim]")
+        console.stdout.print(link, style="dim")
 
 
 def _results(
@@ -318,10 +316,10 @@ def list_command(
             typer.echo(check["key"])
         return response
     if not checks:
-        hud_console.stdout.print("[yellow]No QA checks are available.[/yellow]")
+        console.stdout.print("No QA checks are available.", style="yellow")
         return response
 
-    hud_console.stdout.print(Panel.fit("[bold cyan]QA Checks[/bold cyan]", border_style="cyan"))
+    console.stdout.print(Panel.fit(Text("QA Checks", style="bold cyan"), border_style="cyan"))
     table = Table()
     table.add_column("Key", style="blue", no_wrap=True)
     table.add_column("Level", no_wrap=True)
@@ -329,9 +327,9 @@ def list_command(
     table.add_column("Question")
     for check in checks:
         table.add_row(check["key"], check["subject_type"], check["title"], check["question"])
-    hud_console.stdout.print(table)
-    hud_console.stdout.print(
-        "\n[dim]Tip: hud qa run <check>[,<check>...] <trace-or-task-id>... to run checks[/dim]"
+    console.stdout.print(table)
+    console.stdout.print(
+        "\nTip: hud qa run <check>[,<check>...] <trace-or-task-id>... to run checks", style="dim"
     )
     return response
 
@@ -419,7 +417,7 @@ def run_checks(
             "overwrite": overwrite,
             "wait": wait,
         }
-    CLI.confirm_or_abort(
+    console.confirm_or_abort(
         f"Run {len(check_keys)} check(s) on {len(subject_ids)} {level}(s)?", yes=yes, default=True
     )
 
@@ -485,19 +483,19 @@ def list_results(
         ),
     ] = False,
 ) -> Any:
+    platform = PlatformClient.from_settings()
     results = _results(
-        PlatformClient.from_settings(),
+        platform,
         level,
         [str(subject_id) for subject_id in ids],
         history=history,
     )
     if not results:
-        hud_console.stdout.print("[yellow]No QA results found.[/yellow]")
+        console.stdout.print("No QA results found.", style="yellow")
         return results
 
-    web_url = PlatformClient.from_settings().web_url
     for index, result in enumerate(results):
         if index:
-            hud_console.stdout.print()
-        _print_result(result, web_url)
+            console.stdout.print()
+        _print_result(result, platform.web_url)
     return results

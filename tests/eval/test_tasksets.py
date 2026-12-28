@@ -1,22 +1,20 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
 from hud import Agent, Environment, HudTask, Task, Taskset
-from hud.capabilities import Command, File, MCPCall
 from hud.runtimes import LocalRuntime
-from hud.types import ComposeProject, RuntimeConfig, Solution, Volume
+from hud.types import Action, Capability, ComposeProject, RuntimeConfig, Solution, Volume
 from tests.conftest import eventually
+from tests.fixtures.formats import Quiz
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from hud import Run
-    from tests.conftest import HudEnv
-    from tests.fixtures.services import FakeServices
 
 
 @pytest.mark.parametrize("suffix", [".json", ".jsonl"])
@@ -25,7 +23,6 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
 ) -> None:
     project = tmp_path / "repo" / "project"
     project.mkdir(parents=True)
-    (project / "compose.yaml").write_text("services:\n  main:\n    image: lab\n")
     rows = [
         HudTask(env="lab", id="add", args={"a": 2, "b": 3}),
         HudTask.model_validate(
@@ -59,15 +56,15 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
             env="compose",
             id="solve",
             runtime_config=RuntimeConfig(
-                compose=ComposeProject(document=project / "compose.yaml", service_access=True)
+                compose=ComposeProject(root=project, file="app/compose.yaml", service_access=True)
             ),
         ),
     ]
 
     written = Taskset("demo", rows).to_file(tmp_path / "repo" / "out" / f"tasks{suffix}")
-    loaded = Taskset.from_file(written)
+    loaded = Taskset.from_file(written, HudTask)
     (tmp_path / "repo").rename(tmp_path / "moved")
-    *_, moved = Taskset.from_file(tmp_path / "moved" / "out" / f"tasks{suffix}")
+    *_, moved = Taskset.from_file(tmp_path / "moved" / "out" / f"tasks{suffix}", HudTask)
 
     assert loaded.name == "tasks"
     assert [row.model_dump() for row in loaded] == [row.model_dump() for row in rows]
@@ -75,7 +72,46 @@ def test_a_taskset_written_to_a_data_file_reads_back_row_for_row(
     assert provided.with_overrides(loaded["one-plus-one"].runtime_config).volumes is None
     assert moved.runtime_config is not None
     assert moved.runtime_config.compose is not None
-    assert moved.runtime_config.compose.document == tmp_path / "moved" / "project" / "compose.yaml"
+    assert moved.runtime_config.compose.root == tmp_path / "moved" / "project"
+
+
+def test_a_data_file_holds_rows_of_the_class_it_is_given(tmp_path: Path) -> None:
+    rows = [Quiz(slug="capital", question="Capital of France?", expected="Paris")]
+    written = Taskset("quiz", rows).to_file(tmp_path / "quiz.json")
+
+    assert list(Taskset.from_file(written, Quiz)) == rows
+    with pytest.raises(ValueError, match=r"quiz\.json: .*HudTask"):
+        Taskset.from_file(written)
+
+
+class Move(Action):
+    protocol: Literal["robot"] = "robot"
+    to: str
+
+
+class ArmTask(HudTask, frozen=True):
+    solution: Solution[Move] | None = None  # ty: ignore[incompatible-attribute-override]
+
+
+class Arm(Agent):
+    async def __call__(self, run: Run, solution: Solution[Move]) -> None:
+        run.trace.content = " ".join(f"{move.capability}:{move.to}" for move in solution.actions)
+
+
+async def test_a_row_class_gives_its_solutions_an_action_of_its_own(tmp_path: Path) -> None:
+    arm = Capability(name="arm", protocol="robot", url="ws://127.0.0.1:9")
+    env = Environment("lab", capabilities=[arm])
+
+    @env.template()
+    async def reach():
+        yield float((yield "Reach the shelf.") == "arm:shelf")
+
+    row = ArmTask(env="lab", id="reach", solution=Solution(actions=[Move(to="shelf")]))
+    written = Taskset("reach", [row]).to_file(tmp_path / "reach.json")
+
+    job = await Taskset.from_file(written, ArmTask).run(Arm(), runtime=LocalRuntime(env))
+
+    assert job.reward == 1.0
 
 
 SOURCE = """
@@ -90,10 +126,8 @@ async def solve(n: int):
     yield 1.0
 
 
-single = solve(n=1)
-several = [solve(n=2), solve(n=3)]
-collected = Taskset("inner", [solve(n=4)])
-_private = solve(n=5)
+unlisted = solve(n=1)
+tasks = [solve(n=2), solve(n=3)]
 """
 
 
@@ -102,155 +136,45 @@ def test_a_bad_row_is_reported_with_its_file_and_position(tmp_path: Path) -> Non
     source.write_text('{"env": "sums", "id": "add"}\n{"env": "sums"}\n')
 
     with pytest.raises(ValueError, match=r"tasks\.jsonl: task 2: 'id': Field required"):
-        Taskset.from_file(source)
+        Taskset.from_file(source, HudTask)
 
 
-def test_a_python_source_holds_the_tasks_and_tasksets_it_defines(tmp_path: Path) -> None:
+def test_a_python_source_holds_what_its_tasks_variable_lists(tmp_path: Path) -> None:
     (tmp_path / "tasks.py").write_text(SOURCE)
 
-    loaded = Taskset.from_file(tmp_path / "tasks.py")
+    loaded = Taskset.from_file(tmp_path / "tasks.py", HudTask)
 
     assert loaded.name == "tasks"
-    assert sorted(row.args["n"] for row in loaded if isinstance(row, HudTask)) == [1, 2, 3, 4]
-
-
-def test_a_directory_holds_the_tasks_of_every_source_in_it(tmp_path: Path) -> None:
-    root = tmp_path / "suite"
-    root.mkdir()
-    (root / "first.py").write_text(SOURCE)
-    (root / "second.py").write_text(SOURCE.replace("n=", "n=1"))
-    (root / "conftest.py").write_text("raise RuntimeError('not a task source')\n")
-
-    loaded = Taskset.from_file(root)
-
-    assert loaded.name == "suite"
-    assert len(loaded) == 8
-
-
-def test_a_solution_stored_by_an_earlier_release_loads(
-    services: FakeServices, hud_env: HudEnv
-) -> None:
-    hud_env.set(HUD_API_KEY="k")
-    taskset_id = "eeeeeeee-0000-4000-8000-000000000001"
-    solve = {"path": "solve.sh", "content": "echo hi", "encoding": "utf-8", "executable": True}
-    stored = {
-        "kind": "solution",
-        "steps": [
-            {"kind": "ssh", "files": [solve], "command": "/solution/solve.sh", "env": {}},
-            {"kind": "mcp", "tool": "add", "arguments": {"amount": 2}},
-        ],
-        "answer": None,
-        "setup_args": {"stage_solution": True},
-    }
-    row = {"name": "a", "env": "lab", "scenario": "solve", "args": {}, "validation": [stored]}
-    services.route(
-        "api",
-        "GET",
-        f"/v2/tasksets/{taskset_id}/export",
-        json={"name": "harbor", "tasks": [row]},
-    )
-
-    loaded = Taskset.from_api(taskset_id)
-
-    assert loaded["a"].solution == Solution(
-        actions=[
-            Command(
-                files=[File(path="/solution/solve.sh", content=b"echo hi", executable=True)],
-                command="/solution/solve.sh",
-            ),
-            MCPCall(name="add", arguments={"amount": 2}),
-        ],
-    )
-
-
-@pytest.mark.parametrize("reference", ["SheetBench-50", "eeeeeeee-0000-4000-8000-000000000001"])
-def test_a_platform_taskset_loads_by_name_or_id(
-    reference: str, services: FakeServices, hud_env: HudEnv
-) -> None:
-    hud_env.set(HUD_API_KEY="k")
-    taskset_id = "eeeeeeee-0000-4000-8000-000000000001"
-    services.route(
-        "api",
-        "GET",
-        "/v2/tasksets",
-        json={"items": [{"id": taskset_id, "name": "SheetBench-50"}], "total": 1},
-    )
-    services.route(
-        "api",
-        "GET",
-        f"/v2/tasksets/{taskset_id}/export",
-        json={
-            "name": "SheetBench-50",
-            "tasks": [
-                {"name": "sum-a", "env": "sheets", "scenario": "sum", "args": {"cell": "A1"}},
-                {
-                    "name": "sum-b",
-                    "env": "sheets",
-                    "scenario": "sum",
-                    "columns": {"hard": True},
-                    "agent_config": {
-                        "system_prompt": "Be brief.",
-                        "timeout_seconds": 45,
-                        "max_steps": 5,
-                    },
-                },
-            ],
-        },
-    )
-
-    loaded = Taskset.from_api(reference)
-
-    assert (loaded.name, loaded.taskset_id) == ("SheetBench-50", taskset_id)
-    looked_up = [r.query.get("name") for r in services.requests("api", "GET", "/v2/tasksets")]
-    assert looked_up == ([] if reference == taskset_id else [[reference]])
-    assert [
-        (row.slug, row.env, row.id, row.args) for row in loaded if isinstance(row, HudTask)
-    ] == [
-        ("sum-a", "sheets", "sum", {"cell": "A1"}),
-        ("sum-b", "sheets", "sum", {}),
-    ]
-    config = loaded["sum-b"].agent_config
-    assert config is not None
-    assert config.model_dump() == {"system_prompt": "Be brief.", "max_steps": 5}
-    assert (loaded["sum-a"].timeout, loaded["sum-b"].timeout) == (None, 45)
+    assert sorted(row.args["n"] for row in loaded) == [2, 3]
 
 
 @pytest.mark.parametrize(
-    ("held", "error"),
-    [
-        ([], "taskset not found: SheetBench-50"),
-        (
-            [
-                {"id": "eeeeeeee-0000-4000-8000-000000000001", "name": "SheetBench-50"},
-                {"id": "eeeeeeee-0000-4000-8000-000000000002", "name": "SheetBench-50"},
-            ],
-            "pass the taskset id instead",
-        ),
-    ],
-    ids=["missing", "ambiguous"],
+    "listed", ["rows = [solve(n=1)]", "tasks = solve(n=1)", "tasks = ['solve']"]
 )
-def test_a_platform_taskset_name_that_names_no_single_taskset_does_not_load(
-    held: list[dict[str, str]], error: str, services: FakeServices, hud_env: HudEnv
-) -> None:
-    hud_env.set(HUD_API_KEY="k")
-    services.route("api", "GET", "/v2/tasksets", json={"items": held, "total": len(held)})
+def test_a_python_source_without_a_task_list_is_refused(tmp_path: Path, listed: str) -> None:
+    (tmp_path / "tasks.py").write_text(SOURCE.partition("unlisted")[0] + listed)
 
-    with pytest.raises(ValueError, match=error):
-        Taskset.from_api("SheetBench-50")
-    assert services.requests("api", "GET", "/v2/tasksets/{id}/export") == []
+    with pytest.raises(ValueError, match=r"tasks\.py"):
+        Taskset.from_file(tmp_path / "tasks.py")
 
 
-def test_a_platform_taskset_id_the_platform_does_not_hold_does_not_load(
-    services: FakeServices, hud_env: HudEnv
-) -> None:
-    hud_env.set(HUD_API_KEY="k")
-    taskset_id = "eeeeeeee-0000-4000-8000-000000000009"
-    services.route(
-        "api", "GET", f"/v2/tasksets/{taskset_id}/export", status=404, json={"detail": "gone"}
+def test_a_python_source_that_lists_a_taskset_keeps_its_name_and_id(tmp_path: Path) -> None:
+    (tmp_path / "tasks.py").write_text(
+        f'{SOURCE}tasks = Taskset("sums", [solve(n=4)], taskset_id="sums-id")\n'
     )
 
-    with pytest.raises(ValueError, match=f"taskset not found: {taskset_id}"):
-        Taskset.from_api(taskset_id)
+    loaded = Taskset.from_file(tmp_path / "tasks.py")
+
+    assert (loaded.name, loaded.taskset_id, len(loaded)) == ("sums", "sums-id", 1)
+
+
+def test_a_python_source_of_another_row_class_is_refused(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "tasks.py").write_text(SOURCE)
+
+    with pytest.raises(ValueError, match=r"tasks\.py: .*Quiz.*HudTask"):
+        Taskset.from_file(tmp_path / "tasks.py", Quiz)
 
 
 async def test_each_row_runs_group_times_in_task_major_order_under_one_job() -> None:

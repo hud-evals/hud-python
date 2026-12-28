@@ -17,6 +17,7 @@ from hud.capabilities.mcp import tool_result
 from hud.cli import (
     CLI,
     CliError,
+    console,
 )
 from hud.telemetry import trace_dir
 from hud.telemetry.span import (
@@ -28,13 +29,10 @@ from hud.telemetry.span import (
 from hud.types.content import TextContent
 from hud.types.trace import Step, TaskStep, UserStep
 from hud.utils.exceptions import HudRequestError
-from hud.utils.hud_console import HUDConsole
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-hud_console = HUDConsole()
 
 
 class _Events(BaseModel):
@@ -85,50 +83,52 @@ def get_command(
         ]
 
     if not events:
-        hud_console.stdout.print("[yellow]No events found for this trace.[/yellow]")
+        console.stdout.print("No events found for this trace.", style="yellow")
         return events
-    hud_console.stdout.print(
-        Panel.fit(f"[bold cyan]Trace[/bold cyan] [dim]{trace_id}[/dim]", border_style="cyan")
+    console.stdout.print(
+        Panel.fit(
+            Text.assemble(("Trace", "bold cyan"), " ", (trace_id, "dim")), border_style="cyan"
+        )
     )
-    hud_console.stdout.print(f"[dim]Source: {source}[/dim]\n")
+    console.stdout.print(f"Source: {source}\n", style="dim")
 
     turn = 0
     for event in events:
         kind = event.get("kind")
         if kind == "agent_message":
             turn += 1
-            hud_console.stdout.print(Rule(f"[cyan]Turn {turn} — agent[/cyan]", style="cyan"))
+            console.stdout.print(Rule(Text(f"Turn {turn} — agent", style="cyan"), style="cyan"))
             if event.get("reasoning"):
-                hud_console.stdout.print(Text(event["reasoning"], style="dim italic"))
+                console.stdout.print(Text(event["reasoning"], style="dim italic"))
             if event.get("text"):
-                hud_console.stdout.print(Text(str(event["text"])))
+                console.stdout.print(Text(str(event["text"])))
             for call in event.get("tool_calls") or []:
                 shown = call.get("arguments") or {}
                 if not isinstance(shown, str):
                     shown = ", ".join(f"{key}={value!r}" for key, value in shown.items())
-                hud_console.stdout.print(
+                console.stdout.print(
                     Text.assemble("  ", ("→", "green"), " ", (call["name"], "bold"), f"({shown})")
                 )
             if event.get("error"):
-                hud_console.stdout.print(Text(f"  error: {event['error']}", style="red"))
+                console.stdout.print(Text(f"  error: {event['error']}", style="red"))
         elif kind == "tool_call":
             name = event.get("tool_name") or "?"
             if event.get("error"):
-                hud_console.stdout.print(Text(f"  ✗ {name}: {event['error']}", style="red"))
+                console.stdout.print(Text(f"  ✗ {name}: {event['error']}", style="red"))
             else:
-                hud_console.stdout.print(Text(f"  {name} →", style="dim"))
+                console.stdout.print(Text(f"  {name} →", style="dim"))
                 for line in (event.get("result_text") or "").splitlines():
-                    hud_console.stdout.print(Text(f"    {line}"))
+                    console.stdout.print(Text(f"    {line}"))
         elif kind == "outcome":
-            hud_console.stdout.print(Rule("[cyan]Outcome[/cyan]", style="cyan"))
-            hud_console.stdout.print(
+            console.stdout.print(Rule(Text("Outcome", style="cyan"), style="cyan"))
+            console.stdout.print(
                 Text(f"{event.get('status')}, reward {event.get('reward')}", style="bold")
             )
             if event.get("error"):
-                hud_console.stdout.print(Text(f"  error: {event['error']}", style="red"))
+                console.stdout.print(Text(f"  error: {event['error']}", style="red"))
 
     web = PlatformClient.from_settings().web_url
-    hud_console.stdout.print(f"\n[dim]View: {web}/trace/{UUID(otel_id)}[/dim]")
+    console.stdout.print(f"\nView: {web}/trace/{UUID(otel_id)}", style="dim")
     return events
 
 
@@ -143,7 +143,7 @@ def _local_events(path: Path) -> list[dict[str, Any]]:
         except json.JSONDecodeError:
             incomplete += 1
     if incomplete:
-        hud_console.warning(f"Skipped {incomplete} incomplete span record(s) in {path}")
+        console.warning(f"Skipped {incomplete} incomplete span record(s) in {path}")
 
     events: list[dict[str, Any]] = []
     outcome: dict[str, Any] | None = None
