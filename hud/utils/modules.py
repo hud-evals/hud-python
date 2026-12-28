@@ -61,12 +61,16 @@ def _check_siblings(file: Path, import_root: Path) -> None:
             )
 
 
-def _load_module(path: str | Path) -> ModuleType:
+def load_module(path: str | Path) -> ModuleType:
+    """Import a ``.py`` file."""
     file = Path(path).resolve()
     if not file.is_file():
-        raise FileNotFoundError(f"module not found: {path}")
+        raise FileNotFoundError(f"no file at {path}")
 
     mod_name, import_root = _module_name(file)
+    imported = sys.modules.get(mod_name)
+    if imported is not None and getattr(imported, "__file__", None) == str(file):
+        return imported
     _check_siblings(file, import_root)
     _source_roots.add(import_root)
     spec = importlib.util.spec_from_file_location(mod_name, file)
@@ -104,7 +108,7 @@ def iter_modules(path: str | Path) -> Iterator[ModuleType]:
     """Import a ``.py`` file, or every ``.py`` in a directory, yielding modules."""
     target = Path(path).resolve()
     if target.is_file():
-        yield _load_module(target)
+        yield load_module(target)
         return
     if not target.is_dir():
         raise FileNotFoundError(f"module not found: {path}")
@@ -115,7 +119,7 @@ def iter_modules(path: str | Path) -> Iterator[ModuleType]:
         module = sys.modules.get(name)
         if module is None or getattr(module, "__file__", None) != str(file):
             try:
-                module = _load_module(file)
+                module = load_module(file)
             except ImportError as exc:
                 LOGGER.warning("skipping %s, which failed to import: %s", file, exc)
                 continue

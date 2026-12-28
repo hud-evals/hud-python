@@ -16,8 +16,8 @@ from hud.cli import (
     DirectoryState,
     console,
 )
-from hud.cli.deploy import RegistryEnvironment
-from hud.cli.project import PROJECT_OPTION_HELP, ProjectChoice
+from hud.cli.builds import RegistryEnvironment
+from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.cli.tasksets import (
     TasksetExport,
     download_taskset,
@@ -43,13 +43,11 @@ sync_app = CLI(
     "tasks",
     help="""Sync local task definitions to a platform taskset.
 
-    [not dim]Collects Task objects from Python files, directories, or JSON,
-    diffs against the remote taskset, and uploads changes.
+    [not dim]Uploads the new and changed tasks of a Python, JSON or JSONL file, or a folder.
 
     Examples:
-        hud sync tasks my-taskset              # scan cwd, sync to 'my-taskset'
-        hud sync tasks my-taskset tasks.py     # from specific file
-        hud sync tasks my-taskset tasks/       # from directory
+        hud sync tasks my-taskset              # the tasks of this folder
+        hud sync tasks my-taskset tasks.py     # the tasks of one file
         hud sync tasks                         # use stored taskset ID from .hud/config.json
         hud sync tasks my-taskset --dry-run    # preview without uploading
         hud sync tasks my-taskset --yes        # skip confirmation (CI)
@@ -64,7 +62,7 @@ def sync_tasks_command(
     ),
     source: str = typer.Argument(
         ".",
-        help="Source: Python file, directory, or JSON/JSONL (default: current directory)",
+        help="Tasks file (.py, .json, .jsonl), or a folder (default: this one)",
     ),
     *,
     link_target: Annotated[
@@ -172,7 +170,7 @@ def sync_tasks_command(
                 f"'{linked_name}': {', '.join(sorted(mismatched))}"
             )
 
-    choice = ProjectChoice.resolve(platform, link, flag=project)
+    placement = Placement.resolve(platform, link, flag=project)
 
     record = find_taskset(platform, target_ref)
     name = target_ref if record is None else record.name
@@ -213,8 +211,8 @@ def sync_tasks_command(
         console.info("\n  --dry-run: no changes made")
         return {**plan_payload, "dry_run": True, "action": "sync_tasks"}
 
-    CLI.confirm_or_abort("Proceed?", yes=yes, default=False)
-    choice.require_writable()
+    console.confirm_or_abort("Proceed?", yes=yes, default=False)
+    placement.require_writable()
 
     console.progress_message("Uploading tasks...")
     try:
@@ -222,7 +220,7 @@ def sync_tasks_command(
             platform,
             name,
             plan.to_apply,
-            project_id=choice.project_id,
+            project_id=placement.project_id,
             taskset_id=record.id if record else None,
         )
     except HudRequestError as exc:

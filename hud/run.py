@@ -6,190 +6,46 @@ import json
 import logging
 import shlex
 import sys
-import time
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
-
-from pydantic import BaseModel, computed_field
+from typing import TYPE_CHECKING, Any, cast
 
 from hud.agents import AGENTS
-from hud.agents.types import LLMConfig
+from hud.command import read_settings, select_tasks
 from hud.environment.task import HudTask
 from hud.eval.taskset import Taskset
 from hud.runtimes import DockerRuntime, HUDRuntime, ModalRuntime, SubprocessRuntime
 from hud.telemetry import trace_dir
 from hud.types.runtime import Runtime
-from hud.utils.arguments import key_values
 from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.platform import PlatformClient
 from hud.utils.process import run_until_terminated
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
     from contextlib import AbstractAsyncContextManager
 
-    from pydantic import JsonValue
-
-    from hud.types.agent import Agent
+    from hud.eval.job import Job
     from hud.types.runtime import Provider
     from hud.types.task import Task
 
-logger = logging.getLogger("hud.run")
-
-CONFIG_HELP = (
-    "A setting of the agent, as key=value (reasoning_effort=high, gateway=true); the value is "
-    "read as JSON when it parses (5, true, {...}), else as text"
-)
-
-
-def build_agent(name: str, pairs: Iterable[str], *, model: str | None) -> Agent:
-    """The agent ``name`` with ``--model`` and the ``--config`` pairs as its settings."""
-    settings: dict[str, JsonValue] = {"model": model} if model else {}
-    for key, text in key_values(pairs, label="--config"):
-        try:
-            value = json.loads(text)
-        except json.JSONDecodeError:
-            value = text
-        if settings.setdefault(key, value) != value:
-            raise ValueError(f"{key} is given two different values")
-    kind = AGENTS[name]
-    return kind(kind.config_cls.model_validate(settings))
-
-
-def select_rows(taskset: Taskset[HudTask], task_ids: str | None, *, all: bool) -> Taskset[HudTask]:
-    """The rows ``task_ids`` names by slug, id or index, else the first, or ``all`` of them."""
-    if not taskset:
-        raise ValueError(f"No tasks in {taskset.name}")
-    if wanted := {item.strip() for item in (task_ids or "").split(",") if item.strip()}:
-        names = {row.slug: {row.slug, row.id, str(index)} for index, row in enumerate(taskset)}
-        if unmatched := wanted.difference(*names.values()):
-            raise ValueError(f"No tasks matching: {', '.join(sorted(unmatched))}")
-        return taskset.filter(slug for slug, own in names.items() if not own.isdisjoint(wanted))
-    if all or len(taskset) == 1:
-        return taskset
-    logger.warning(
-        "Running only the first of %d tasks. Add --all or --task-ids to run others.", len(taskset)
-    )
-    return taskset.filter([next(iter(taskset)).slug])
-
-
-class RunReport(BaseModel):
-    """How one run ended, as ``--json`` writes it."""
-
-    task_id: str
-    slug: str
-    trace_id: str | None
-    reward: float | None
-    trace_error: str | None
-
-    @computed_field
-    @property
-    def is_error(self) -> bool:
-        return self.reward is None
-
-
-class JobReport(BaseModel):
-    """How a job ended: ``--json`` writes its fields, and its text is a line for each run."""
-
-    job_id: str
-    source: str
-    elapsed_seconds: float
-    runs: list[RunReport]
-
-    @computed_field
-    @property
-    def run_count(self) -> int:
-        return len(self.runs)
-
-    @computed_field
-    @property
-    def error_count(self) -> int:
-        return sum(run.is_error for run in self.runs)
-
-    @computed_field
-    @property
-    def mean_reward(self) -> float | None:
-        rewards = [run.reward for run in self.runs if run.reward is not None]
-        return sum(rewards) / len(rewards) if rewards else None
-
-    def __str__(self) -> str:
-        lines: list[str] = []
-        for run in self.runs:
-            score = "error" if run.reward is None else f"{run.reward:.3f}"
-            lines.append("  ".join(filter(None, (score, run.slug, run.trace_id, run.trace_error))))
-        mean = "none graded" if self.mean_reward is None else f"{self.mean_reward:.3f}"
-        lines.append(
-            f"mean reward {mean}, {self.run_count} run(s), {self.error_count} error(s), "
-            f"{self.elapsed_seconds:.1f}s"
-        )
-        return "\n".join(lines)
-
-
-def _argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="python -m hud.run",
-        description="Run an agent over a tasks file on this machine. Keys and settings come from "
-        "the process environment, as with `uv run --env-file .env`.",
-    )
-    parser.add_argument(
-        "source",
-        nargs="?",
-        default=".",
-        help="Tasks file (.py, .json, .jsonl) or directory (default: the current directory).",
-    )
-    parser.add_argument("agent", choices=AGENTS, help="The agent to run.")
-    parser.add_argument(
-        "--all", action="store_true", help="Run every task instead of only the first."
-    )
-    parser.add_argument(
-        "--task-ids",
-        help="Comma-separated task slugs (or 0-based indices) to run.",
-    )
-    parser.add_argument(
-        "--runtime",
-        default="local",
-        help="Placement: local (a subprocess or container per row; the default), docker, modal, "
-        "hud (runtime tunnel to the deployed environment) or a tcp:// url.",
-    )
-    parser.add_argument("-m", "--model", help="The model the agent runs.")
-    parser.add_argument(
-        "-c",
-        "--config",
-        action="append",
-        default=[],
-        metavar="KEY=VALUE",
-        help=CONFIG_HELP,
-    )
-    parser.add_argument("--group", type=int, default=1, help="Runs per task.")
-    parser.add_argument("--max-concurrent", type=int, default=30, help="Max concurrent tasks.")
-    parser.add_argument(
-        "--agent-timeout",
-        type=float,
-        help="Seconds the agent gets on a task that sets no timeout.",
-    )
-    parser.add_argument("-v", "--verbose", action="store_true", help="Show detailed logs.")
-    parser.add_argument("--json", action="store_true", help="Write the results to stdout as JSON.")
-    return parser
-
 
 def _provider(runtime: str, source: Path) -> Provider:
-    def place(task: Task) -> AbstractAsyncContextManager[Runtime]:
-        row = cast("HudTask", task)
-        config = row.runtime_config
+    def beside_the_tasks(task: Task) -> AbstractAsyncContextManager[Runtime]:
+        config = task.runtime_config
         if config is not None and (config.image is not None or config.compose is not None):
-            return DockerRuntime()(row)
-        beside = row.environment is None and source.is_file()
-        return SubprocessRuntime(source.parent if beside else source, row.env)(row)
+            return DockerRuntime()(task)
+        folder = source if source.is_dir() else source.parent
+        file = source if source.suffix == ".py" else folder / "env.py"
+        return SubprocessRuntime(file, cast("HudTask", task).env)(task)
 
     match runtime:
         case "local":
-            return place
-        case "hud":
-            return lambda task: HUDRuntime(cast("HudTask", task).env)(task)
+            return beside_the_tasks
         case "docker":
             return DockerRuntime()
         case "modal":
             return ModalRuntime()
+        case "hud":
+            return lambda task: HUDRuntime(cast("HudTask", task).env)(task)
         case _ if runtime.startswith("tcp://"):
             return Runtime(runtime)
         case _:
@@ -198,42 +54,103 @@ def _provider(runtime: str, source: Path) -> Provider:
             )
 
 
+def _results(job: Job) -> dict[str, Any]:
+    return {
+        "job_id": job.id,
+        "run_count": len(job.traces),
+        "error_count": len(job.errors),
+        "mean_reward": job.reward if len(job.errors) < len(job.traces) else None,
+        "runs": [
+            {
+                "slug": trace.slug,
+                "trace_id": trace.trace_id,
+                "reward": trace.reward,
+                "is_error": trace.grade is None,
+                "trace_error": trace.error if trace.is_error else None,
+            }
+            for trace in job.traces
+        ],
+    }
+
+
+def _results_text(job: Job) -> str:
+    lines: list[str] = []
+    for trace in job.traces:
+        score = "error" if trace.grade is None else f"{trace.grade.reward:.3f}"
+        error = trace.error if trace.is_error else None
+        lines.append("  ".join(filter(None, (score, trace.slug, trace.trace_id, error))))
+    graded = len(job.traces) - len(job.errors)
+    mean = f"mean reward {job.reward:.3f}" if graded else "none graded"
+    return "\n".join([*lines, f"{mean}, {len(job.traces)} run(s), {len(job.errors)} error(s)"])
+
+
 def main() -> None:
-    parser = _argument_parser()
+    parser = argparse.ArgumentParser(
+        prog="python -m hud.run",
+        description="Run an agent over a tasks file on this machine. Settings come from the "
+        "process environment, as with `uv run --env-file .env`.",
+    )
+    add = parser.add_argument
+    add(
+        "source",
+        nargs="?",
+        default=".",
+        help="Tasks file (.py, .json, .jsonl), or a folder (default: this one).",
+    )
+    add("agent", choices=AGENTS, help="The agent to run.")
+    add("--all", action="store_true", help="Run every task instead of only the first.")
+    add("--task-ids", help="Comma-separated task slugs (or 0-based indices) to run.")
+    add(
+        "-c",
+        "--config",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Agent setting, such as gateway=true; the value may be JSON (repeatable).",
+    )
+    add("-m", "--model", help="The model the agent runs.")
+    add("--agent-timeout", type=float, help="Agent time limit in seconds, for tasks that set none.")
+    add("--group", type=int, default=1, help="Runs per task.")
+    add("--max-concurrent", type=int, default=30, help="Runs at once.")
+    add(
+        "--runtime",
+        default="local",
+        help="Where environments run: local (the default), docker, modal, hud or a tcp:// url.",
+    )
+    add("-v", "--verbose", action="store_true", help="Show detailed logs.")
+    add("--json", action="store_true", help="Write the results to stdout as JSON.")
     options = parser.parse_intermixed_args()
-    source = Path(options.source)
-    if not source.exists():
-        parser.error(
-            f"no tasks file or directory at {source}. To run a platform taskset, export it to a "
-            f"file first: hud sync tasks {shlex.quote(options.source)} --export tasks.json"
-        )
 
     logging.basicConfig(format="%(message)s")
     if options.verbose:
         logging.getLogger("hud").setLevel(logging.DEBUG)
     else:
         logging.getLogger("hud.eval").setLevel(logging.INFO)
+    source = Path(options.source)
+    if not source.exists():
+        parser.error(
+            f"no tasks file or folder at {source}. To run a platform taskset, export it to a "
+            f"file first: hud sync tasks {shlex.quote(options.source)} --export tasks.json"
+        )
     try:
         with contextlib.redirect_stdout(sys.stderr):
-            provider = _provider(options.runtime, source)
-            taskset = select_rows(
+            taskset = select_tasks(
                 Taskset.from_file(source, HudTask), options.task_ids, all=options.all
             )
-            agent = build_agent(options.agent, options.config, model=options.model)
-            gateway = isinstance(agent.config, LLMConfig) and agent.config.gateway
-            if options.runtime == "hud" or gateway:
+            kind = AGENTS[options.agent]
+            settings = read_settings(options.config, options.model)
+            agent = kind(kind.config_cls.model_validate(settings))
+            if options.runtime == "hud":
                 PlatformClient.from_settings().require_key()
-            started = time.monotonic()
             job = run_until_terminated(
                 taskset.run(
                     agent,
-                    runtime=provider,
+                    runtime=_provider(options.runtime, source),
                     group=options.group,
                     max_concurrent=options.max_concurrent,
                     agent_timeout=options.agent_timeout,
                 )
             )
-            seconds = time.monotonic() - started
     except ValueError as exc:
         parser.error(str(exc))
     except HudAuthenticationError as exc:
@@ -243,29 +160,13 @@ def main() -> None:
             ".env`: this command reads no .env and no key saved with `hud set`.\n",
         )
 
-    report = JobReport(
-        job_id=job.id,
-        source=options.source,
-        elapsed_seconds=seconds,
-        runs=[
-            RunReport(
-                task_id=taskset[slug].id,
-                slug=slug,
-                trace_id=trace.trace_id,
-                reward=trace.reward,
-                trace_error=trace.error if trace.is_error else None,
-            )
-            for slug, traces in job.results.items()
-            for trace in traces
-        ],
-    )
     if options.json:
-        sys.stdout.write(report.model_dump_json(indent=2) + "\n")
+        sys.stdout.write(json.dumps(_results(job), indent=2) + "\n")
     else:
-        sys.stdout.write(f"{report}\n")
+        sys.stdout.write(_results_text(job) + "\n")
         if (directory := trace_dir()) is not None:
             sys.stdout.write(f"traces: {directory}\n")
-    if report.error_count == report.run_count:
+    if len(job.errors) == len(job.traces):
         sys.exit(1)
 
 

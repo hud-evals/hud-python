@@ -20,7 +20,7 @@ from hud.utils.modules import iter_modules
 from hud.utils.validation import validation_problems
 
 from .job import Job, job_enter
-from .run import plan, rollout
+from .run import parameters, rollout
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -192,7 +192,12 @@ class Taskset(Generic[TaskT_co]):
         if group < 1:
             raise ValueError("group must be >= 1")
         for task in self:
-            plan(agent, task, agent_timeout=agent_timeout, rollout_timeout=rollout_timeout)
+            parameters(agent, task)
+            if task.agent_config is not None:
+                try:
+                    agent.config.with_overrides(task.agent_config)
+                except ValueError as exc:
+                    raise ValueError(f"task {task.slug!r} sets agent_config: {exc}") from exc
 
         if job is None:
             name = next(iter(self.tasks)) if len(self) == 1 else f"{self.name} ({len(self)} tasks)"

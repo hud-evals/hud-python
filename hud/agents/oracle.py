@@ -1,9 +1,8 @@
 import contextlib
 from datetime import UTC, datetime
-from typing import Annotated, cast
+from typing import cast
 
 import asyncssh
-from pydantic import Field
 
 from hud.agents.types import NoSettings, ToolStep
 from hud.capabilities import MCP, SSH, Command, MCPCall, MCPClient, SSHClient
@@ -20,15 +19,20 @@ class OracleAgent(Agent[NoSettings]):
     async def __call__(
         self,
         run: Run,
-        solution: Solution[Annotated[Command | MCPCall, Field(discriminator="protocol")]],
+        solution: Solution,
         shells: list[SSH],
         tools: list[MCP],
     ) -> None:
         used = {action.capability for action in solution.actions}
-        envs = [
-            resolve_env_templates(action.env) if isinstance(action, Command) else {}
-            for action in solution.actions
-        ]
+        steps: list[tuple[Command | MCPCall, dict[str, str]]] = []
+        for action in solution.actions:
+            match action:
+                case Command():
+                    steps.append((action, resolve_env_templates(action.env)))
+                case MCPCall():
+                    steps.append((action, {}))
+                case _:
+                    raise TypeError(f"the oracle carries out Command and MCPCall, not {action!r}")
         async with contextlib.AsyncExitStack() as opened:
             ssh: dict[str | None, SSHClient] = {
                 s.name: await opened.enter_async_context(s.open()) for s in shells if s.name in used
@@ -36,7 +40,7 @@ class OracleAgent(Agent[NoSettings]):
             mcp: dict[str | None, MCPClient] = {
                 t.name: await opened.enter_async_context(t.open()) for t in tools if t.name in used
             }
-            for index, (action, env) in enumerate(zip(solution.actions, envs, strict=True), 1):
+            for index, (action, env) in enumerate(steps, 1):
                 started_at = datetime.now(UTC)
                 match action:
                     case Command():

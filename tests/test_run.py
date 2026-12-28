@@ -85,7 +85,7 @@ def prompts(stub: clis.Stub) -> list[str]:
         pytest.param(["--task-ids", "1"], 1, [None], id="no-run-graded"),
     ],
 )
-def test_run_reports_every_run_and_fails_when_none_was_graded(
+def test_run_fails_when_no_run_is_graded(
     local: Hud, pi: clis.Stub, selection: list[str], exit_code: int, rewards: list[float | None]
 ) -> None:
     (local.cwd / "tasks.py").write_text(tasks_source("0.0 if n == 0 else 1 / 0"))
@@ -172,7 +172,8 @@ LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float | None, int]]] = 
     "a row picks its env by name among several": (
         {
             "bound_env.py": named("bound", 'float(answer == "ok")'),
-            "env.py": named("unrelated", "0.0"),
+            "other_env.py": named("unrelated", "0.0"),
+            "env.py": "from bound_env import env as bound\nfrom other_env import env as other\n",
             "rows.json": '{"env": "bound", "id": "solve"}\n',
         },
         "rows.json",
@@ -181,10 +182,11 @@ LAYOUTS: dict[str, tuple[dict[str, str], str, tuple[int, float | None, int]]] = 
     "two envs sharing the row's name error the row": (
         {
             "bound_env.py": named("bound", 'float(answer == "ok")'),
-            "env.py": named("bound", "0.0"),
-            "tasks.py": "from bound_env import solve\ntasks = [solve()]\n",
+            "other_env.py": named("bound", "0.0"),
+            "env.py": "from bound_env import env as bound\nfrom other_env import env as other\n",
+            "rows.json": '{"env": "bound", "id": "solve"}\n',
         },
-        ".",
+        "rows.json",
         (1, None, 1),
     ),
     "a verifier in another module of the project": (
@@ -267,9 +269,7 @@ def test_terminating_a_run_tears_down_the_environments_it_spawned(
     assert process.returncode == 128 + signal.SIGTERM
 
 
-def test_run_stops_an_agent_at_the_timeout_it_is_given_and_grades_the_task(
-    local: Hud, pi: clis.Stub, tasks: Path
-) -> None:
+def test_an_agent_that_times_out_is_still_graded(local: Hud, pi: clis.Stub, tasks: Path) -> None:
     pi.hang = True
     pi.install()
 
@@ -298,7 +298,7 @@ NO_ANSWER = (
         pytest.param(["tasks.py", "glm-5.2"], id="a-model-in-place-of-the-agent"),
     ],
 )
-def test_arguments_that_name_no_run_are_refused_before_an_agent_starts(
+def test_bad_arguments_start_no_agent(
     local: Hud, pi: clis.Stub, tasks: Path, argv: list[str]
 ) -> None:
     result = local(*argv)
@@ -319,13 +319,12 @@ def test_the_none_agent_runs_signed_out_and_a_file_that_cannot_import_is_named(
     assert "missing_dependency" in result.stderr
 
 
-@pytest.mark.parametrize("argv", [["--runtime", "hud"], ["-c", "gateway=true"]])
 def test_a_key_in_a_dotfile_does_not_sign_a_local_run_in(
-    local: Hud, hud_env: HudEnv, services: FakeServices, argv: list[str]
+    local: Hud, hud_env: HudEnv, services: FakeServices
 ) -> None:
     write_files(hud_env.home / ".hud", {".env": "HUD_API_KEY=from-hud-set\n"})
     write_files(local.cwd, {".env": "HUD_API_KEY=from-project\n", "tasks.py": NO_ANSWER})
 
-    result = local("tasks.py", "pi", *argv)
+    result = local("tasks.py", "none", "--runtime", "hud")
 
     assert (result.exit_code, result.stdout, services.requests()) == (1, "", []), result

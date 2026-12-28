@@ -116,7 +116,7 @@ def test_a_redeploy_keeps_the_registrys_variables_unless_given_new_ones(
     ]
 
 
-def test_a_deployed_compose_project_is_uploaded_whole_and_named_by_its_file(
+def test_deploy_uploads_a_compose_project_and_names_its_file(
     builds: FakeServices, hud: Hud
 ) -> None:
     write_files(
@@ -136,9 +136,7 @@ def test_a_deployed_compose_project_is_uploaded_whole_and_named_by_its_file(
     assert "app/compose.yaml" in uploaded(builds)
 
 
-def test_deploy_refuses_a_compose_project_whose_root_is_not_the_folder_it_uploads(
-    builds: FakeServices, hud: Hud
-) -> None:
+def test_deploy_refuses_a_compose_root_outside_its_folder(builds: FakeServices, hud: Hud) -> None:
     write_files(
         hud.cwd,
         {
@@ -219,7 +217,7 @@ def test_the_build_decides_the_exit_and_no_context_is_left_behind(
 
 @pytest.mark.parametrize(
     "files",
-    [{}, {"a.py": 'a = Environment("a")\n', "b.py": 'b = Environment("b")\n'}],
+    [{}, {"env.py": 'a = Environment("a")\nb = Environment("b")\n'}],
     ids=["no-environment-declared", "several-environments-and-no-name"],
 )
 def test_a_deploy_that_cannot_tell_what_to_build_is_a_usage_error(

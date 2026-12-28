@@ -15,7 +15,7 @@ from dotenv import dotenv_values
 from pydantic import BaseModel, Field, field_validator
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from hud.types.runtime import SESSION_STATE_ROOT
+from .serve import SESSION_STATE_ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence

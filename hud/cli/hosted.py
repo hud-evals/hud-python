@@ -3,48 +3,48 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, get_args
+from typing import TYPE_CHECKING, Any, get_args
 
-from pydantic import BaseModel
-from pydantic_core import to_jsonable_python
+from pydantic import BaseModel, Field, JsonValue
 
 from hud.agents import OracleAgent
-from hud.cli.platform_row import PlatformRow
-from hud.eval.run import plan
-from hud.run import RunReport
+from hud.cli.platform_row import PlatformRow, stored_config
 from hud.types.trace import TraceStatus
 from hud.utils.exceptions import HudError, HudRequestError
 from hud.utils.platform import Page
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
-
-    from pydantic import JsonValue
+    from collections.abc import Collection
 
     from hud.environment.task import HudTask
     from hud.eval.taskset import Taskset
-    from hud.types.agent import Agent
+    from hud.types.agent import Agent, AgentConfig
     from hud.utils.platform import PlatformClient
 
 logger = logging.getLogger("hud.cli.hosted")
 
-_PAGE_SIZE = 1000
 
+class Submission(BaseModel):
+    """One hosted run of a task, as ``/rollouts/submit`` takes it."""
 
-@dataclass(frozen=True, kw_only=True)
-class Submission:
-    """One run of a task: the row it plays, and the agent that plays it."""
-
-    trace_id: uuid.UUID = field(default_factory=uuid.uuid4)
+    job_id: uuid.UUID
+    trace_id: uuid.UUID = Field(default_factory=uuid.uuid4)
     group_id: str
-    row: PlatformRow
+    env: str
+    task: str
+    slug: str
+    args: dict[str, Any]
+    runtime_config: dict[str, Any] | None
+    verifier: PlatformRow | None
     agent: dict[str, JsonValue]
-    timeout_seconds: float | None
+    timeout_seconds: float | None = Field(gt=0, allow_inf_nan=False)
 
 
-class _HostedTrace(BaseModel):
+class HostedTrace(BaseModel, extra="allow"):
+    """The platform's row for one run; ``refused`` when it never took the run."""
+
     id: uuid.UUID
+    task_slug: str | None = None
     status: str
     reward: float | None = None
     error: str | None = None
@@ -52,23 +52,42 @@ class _HostedTrace(BaseModel):
 
 
 def submissions(
-    taskset: Taskset[HudTask], agent: Agent, *, group: int, agent_timeout: float | None
+    job_id: uuid.UUID,
+    taskset: Taskset[HudTask],
+    kind: type[Agent[Any]],
+    config: AgentConfig,
+    *,
+    group: int,
+    agent_timeout: float | None,
 ) -> list[Submission]:
-    """Every run of ``taskset``, refusing a task that ``agent`` cannot run."""
-    if isinstance(agent, OracleAgent) and taskset.taskset_id is None:
-        raise ValueError(
-            "a hosted oracle carries out the solutions a platform taskset stores: upload these "
-            "tasks with `hud sync tasks` and run that taskset, or run the oracle on this machine "
-            "with `python -m hud.run`"
-        )
+    """The runs of ``taskset``, ``group`` for each task."""
     runs: list[Submission] = []
     for task in taskset:
-        chosen, planned = plan(agent, task, agent_timeout=agent_timeout)
-        row = PlatformRow.of(planned.model_copy(update={"solution": None}))
+        if kind is OracleAgent and (taskset.taskset_id is None or task.solution is None):
+            raise ValueError(
+                "a hosted oracle carries out the solutions a platform taskset stores, and it has "
+                f"none for task {task.slug!r}: upload the task and its solution with `hud sync "
+                "tasks`, or run the oracle on this machine with `python -m hud.run`"
+            )
+        settings = config
+        if task.agent_config is not None:
+            try:
+                settings = config.with_overrides(task.agent_config)
+            except ValueError as exc:
+                raise ValueError(f"task {task.slug!r} sets agent_config: {exc}") from exc
         group_id = uuid.uuid4().hex
         runs += [
             Submission(
-                group_id=group_id, row=row, agent=chosen.dump(), timeout_seconds=planned.timeout
+                job_id=job_id,
+                group_id=group_id,
+                env=task.env,
+                task=task.id,
+                slug=task.slug,
+                args=task.args,
+                runtime_config=stored_config(task.runtime_config) if task.runtime_config else None,
+                verifier=PlatformRow.of(task.verifier) if task.verifier else None,
+                agent=kind(settings).dump(),
+                timeout_seconds=task.timeout or agent_timeout,
             )
             for _ in range(group)
         ]
@@ -77,19 +96,22 @@ def submissions(
 
 async def run_hosted(
     platform: PlatformClient,
+    job_id: uuid.UUID,
+    taskset: Taskset[HudTask],
     runs: Collection[Submission],
     *,
-    job_id: uuid.UUID,
-    name: str,
-    taskset_id: str | None,
     max_concurrent: int,
-) -> list[RunReport]:
-    """Submit ``runs`` as one job, follow it until every run has ended, and report each."""
-    job = {"name": name, "taskset_id": taskset_id, "max_concurrent": max_concurrent}
-    await platform.apost(f"/trace/job/{job_id}/enter", json=job)
+) -> list[HostedTrace]:
+    """Submit ``runs`` of ``taskset`` as one job and wait for them to end."""
+    entry = {
+        "name": taskset.name,
+        "taskset_id": taskset.taskset_id,
+        "max_concurrent": max_concurrent,
+    }
+    await platform.apost(f"/trace/job/{job_id}/enter", json=entry)
     try:
-        refusals = await _submit(platform, job_id, runs)
-        traces = await _follow(platform, job_id, runs, refusals)
+        refused = await _submit(platform, runs)
+        ended = await _follow(platform, job_id, {run.trace_id for run in runs} - refused.keys())
     except asyncio.CancelledError:
         try:
             async with asyncio.timeout(5):
@@ -97,74 +119,37 @@ async def run_hosted(
         except (HudError, TimeoutError) as exc:
             logger.warning("cancelling job %s failed: %s", job_id, exc)
         raise
-    reports: list[RunReport] = []
-    for run in runs:
-        trace = traces.get(run.trace_id)
-        if trace is None:
-            reward, error = None, refusals.get(run.trace_id)
-        elif trace.grade_error is not None:
-            reward, error = None, trace.error or trace.grade_error
-        else:
-            reward, error = trace.reward, trace.error
-        reports.append(
-            RunReport(
-                task_id=run.row.id,
-                slug=run.row.slug,
-                trace_id=run.trace_id.hex,
-                reward=reward,
-                trace_error=error,
-            )
-        )
-    return reports
+    return list((refused | ended).values())
 
 
 async def _submit(
-    platform: PlatformClient, job_id: uuid.UUID, runs: Collection[Submission]
-) -> dict[uuid.UUID, str]:
+    platform: PlatformClient, runs: Collection[Submission]
+) -> dict[uuid.UUID, HostedTrace]:
     limit = asyncio.Semaphore(20)
+    refused: dict[uuid.UUID, HostedTrace] = {}
 
-    async def submit(run: Submission) -> str | None:
-        row = run.row
-        body = to_jsonable_python(
-            {
-                "job_id": job_id,
-                "trace_id": run.trace_id,
-                "group_id": run.group_id,
-                "env": row.env,
-                "task": row.id,
-                "slug": row.slug,
-                "args": row.args,
-                "runtime_config": row.runtime_config,
-                "verifier": row.verifier,
-                "agent": run.agent,
-                "timeout_seconds": run.timeout_seconds,
-            },
-            exclude_none=True,
-        )
+    async def submit(run: Submission) -> None:
         async with limit:
             try:
-                await platform.apost("/rollouts/submit", json=body)
+                await platform.apost(
+                    "/rollouts/submit", json=run.model_dump(mode="json", exclude_none=True)
+                )
             except HudError as exc:
-                return exc.message
-        return None
+                refused[run.trace_id] = HostedTrace(
+                    id=run.trace_id, task_slug=run.slug, status="refused", error=exc.message
+                )
 
-    refusals = await asyncio.gather(*map(submit, runs))
-    return {
-        run.trace_id: refusal
-        for run, refusal in zip(runs, refusals, strict=True)
-        if refusal is not None
-    }
+    await asyncio.gather(*map(submit, runs))
+    return refused
 
 
 async def _follow(
-    platform: PlatformClient,
-    job_id: uuid.UUID,
-    runs: Collection[Submission],
-    refusals: Mapping[uuid.UUID, str],
-) -> dict[uuid.UUID, _HostedTrace]:
+    platform: PlatformClient, job_id: uuid.UUID, submitted: Collection[uuid.UUID]
+) -> dict[uuid.UUID, HostedTrace]:
+    path = f"/jobs/{job_id}/traces"
     while True:
         try:
-            traces = await _traces(platform, job_id)
+            listed = await platform.aget_all(path, Page[HostedTrace], limit=1000)
         except HudError as exc:
             if (
                 isinstance(exc, HudRequestError)
@@ -174,24 +159,8 @@ async def _follow(
                 raise
             logger.warning("reading job %s failed, trying again: %s", job_id, exc.message)
         else:
-            unlisted = {run.trace_id for run in runs} - traces.keys()
-            if unlisted <= refusals.keys() and all(
-                trace.status in get_args(TraceStatus.__value__) for trace in traces.values()
-            ):
+            traces = {trace.id: trace for trace in listed}
+            ended = all(trace.status in get_args(TraceStatus.__value__) for trace in listed)
+            if ended and traces.keys() >= set(submitted):
                 return traces
         await asyncio.sleep(5)
-
-
-async def _traces(platform: PlatformClient, job_id: uuid.UUID) -> dict[uuid.UUID, _HostedTrace]:
-    traces: dict[uuid.UUID, _HostedTrace] = {}
-    offset = 0
-    while True:
-        page = await platform.aget(
-            f"/jobs/{job_id}/traces",
-            Page[_HostedTrace],
-            params={"limit": _PAGE_SIZE, "offset": offset},
-        )
-        traces |= {trace.id: trace for trace in page.items}
-        offset += _PAGE_SIZE
-        if offset >= page.total:
-            return traces

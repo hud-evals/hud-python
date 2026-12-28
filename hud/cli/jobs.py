@@ -236,7 +236,7 @@ def cancel_job_command(
     platform = PlatformClient.from_settings()
     try:
         if all_jobs:
-            CLI.confirm_or_abort(
+            console.confirm_or_abort(
                 "This will cancel ALL your active jobs. Continue?", yes=yes, default=False
             )
             console.info("Cancelling all active jobs...")
@@ -252,7 +252,7 @@ def cancel_job_command(
                 for job in result["job_details"]:
                     console.info(f"  • {job['job_id']}: {job['cancelled']} tasks cancelled")
         elif trace_id:
-            CLI.confirm_or_abort(
+            console.confirm_or_abort(
                 f"Cancel trace {trace_id} in job {job_id}?", yes=yes, default=False
             )
             console.info(f"Cancelling trace {trace_id} in job {job_id}...")
@@ -264,7 +264,7 @@ def cancel_job_command(
             else:
                 console.warning("Task not found or already finished.")
         else:
-            CLI.confirm_or_abort(f"Cancel all tasks in job {job_id}?", yes=yes, default=False)
+            console.confirm_or_abort(f"Cancel all tasks in job {job_id}?", yes=yes, default=False)
             console.info(f"Cancelling job {job_id}...")
             result = platform.post("/rollouts/cancel_job", _JobCancelled, json={"job_id": job_id})
             cancelled = result["cancelled"]

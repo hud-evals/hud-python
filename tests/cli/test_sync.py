@@ -138,9 +138,7 @@ def test_a_task_whose_argument_changes_type_uploads_again(platform: FakeServices
     assert [[t["name"] for t in u["tasks"]] for u in uploads(platform)] == [[ONE]]
 
 
-def test_a_solution_that_acts_through_a_custom_capability_is_refused_before_anything_uploads(
-    platform: FakeServices, hud: Hud
-) -> None:
+def test_sync_refuses_a_solution_with_a_custom_action(platform: FakeServices, hud: Hud) -> None:
     solution = {"actions": [{"protocol": "mqtt", "topic": "door"}]}
     row = {"env": "example", "id": "solve", "slug": "strict", "solution": solution}
     (hud.cwd / "rows.json").write_text(json.dumps([row]))
@@ -148,7 +146,7 @@ def test_a_solution_that_acts_through_a_custom_capability_is_refused_before_anyt
     result = hud("sync", "tasks", "demo", "rows.json", "--yes", "--json")
 
     assert result.exit_code == 2, result
-    assert "'strict'" in result.stderr + result.stdout
+    assert "mqtt" in result.stderr + result.stdout
     assert uploads(platform) == []
 
 
@@ -318,14 +316,10 @@ def test_an_exported_taskset_loads_as_the_tasks_the_platform_holds(
         ),
     ]
     loaded = Taskset.from_file(hud.cwd / target, HudTask)
-    assert [row.model_dump(mode="json", exclude_none=True) for row in loaded] == [
-        row.model_dump(mode="json", exclude_none=True) for row in rows
-    ]
+    assert list(loaded) == rows
 
 
-def test_a_row_that_copied_its_compose_file_is_replaced_by_one_that_names_it(
-    platform: FakeServices, hud: Hud
-) -> None:
+def test_sync_replaces_a_copied_compose_file(platform: FakeServices, hud: Hud) -> None:
     copied = {"document": {"services": {"main": {"image": "lab"}}}, "root": None}
     row = {"name": "one", "env": "lab", "scenario": "solve"}
     holding(platform, TASKSET_ID, "demo", [{**row, "runtime_config": {"compose": copied}}])
@@ -343,7 +337,7 @@ def test_a_row_that_copied_its_compose_file_is_replaced_by_one_that_names_it(
 
 
 @pytest.mark.parametrize("ref", ["demo", TASKSET_ID], ids=["by-name", "by-id"])
-def test_exporting_a_taskset_the_platform_does_not_hold_names_it_and_writes_nothing(
+def test_exporting_a_missing_taskset_writes_nothing(
     ref: str, platform: FakeServices, hud: Hud
 ) -> None:
     export = f"/v2/tasksets/{TASKSET_ID}/export"

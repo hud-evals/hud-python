@@ -137,7 +137,7 @@ class RefusesSessions(BaseHTTPRequestHandler):
         self.send_error(403)
 
 
-def test_a_tasks_file_runs_on_its_deployed_environment_unless_given_a_local_one(
+def test_a_tasks_file_runs_on_its_deployed_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = make_taskset(count=4, seed=0, a=(10, 99), b=(10, 99))

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
 from hud import Agent, Environment, HudTask, Task, Taskset
 from hud.runtimes import LocalRuntime
-from hud.types import ComposeProject, RuntimeConfig, Volume
+from hud.types import Action, Capability, ComposeProject, RuntimeConfig, Solution, Volume
 from tests.conftest import eventually
 from tests.fixtures.formats import Quiz
 
@@ -84,6 +84,36 @@ def test_a_data_file_holds_rows_of_the_class_it_is_given(tmp_path: Path) -> None
         Taskset.from_file(written)
 
 
+class Move(Action):
+    protocol: Literal["robot"] = "robot"
+    to: str
+
+
+class ArmTask(HudTask, frozen=True):
+    solution: Solution[Move] | None = None  # ty: ignore[incompatible-attribute-override]
+
+
+class Arm(Agent):
+    async def __call__(self, run: Run, solution: Solution[Move]) -> None:
+        run.trace.content = " ".join(f"{move.capability}:{move.to}" for move in solution.actions)
+
+
+async def test_a_row_class_gives_its_solutions_an_action_of_its_own(tmp_path: Path) -> None:
+    arm = Capability(name="arm", protocol="robot", url="ws://127.0.0.1:9")
+    env = Environment("lab", capabilities=[arm])
+
+    @env.template()
+    async def reach():
+        yield float((yield "Reach the shelf.") == "arm:shelf")
+
+    row = ArmTask(env="lab", id="reach", solution=Solution(actions=[Move(to="shelf")]))
+    written = Taskset("reach", [row]).to_file(tmp_path / "reach.json")
+
+    job = await Taskset.from_file(written, ArmTask).run(Arm(), runtime=LocalRuntime(env))
+
+    assert job.reward == 1.0
+
+
 SOURCE = """
 from hud import Environment, Taskset
 
@@ -112,18 +142,16 @@ def test_a_bad_row_is_reported_with_its_file_and_position(tmp_path: Path) -> Non
 def test_a_python_source_holds_what_its_tasks_variable_lists(tmp_path: Path) -> None:
     (tmp_path / "tasks.py").write_text(SOURCE)
 
-    loaded = Taskset.from_file(tmp_path / "tasks.py")
+    loaded = Taskset.from_file(tmp_path / "tasks.py", HudTask)
 
     assert loaded.name == "tasks"
-    assert sorted(row.args["n"] for row in loaded if isinstance(row, HudTask)) == [2, 3]
+    assert sorted(row.args["n"] for row in loaded) == [2, 3]
 
 
 @pytest.mark.parametrize(
     "listed", ["rows = [solve(n=1)]", "tasks = solve(n=1)", "tasks = ['solve']"]
 )
-def test_a_python_source_whose_tasks_cannot_be_read_does_not_load(
-    tmp_path: Path, listed: str
-) -> None:
+def test_a_python_source_without_a_task_list_is_refused(tmp_path: Path, listed: str) -> None:
     (tmp_path / "tasks.py").write_text(SOURCE.partition("unlisted")[0] + listed)
 
     with pytest.raises(ValueError, match=r"tasks\.py"):
@@ -140,7 +168,7 @@ def test_a_python_source_that_lists_a_taskset_keeps_its_name_and_id(tmp_path: Pa
     assert (loaded.name, loaded.taskset_id, len(loaded)) == ("sums", "sums-id", 1)
 
 
-def test_a_python_source_with_rows_of_another_class_than_the_one_given_is_refused(
+def test_a_python_source_of_another_row_class_is_refused(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "tasks.py").write_text(SOURCE)

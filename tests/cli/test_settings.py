@@ -40,9 +40,7 @@ def test_the_api_key_comes_from_the_environment_then_the_project_then_hud_set(
     assert [request.bearer for request in services.requests("api", "GET", "/v2/jobs")] == [sent]
 
 
-def test_hud_set_saves_nothing_when_a_name_is_one_hud_never_reads(
-    hud: Hud, hud_env: HudEnv
-) -> None:
+def test_hud_set_refuses_names_it_never_reads(hud: Hud, hud_env: HudEnv) -> None:
     result = hud("set", "HUD_API_KEY=a", "ANTHROPIC_API_KEY=b")
 
     assert result.exit_code == 2, result

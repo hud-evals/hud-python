@@ -10,7 +10,7 @@ from hud.agents import OracleAgent
 from hud.agents.types import LLMConfig, ToolStep
 from hud.capabilities import Command, File, MCPCall
 from hud.runtimes import LocalRuntime
-from hud.types import Action, Solution
+from hud.types import Solution
 from tests.fixtures.asgi import mcp_server
 
 if TYPE_CHECKING:
@@ -104,7 +104,7 @@ async def test_the_oracle_puts_files_in_place_runs_each_action_and_submits_the_a
     ids=["a-command", "a-tool"],
 )
 async def test_an_action_that_fails_ends_the_run_with_its_output_and_no_later_action(
-    failing: Action, output: str, counter: tuple[MCP, list[int]], tmp_path: Path
+    failing: Command | MCPCall, output: str, counter: tuple[MCP, list[int]], tmp_path: Path
 ) -> None:
     capability, added = counter
     solution = Solution(actions=[failing, MCPCall(name="add", arguments={"amount": 5})], answer="5")
@@ -134,7 +134,7 @@ async def test_an_action_names_its_capability_where_there_are_several(tmp_path: 
     env.workspace(tmp_path / "spare", name="spare", guest_path=str(tmp_path / "spare"))
     write = f"echo hi 7 > {tmp_path}/main/log.txt"
 
-    async def solved(action: Action) -> tuple[float | None, str | None]:
+    async def solved(action: Command) -> tuple[float | None, str | None]:
         solution = Solution(actions=[action], answer="5")
         task = HudTask(env="lab", id="solve", solution=solution)
         trace = await rollout(task, OracleAgent(), runtime=LocalRuntime(env))
@@ -147,12 +147,15 @@ async def test_an_action_names_its_capability_where_there_are_several(tmp_path: 
 
 
 @pytest.mark.parametrize(
-    "impossible",
-    [MCPCall(name="add"), Command(command="ls", capability="spare")],
+    ("impossible", "missing"),
+    [
+        (MCPCall(name="add"), "mcp capability"),
+        (Command(command="ls", capability="spare"), "ssh capability named 'spare'"),
+    ],
     ids=["no-such-protocol", "no-such-name"],
 )
 async def test_nothing_runs_when_the_environment_lacks_what_a_later_action_needs(
-    impossible: Action, tmp_path: Path
+    impossible: Command | MCPCall, missing: str, tmp_path: Path
 ) -> None:
     actions = [Command(command=f"touch {tmp_path}/ran"), impossible]
     task = HudTask(env="lab", id="solve", solution=Solution(actions=actions))
@@ -160,22 +163,11 @@ async def test_nothing_runs_when_the_environment_lacks_what_a_later_action_needs
     trace = await rollout(task, OracleAgent(), runtime=LocalRuntime(lab(tmp_path)))
 
     assert (trace.status, trace.reward) == ("error", None)
-    assert "solution action 2" in (trace.error or "")
+    assert missing in (trace.error or "")
     assert not (tmp_path / "ran").exists()
 
 
-@pytest.mark.parametrize(
-    ("solution", "problem"),
-    [
-        (None, "has none"),
-        ({"actions": [{"protocol": "ssh", "comand": "ls"}]}, "comand"),
-        ({"actions": [{"protocol": "rfb", "x": 1}]}, "rfb"),
-    ],
-    ids=["no-solution", "a-typo", "a-protocol-it-does-not-speak"],
-)
-async def test_a_solution_the_oracle_cannot_carry_out_is_refused_before_anything_is_placed(
-    solution: dict[str, object] | None, problem: str
-) -> None:
+async def test_a_task_without_a_solution_is_refused_before_anything_is_placed() -> None:
     started: list[str] = []
     env = Environment("lab")
 
@@ -184,12 +176,9 @@ async def test_a_solution_the_oracle_cannot_carry_out_is_refused_before_anything
         started.append("lab")
 
     solved = HudTask(env="lab", id="solve", slug="solved", solution=Solution(answer="5"))
-    unsolved = HudTask.model_validate(
-        {"env": "lab", "id": "solve", "slug": "unsolved", "solution": solution}
-    )
+    unsolved = HudTask(env="lab", id="solve", slug="unsolved")
 
-    with pytest.raises(ValueError, match=problem) as refused:
+    with pytest.raises(ValueError, match="'unsolved' has none"):
         await Taskset("rows", [solved, unsolved]).run(OracleAgent(), runtime=LocalRuntime(env))
 
-    assert "'unsolved'" in str(refused.value)
     assert started == []

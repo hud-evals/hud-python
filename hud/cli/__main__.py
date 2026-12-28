@@ -28,7 +28,7 @@ from hud.cli.qa import qa_app
 from hud.cli.serve import SERVE_HELP, serve_command
 from hud.cli.sync import sync_app
 from hud.cli.trace import trace_app
-from hud.utils.arguments import key_values
+from hud.command import key_values
 from hud.utils.exceptions import HudDeprecationWarning
 from hud.utils.platform import PlatformClient
 from hud.utils.process import export_environment, inherit_environment
@@ -38,6 +38,10 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 _INSTALL_ID_KEY = "HUD_INSTALL_ID"
+_FIRST_RUN_NOTICE = "hud collects anonymous CLI usage. Disable: hud set HUD_CLI_ANALYTICS_ENABLED=0"
+_VERSION_CACHE = Path(".hud") / ".cache" / "version_check.json"
+_VERSION_TTL_S = 6 * 60 * 60
+_PYPI = "https://pypi.org/pypi/hud/json"
 
 
 app = CLI(
@@ -62,11 +66,11 @@ def set_command(
             "with HUD_; nothing was saved.",
             suggestion="Export the variable, or start with uv run --env-file .env.",
         )
-    result = {"path": str(set_env_values(updates)), "keys": list(updates)}
+    path = set_env_values(updates)
     console.success("Saved credentials to user config")
-    console.info(f"Location: {result['path']}")
-    console.info(f"Keys: {', '.join(str(key) for key in result['keys'])}")
-    return result
+    console.info(f"Location: {path}")
+    console.info(f"Keys: {', '.join(updates)}")
+    return {"path": str(path), "keys": list(updates)}
 
 
 def whoami() -> dict[str, object]:
@@ -105,6 +109,13 @@ def root_command(
         raise typer.Exit(2)
 
 
+def underlying_error(error: BaseException) -> BaseException | None:
+    current: BaseException | None = error
+    while isinstance(current, (SystemExit, typer.Exit)):
+        current = current.__cause__ or current.__context__
+    return current
+
+
 @contextlib.contextmanager
 def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
     started = time.monotonic()
@@ -117,9 +128,7 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
             exit_code = error.code if isinstance(error.code, int) else 1
         else:
             exit_code = 130 if isinstance(error, KeyboardInterrupt) else 1
-        underlying: BaseException | None = error
-        while isinstance(underlying, (SystemExit, typer.Exit)):
-            underlying = underlying.__cause__ or underlying.__context__
+        underlying = underlying_error(error)
         error_class = type(underlying).__name__ if underlying is not None else None
         raise
     finally:
@@ -152,10 +161,7 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
                 except ValueError:
                     install_id = str(uuid.uuid4())
                     set_env_values({_INSTALL_ID_KEY: install_id})
-                    sys.stderr.write(
-                        "hud collects anonymous CLI usage. Disable: "
-                        "hud set HUD_CLI_ANALYTICS_ENABLED=0\n"
-                    )
+                    sys.stderr.write(_FIRST_RUN_NOTICE + "\n")
                 command, subcommand = tokens
                 payload = {
                     "events": [
@@ -191,15 +197,13 @@ def notify_if_outdated(argv: list[str]) -> None:
     if not any(not arg.startswith("-") for arg in argv[1:]):
         return
     with contextlib.suppress(Exception):
-        cache = Path.home() / ".hud" / ".cache" / "version_check.json"
+        cache = Path.home() / _VERSION_CACHE
         cached: dict[str, Any] = (
             json.loads(cache.read_text()) if cache.exists() else {"checked_at": 0.0}
         )
-        fetched = time.time() - cached["checked_at"] > 6 * 60 * 60
+        fetched = time.time() - cached["checked_at"] > _VERSION_TTL_S
         latest = (
-            httpx2.get(
-                "https://pypi.org/pypi/hud/json", timeout=httpx2.Timeout(1.0, connect=0.5)
-            ).json()["info"]["version"]
+            httpx2.get(_PYPI, timeout=httpx2.Timeout(1.0, connect=0.5)).json()["info"]["version"]
             if fetched
             else cached["latest"]
         )

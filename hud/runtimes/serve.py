@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final, Protocol
-
-from hud.types.runtime import CONTROL_PORT
 
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
+CONTROL_PORT: Final = 8765
+SESSION_STATE_ROOT: Final = PurePosixPath("/runtime/sessions")
 PORT_ANNOUNCEMENT: Final = "HUD_SERVE_PORT="
 
 

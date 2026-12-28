@@ -1,32 +1,33 @@
 from __future__ import annotations
 
 import logging
+import sys
+from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.text import Text
 
 from hud.cli import console
+from hud.command import key_values
 from hud.environment.env import load_environment
 from hud.environment.server import serve
-from hud.types.runtime import CONTROL_PORT
-from hud.utils.arguments import key_values
+from hud.runtimes.serve import CONTROL_PORT
 from hud.utils.process import run_until_terminated
 
 SERVE_HELP = """Serve an Environment's control channel locally over TCP.
 
 [not dim]Examples:
-    hud serve                # auto-detect env.py
-    hud serve env:env        # explicit module:attribute
+    hud serve                # the environment in env.py
+    hud serve env.py:judge   # one of several in a file
     hud serve env.py -p 9000 # serve on a specific port
     hud serve pkg.mod:make_env --arg name=demo  # call a factory[/not dim]"""
 
 
 def serve_command(
     target: str = typer.Argument(
-        "env",
-        help="An env source ('env:env', 'env', 'env.py') or a factory "
-        "('pkg.mod:make_env' with --arg).",
+        "env.py",
+        help="The environment: file.py, file.py:name, or module:attribute (may be a factory).",
     ),
     port: int = typer.Option(
         CONTROL_PORT, "--port", "-p", help="Port to serve the environment control channel on."
@@ -35,7 +36,7 @@ def serve_command(
         "127.0.0.1", "--host", help="Interface to bind (use 0.0.0.0 inside containers)."
     ),
     arg: list[str] | None = typer.Option(
-        None, "--arg", help="key=value passed to a factory target (repeatable)."
+        None, "--arg", help="An argument of the factory, as key=value (repeatable)."
     ),
     *,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show detailed logs.")] = False,
@@ -43,6 +44,7 @@ def serve_command(
     if verbose:
         logging.basicConfig(level=logging.INFO)
 
+    sys.path.insert(0, str(Path.cwd()))
     env = load_environment(target, dict(key_values(arg or [], label="--arg")))
 
     console.section_title("Environment")

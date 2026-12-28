@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple, final
 
 import httpx2
 from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings
 
-from hud.settings import HudSettings
 from hud.telemetry.span import (
     PAYLOAD_ATTRIBUTE,
     SCHEMA_ATTRIBUTE,
@@ -36,6 +36,8 @@ _UPLOAD_WORKERS = 8
 
 _local_lock = threading.Lock()
 _warned_unwritable: set[Path] = set()
+_BATCH_MAX_SPANS = 100
+_BATCH_MAX_BYTES = 4 * 1024 * 1024
 
 
 class _Upload(NamedTuple):
@@ -46,7 +48,7 @@ class _Upload(NamedTuple):
 
 
 @final
-class _TelemetrySettings(HudSettings):
+class _TelemetrySettings(BaseSettings):
     telemetry_enabled: bool = Field(
         default=True,
         description="Upload runs and their traces to the HUD platform",
@@ -178,7 +180,7 @@ class _Uploader:
                 continue
             batch.append(item)
             nbytes += len(json.dumps(item))
-            if len(batch) >= 100 or nbytes >= 4 * 1024 * 1024:
+            if len(batch) >= _BATCH_MAX_SPANS or nbytes >= _BATCH_MAX_BYTES:
                 batch, nbytes = self._dispatch(batch)
 
     def _dispatch(self, batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:

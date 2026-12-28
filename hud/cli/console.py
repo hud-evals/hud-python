@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING
 
 import typer
@@ -8,6 +9,8 @@ from rich.panel import Panel
 from rich.prompt import Confirm, IntPrompt
 from rich.table import Table
 from rich.text import Text
+
+from hud.cli import CliError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -72,7 +75,7 @@ def command_example(command: str, description: str) -> None:
 
 
 def select[T](message: str, choices: Mapping[str, T], *, spaced: bool = False) -> T:
-    """Print the labels in ``choices`` numbered and return what the one picked maps to."""
+    """Ask for one of the labels in ``choices`` and return its value."""
     stderr.print(message, style="bold")
     for number, label in enumerate(choices, start=1):
         if spaced and number > 1:
@@ -97,3 +100,18 @@ def confirm(message: str, *, default: bool = True) -> bool:
         return Confirm.ask(Text(message), console=stderr, default=default)
     except (KeyboardInterrupt, EOFError):
         return False
+
+
+def confirm_or_abort(message: str, *, yes: bool, default: bool) -> None:
+    """Ask ``message`` unless ``yes``, and exit on a no."""
+    if yes:
+        return
+    if not sys.stdin.isatty():
+        raise CliError(
+            error="usage",
+            message="Confirmation required in a non-interactive terminal.",
+            suggestion="Re-run with --yes to continue.",
+        )
+    if not confirm(message, default=default):
+        info("Cancelled.")
+        raise typer.Exit(0)

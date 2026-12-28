@@ -109,7 +109,7 @@ class TasksetRecord(BaseModel):
 
 
 def find_taskset(platform: PlatformClient, name_or_id: str) -> TasksetRecord | None:
-    """The platform taskset with this id or name; ``None`` when no taskset has the name yet."""
+    """The platform taskset with this id or name, or ``None``."""
     try:
         taskset_id = uuid.UUID(name_or_id)
     except ValueError:
@@ -146,14 +146,14 @@ def get_taskset(platform: PlatformClient, name_or_id: str) -> TasksetRecord:
 
 
 class TasksetExport(BaseModel):
-    """A taskset's rows as ``GET /tasksets/{id}/export`` returns them."""
+    """A taskset's name and rows."""
 
     name: str
     tasks: list[PlatformRow]
 
 
 def download_taskset(platform: PlatformClient, name_or_id: str) -> Taskset[HudTask]:
-    """The platform taskset with this id or name, and every row of it."""
+    """The platform taskset with this id or name, with its tasks."""
     record = get_taskset(platform, name_or_id)
     export = platform.get(f"/tasksets/{record.id}/export", TasksetExport)
     return Taskset(export.name, [row.task() for row in export.tasks], taskset_id=str(record.id))

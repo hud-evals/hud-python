@@ -3,17 +3,19 @@ from __future__ import annotations
 import base64
 import logging
 from pathlib import PurePosixPath
-from typing import Annotated, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import AliasChoices, BaseModel, Field, JsonValue, ValidationError
 
 from hud.capabilities import Command, File, MCPCall
 from hud.environment.task import HudTask
 from hud.types.agent import AgentConfig
-from hud.types.capability import Action
 from hud.types.runtime import RuntimeConfig
 from hud.types.task import Solution
 from hud.utils.validation import validation_problems
+
+if TYPE_CHECKING:
+    from hud.types.capability import Action
 
 logger = logging.getLogger("hud.cli.platform_row")
 
@@ -85,7 +87,7 @@ class _StoredCommand(BaseModel, extra="forbid"):
     command: str | None = None
     env: dict[str, str] = {}
 
-    def action(self) -> Action:
+    def action(self) -> Command:
         return Command(
             capability=self.capability,
             files=[file.file() for file in self.files],
@@ -100,11 +102,11 @@ class _StoredCall(BaseModel, extra="forbid"):
     tool: str
     arguments: dict[str, JsonValue] = {}
 
-    def action(self) -> Action:
+    def action(self) -> MCPCall:
         return MCPCall(capability=self.capability, name=self.tool, arguments=self.arguments)
 
 
-def _stored_action(action: Command | MCPCall) -> _StoredCommand | _StoredCall:
+def _stored_action(action: Action) -> _StoredCommand | _StoredCall:
     match action:
         case Command():
             return _StoredCommand(
@@ -117,6 +119,8 @@ def _stored_action(action: Command | MCPCall) -> _StoredCommand | _StoredCall:
             return _StoredCall(
                 capability=action.capability, tool=action.name, arguments=action.arguments
             )
+        case _:
+            raise ValueError(f"the platform stores Command and MCPCall actions, not {action!r}")
 
 
 class _StoredSolution(BaseModel, extra="forbid"):
@@ -126,20 +130,12 @@ class _StoredSolution(BaseModel, extra="forbid"):
     setup_args: dict[str, JsonValue] = {}
 
     @classmethod
-    def of(cls, solution: Solution, slug: str) -> _StoredSolution:
-        try:
-            runnable = Solution[
-                Annotated[Command | MCPCall, Field(discriminator="protocol")]
-            ].model_validate_json(solution.model_dump_json())
-        except ValidationError as exc:
-            raise ValueError(
-                f"the hosted oracle cannot run task {slug!r}'s solution: {validation_problems(exc)}"
-            ) from exc
+    def of(cls, solution: Solution) -> _StoredSolution:
         return cls(
-            steps=[_stored_action(action) for action in runnable.actions], answer=runnable.answer
+            steps=[_stored_action(action) for action in solution.actions], answer=solution.answer
         )
 
-    def solution(self, slug: str) -> Solution:
+    def solution(self, slug: str) -> Solution[Command | MCPCall]:
         if self.setup_args:
             logger.warning(
                 "task %r: dropped its solution's setup_args %s; uploading the task again "
@@ -183,11 +179,7 @@ class PlatformRow(BaseModel):
             else stored_config(task.runtime_config),
             validation=None
             if task.solution is None
-            else [
-                _StoredSolution.of(task.solution, task.slug).model_dump(
-                    mode="json", exclude_none=True
-                )
-            ],
+            else [_StoredSolution.of(task.solution).model_dump(mode="json", exclude_none=True)],
             verifier=None if task.verifier is None else cls.of(task.verifier),
         )
 

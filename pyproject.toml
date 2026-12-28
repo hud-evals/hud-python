@@ -155,15 +155,15 @@ lint.ignore = [
 docstring-code-format = true
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"os.environ".msg = "Configuration is a HudSettings model in the module that owns it; a spawned process's environment is hud.utils.process.inherited_environment"
-"os.getenv".msg = "Configuration is a HudSettings model in the module that owns it"
+"os.environ".msg = "Configuration is a BaseSettings model in the module that owns it; a spawned process's environment is hud.utils.process.inherited_environment"
+"os.getenv".msg = "Configuration is a BaseSettings model in the module that owns it"
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["typer.Argument", "typer.Option"]
 
 [tool.ruff.lint.flake8-type-checking]
 exempt-modules = ["typing", "hud.types", "hud.capabilities"]
-runtime-evaluated-base-classes = ["pydantic.BaseModel", "hud.settings.HudSettings", "hud.types.agent.AgentConfig", "hud.types.capability.Capability", "hud.agents.types.LLMConfig", "fastmcp.tools.Tool"]
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "pydantic_settings.BaseSettings", "hud.types.agent.AgentConfig", "hud.types.capability.Capability", "hud.agents.types.LLMConfig", "fastmcp.tools.Tool"]
 runtime-evaluated-decorators = ["pydantic.dataclasses.dataclass"]
 
 [tool.importlinter]
@@ -180,12 +180,12 @@ layers = [
     "run",
     "integrations",
     "environment",
+    "command",
     "agents | runtimes",
     "capabilities | graders",
     "eval",
     "telemetry",
     "utils",
-    "settings",
     "types | version",
 ]
 exhaustive = true

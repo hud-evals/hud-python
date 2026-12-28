@@ -5,7 +5,6 @@ import shlex
 import signal
 import time
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
 
 import pytest
 
@@ -49,7 +48,6 @@ def platform_taskset(services: FakeServices) -> None:
 def hosted_runs(
     services: FakeServices, endings: Mapping[str, dict[str, Any] | None] | None = None
 ) -> None:
-    """A platform where each slug's run ends as ``endings`` says; it refuses one with ``None``."""
     graded = {"status": "completed", "reward": 0.5}
     traces: dict[str, dict[str, Any]] = {}
 
@@ -58,7 +56,7 @@ def hosted_runs(
         if ending is None:
             return Reply(status=400, json={"detail": "no such environment"})
         trace_id = request.json["trace_id"]
-        traces[trace_id] = {"id": trace_id, **ending}
+        traces[trace_id] = {"id": trace_id, "task_slug": request.json["slug"], **ending}
         return Reply(status=201, json={"status": "queued"})
 
     def listing(_: Request) -> Reply:
@@ -97,7 +95,7 @@ def test_eval_submits_the_row_with_the_agent_it_configures(
         "args": {"a": 1, "b": 2},
         "timeout": 45.0,
         "agent_config": {"model": "row-model", "system_prompt": "Be brief."},
-        "solution": {"actions": [{"protocol": "mqtt", "topic": "door"}]},
+        "solution": {"actions": [{"protocol": "ssh", "command": "add 1 2"}]},
         "runtime_config": {"compose": {"root": "."}},
         "verifier": {"env": "judge", "id": "verify", "runtime_config": {"image": "judge:1"}},
     }
@@ -107,12 +105,9 @@ def test_eval_submits_the_row_with_the_agent_it_configures(
     argv = ["-m", "m", "-c", "system_prompt=Cite files.", "--max-concurrent", "2"]
     result = hud("eval", "tasks.json", "pi", *argv, "--runtime", "hosted", "--yes", "--json")
 
-    (run,) = result.json["runs"]
+    (run,) = result.json["traces"]
     (body,) = signed_in.bodies("api", "POST", "/v2/rollouts/submit")
-    assert (UUID(body["job_id"]), UUID(body["trace_id"])) == (
-        UUID(result.json["job_id"]),
-        UUID(run["trace_id"]),
-    )
+    assert (body["job_id"], body["trace_id"]) == (result.json["job_id"], run["id"])
     (job,) = signed_in.bodies("api", "POST", "/v2/trace/job/{id}/enter")
     assert job["max_concurrent"] == 2
     assert (body["env"], body["task"], body["args"]) == ("sums", "add", {"a": 1, "b": 2})
@@ -176,14 +171,16 @@ def test_each_run_reports_what_the_platform_recorded(hud: Hud, signed_in: FakeSe
     result = hud("eval", "tasks.json", "pi", "--runtime", "hosted", "--all", "--yes", "--json")
 
     assert (result.exit_code, result.json["mean_reward"]) == (0, 0.5), result
-    runs = {run["slug"]: run for run in result.json["runs"]}
-    assert [slug for slug, run in runs.items() if not run["is_error"]] == ["graded"]
-    for slug, error in {
-        "ungraded": "tests missing",
-        "errored": "env exploded",
-        "refused": "no such environment",
-    }.items():
-        assert error in runs[slug]["trace_error"], slug
+    runs = {run["task_slug"]: run for run in result.json["traces"]}
+    assert {slug: run["status"] for slug, run in runs.items()} == {
+        "graded": "completed",
+        "ungraded": "completed",
+        "errored": "error",
+        "cancelled": "cancelled",
+        "refused": "refused",
+    }
+    assert runs["ungraded"]["grade_error"] == "tests missing"
+    assert "no such environment" in runs["refused"]["error"]
 
 
 def test_a_failed_read_of_the_job_loses_no_result(
@@ -242,19 +239,17 @@ def test_the_local_command_eval_suggests_runs_the_same_source(
         (["claude", "-c", "nope=1"], "nope"),
         (["claude", "-m", "a", "-c", "model=b"], "model"),
         (["oracle"], "hud sync tasks"),
-        (["claude", "--agent-timeout", "-1"], "timeout"),
+        (["claude", "--agent-timeout", "0"], "timeout"),
     ],
     ids=[
         "a-model-in-place-of-the-agent",
         "an-unknown-setting",
         "two-models",
         "an-oracle-off-a-platform-taskset",
-        "a-negative-timeout",
+        "no-time-for-the-agent",
     ],
 )
-def test_a_hosted_dry_run_refuses_what_the_run_would_refuse(
-    hud: Hud, tasks: Path, argv: list[str], named: str
-) -> None:
+def test_a_dry_run_refuses_a_bad_agent(hud: Hud, tasks: Path, argv: list[str], named: str) -> None:
     result = hud("eval", "tasks.py", *argv, "--runtime", "hosted", "--dry-run")
 
     assert result.exit_code == 2, result

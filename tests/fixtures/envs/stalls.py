@@ -5,14 +5,14 @@ import os
 from pathlib import Path
 
 from pydantic import Field
+from pydantic_settings import BaseSettings
 
 from hud import Environment
-from hud.settings import HudSettings
 
 env = Environment("stalls")
 
 
-class _Fixture(HudSettings):
+class _Fixture(BaseSettings):
     lifecycle: str | None = Field(default=None, validation_alias="HUD_FIXTURE_LIFECYCLE")
 
 

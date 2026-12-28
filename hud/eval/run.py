@@ -11,56 +11,27 @@ import secrets
 import traceback
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, cast, get_args, get_origin, get_type_hints
-
-from pydantic import ValidationError
+from typing import TYPE_CHECKING, NamedTuple, get_args, get_origin, get_type_hints
 
 from hud.telemetry.exporter import export
 from hud.types.agent import Run
-from hud.types.capability import Action, Capability
+from hud.types.capability import Capability
 from hud.types.content import PromptMessage, TextContent
-from hud.types.task import Setup, Solution, Task
+from hud.types.task import Solution, Task
 from hud.types.trace import SystemStep, TaskCall, TaskStep, Trace, UserStep
 from hud.utils.futures import report_failure
-from hud.utils.validation import validation_problems
 
 from .job import job_enter, reporting
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from typing_extensions import TypeIs
-
     from hud.types.agent import Agent
-    from hud.types.runtime import Provider, Runtime, RuntimeConfig, SessionFiles
+    from hud.types.capability import Action
+    from hud.types.runtime import Provider, Runtime, SessionFiles
+    from hud.types.task import Setup
 
 logger = logging.getLogger("hud.eval.run")
-
-
-def _check_limits(
-    role: str,
-    config: RuntimeConfig | None,
-    *,
-    agent_timeout: float | None,
-    rollout_timeout: float | None,
-) -> None:
-    limits = config.limits if config is not None else None
-    if limits is None:
-        return
-    run_timeout = limits.run_timeout_s
-    if agent_timeout is not None and run_timeout is not None and agent_timeout >= run_timeout:
-        raise ValueError(
-            f"agent timeout ({agent_timeout:g}s) must be less than the {role} runtime's "
-            f"runtime_config.limits.run_timeout_s ({run_timeout}s)"
-        )
-    if rollout_timeout is None:
-        return
-    for name, value in limits.model_dump(exclude_unset=True).items():
-        if value is not None and value >= rollout_timeout:
-            raise ValueError(
-                f"{role} runtime_config.limits.{name} ({value}s) must be less than "
-                f"rollout_timeout ({rollout_timeout:g}s)"
-            )
 
 
 @contextlib.asynccontextmanager
@@ -77,125 +48,6 @@ async def _placed(runtime: Provider, task: Task) -> AsyncGenerator[Runtime]:
             raise
 
 
-def plan[TaskT: Task](
-    agent: Agent,
-    task: TaskT,
-    *,
-    agent_timeout: float | None = None,
-    rollout_timeout: float | None = None,
-) -> tuple[Agent, TaskT]:
-    """``agent`` with the settings of ``task``, and the rest of ``task`` as ``agent`` reads it."""
-    for name, value in (("agent_timeout", agent_timeout), ("rollout_timeout", rollout_timeout)):
-        if value is not None and not 0 < value < math.inf:
-            raise ValueError(f"{name} must be a finite number greater than 0, got {value:g}")
-    if task.timeout is None and agent_timeout is not None:
-        task = task.model_copy(update={"timeout": agent_timeout})
-    if task.timeout and rollout_timeout and task.timeout >= rollout_timeout:
-        raise ValueError(
-            f"task {task.slug!r}: agent timeout ({task.timeout:g}s) must be less than "
-            f"rollout_timeout ({rollout_timeout:g}s)"
-        )
-    wanted = next(filter(_is_solution, _parameters(agent).values()), None)
-    if wanted is not None:
-        owner = type(agent).__name__
-        if task.solution is None:
-            raise ValueError(f"{owner} carries out a task's solution; task {task.slug!r} has none")
-        try:
-            solution = wanted.model_validate_json(task.solution.model_dump_json())
-        except ValidationError as exc:
-            raise ValueError(
-                f"{owner} cannot carry out task {task.slug!r}'s solution: "
-                f"{validation_problems(exc)}"
-            ) from exc
-        task = task.model_copy(update={"solution": solution})
-    if task.agent_config is None:
-        return agent, task
-    try:
-        config = agent.config.with_overrides(task.agent_config)
-    except ValueError as exc:
-        raise ValueError(f"task {task.slug!r} sets agent_config: {exc}") from exc
-    agent = copy.copy(agent)
-    agent.config = config
-    return agent, task.model_copy(update={"agent_config": None})
-
-
-def _is_solution(hint: object) -> TypeIs[type[Solution]]:
-    return isinstance(hint, type) and issubclass(hint, Solution)
-
-
-def _is_protocol(hint: object) -> bool:
-    return (
-        isinstance(hint, type)
-        and issubclass(hint, Capability)
-        and isinstance(hint.model_fields["protocol"].default, str)
-    )
-
-
-def _parameters(agent: Agent) -> dict[str, object]:
-    call = type(agent).__call__
-    hints = get_type_hints(call, localns={"Run": Run})
-    parameters: dict[str, object] = {}
-    for name in list(inspect.signature(call).parameters)[2:]:
-        hint = hints.get(name)
-        item = get_args(hint)[0] if get_origin(hint) is list else hint
-        if not (hint in (str, list[PromptMessage]) or _is_solution(hint) or _is_protocol(item)):
-            raise TypeError(
-                f"{type(agent).__name__}.__call__: {name!r} is {hint!r}; a parameter takes str, "
-                "list[PromptMessage], Solution, or a protocol's capability class, such as SSH or "
-                "list[SSH]"
-            )
-        parameters[name] = hint
-    return parameters
-
-
-def _capability(setup: Setup, protocol: str, name: str | None, needs: str) -> Capability:
-    matches = [c for c in setup.capabilities if c.protocol == protocol and name in (None, c.name)]
-    if len(matches) != 1:
-        published = ", ".join(f"{c.name} ({c.protocol})" for c in setup.capabilities)
-        raise ValueError(f"{needs}; the environment publishes {published or 'nothing'}")
-    return matches[0]
-
-
-def _call_arguments(agent: Agent, task: Task, setup: Setup) -> dict[str, object]:
-    owner = type(agent).__name__
-    arguments: dict[str, object] = {}
-    for name, hint in _parameters(agent).items():
-        if hint == list[PromptMessage]:
-            arguments[name] = setup.prompt
-        elif task.solution is not None and _is_solution(hint):
-            actions: list[Action] = []
-            for index, action in enumerate(task.solution.actions, start=1):
-                protocol, wanted = action.protocol, action.capability
-                named = f" named {wanted!r}" if wanted else ""
-                needs = f"solution action {index} needs exactly one {protocol} capability{named}"
-                target = _capability(setup, protocol, wanted, needs)
-                actions.append(action.model_copy(update={"capability": target.name}))
-            arguments[name] = task.solution.model_copy(update={"actions": actions})
-        elif hint is str:
-            match setup.prompt:
-                case [PromptMessage(role="user", content=TextContent(text=text))]:
-                    arguments[name] = text
-                case _:
-                    raise ValueError(
-                        f"{owner} takes a prompt of one user text turn; this task's is not"
-                    )
-        else:
-            many = get_origin(hint) is list
-            wanted = cast("type[Capability]", get_args(hint)[0] if many else hint)
-            protocol = wanted.model_fields["protocol"].default
-            if many:
-                arguments[name] = [
-                    wanted.model_validate(c.model_dump())
-                    for c in setup.capabilities
-                    if c.protocol == protocol
-                ]
-            else:
-                needs = f"{owner} needs exactly one {protocol} capability for {name!r}"
-                found = _capability(setup, protocol, None, needs)
-                arguments[name] = wanted.model_validate(found.model_dump())
-    return arguments
-
-
 def _session_files(runtime: Runtime) -> SessionFiles:
     if runtime.sessions is None:
         raise ValueError(
@@ -203,6 +55,86 @@ def _session_files(runtime: Runtime) -> SessionFiles:
             "both with DockerRuntime or ModalRuntime, or drop the verifier's runtime_config"
         )
     return runtime.sessions
+
+
+class _Parameter(NamedTuple):
+    name: str
+    kind: type
+    many: bool
+
+
+def parameters(agent: Agent, task: Task) -> list[_Parameter]:
+    """What ``agent`` takes; what ``task`` cannot supply is refused before anything is placed."""
+    call = type(agent).__call__
+    hints = get_type_hints(call, localns={"Run": Run})
+    wanted: list[_Parameter] = []
+    for name in list(inspect.signature(call).parameters)[2:]:
+        hint = hints.get(name)
+        many = get_origin(hint) is list
+        kind = get_args(hint)[0] if many else hint
+        if not isinstance(kind, type) or not (
+            (kind, many) in ((str, False), (PromptMessage, True))
+            or (issubclass(kind, Solution) and not many)
+            or (issubclass(kind, Capability) and kind is not Capability)
+        ):
+            raise TypeError(
+                f"{type(agent).__name__}.__call__: {name!r} is {hint!r}; a parameter takes str, "
+                "list[PromptMessage], Solution, or a protocol's capability class, such as SSH or "
+                "list[SSH]"
+            )
+        if issubclass(kind, Solution) and task.solution is None:
+            raise ValueError(
+                f"{type(agent).__name__} carries out a task's solution; task {task.slug!r} has none"
+            )
+        wanted.append(_Parameter(name, kind, many))
+    return wanted
+
+
+def _published(setup: Setup, protocol: str, name: str | None = None) -> Capability:
+    found = [c for c in setup.capabilities if c.protocol == protocol and name in (None, c.name)]
+    if len(found) != 1:
+        wanted = f"{protocol} capability" + (f" named {name!r}" if name else "")
+        published = ", ".join(f"{c.name} ({c.protocol})" for c in setup.capabilities)
+        raise ValueError(
+            f"expected exactly one {wanted}; the environment publishes {published or 'nothing'}"
+        )
+    return found[0]
+
+
+def _arguments(
+    agent: Agent, wanted: list[_Parameter], setup: Setup, solution: Solution | None
+) -> dict[str, object]:
+    arguments: dict[str, object] = {}
+    for name, kind, many in wanted:
+        try:
+            if kind is PromptMessage:
+                arguments[name] = setup.prompt
+            elif kind is str:
+                match setup.prompt:
+                    case [PromptMessage(role="user", content=TextContent(text=text))]:
+                        arguments[name] = text
+                    case _:
+                        raise ValueError("the prompt is not one text message from the user")
+            elif solution is not None and issubclass(kind, Solution):
+                actions: list[Action] = []
+                for action in solution.actions:
+                    target = _published(setup, action.protocol, action.capability)
+                    actions.append(action.model_copy(update={"capability": target.name}))
+                arguments[name] = solution.model_copy(update={"actions": actions})
+            elif issubclass(kind, Capability):
+                protocol = kind.model_fields["protocol"].default
+                if many:
+                    arguments[name] = [
+                        kind.model_validate(capability.model_dump())
+                        for capability in setup.capabilities
+                        if capability.protocol == protocol
+                    ]
+                else:
+                    only = _published(setup, protocol)
+                    arguments[name] = kind.model_validate(only.model_dump())
+        except ValueError as exc:
+            raise ValueError(f"{type(agent).__name__} cannot take {name!r}: {exc}") from exc
+    return arguments
 
 
 async def rollout(
@@ -217,7 +149,14 @@ async def rollout(
     rollout_timeout: float | None = None,
 ) -> Trace:
     """Run ``task`` once with ``agent`` on the runtime ``runtime`` provides; return its trace."""
-    agent, task = plan(agent, task, agent_timeout=agent_timeout, rollout_timeout=rollout_timeout)
+    for name, seconds in (("agent_timeout", agent_timeout), ("rollout_timeout", rollout_timeout)):
+        if seconds is not None and not 0 < seconds < math.inf:
+            raise ValueError(f"{name} must be a finite number above 0, got {seconds:g}")
+    wanted = parameters(agent, task)
+    if task.agent_config is not None:
+        agent = copy.copy(agent)
+        agent.config = agent.config.with_overrides(task.agent_config)
+    task = task.model_copy(update={"timeout": task.timeout or agent_timeout})
     if job_id is None:
         job_id = uuid.uuid4().hex
         await job_enter(job_id, name=task.slug, group=1)
@@ -241,12 +180,13 @@ async def rollout(
         async with contextlib.AsyncExitStack() as snapshot:
             async with _placed(runtime, task) as actor:
                 trace.runtime = actor.url
-                _check_limits(
-                    "actor",
-                    actor.config,
-                    agent_timeout=task.timeout,
-                    rollout_timeout=rollout_timeout,
-                )
+                limits = actor.config.limits if actor.config is not None else None
+                limit = limits.run_timeout_s if limits is not None else None
+                if limit is not None and task.timeout is not None and task.timeout >= limit:
+                    raise ValueError(
+                        f"agent timeout ({task.timeout:g}s) must be less than the runtime's "
+                        f"limits.run_timeout_s ({limit}s)"
+                    )
                 if separate is not None:
                     _session_files(actor)
                 phase = "starting task"
@@ -272,7 +212,7 @@ async def rollout(
                         )
                         run.record(TaskStep(task_call=call, started_at=started_at))
                         run.record(UserStep(messages=setup.prompt))
-                        arguments = _call_arguments(agent, task, setup)
+                        arguments = _arguments(agent, wanted, setup, task.solution)
                         phase = "agent loop"
                         deadline = asyncio.timeout(task.timeout)
                         try:
@@ -303,12 +243,6 @@ async def rollout(
             if separate is not None:
                 phase = "provisioning verifier"
                 async with _placed(runtime, separate) as placed:
-                    _check_limits(
-                        "verifier",
-                        placed.config,
-                        agent_timeout=None,
-                        rollout_timeout=rollout_timeout,
-                    )
                     async with separate.session(placed, run_id) as session:
                         if archive is not None:
                             await _session_files(placed).restore(run_id, archive)

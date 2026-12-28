@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 
 import typer
-from pydantic import AliasPath, BaseModel, Field
+from pydantic import AliasPath, BaseModel, ConfigDict, Field
 
 from hud.cli import (
     CLI,
@@ -29,6 +29,8 @@ PROJECT_OPTION_HELP = (
 
 
 class Project(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
     id: str
     name: str
     is_default: bool = False
@@ -67,7 +69,7 @@ class Project(BaseModel):
 
 
 @dataclass(frozen=True)
-class ProjectChoice:
+class Placement:
     """The Project selected for the current directory, and what selected it."""
 
     project: Project | None
@@ -87,7 +89,7 @@ class ProjectChoice:
     @classmethod
     def resolve(
         cls, platform: PlatformClient, link: DirectoryLink, *, flag: str | None
-    ) -> ProjectChoice:
+    ) -> Placement:
         for ref, source in (
             (flag, "--project"),
             (str(link.project_id) if link.project_id else None, str(CONFIG_PATH)),
@@ -179,7 +181,7 @@ def create_command(
     )
     if state is not None:
         state.load()
-    CLI.confirm_or_abort(f"Create Project {name}?", yes=yes, default=True)
+    console.confirm_or_abort(f"Create Project {name}?", yes=yes, default=True)
     created = platform.post("/projects", Project, json=payload)
     if state is not None:
         state.update(DirectoryLink(project_id=created.id))
@@ -203,7 +205,7 @@ def use_command(
     state = DirectoryState(AuthScope.resolve(platform), ctx.meta["hud_project_directory"] or ".")
     state.load()
     project = Project.resolve(platform, ref)
-    ProjectChoice(project, "--project").require_writable()
+    Placement(project, "--project").require_writable()
     if not dry_run:
         state.update(DirectoryLink(project_id=project.id))
     console.success(f"{'Would use' if dry_run else 'Using'} Project: {project.name} ({project.id})")
@@ -221,10 +223,10 @@ def project_callback(
     platform = PlatformClient.from_settings()
     platform.get("/projects", Page[Project], params={"limit": 1})
     state = DirectoryState(AuthScope.resolve(platform), directory or ".")
-    choice = ProjectChoice.resolve(platform, state.load(), flag=None)
-    console.info(f"Project: {choice.label}")
+    placement = Placement.resolve(platform, state.load(), flag=None)
+    console.info(f"Project: {placement.label}")
     return {
-        "project": choice.project.model_dump(mode="json") if choice.project else None,
-        "source": choice.source,
-        "label": choice.label,
+        "project": placement.project.model_dump(mode="json") if placement.project else None,
+        "source": placement.source,
+        "label": placement.label,
     }

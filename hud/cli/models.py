@@ -30,7 +30,9 @@ class GatewayModel(BaseModel):
     id: str
     name: str | None = None
     model_name: str
-    sdk_agent_type: Annotated[str | None, BeforeValidator(_AGENT_OF_TYPE.get)] = None
+    agent: Annotated[str | None, BeforeValidator(_AGENT_OF_TYPE.get)] = Field(
+        default=None, validation_alias="sdk_agent_type"
+    )
     is_trainable: bool = False
     provider: GatewayProvider = Field(default_factory=GatewayProvider)
     created_at: datetime | None = None
@@ -63,7 +65,7 @@ models_app = CLI(
         hud models list --json
         hud models list --quiet[/not dim]""",
 )
-def list_command(
+def list_models(
     *,
     quiet: Annotated[
         bool,
@@ -99,7 +101,7 @@ def list_command(
             model.model_name,
             model.id,
             model.provider.name or "-",
-            model.sdk_agent_type or "-",
+            model.agent or "-",
             "✓" if model.is_trainable else "",
         )
     console.stdout.print(table)

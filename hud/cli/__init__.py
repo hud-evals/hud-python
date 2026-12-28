@@ -14,11 +14,10 @@ from uuid import UUID
 import typer
 from dotenv import set_key
 from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings
 from typer._click.exceptions import UsageError
 from typer.core import TyperCommand, TyperGroup
 
-from hud.cli import console
-from hud.settings import HudSettings
 from hud.utils.exceptions import HudAuthenticationError, HudRequestError, HudTimeoutError
 
 if TYPE_CHECKING:
@@ -116,8 +115,8 @@ class DirectoryState:
 
     def update(self, changes: DirectoryLink) -> bool:
         current = self.load()
-        updated = DirectoryLink.model_validate(
-            {**current.model_dump(), **changes.model_dump(exclude_unset=True), "scope": self.scope}
+        updated = current.model_copy(
+            update={**changes.model_dump(exclude_unset=True), "scope": self.scope}
         )
         if updated == current:
             return False
@@ -135,7 +134,7 @@ class DirectoryState:
 
 
 @final
-class CLISettings(HudSettings):
+class CLISettings(BaseSettings):
     default_project: str | None = Field(
         default=None,
         description="Default HUD Project name or ID for directories without a saved Project",
@@ -312,34 +311,10 @@ class CLICommand(TyperCommand):
 class CLIGroup(TyperGroup):
     context_class = CLIContext
 
-    help_order = (
-        "init",
-        "serve",
-        "deploy",
-        "eval",
-        "project",
-        "sync",
-        "harbor",
-        "qa",
-        "jobs",
-        "trace",
-        "models",
-        "set",
-        "whoami",
-        "version",
-    )
-
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         if self.name != "hud":
             self.params.append(_json_option())
-
-    def list_commands(self, ctx: Any) -> list[str]:
-        names = super().list_commands(ctx)
-        if ctx is not None and ctx.parent is not None:
-            return names
-        rank = {name: index for index, name in enumerate(self.help_order)}
-        return sorted(names, key=lambda name: (rank.get(name, len(rank)), name))
 
     def get_help_option_names(self, ctx: Any) -> list[str]:
         if ctx.parent is None:
@@ -402,17 +377,3 @@ class CLI(typer.Typer):
     def command(self, *args: Any, **kwargs: Any) -> Any:
         kwargs["cls"] = kwargs.get("cls") or CLICommand
         return super().command(*args, **kwargs)
-
-    @staticmethod
-    def confirm_or_abort(message: str, *, yes: bool = False, default: bool = False) -> None:
-        if yes:
-            return
-        if not sys.stdin.isatty():
-            raise CliError(
-                error="usage",
-                message="Confirmation required in a non-interactive terminal.",
-                suggestion="Re-run with --yes to continue.",
-            )
-        if not console.confirm(message, default=default):
-            console.info("Cancelled.")
-            raise typer.Exit(ExitCode.SUCCESS)

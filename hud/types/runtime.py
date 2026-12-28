@@ -3,8 +3,8 @@ from __future__ import annotations
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import KW_ONLY, dataclass, field
 from itertools import pairwise
-from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import TYPE_CHECKING, Final, Literal, Protocol, Self
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Literal, Protocol, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -12,9 +12,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from .task import Task
-
-CONTROL_PORT: Final = 8765
-SESSION_STATE_ROOT = PurePosixPath("/runtime/sessions")
 
 
 class RuntimeGPU(BaseModel, extra="forbid", frozen=True):
@@ -68,8 +65,8 @@ class ComposeProject(BaseModel, extra="forbid", frozen=True):
     @field_validator("file")
     @classmethod
     def _is_inside_root(cls, value: str) -> str:
-        path = PureWindowsPath(value)
-        if not path.parts or path.anchor or ".." in path.parts:
+        path = PurePosixPath(value)
+        if not path.parts or path.is_absolute() or ".." in path.parts:
             raise ValueError(f"Compose file {value!r} must name a file inside root")
         return path.as_posix()
 
