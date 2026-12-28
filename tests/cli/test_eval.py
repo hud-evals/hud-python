@@ -117,7 +117,7 @@ def test_a_local_eval_warns_once_that_it_moves_to_the_library(
     assert result.exit_code == 0, result
     warned = " ".join(result.stderr.split())
     assert warned.count("is deprecated") == 1, result
-    assert "`python -m hud.eval <source> <agent>`" in warned, result
+    assert "`python -m hud.run <source> <agent>`" in warned, result
 
 
 def test_eval_grades_a_run_whose_model_failed_and_reports_the_failure(
