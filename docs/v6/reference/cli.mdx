@@ -357,30 +357,38 @@ listed with the reason, and the zip holds the rest. See
 
 ### `hud copy`
 
-Copy a taskset's tasks into another taskset:
+Copy a taskset's tasks, and chosen rollouts, into another taskset:
 
 ```bash
-hud copy tb2 --to tb2-hard                       # every task, into tb2-hard
-hud copy tb2 --to tb2-hard -t fix-bug -t add-test  # only these tasks (slug or ID)
-hud copy tb2 --to tb2-hard --runs --comments     # with their runs and comments
-hud copy tb2 --to tb2-hard --number-duplicates   # a taken slug gets a numbered one
-hud copy tb2 --to tb2-hard --dry-run             # show the plan only
-hud copy tb2 --to tb2-hard --yes                 # skip the confirmation (CI)
+hud copy tb2 tb2-hard                             # every task, into tb2-hard
+hud copy tb2 tb2-hard -t fix-bug -t add-test      # only these tasks (slug or ID)
+hud copy tb2 tb2-hard -t fix-bug -r <trace-id>    # a task and one of its rollouts
+hud copy tb2 tb2-hard --job <job-id>              # every task, and a job's rollouts of them
+hud copy tb2 tb2-hard --all-rollouts --comments   # every rollout and comment of each task
+hud copy tb2 tb2-hard --number-duplicates         # a taken slug gets a numbered one
+hud copy tb2 tb2-hard --dry-run                   # show the plan only
 ```
 
-Both tasksets take a name or ID. A `--to` name no taskset has creates one, in the Project chosen as
-in [Project selection](#project-selection); an ID has to name a taskset you can edit. `--task`
-matches a task's slug, external ID, or ID. The command shows the plan and asks before it creates or
-copies anything; `--yes` skips the question and is required in a non-interactive terminal.
+Both tasksets take a name or ID. A target name no taskset has creates one, in the Project chosen as
+in [Project selection](#project-selection); a target ID has to name a taskset you can edit. Every
+task of the source is copied unless `--task` (`-t`) picks some by slug or ID. The command shows the
+plan and asks before it creates or copies anything; `--yes` skips the question and is required in a
+non-interactive terminal.
 
-Each task is copied at its latest version. A task on an environment private to another Project
-brings its own copy of that environment into the target's Project, which needs edit access to the
-environment. `--review-state` keeps each task's review state, recorded as your decision. Tasks are
-copied in requests of 500; with `--runs`, each request puts its runs in one new job. Exit code `1`
-means some tasks were not copied, for example because the target already has their slug; they are
-listed with the reason, and the rest are copied. A failed request is not retried: the command says
-how many tasks were copied before it, whether the failed request's tasks were copied, and how many
-were not attempted. Check the target taskset before copying the rest.
+Each task is copied at its latest version, so only rollouts on that version can come along.
+`--rollout` (`-r`) takes a trace ID, as in `hud download`; `--job` picks a job's rollouts of the
+tasks being copied; both repeat. `--all-rollouts` takes every rollout of each task instead. A chosen
+rollout on an older version, one whose task is not being copied, or one that has not ended refuses
+the copy before anything is written, with the reason. Tasks are copied in requests of 500, and each
+request puts the rollouts it copies into one new job.
+
+A task on an environment private to another Project brings its own copy of that environment into
+the target's Project, which needs edit access to the environment. `--review-state` keeps each task's
+review state, recorded as your decision. Exit code `1` means some tasks were not copied, for example
+because the target already has their slug; they are listed with the reason, and the rest are copied.
+A failed request is not retried: the command says how many tasks were copied before it, whether the
+failed request's tasks were copied, and how many were not attempted. Check the target taskset before
+copying the rest.
 
 ### QA checks
 

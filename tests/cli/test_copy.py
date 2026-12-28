@@ -16,6 +16,15 @@ CREATED_ID = "eeeeeeee-0000-4000-8000-000000000003"
 LOCKED_ID = "eeeeeeee-0000-4000-8000-000000000004"
 HELLO_ID = "11111111-0000-4000-8000-000000000001"
 GREET_ID = "11111111-0000-4000-8000-000000000002"
+HELLO_VERSION = "33333333-0000-4000-8000-000000000001"
+GREET_VERSION = "33333333-0000-4000-8000-000000000002"
+OLD_HELLO_VERSION = "33333333-0000-4000-8000-000000000003"
+JOB_ID = "aaaaaaaa-0000-4000-8000-000000000001"
+HELLO_TRACE = "22222222-0000-4000-8000-000000000001"
+GREET_TRACE = "22222222-0000-4000-8000-000000000002"
+OLD_TRACE = "22222222-0000-4000-8000-000000000003"
+LIVE_TRACE = "22222222-0000-4000-8000-000000000004"
+OTHER_TRACE = "22222222-0000-4000-8000-000000000005"
 
 
 def task_id(index: int) -> str:
@@ -26,8 +35,19 @@ def page(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {"items": items, "total": len(items), "limit": 1000, "offset": 0}
 
 
+def trace(
+    trace_id: str, task: str | None, version: str, status: str = "completed"
+) -> dict[str, Any]:
+    return {"id": trace_id, "status": status, "task_id": task, "task_version_id": version}
+
+
+def job_trace(trace_id: str, slug: str, version: str, status: str = "completed") -> dict[str, Any]:
+    return {"id": trace_id, "status": status, "task_slug": slug, "task_version_id": version}
+
+
 def copied(request: Request, refused: frozenset[str] = frozenset()) -> Reply:
-    ids = request.json["task_ids"]
+    body = request.json
+    ids = body["task_ids"]
     return Reply(
         json={
             "copied": [
@@ -39,20 +59,23 @@ def copied(request: Request, refused: frozenset[str] = frozenset()) -> Reply:
                 {
                     "task_id": tid,
                     "code": "slug_conflict",
-                    "reason": "The target taskset already has a task with this slug",
+                    "reason": "A task with this slug already exists in the target",
                 }
                 for tid in ids
                 if tid in refused
             ],
             "environments": [],
-            "traces_copied": 2 * len(ids),
+            "traces_copied": len(body.get("trace_ids") or []),
             "comments_copied": 0,
         }
     )
 
 
 def many_tasks(platform: FakeServices, count: int) -> list[dict[str, Any]]:
-    tasks = [{"id": task_id(index), "name": f"task-{index}"} for index in range(1, count + 1)]
+    tasks = [
+        {"id": task_id(index), "name": f"task-{index}", "external_id": f"task-{index}"}
+        for index in range(1, count + 1)
+    ]
     platform.route("api", "GET", f"/v2/tasksets/{SOURCE_ID}/tasks", json=page(tasks))
     return tasks
 
@@ -76,8 +99,39 @@ def platform(signed_in: FakeServices) -> FakeServices:
         f"/v2/tasksets/{SOURCE_ID}/tasks",
         json=page(
             [
-                {"id": HELLO_ID, "name": "hello", "external_id": "org/hello-world"},
-                {"id": GREET_ID, "name": "greet", "external_id": None},
+                {
+                    "id": HELLO_ID,
+                    "name": "Say hello",
+                    "external_id": "org/hello-world",
+                    "latest_version_id": HELLO_VERSION,
+                },
+                {
+                    "id": GREET_ID,
+                    "name": "greet",
+                    "external_id": "greet",
+                    "latest_version_id": GREET_VERSION,
+                },
+            ]
+        ),
+    )
+    for row in [
+        trace(HELLO_TRACE, HELLO_ID, HELLO_VERSION),
+        trace(GREET_TRACE, GREET_ID, GREET_VERSION),
+        trace(OLD_TRACE, HELLO_ID, OLD_HELLO_VERSION),
+        trace(LIVE_TRACE, HELLO_ID, HELLO_VERSION, status="running"),
+        trace(OTHER_TRACE, "11111111-0000-4000-8000-000000000099", HELLO_VERSION),
+    ]:
+        signed_in.route("api", "GET", f"/v2/trace/{row['id']}/info", json=row)
+    signed_in.route("api", "GET", f"/v2/jobs/{JOB_ID}", json={"id": JOB_ID, "name": "nightly"})
+    signed_in.route(
+        "api",
+        "GET",
+        f"/v2/jobs/{JOB_ID}/traces",
+        json=page(
+            [
+                job_trace(HELLO_TRACE, "org/hello-world", HELLO_VERSION),
+                job_trace(GREET_TRACE, "greet", GREET_VERSION),
+                job_trace(OTHER_TRACE, "elsewhere", "33333333-0000-4000-8000-000000000099"),
             ]
         ),
     )
@@ -86,7 +140,7 @@ def platform(signed_in: FakeServices) -> FakeServices:
 
 
 def test_every_task_is_copied_into_an_existing_taskset(platform: FakeServices, hud: Hud) -> None:
-    result = hud("copy", SOURCE_ID, "--to", TARGET_ID, "--yes", "--json")
+    result = hud("copy", SOURCE_ID, TARGET_ID, "--yes", "--json")
 
     assert result.exit_code == 0, result
     assert platform.bodies("api", "POST", "/v2/tasks/copy") == [
@@ -101,7 +155,7 @@ def test_every_task_is_copied_into_an_existing_taskset(platform: FakeServices, h
     ]
     assert (result.json["target_id"], result.json["create_target"]) == (TARGET_ID, False)
     assert [item["source_task_id"] for item in result.json["copied"]] == [HELLO_ID, GREET_ID]
-    assert result.json["failures"] == []
+    assert (result.json["rollouts"], result.json["failures"]) == ([], [])
 
 
 def test_chosen_tasks_go_into_a_taskset_created_by_name(platform: FakeServices, hud: Hud) -> None:
@@ -125,13 +179,12 @@ def test_chosen_tasks_go_into_a_taskset_created_by_name(platform: FakeServices, 
     result = hud(
         "copy",
         "tb2",
-        "--to",
         "TB2 Hard v2",
         "-t",
-        "greet",
-        "-t",
         "org/hello-world",
-        "--runs",
+        "-t",
+        GREET_ID,
+        "--all-rollouts",
         "--comments",
         "--review-state",
         "--number-duplicates",
@@ -153,19 +206,76 @@ def test_chosen_tasks_go_into_a_taskset_created_by_name(platform: FakeServices, 
             "on_slug_conflict": "suffix",
         }
     ]
-    assert result.json["create_target"] is True
-    assert (result.json["target"], result.json["traces_copied"]) == ("tb2-hard-v2", 4)
+    assert (result.json["create_target"], result.json["target"]) == (True, "tb2-hard-v2")
+    assert result.json["rollouts"] == "all"
+
+
+def test_chosen_rollouts_go_with_their_tasks(platform: FakeServices, hud: Hud) -> None:
+    result = hud(
+        "copy", SOURCE_ID, TARGET_ID, "-r", HELLO_TRACE, "--job", JOB_ID, "--yes", "--json"
+    )
+
+    assert result.exit_code == 0, result
+    (body,) = platform.bodies("api", "POST", "/v2/tasks/copy")
+    assert body["task_ids"] == [HELLO_ID, GREET_ID]
+    assert body["trace_ids"] == [HELLO_TRACE, GREET_TRACE]
+    assert body["include_traces"] is False
+    assert (result.json["rollouts"], result.json["rollouts_copied"]) == (
+        [HELLO_TRACE, GREET_TRACE],
+        2,
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        pytest.param(["-r", OLD_TRACE], "ran on an older version of org/hello-world", id="old"),
+        pytest.param(["-r", LIVE_TRACE], "has not ended", id="live"),
+        pytest.param(["-r", OTHER_TRACE], "is not a rollout of a task in tb2", id="elsewhere"),
+        pytest.param(
+            ["-t", "greet", "-r", HELLO_TRACE],
+            "org/hello-world, which is not being copied",
+            id="task-not-copied",
+        ),
+        pytest.param(["--all-rollouts", "-r", HELLO_TRACE], "--all-rollouts", id="both"),
+    ],
+)
+def test_a_rollout_that_cannot_come_along_refuses_the_copy(
+    platform: FakeServices, hud: Hud, argv: list[str], error: str
+) -> None:
+    result = hud("copy", SOURCE_ID, TARGET_ID, *argv, "--yes", "--json")
+
+    assert result.exit_code != 0, result
+    assert error in result.json["message"]
+    assert platform.requests("api", "POST") == []
+
+
+def test_a_job_rollout_on_an_older_version_refuses_the_copy(
+    platform: FakeServices, hud: Hud
+) -> None:
+    platform.route(
+        "api",
+        "GET",
+        f"/v2/jobs/{JOB_ID}/traces",
+        json=page([job_trace(OLD_TRACE, "org/hello-world", OLD_HELLO_VERSION)]),
+    )
+
+    result = hud("copy", SOURCE_ID, TARGET_ID, "--job", JOB_ID, "--yes", "--json")
+
+    assert result.exit_code != 0, result
+    assert "(job nightly) ran on an older version of org/hello-world" in result.json["message"]
+    assert platform.requests("api", "POST") == []
 
 
 def test_a_dry_run_or_an_unconfirmed_copy_changes_nothing(platform: FakeServices, hud: Hud) -> None:
     platform.route("api", "GET", "/v2/tasksets", json=page([]))
 
-    planned = hud("copy", SOURCE_ID, "--to", "tb2-new", "--dry-run", "--json")
-    unconfirmed = hud("copy", SOURCE_ID, "--to", "tb2-new", "--json")
+    planned = hud("copy", SOURCE_ID, "tb2-new", "-r", HELLO_TRACE, "--dry-run", "--json")
+    unconfirmed = hud("copy", SOURCE_ID, "tb2-new", "--json")
 
     assert planned.exit_code == 0, planned
     assert planned.json["create_target"] is True
-    assert planned.json["task_count"] == 2
+    assert (planned.json["task_count"], planned.json["rollouts"]) == (2, [HELLO_TRACE])
     assert unconfirmed.exit_code != 0, unconfirmed
     assert "--yes" in unconfirmed.json["suggestion"]
     assert platform.requests("api", "POST") == []
@@ -181,25 +291,35 @@ def test_refused_tasks_are_listed_and_the_rest_are_copied_with_exit_1(
         handler=lambda request: copied(request, frozenset({GREET_ID})),
     )
 
-    result = hud("copy", SOURCE_ID, "--to", TARGET_ID, "--yes", "--json")
+    result = hud("copy", SOURCE_ID, TARGET_ID, "--yes", "--json")
 
     assert result.exit_code == 1, result
     assert [item["source_task_id"] for item in result.json["copied"]] == [HELLO_ID]
-    assert [(item["task_id"], item["code"]) for item in result.json["failures"]] == [
-        (GREET_ID, "slug_conflict")
+    assert [(item["slug"], item["code"]) for item in result.json["failures"]] == [
+        ("greet", "slug_conflict")
     ]
 
 
-def test_tasks_are_copied_in_batches_of_500(platform: FakeServices, hud: Hud) -> None:
+def test_tasks_and_their_rollouts_are_copied_in_batches_of_500(
+    platform: FakeServices, hud: Hud
+) -> None:
     tasks = many_tasks(platform, 501)
+    last = {**tasks[-1], "latest_version_id": HELLO_VERSION}
+    platform.route("api", "GET", f"/v2/tasksets/{SOURCE_ID}/tasks", json=page([*tasks[:-1], last]))
+    platform.route(
+        "api",
+        "GET",
+        f"/v2/trace/{HELLO_TRACE}/info",
+        json=trace(HELLO_TRACE, last["id"], HELLO_VERSION),
+    )
 
-    result = hud("copy", SOURCE_ID, "--to", TARGET_ID, "--yes", "--json")
+    result = hud("copy", SOURCE_ID, TARGET_ID, "-r", HELLO_TRACE, "--yes", "--json")
 
     assert result.exit_code == 0, result
-    batches = [body["task_ids"] for body in platform.bodies("api", "POST", "/v2/tasks/copy")]
-    assert [len(batch) for batch in batches] == [500, 1]
-    assert [tid for batch in batches for tid in batch] == [task["id"] for task in tasks]
-    assert (len(result.json["copied"]), result.json["traces_copied"]) == (501, 1002)
+    first, second = platform.bodies("api", "POST", "/v2/tasks/copy")
+    assert (len(first["task_ids"]), "trace_ids" in first) == (500, False)
+    assert (second["task_ids"], second["trace_ids"]) == ([last["id"]], [HELLO_TRACE])
+    assert (len(result.json["copied"]), result.json["rollouts_copied"]) == (501, 1)
 
 
 @pytest.mark.parametrize(
@@ -227,7 +347,7 @@ def test_a_failed_batch_reports_what_was_copied_and_is_not_retried(
 
     platform.route("api", "POST", "/v2/tasks/copy", handler=second_batch_fails)
 
-    result = hud("copy", SOURCE_ID, "--to", TARGET_ID, "--yes", "--json")
+    result = hud("copy", SOURCE_ID, TARGET_ID, "--yes", "--json")
 
     assert result.exit_code != 0, result
     warning = " ".join(result.stderr.split())
@@ -249,7 +369,7 @@ def test_an_unreadable_reply_is_reported_as_an_unknown_outcome(
         Reply(body="<html>gateway</html>", content_type="text/html"),
     )
 
-    result = hud("copy", SOURCE_ID, "--to", TARGET_ID, "--yes", "--json")
+    result = hud("copy", SOURCE_ID, TARGET_ID, "--yes", "--json")
 
     assert result.exit_code != 0, result
     assert "Whether the 2 tasks in the failed request were copied is unknown." in " ".join(
@@ -261,12 +381,10 @@ def test_an_unreadable_reply_is_reported_as_an_unknown_outcome(
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
-        pytest.param(["--to", TARGET_ID, "-t", "missing"], "has no task 'missing'", id="no-task"),
-        pytest.param(["--to", SOURCE_ID], "already in that taskset", id="same-taskset"),
-        pytest.param(["--to", LOCKED_ID], "cannot edit taskset 'read-only'", id="read-only"),
-        pytest.param(
-            ["--to", TARGET_ID, "--project", "other"], "--project only places", id="project"
-        ),
+        pytest.param([TARGET_ID, "-t", "Say hello"], "has no task 'Say hello'", id="name-not-slug"),
+        pytest.param([SOURCE_ID], "the same taskset", id="same-taskset"),
+        pytest.param([LOCKED_ID], "cannot edit taskset 'read-only'", id="read-only"),
+        pytest.param([TARGET_ID, "--project", "other"], "--project only places", id="project"),
     ],
 )
 def test_nothing_is_copied_when_the_request_is_refused_up_front(
@@ -276,4 +394,4 @@ def test_nothing_is_copied_when_the_request_is_refused_up_front(
 
     assert result.exit_code != 0, result
     assert error in result.json["message"]
-    assert platform.requests("api", "POST", "/v2/tasks/copy") == []
+    assert platform.requests("api", "POST") == []
