@@ -7,6 +7,7 @@ import typer
 from pydantic import ConfigDict, with_config
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 from typing_extensions import TypedDict
 
 from hud.cli import (
@@ -83,10 +84,10 @@ def list_command(
             typer.echo(job["id"])
         return items
     if not items:
-        console.stdout.print("[yellow]No jobs found.[/yellow]")
+        console.stdout.print("No jobs found.", style="yellow")
         return items
 
-    console.stdout.print(Panel.fit("[bold cyan]Recent Jobs[/bold cyan]", border_style="cyan"))
+    console.stdout.print(Panel.fit(Text("Recent Jobs", style="bold cyan"), border_style="cyan"))
     table = Table()
     table.add_column("ID", style="blue", no_wrap=True)
     table.add_column("Name", style="cyan")
@@ -102,8 +103,8 @@ def list_command(
             str(job.get("created_at") or ""),
         )
     console.stdout.print(table)
-    console.stdout.print(f"\n[dim]View: {platform.web_url}/jobs[/dim]")
-    console.stdout.print("[dim]Tip: hud jobs get <id> to see traces for a specific job[/dim]")
+    console.stdout.print(f"\nView: {platform.web_url}/jobs", style="dim")
+    console.stdout.print("Tip: hud jobs get <id> to see traces for a specific job", style="dim")
     return items
 
 
@@ -140,12 +141,14 @@ def get_command(
 
     view = f"{platform.web_url}/jobs/{job_id}"
     if not items:
-        console.stdout.print("[yellow]No traces found for this job.[/yellow]")
-        console.stdout.print(f"[dim]View: {view}[/dim]")
+        console.stdout.print("No traces found for this job.", style="yellow")
+        console.stdout.print(f"View: {view}", style="dim")
         return items
 
     console.stdout.print(
-        Panel.fit(f"[bold cyan]Job Traces[/bold cyan] [dim]{job_id}[/dim]", border_style="cyan")
+        Panel.fit(
+            Text.assemble(("Job Traces", "bold cyan"), " ", (job_id, "dim")), border_style="cyan"
+        )
     )
     table = Table()
     table.add_column("Trace ID", style="blue", no_wrap=True)
@@ -163,8 +166,8 @@ def get_command(
             (tr.get("error") or "")[:40],
         )
     console.stdout.print(table)
-    console.stdout.print(f"\n[dim]View: {view}[/dim]")
-    console.stdout.print("[dim]Tip: hud trace get <trace_id> to inspect a specific rollout[/dim]")
+    console.stdout.print(f"\nView: {view}", style="dim")
+    console.stdout.print("Tip: hud trace get <trace_id> to inspect a specific rollout", style="dim")
     return items
 
 

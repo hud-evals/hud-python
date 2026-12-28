@@ -555,5 +555,5 @@ async def _upload_and_build(
     console.section_title("Build")
     console.stderr.print(console.key_value_table(summary))
     url = f"{platform.web_url}/environments/{build.registry_id}"
-    console.stderr.print(url, style="rgb(108,113,196) underline", markup=False)
+    console.stderr.print(url, style="rgb(108,113,196) underline")
     return build, status

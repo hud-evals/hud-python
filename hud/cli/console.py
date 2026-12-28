@@ -4,10 +4,10 @@ from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
-from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Confirm, IntPrompt
 from rich.table import Table
+from rich.text import Text
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -15,37 +15,37 @@ if TYPE_CHECKING:
 GOLD = "rgb(192,150,12)"
 DIM = "bright_black"
 
-stdout = Console()
-stderr = Console(stderr=True, highlight=False)
+stdout = Console(markup=False, highlight=False, emoji=False)
+stderr = Console(stderr=True, markup=False, highlight=False, emoji=False)
 
 
 def header(title: str, icon: str = "🚀") -> None:
-    label = f"{icon} [bold]{title}[/bold]" if icon else f"[bold]{title}[/bold]"
-    stderr.print(Panel.fit(label, border_style=GOLD))
+    label = f"{icon} {title}" if icon else title
+    stderr.print(Panel.fit(Text(label, style="bold"), border_style=GOLD))
 
 
 def section_title(title: str) -> None:
-    stderr.print(f"\n[bold {GOLD}]{title}[/bold {GOLD}]")
+    stderr.print(f"\n{title}", style=f"bold {GOLD}")
 
 
 def success(message: str) -> None:
-    stderr.print(f"\u2714 {message}", style="rgb(60,140,80)", markup=False)
+    stderr.print(f"\u2714 {message}", style="rgb(60,140,80)")
 
 
 def error(message: str) -> None:
-    stderr.print(f"\u2716 {message}", style="rgb(205,92,92) not bold", markup=False)
+    stderr.print(f"\u2716 {message}", style="rgb(205,92,92) not bold")
 
 
 def warning(message: str) -> None:
-    stderr.print(f"\u26a0 {message}", style="rgb(218,165,32) not bold", markup=False)
+    stderr.print(f"\u26a0 {message}", style="rgb(218,165,32) not bold")
 
 
 def info(message: str) -> None:
-    stderr.print(message, style="bright_white not bold", markup=False)
+    stderr.print(message, style="bright_white not bold")
 
 
 def dim_info(label: str, value: str) -> None:
-    stderr.print(f"[{DIM} not bold]{escape(label)}[/{DIM} not bold] [default]{escape(value)}")
+    stderr.print(Text.assemble((label, DIM), f" {value}"))
 
 
 def key_value_table(data: Mapping[str, str]) -> Table:
@@ -58,24 +58,26 @@ def key_value_table(data: Mapping[str, str]) -> Table:
 
 
 def progress_message(message: str) -> None:
-    stderr.print(message, style=DIM, markup=False)
+    stderr.print(message, style=DIM)
 
 
 def hint(message: str) -> None:
-    stderr.print(f"💡 Hint: {message}", style="rgb(181,137,0)", markup=False)
+    stderr.print(f"💡 Hint: {message}", style="rgb(181,137,0)")
 
 
 def command_example(command: str, description: str) -> None:
-    stderr.print(f"  [rgb(108,113,196)]{command}[/]  [{DIM}]# {description}[/{DIM}]")
+    stderr.print(
+        Text.assemble("  ", (command, "rgb(108,113,196)"), "  ", (f"# {description}", DIM))
+    )
 
 
 def select[T](message: str, choices: Mapping[str, T], *, spaced: bool = False) -> T:
     """Print the labels in ``choices`` numbered and return what the one picked maps to."""
-    stderr.print(f"[bold]{escape(message)}[/bold]")
+    stderr.print(message, style="bold")
     for number, label in enumerate(choices, start=1):
         if spaced and number > 1:
             stderr.print()
-        stderr.print(f"  [{GOLD}]{number}[/{GOLD}] {escape(label)}")
+        stderr.print(Text.assemble("  ", (str(number), GOLD), f" {label}"))
     prompt = IntPrompt(
         "Number",
         console=stderr,
@@ -92,6 +94,6 @@ def select[T](message: str, choices: Mapping[str, T], *, spaced: bool = False) -
 def confirm(message: str, *, default: bool = True) -> bool:
     """Prompt for a yes/no confirmation; Ctrl+C / EOF answers no."""
     try:
-        return Confirm.ask(message, console=stderr, default=default)
+        return Confirm.ask(Text(message), console=stderr, default=default)
     except (KeyboardInterrupt, EOFError):
         return False

@@ -20,6 +20,7 @@ from rich.progress import (
     TransferSpeedColumn,
 )
 from rich.table import Table
+from rich.text import Text
 
 from hud.cli import (
     CLI,
@@ -246,7 +247,7 @@ def imports_command(
             typer.echo(item.id)
         return payload
     if not found:
-        console.stdout.print("[yellow]No Harbor imports found.[/yellow]")
+        console.stdout.print("No Harbor imports found.", style="yellow")
         return payload
 
     table = Table()
@@ -257,8 +258,12 @@ def imports_command(
         table.add_row(item.id, item.status, item.created_at.strftime("%Y-%m-%d %H:%M"))
     console.stdout.print(table)
     if total > len(found):
-        console.stdout.print(f"[dim]Showing {len(found)} of {total}; raise --limit for more[/dim]")
-    console.stdout.print("[dim]Tip: hud harbor report <import-id> to see what an import did[/dim]")
+        console.stdout.print(
+            f"Showing {len(found)} of {total}; raise --limit for more", style="dim"
+        )
+    console.stdout.print(
+        "Tip: hud harbor report <import-id> to see what an import did", style="dim"
+    )
     return payload
 
 
@@ -499,9 +504,8 @@ def _read_report(platform: PlatformClient, imported: imports.Import) -> ImportRe
     return report
 
 
-def _status(status: TaskStatus, text: str) -> str:
-    style = _STATUS_STYLE[status]
-    return f"[{style}]{text}[/{style}]"
+def _status(status: TaskStatus, text: str) -> Text:
+    return Text(text, style=_STATUS_STYLE[status])
 
 
 def _print_report(report: ImportReport) -> None:
@@ -527,7 +531,7 @@ def _print_report(report: ImportReport) -> None:
         table.add_column("HUD job", style="blue", no_wrap=True)
         for job in report.jobs:
             counts: Counter[TaskStatus] = Counter(trial.status for trial in job.trials)
-            trials = ", ".join(
+            trials = Text(", ").join(
                 _status(status, f"{counts[status]} {status}")
                 for status in _STATUS_STYLE
                 if counts[status]

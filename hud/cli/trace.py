@@ -83,19 +83,21 @@ def get_command(
         ]
 
     if not events:
-        console.stdout.print("[yellow]No events found for this trace.[/yellow]")
+        console.stdout.print("No events found for this trace.", style="yellow")
         return events
     console.stdout.print(
-        Panel.fit(f"[bold cyan]Trace[/bold cyan] [dim]{trace_id}[/dim]", border_style="cyan")
+        Panel.fit(
+            Text.assemble(("Trace", "bold cyan"), " ", (trace_id, "dim")), border_style="cyan"
+        )
     )
-    console.stdout.print(f"[dim]Source: {source}[/dim]\n")
+    console.stdout.print(f"Source: {source}\n", style="dim")
 
     turn = 0
     for event in events:
         kind = event.get("kind")
         if kind == "agent_message":
             turn += 1
-            console.stdout.print(Rule(f"[cyan]Turn {turn} — agent[/cyan]", style="cyan"))
+            console.stdout.print(Rule(Text(f"Turn {turn} — agent", style="cyan"), style="cyan"))
             if event.get("reasoning"):
                 console.stdout.print(Text(event["reasoning"], style="dim italic"))
             if event.get("text"):
@@ -118,7 +120,7 @@ def get_command(
                 for line in (event.get("result_text") or "").splitlines():
                     console.stdout.print(Text(f"    {line}"))
         elif kind == "outcome":
-            console.stdout.print(Rule("[cyan]Outcome[/cyan]", style="cyan"))
+            console.stdout.print(Rule(Text("Outcome", style="cyan"), style="cyan"))
             console.stdout.print(
                 Text(f"{event.get('status')}, reward {event.get('reward')}", style="bold")
             )
@@ -126,7 +128,7 @@ def get_command(
                 console.stdout.print(Text(f"  error: {event['error']}", style="red"))
 
     web = PlatformClient.from_settings().web_url
-    console.stdout.print(f"\n[dim]View: {web}/trace/{UUID(otel_id)}[/dim]")
+    console.stdout.print(f"\nView: {web}/trace/{UUID(otel_id)}", style="dim")
     return events
 
 

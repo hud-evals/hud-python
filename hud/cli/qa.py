@@ -132,9 +132,9 @@ def _subject_id(result: dict[str, Any]) -> str:
 
 def _print_results(results: list[dict[str, Any]], level: Level) -> None:
     if not results:
-        console.stdout.print("[yellow]No QA results found.[/yellow]")
+        console.stdout.print("No QA results found.", style="yellow")
         return
-    console.stdout.print(Panel.fit("[bold cyan]QA Results[/bold cyan]", border_style="cyan"))
+    console.stdout.print(Panel.fit(Text("QA Results", style="bold cyan"), border_style="cyan"))
     table = Table()
     table.add_column(level.value.capitalize(), style="blue", no_wrap=True)
     table.add_column("Check", style="cyan", no_wrap=True)
@@ -156,7 +156,7 @@ def _print_results(results: list[dict[str, Any]], level: Level) -> None:
         if level is Level.task
         else "hud qa results <trace-id>"
     )
-    console.stdout.print(f"\n[dim]Tip: {command} for summaries and findings[/dim]")
+    console.stdout.print(f"\nTip: {command} for summaries and findings", style="dim")
 
 
 def _finding_panel(index: int, finding: _Finding) -> Panel:
@@ -222,7 +222,7 @@ def _print_result(result: dict[str, Any], web_url: str) -> None:
     if links:
         console.stdout.print()
     for link in links:
-        console.stdout.print(f"[dim]{link}[/dim]")
+        console.stdout.print(link, style="dim")
 
 
 def _results(
@@ -307,10 +307,10 @@ def list_command(
             typer.echo(check["key"])
         return response
     if not checks:
-        console.stdout.print("[yellow]No QA checks are available.[/yellow]")
+        console.stdout.print("No QA checks are available.", style="yellow")
         return response
 
-    console.stdout.print(Panel.fit("[bold cyan]QA Checks[/bold cyan]", border_style="cyan"))
+    console.stdout.print(Panel.fit(Text("QA Checks", style="bold cyan"), border_style="cyan"))
     table = Table()
     table.add_column("Key", style="blue", no_wrap=True)
     table.add_column("Level", no_wrap=True)
@@ -320,7 +320,7 @@ def list_command(
         table.add_row(check["key"], check["subject_type"], check["title"], check["question"])
     console.stdout.print(table)
     console.stdout.print(
-        "\n[dim]Tip: hud qa run <check>[,<check>...] <trace-or-task-id>... to run checks[/dim]"
+        "\nTip: hud qa run <check>[,<check>...] <trace-or-task-id>... to run checks", style="dim"
     )
     return response
 
@@ -482,7 +482,7 @@ def results_command(
         history=history,
     )
     if not results:
-        console.stdout.print("[yellow]No QA results found.[/yellow]")
+        console.stdout.print("No QA results found.", style="yellow")
         return results
 
     for index, result in enumerate(results):

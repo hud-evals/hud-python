@@ -4,7 +4,7 @@ import logging
 from typing import Annotated
 
 import typer
-from rich.markup import escape
+from rich.text import Text
 
 from hud.cli import console
 from hud.environment.env import load_environment
@@ -47,11 +47,11 @@ def serve_command(
 
     console.section_title("Environment")
     for line in (
-        escape(env.name),
+        env.name,
         f"serving on tcp://{host}:{port}",
         f"{len(env.tasks)} task(s), {len(env.capabilities)} capability(ies)",
     ):
-        console.stderr.print(f"[{console.GOLD}]•[/{console.GOLD}] {line}")
+        console.stderr.print(Text.assemble(("•", console.GOLD), f" {line}"))
     console.hint("Press Ctrl+C to stop.")
     try:
         run_until_terminated(serve(env, host, port))

@@ -7,6 +7,7 @@ import typer
 from pydantic import BaseModel, BeforeValidator, Field
 from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
 from hud.cli import CLI, console
 from hud.utils.platform import Page, PlatformClient
@@ -79,10 +80,12 @@ def list_command(
             typer.echo(model.model_name)
         return rows
     if not models:
-        console.stdout.print("[yellow]No models found[/yellow]")
+        console.stdout.print("No models found", style="yellow")
         return rows
 
-    console.stdout.print(Panel.fit("[bold cyan]Available Models[/bold cyan]", border_style="cyan"))
+    console.stdout.print(
+        Panel.fit(Text("Available Models", style="bold cyan"), border_style="cyan")
+    )
     table = Table()
     table.add_column("Name", style="cyan")
     table.add_column("Model (API)", style="green")
@@ -100,6 +103,8 @@ def list_command(
             "✓" if model.is_trainable else "",
         )
     console.stdout.print(table)
-    console.stdout.print(f"\n[dim]Gateway: {platform.gateway_url}[/dim]")
-    console.stdout.print(f"[dim]View a model in the browser: {platform.web_url}/models/<id>[/dim]")
+    console.stdout.print(f"\nGateway: {platform.gateway_url}", style="dim")
+    console.stdout.print(
+        f"View a model in the browser: {platform.web_url}/models/<id>", style="dim"
+    )
     return rows

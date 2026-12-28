@@ -14,6 +14,7 @@ import httpx2
 import typer
 from dotenv import dotenv_values
 from packaging.version import parse as parse_version
+from rich.text import Text
 
 from hud.cli import CLI, CliError, CLISettings, Identity, console, set_env_values
 from hud.cli.deploy import DEPLOY_HELP, deploy_command
@@ -86,7 +87,7 @@ def whoami() -> dict[str, object]:
 
 def version() -> dict[str, str]:
     result = {"name": "hud", "version": __version__}
-    console.stdout.print(f"HUD CLI version: [cyan]{result['version']}[/cyan]")
+    console.stdout.print(Text.assemble("HUD CLI version: ", (result["version"], "cyan")))
     return result
 
 

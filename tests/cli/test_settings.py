@@ -60,3 +60,15 @@ def test_whoami_reports_the_api_and_team_the_configured_key_acts_as(
     assert [request.bearer for request in signed_in.requests("api", "GET", "/v2/auth/me")] == [
         API_KEY
     ]
+
+
+def test_a_name_with_square_brackets_prints_as_written(signed_in: FakeServices, hud: Hud) -> None:
+    name = "a [prod] x[/y]"
+    signed_in.route("api", "GET", "/v2/auth/me", json={**IDENTITY, "team_name": name})
+
+    table = hud("whoami")
+    message = hud("project", "create", name, "--dry-run")
+
+    assert (table.exit_code, message.exit_code) == (0, 0), (table, message)
+    assert name in table.stdout
+    assert name in message.stderr
