@@ -9,13 +9,12 @@ import typer
 from pydantic import BaseModel, ConfigDict
 from rich.table import Table
 
-from hud.cli import AuthScope, CliError, DirectoryState, Result
+from hud.cli import CLI, AuthScope, CliError, DirectoryState, Result
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.cli.tasksets import TasksetRecord, find_taskset
 from hud.settings import settings
-from hud.utils.exceptions import HudRequestError
+from hud.utils.exceptions import HudNetworkError, HudRequestError, HudTimeoutError
 from hud.utils.hud_console import HUDConsole
-from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import Page, PlatformClient
 from hud.utils.requests import make_request_sync
 
@@ -84,6 +83,15 @@ def copy_command(
     project: str | None = typer.Option(
         None, "--project", help=f"For a taskset --to creates: {PROJECT_OPTION_HELP}"
     ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        "-y",
+        help="Skip confirmation prompts (required in non-interactive terminals).",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Print the planned action without making changes."
+    ),
 ) -> Any:
     """Copy tasks from one platform taskset into another.
 
@@ -97,14 +105,44 @@ def copy_command(
         hud copy tb2 --to tb2-hard                     # every task, into tb2-hard
         hud copy tb2 --to tb2-hard -t fix-bug -t add-test
         hud copy tb2 --to tb2-hard --runs --comments --number-duplicates
-        hud copy tb2 --to <taskset-id> --json
+        hud copy tb2 --to tb2-hard --dry-run           # show the plan only
+        hud copy tb2 --to <taskset-id> --yes --json
     """
     platform = PlatformClient.from_settings()
     origin = find_taskset(platform, source)
     if origin is None:
         raise CliError("not_found", f"Taskset not found: {source}", input={"taskset": source})
     tasks = _selected_tasks(platform, origin, task_refs)
-    destination, created = _target(platform, target, project=project, origin=origin)
+    existing, placement = _target(platform, target, project=project, origin=origin)
+
+    plan = {
+        "source": origin.name,
+        "source_id": str(origin.id),
+        "target": existing.name if existing else target,
+        "target_id": str(existing.id) if existing else None,
+        "create_target": existing is None,
+        "task_count": len(tasks),
+    }
+    if existing is not None:
+        into = f"{existing.name} ({existing.id})"
+    else:
+        assert placement is not None
+        into = f"{target} (new, in {placement.label})"
+    hud_console.key_value_table({"From": origin.name, "Into": into, "Tasks": str(len(tasks))})
+    if dry_run:
+        hud_console.info("--dry-run: no changes made")
+        return {**plan, "dry_run": True, "action": "copy_tasks"}
+    CLI.confirm_or_abort(f"Copy {_count(len(tasks), 'task')}?", yes=yes, default=False)
+
+    if placement is not None:
+        destination = platform.post(
+            "/tasksets", TasksetRecord, json={"name": target, "project_id": placement.project_id}
+        )
+        hud_console.info(f"Created taskset {destination.name}")
+    else:
+        assert existing is not None
+        destination = existing
+    link = f"{settings.hud_web_url.rstrip('/')}/tasksets/{destination.id}"
 
     reply = _CopyReply()
     for start in range(0, len(tasks), _COPY_BATCH):
@@ -126,13 +164,15 @@ def copy_command(
                 max_retries=0,
                 reply=_CopyReply,
             )
-        except HudRequestError as exc:
-            if reply.copied:
-                hud_console.warning(
-                    f"Copied {_count(len(reply.copied), 'task')} into {destination.name} before "
-                    f"a request failed; {_count(len(tasks) - start, 'task')} not attempted."
-                )
-            raise CliError.from_http(exc, input={"taskset": source, "to": target}) from exc
+        except (HudRequestError, HudNetworkError, HudTimeoutError) as exc:
+            raise _halted(
+                exc,
+                destination=destination,
+                copied=len(reply.copied),
+                failed=len(batch),
+                not_attempted=len(tasks) - start - len(batch),
+                link=link,
+            ) from exc
         reply = _CopyReply(
             copied=[*reply.copied, *batch_reply.copied],
             failures=[*reply.failures, *batch_reply.failures],
@@ -155,11 +195,11 @@ def copy_command(
     if extras:
         summary += f" with {', '.join(extras)}"
     (hud_console.success if reply.copied else hud_console.error)(summary)
-    hud_console.info(f"  {settings.hud_web_url.rstrip('/')}/tasksets/{destination.id}")
+    hud_console.info(f"  {link}")
     result = {
-        "taskset_id": str(destination.id),
-        "taskset": destination.name,
-        "created": created,
+        **plan,
+        "target": destination.name,
+        "target_id": str(destination.id),
         **reply.model_dump(mode="json"),
     }
     return Result(result) if reply.failures else result
@@ -179,9 +219,10 @@ def _selected_tasks(
         if not page.items or len(tasks) >= page.total:
             break
     if task_refs:
-        wanted = dict.fromkeys(task_refs)
-        tasks = [task for task in tasks if wanted.keys() & {task.id, task.external_id}]
-        missing = [ref for ref in wanted if not any(ref in (t.id, t.external_id) for t in tasks)]
+        wanted = set(task_refs)
+        tasks = [task for task in tasks if wanted & {task.id, task.name, task.external_id}]
+        found = {ref for task in tasks for ref in (task.id, task.name, task.external_id)}
+        missing = [ref for ref in dict.fromkeys(task_refs) if ref not in found]
         if missing:
             raise CliError(
                 "not_found",
@@ -197,27 +238,18 @@ def _selected_tasks(
 
 def _target(
     platform: PlatformClient, target: str, *, project: str | None, origin: TasksetRecord
-) -> tuple[TasksetRecord, bool]:
-    """The taskset ``--to`` names and whether it was created; a name no taskset has is created."""
-    try:
-        target_id: uuid.UUID | None = uuid.UUID(target)
-    except ValueError:
-        target_id = None
-    ref = str(target_id) if target_id else normalize_environment_name(target, default="")
-    if not ref:
-        raise CliError("usage", f"{target!r} cannot name a taskset.", input={"to": target})
-    record = find_taskset(platform, ref)
+) -> tuple[TasksetRecord | None, Placement | None]:
+    """The existing taskset ``--to`` names, or the Project a new one would go to."""
+    record = find_taskset(platform, target)
     if record is None:
-        if target_id is not None:
-            raise CliError("not_found", f"Taskset not found: {target}", input={"to": target})
-        link = DirectoryState(AuthScope.resolve(platform)).load()
-        placement = Placement.resolve(platform, link, flag=project)
-        placement.require_writable()
-        created = platform.post(
-            "/tasksets", TasksetRecord, json={"name": ref, "project_id": placement.project_id}
-        )
-        hud_console.info(f"Created taskset {created.name} in {placement.label}")
-        return created, True
+        try:
+            uuid.UUID(target)
+        except ValueError:
+            link = DirectoryState(AuthScope.resolve(platform)).load()
+            placement = Placement.resolve(platform, link, flag=project)
+            placement.require_writable()
+            return None, placement
+        raise CliError("not_found", f"Taskset not found: {target}", input={"to": target})
     if record.id == origin.id:
         raise CliError("usage", "The tasks are already in that taskset.", input={"to": target})
     if not record.can_edit:
@@ -233,7 +265,43 @@ def _target(
             "--project only places a taskset --to creates.",
             input={"to": target, "project": project},
         )
-    return record, False
+    return record, None
+
+
+def _halted(
+    exc: HudRequestError | HudNetworkError | HudTimeoutError,
+    *,
+    destination: TasksetRecord,
+    copied: int,
+    failed: int,
+    not_attempted: int,
+    link: str,
+) -> CliError:
+    """The error for a copy request that failed, after saying what was and was not copied."""
+    status = exc.status_code if isinstance(exc, HudRequestError) else None
+    unknown = status is None or not 400 <= status < 500
+    if copied or unknown or not_attempted:
+        lines = [
+            f"Copied {_count(copied, 'task')} into {destination.name} before a request failed."
+        ]
+        if unknown:
+            lines.append(
+                f"Whether the {_count(failed, 'task')} in the failed request were copied "
+                "is unknown."
+            )
+        else:
+            lines.append(f"The failed request copied none of its {_count(failed, 'task')}.")
+        if not_attempted:
+            lines.append(f"{_count(not_attempted, 'task')} not attempted.")
+        hud_console.warning(" ".join(lines))
+    input = {"to": str(destination.id)}
+    error = (
+        CliError.from_http(exc, input=input)
+        if isinstance(exc, HudRequestError)
+        else CliError("failure", str(exc), input=input)
+    )
+    error.suggestion = f"Open {link} to see which tasks were copied before copying the rest."
+    return error
 
 
 def _count(count: int, noun: str) -> str:
@@ -243,12 +311,12 @@ def _count(count: int, noun: str) -> str:
 def _print_failures(failures: list[_Failure], tasks: list[_TaskRow]) -> None:
     if not failures:
         return
-    names = {task.id: task.external_id or task.name for task in tasks}
+    names = {task.id: task.name for task in tasks}
     table = Table(title="Not copied", title_justify="left")
     table.add_column("Task", style="cyan")
     table.add_column("ID", style="blue", no_wrap=True)
     table.add_column("Reason")
     for failure in failures:
-        name = failure.external_id or names.get(failure.task_id, "")
+        name = names.get(failure.task_id) or failure.external_id or ""
         table.add_row(name, failure.task_id, failure.reason)
     hud_console.stdout.print(table)
