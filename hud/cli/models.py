@@ -8,12 +8,9 @@ from pydantic import BaseModel, BeforeValidator, Field
 from rich.panel import Panel
 from rich.table import Table
 
-from hud.cli import CLI
-from hud.cli.hud_console import HUDConsole
+from hud.cli import CLI, console
 from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import Page, PlatformClient
-
-hud_console = HUDConsole()
 
 _AGENTS = {
     "claude": "claude",
@@ -96,12 +93,10 @@ def list_models(
             typer.echo(model.model_name)
         return rows
     if not models:
-        hud_console.stdout.print("[yellow]No models found[/yellow]")
+        console.stdout.print("[yellow]No models found[/yellow]")
         return rows
 
-    hud_console.stdout.print(
-        Panel.fit("[bold cyan]Available Models[/bold cyan]", border_style="cyan")
-    )
+    console.stdout.print(Panel.fit("[bold cyan]Available Models[/bold cyan]", border_style="cyan"))
     table = Table()
     table.add_column("Name", style="cyan")
     table.add_column("Model (API)", style="green")
@@ -118,8 +113,8 @@ def list_models(
             model.sdk_agent_type or "-",
             "✓" if model.is_trainable else "",
         )
-    hud_console.stdout.print(table)
-    hud_console.stdout.print(f"\n[dim]Gateway: {PlatformClient.from_settings().gateway_url}[/dim]")
+    console.stdout.print(table)
+    console.stdout.print(f"\n[dim]Gateway: {PlatformClient.from_settings().gateway_url}[/dim]")
     web = PlatformClient.from_settings().web_url
-    hud_console.stdout.print(f"[dim]View a model in the browser: {web}/models/<id>[/dim]")
+    console.stdout.print(f"[dim]View a model in the browser: {web}/models/<id>[/dim]")
     return rows

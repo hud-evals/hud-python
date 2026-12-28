@@ -15,11 +15,10 @@ import typer
 from dotenv import dotenv_values
 from packaging.version import parse as parse_version
 
-from hud.cli import CLI, CliError, CLISettings, Identity, set_env_values
+from hud.cli import CLI, CliError, CLISettings, Identity, console, set_env_values
 from hud.cli.deploy import DEPLOY_HELP, deploy_command
 from hud.cli.eval import EVAL_HELP, eval_command
 from hud.cli.harbor import harbor_app
-from hud.cli.hud_console import HUDConsole
 from hud.cli.init import INIT_HELP, init_command
 from hud.cli.jobs import jobs_app
 from hud.cli.models import models_app
@@ -58,8 +57,6 @@ def set_command(
         ..., help="One or more KEY=VALUE pairs to persist in ~/.hud/.env"
     ),
 ) -> dict[str, object]:
-    hud_console = HUDConsole()
-
     updates = dict(key_values(assignments, option="hud set"))
     if unread := [name for name in updates if not name.startswith("HUD_")]:
         raise CliError(
@@ -69,30 +66,31 @@ def set_command(
             suggestion="Export the variable, or start with uv run --env-file .env.",
         )
     result = {"path": str(set_env_values(updates)), "keys": list(updates)}
-    hud_console.success("Saved credentials to user config")
-    hud_console.info(f"Location: {result['path']}")
-    hud_console.info(f"Keys: {', '.join(str(key) for key in result['keys'])}")
+    console.success("Saved credentials to user config")
+    console.info(f"Location: {result['path']}")
+    console.info(f"Keys: {', '.join(str(key) for key in result['keys'])}")
     return result
 
 
 def whoami() -> dict[str, object]:
     platform = PlatformClient.from_settings()
     identity = platform.get("/auth/me", Identity)
-    HUDConsole().key_value_table(
-        {
-            "API": platform.api_url,
-            "User": identity.email or str(identity.user_id),
-            "Team": f"{identity.team_name} ({identity.team_slug})",
-            "Role": identity.role,
-        },
-        stderr=False,
+    console.stdout.print(
+        console.key_value_table(
+            {
+                "API": platform.api_url,
+                "User": identity.email or str(identity.user_id),
+                "Team": f"{identity.team_name} ({identity.team_slug})",
+                "Role": identity.role,
+            }
+        )
     )
     return {"api_url": platform.api_url, **identity.model_dump(mode="json")}
 
 
 def version() -> dict[str, str]:
     result = {"name": "hud", "version": __version__}
-    HUDConsole().print(f"HUD CLI version: [cyan]{result['version']}[/cyan]", stderr=False)
+    console.stdout.print(f"HUD CLI version: [cyan]{result['version']}[/cyan]")
     return result
 
 
@@ -236,7 +234,7 @@ def render_hud_warnings() -> None:
         line: str | None = None,
     ) -> None:
         if issubclass(category, HudDeprecationWarning):
-            HUDConsole().warning(str(message))
+            console.warning(str(message))
         else:
             show_default(message, category, filename, lineno, file, line)
 

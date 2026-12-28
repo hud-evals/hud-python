@@ -11,9 +11,8 @@ from typing import Annotated, Any
 import typer
 
 from hud.agents import AGENTS
-from hud.cli import CLI, Result
+from hud.cli import CLI, Result, console
 from hud.cli.hosted import run_hosted, submissions
-from hud.cli.hud_console import HUDConsole
 from hud.cli.models import list_gateway_models
 from hud.cli.tasksets import download_taskset, get_taskset
 from hud.environment.task import HudTask
@@ -29,8 +28,6 @@ from hud.run import (
 from hud.utils.platform import PlatformClient
 from hud.utils.process import run_until_terminated
 
-hud_console = HUDConsole()
-
 
 def _pick_model(agent: str) -> str | None:
     models = {
@@ -38,14 +35,14 @@ def _pick_model(agent: str) -> str | None:
         for entry in sorted(list_gateway_models(), key=lambda entry: entry.recency, reverse=True)
         if entry.sdk_agent_type == agent and entry.deprecated_at is None
     }
-    return hud_console.select("Select a model:", models, default=0) if models else None
+    return console.select("Select a model:", models) if models else None
 
 
 def _list_rows(source: str, taskset: Taskset[HudTask]) -> dict[str, Any]:
     for row in taskset:
         args = f" {json.dumps(row.args)}" if row.args else ""
         typer.echo(f"{row.slug}\t{row.id}{args}")
-    hud_console.info("--dry-run: no evaluation started")
+    console.info("--dry-run: no evaluation started")
     tasks = [{"slug": row.slug, "id": row.id, "args": row.args} for row in taskset]
     return {"dry_run": True, "action": "eval", "source": source, "tasks": tasks}
 
@@ -134,7 +131,7 @@ def eval_command(
     if agent is None:
         if not sys.stdin.isatty():
             raise ValueError(f"name an agent to run: {', '.join(AGENTS)}")
-        agent = hud_console.select("Select an agent:", {name: name for name in AGENTS}, default=0)
+        agent = console.select("Select an agent:", {name: name for name in AGENTS})
         if "model" not in settings and (picked := _pick_model(agent)):
             settings["model"] = picked
     kind = AGENTS[agent]
@@ -150,7 +147,7 @@ def eval_command(
         default=True,
     )
     job_id = uuid.uuid4()
-    hud_console.info(f"job: {platform.web_url}/jobs/{job_id}")
+    console.info(f"job: {platform.web_url}/jobs/{job_id}")
     started = time.monotonic()
     reports = run_until_terminated(
         run_hosted(

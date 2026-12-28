@@ -14,9 +14,9 @@ from hud.cli import (
     CliError,
     DirectoryLink,
     DirectoryState,
+    console,
 )
 from hud.cli.deploy import RegistryEnvironment
-from hud.cli.hud_console import HUDConsole
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.cli.tasksets import (
     TasksetExport,
@@ -110,8 +110,7 @@ def sync_tasks_command(
         help="Export remote tasks to a file instead of syncing. Supports .json, .jsonl, and .csv",
     ),
 ) -> Any:
-    hud_console = HUDConsole()
-    hud_console.header("Sync Tasks", icon="")
+    console.header("Sync Tasks", icon="")
 
     platform = PlatformClient.from_settings()
     state = DirectoryState(AuthScope.resolve(platform))
@@ -124,21 +123,21 @@ def sync_tasks_command(
             "'hud sync tasks <name>' first to store it."
         )
     if taskset is None:
-        hud_console.info(f"Using taskset ID from {CONFIG_PATH}")
+        console.info(f"Using taskset ID from {CONFIG_PATH}")
 
     if export:
         if link_target:
             raise ValueError("--link cannot be combined with --export")
-        hud_console.progress_message("Fetching remote taskset...")
+        console.progress_message("Fetching remote taskset...")
         remote = download_taskset(platform, get_taskset(platform, target_ref).id)
         if not remote:
-            hud_console.warning("No tasks found in taskset")
+            console.warning("No tasks found in taskset")
         out = Path(export)
         if out.suffix.lower() == ".csv":
             _write_csv(remote, out)
         else:
             remote.to_file(out)
-        hud_console.success(f"Exported {len(remote)} tasks to {out}")
+        console.success(f"Exported {len(remote)} tasks to {out}")
         return {
             "action": "export",
             "taskset": target_ref,
@@ -146,11 +145,11 @@ def sync_tasks_command(
             "task_count": len(remote),
         }
 
-    hud_console.progress_message(f"Collecting tasks from {source}...")
+    console.progress_message(f"Collecting tasks from {source}...")
     local_taskset = Taskset.from_file(source, HudTask)
     if not local_taskset:
         raise ValueError(f"No Task objects found in: {source}")
-    hud_console.success(f"Found {len(local_taskset)} task(s)")
+    console.success(f"Found {len(local_taskset)} task(s)")
     if task_filter:
         local_taskset = local_taskset.filter([task_filter])
         if not local_taskset:
@@ -170,7 +169,7 @@ def sync_tasks_command(
         named = {row.env for task in local_taskset for row in (task, task.verifier) if row}
         mismatched = named - {linked_name}
         if mismatched:
-            hud_console.warning(
+            console.warning(
                 "Local task env names do not match the linked platform environment "
                 f"'{linked_name}': {', '.join(sorted(mismatched))}"
             )
@@ -179,7 +178,7 @@ def sync_tasks_command(
 
     record = find_taskset(platform, target_ref)
     if record is None:
-        hud_console.info(f"Taskset '{target_ref}' not found; it will be created")
+        console.info(f"Taskset '{target_ref}' not found; it will be created")
         remote = TasksetExport(name=target_ref, tasks=[])
     elif force:
         remote = TasksetExport(name=record.name, tasks=[])
@@ -196,29 +195,29 @@ def sync_tasks_command(
         "to_apply": [task.id for task in plan.to_apply],
     }
     if force:
-        hud_console.info(f"\n  --force: uploading all {len(plan.to_apply)} task(s)")
+        console.info(f"\n  --force: uploading all {len(plan.to_apply)} task(s)")
     else:
-        hud_console.info(f"\nSync plan for '{plan.taskset_name}'")
-        hud_console.info(f"  Create: {len(plan.to_create)}")
-        hud_console.info(f"  Update: {len(plan.to_update)}")
-        hud_console.info(f"  Unchanged: {len(plan.unchanged)}")
-        hud_console.info(f"  Remote-only: {len(plan.remote_only)}")
+        console.info(f"\nSync plan for '{plan.taskset_name}'")
+        console.info(f"  Create: {len(plan.to_create)}")
+        console.info(f"  Update: {len(plan.to_update)}")
+        console.info(f"  Unchanged: {len(plan.unchanged)}")
+        console.info(f"  Remote-only: {len(plan.remote_only)}")
 
     if not plan.to_apply:
         if link_target and not dry_run:
             if record is None:
                 raise CliError("not_found", "Cannot link a taskset that does not exist")
             state.update(DirectoryLink(taskset_id=record.id))
-        hud_console.success("All tasks up to date")
+        console.success("All tasks up to date")
         return {**plan_payload, "status": "up_to_date", "dry_run": dry_run}
     if dry_run:
-        hud_console.info("\n  --dry-run: no changes made")
+        console.info("\n  --dry-run: no changes made")
         return {**plan_payload, "dry_run": True, "action": "sync_tasks"}
 
     CLI.confirm_or_abort("Proceed?", yes=yes, default=False)
     placement.require_writable()
 
-    hud_console.progress_message("Uploading tasks...")
+    console.progress_message("Uploading tasks...")
     try:
         result = upload_taskset(
             platform,
@@ -232,11 +231,11 @@ def sync_tasks_command(
 
     if link_target or (link.taskset_id is None and project is None):
         if state.update(DirectoryLink(taskset_id=result["taskset_id"])):
-            hud_console.dim_info("Taskset ID saved to:", str(CONFIG_PATH))
-        hud_console.info(f"  {platform.web_url}/tasksets/{result['taskset_id']}")
+            console.dim_info("Taskset ID saved to:", str(CONFIG_PATH))
+        console.info(f"  {platform.web_url}/tasksets/{result['taskset_id']}")
 
-    hud_console.success("Sync complete")
-    hud_console.info(f"  + {result['tasks_created']} created, ~ {result['tasks_updated']} updated")
+    console.success("Sync complete")
+    console.info(f"  + {result['tasks_created']} created, ~ {result['tasks_updated']} updated")
     return {
         **plan_payload,
         "status": "synced",

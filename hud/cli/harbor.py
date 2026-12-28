@@ -21,7 +21,16 @@ from rich.progress import (
 )
 from rich.table import Table
 
-from hud.cli import CLI, AuthScope, CliError, DirectoryLink, DirectoryState, Result, imports
+from hud.cli import (
+    CLI,
+    AuthScope,
+    CliError,
+    DirectoryLink,
+    DirectoryState,
+    Result,
+    console,
+    imports,
+)
 from hud.cli.harbor_bundle import (
     IMPORT_FORMAT,
     REPORT_SCHEMAS,
@@ -29,14 +38,11 @@ from hud.cli.harbor_bundle import (
     TaskStatus,
     pack_bundle,
 )
-from hud.cli.hud_console import HUDConsole
 from hud.cli.project import Placement, Project
 from hud.cli.tasksets import TasksetRecord, find_taskset, get_taskset
 from hud.utils.exceptions import HudRequestError
 from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import PlatformClient
-
-hud_console = HUDConsole()
 
 harbor_app = CLI(
     name="harbor",
@@ -150,7 +156,7 @@ def import_command(
     with tempfile.TemporaryDirectory(prefix="hud-harbor-") as workdir:
         if archive is None:
             bundle = Path(workdir) / f"{target.name}.zip"
-            hud_console.progress_message("Packing the bundle...")
+            console.progress_message("Packing the bundle...")
             file_count: int | None = pack_bundle(paths, bundle)
         else:
             bundle, file_count = archive, None
@@ -176,7 +182,7 @@ def import_command(
         }
         _print_plan(target, bundle, file_count, size)
         if dry_run:
-            hud_console.info("\n  --dry-run: nothing was uploaded")
+            console.info("\n  --dry-run: nothing was uploaded")
             return {**plan, "dry_run": True}
 
         CLI.confirm_or_abort("Start the import?", yes=yes, default=False)
@@ -186,7 +192,7 @@ def import_command(
             created = _create_taskset(platform, target.name, target.destination)
             taskset_id = str(created.id)
             plan["taskset"]["id"] = taskset_id
-            hud_console.success(f"Created taskset {created.name}")
+            console.success(f"Created taskset {created.name}")
         if link_target:
             state.update(DirectoryLink(taskset_id=uuid.UUID(taskset_id)))
         file_id = _upload(platform, bundle)
@@ -194,9 +200,9 @@ def import_command(
     imported = imports.start_import(
         platform, format=IMPORT_FORMAT, file_id=file_id, taskset_id=taskset_id
     )
-    hud_console.success(f"Started import {imported.id}")
+    console.success(f"Started import {imported.id}")
     if not wait:
-        hud_console.hint(f"Follow it with: hud harbor report {imported.id} --wait")
+        console.hint(f"Follow it with: hud harbor report {imported.id} --wait")
         return {**plan, "import": imported.model_dump(mode="json"), "report": None}
     return _conclude(platform, imported, plan)
 
@@ -236,7 +242,7 @@ def imports_command(
             typer.echo(item.id)
         return payload
     if not found:
-        hud_console.stdout.print("[yellow]No Harbor imports found.[/yellow]")
+        console.stdout.print("[yellow]No Harbor imports found.[/yellow]")
         return payload
 
     table = Table()
@@ -245,14 +251,10 @@ def imports_command(
     table.add_column("Started", style="dim", no_wrap=True)
     for item in found:
         table.add_row(item.id, item.status, item.created_at.strftime("%Y-%m-%d %H:%M"))
-    hud_console.stdout.print(table)
+    console.stdout.print(table)
     if total > len(found):
-        hud_console.stdout.print(
-            f"[dim]Showing {len(found)} of {total}; raise --limit for more[/dim]"
-        )
-    hud_console.stdout.print(
-        "[dim]Tip: hud harbor report <import-id> to see what an import did[/dim]"
-    )
+        console.stdout.print(f"[dim]Showing {len(found)} of {total}; raise --limit for more[/dim]")
+    console.stdout.print("[dim]Tip: hud harbor report <import-id> to see what an import did[/dim]")
     return payload
 
 
@@ -275,8 +277,8 @@ def report_command(
     platform = PlatformClient.from_settings()
     imported = _get_import(platform, import_id)
     if not imported.ended and not wait:
-        hud_console.info(f"The import is {imported.status}; its report is published when it ends.")
-        hud_console.hint(f"Follow it with: hud harbor report {imported.id} --wait")
+        console.info(f"The import is {imported.status}; its report is published when it ends.")
+        console.hint(f"Follow it with: hud harbor report {imported.id} --wait")
         return {"import": imported.model_dump(mode="json"), "report": None}
     return _conclude(platform, imported, {})
 
@@ -311,14 +313,14 @@ def cancel_command(
     platform = PlatformClient.from_settings()
     imported = _get_import(platform, import_id)
     if imported.ended:
-        hud_console.info(f"The import already ended: {imported.status}")
+        console.info(f"The import already ended: {imported.status}")
         return imported.model_dump(mode="json")
     if dry_run:
-        hud_console.info(f"--dry-run: would cancel import {imported.id}")
+        console.info(f"--dry-run: would cancel import {imported.id}")
         return {"dry_run": True, "action": "cancel_import", "import_id": imported.id}
     CLI.confirm_or_abort(f"Cancel import {imported.id}?", yes=yes, default=False)
     imported = imports.cancel_import(platform, imported.id)
-    hud_console.success("Cancellation requested")
+    console.success("Cancellation requested")
     return imported.model_dump(mode="json")
 
 
@@ -404,7 +406,8 @@ def _print_plan(target: _Target, bundle: Path, file_count: int | None, size: int
     else:
         taskset = f"{target.name} (new, in {target.destination.label})"
     contents = f"{file_count} files, {decimal(size)}" if file_count is not None else decimal(size)
-    hud_console.key_value_table({"Taskset": taskset, "Bundle": f"{bundle.name} ({contents})"})
+    plan = {"Taskset": taskset, "Bundle": f"{bundle.name} ({contents})"}
+    console.stderr.print(console.key_value_table(plan))
 
 
 def _create_taskset(platform: PlatformClient, name: str, placement: Placement) -> TasksetRecord:
@@ -422,7 +425,7 @@ def _upload(platform: PlatformClient, bundle: Path) -> str:
         DownloadColumn(),
         TransferSpeedColumn(),
         TimeRemainingColumn(),
-        console=hud_console.console,
+        console=console.stderr,
         transient=True,
     ) as progress:
         task = progress.add_task("upload", total=bundle.stat().st_size)
@@ -433,7 +436,7 @@ def _upload(platform: PlatformClient, bundle: Path) -> str:
             content_type="application/zip",
             on_progress=lambda sent: progress.advance(task, sent),
         )
-    hud_console.success(f"Uploaded {bundle.name}")
+    console.success(f"Uploaded {bundle.name}")
     return file_id
 
 
@@ -469,7 +472,7 @@ def _conclude(platform: PlatformClient, imported: imports.Import, plan: dict[str
 
 def _follow(platform: PlatformClient, import_id: str) -> imports.Import:
     try:
-        with hud_console.console.status("Import queued") as status:
+        with console.stderr.status("Import queued") as status:
 
             def show(imported: imports.Import) -> None:
                 elapsed = int((datetime.now(UTC) - imported.created_at).total_seconds())
@@ -477,7 +480,7 @@ def _follow(platform: PlatformClient, import_id: str) -> imports.Import:
 
             return imports.wait_for_import(platform, import_id, on_update=show)
     except KeyboardInterrupt:
-        hud_console.info(
+        console.info(
             f"Stopped following; the import keeps running. "
             f"Follow it again with: hud harbor report {import_id} --wait"
         )
@@ -492,7 +495,7 @@ def _read_report(platform: PlatformClient, imported: imports.Import) -> ImportRe
         return None
     report = published.root
     if isinstance(report, _UnreadReport):
-        hud_console.warning(
+        console.warning(
             f"This hud version reads {' and '.join(REPORT_SCHEMAS)} reports, and the import "
             f"wrote {report.schema_version!r}; upgrade hud to see the report in detail."
         )
@@ -511,7 +514,7 @@ def _status_count(count: int, status: TaskStatus) -> str:
 
 
 def _print_report(report: ImportReport) -> None:
-    out = hud_console.stdout
+    out = console.stdout
     if report.tasks:
         table = Table(title="Tasks", title_justify="left")
         table.add_column("Task", style="cyan")
@@ -558,20 +561,20 @@ def _print_report(report: ImportReport) -> None:
             table.add_row(path, reason)
         out.print(table)
     if report.error is not None:
-        hud_console.warning(
+        console.warning(
             f"The import stopped while it tried to {report.error.step}: {report.error.message}"
         )
 
 
 def _print_outcome(imported: imports.Import) -> None:
     if imported.status == "completed":
-        hud_console.success(imported.summary or "Import completed")
+        console.success(imported.summary or "Import completed")
     elif imported.status == "stopped":
-        hud_console.warning(imported.summary or "The import stopped; rerun it to resume")
+        console.warning(imported.summary or "The import stopped; rerun it to resume")
     elif imported.status == "cancelled":
-        hud_console.warning("The import was cancelled; rerun it to resume")
+        console.warning("The import was cancelled; rerun it to resume")
     else:
-        hud_console.warning(f"The import failed: {imported.error or 'no error was reported'}")
-    hud_console.info(
+        console.warning(f"The import failed: {imported.error or 'no error was reported'}")
+    console.info(
         f"Imports: {PlatformClient.from_settings().web_url}/tasksets/{imported.taskset_id}/imports"
     )

@@ -30,8 +30,8 @@ from hud.cli import (
     DirectoryLink,
     DirectoryState,
     Result,
+    console,
 )
-from hud.cli.hud_console import HUDConsole
 from hud.cli.platform_row import stored_config
 from hud.cli.project import PROJECT_OPTION_HELP, Placement
 from hud.types.runtime import RuntimeConfig
@@ -40,8 +40,6 @@ from hud.utils.exceptions import HudRequestError
 from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import PlatformClient
 from hud.utils.process import inherit_environment, run_until_terminated
-
-hud_console = HUDConsole()
 
 SENSITIVE_EXCLUDES = ["**/.git", "**/.env", "**/.env.*", "**/*.env"]
 
@@ -306,9 +304,9 @@ def deploy_command(
             raise ValueError("--runtime-config must set at least one field.")
     parsed_build_args = dict(key_values(build_args or [], option="--build-arg"))
 
-    hud_console.info(f"Environment name: {name}")
+    console.info(f"Environment name: {name}")
     if env_file:
-        hud_console.info(f"Loading environment variables from {env_file}")
+        console.info(f"Loading environment variables from {env_file}")
     if dotenv_pending and not dry_run:
         if not sys.stdin.isatty():
             raise CliError(
@@ -316,7 +314,7 @@ def deploy_command(
                 "Choose whether to seed registry secrets from .env before deploying.",
                 suggestion="Pass --env-file .env to upsert them, or --no-env to skip.",
             )
-        if hud_console.confirm(
+        if console.confirm(
             "Seed registry secrets from .env? (upsert; encrypted at rest)",
             default=False,
         ):
@@ -361,7 +359,7 @@ def deploy_command(
             raise ValueError(f"Invalid --secret format: {secret_spec} (need env= or src=)")
 
     if not dotenv_pending and not no_env and env_file is None and (env_dir / ".env").is_file():
-        hud_console.dim_info("Registry secrets:", "kept. Pass --env-file .env to upsert.")
+        console.dim_info("Registry secrets:", "kept. Pass --env-file .env to upsert.")
     result: dict[str, Any] = {
         "success": True,
         "action": "deploy",
@@ -377,11 +375,9 @@ def deploy_command(
         "details": {},
     }
     if dry_run:
-        hud_console.info(f"Would deploy {name}")
+        console.info(f"Would deploy {name}")
         if dotenv_pending:
-            hud_console.info(
-                "Seeding registry secrets from .env requires --env-file or confirmation."
-            )
+            console.info("Seeding registry secrets from .env requires --env-file or confirmation.")
         return {
             **result,
             "runtime": resolved_runtime,
@@ -391,7 +387,7 @@ def deploy_command(
         }
 
     CLI.confirm_or_abort(f"Deploy {name}?", yes=yes, default=True)
-    hud_console.progress_message("Creating build context tarball...")
+    console.progress_message("Creating build context tarball...")
     dockerignore = env_dir / ".dockerignore"
     rules: list[tuple[re.Pattern[str], bool]] = []
     for line in (
@@ -424,7 +420,7 @@ def deploy_command(
     except BaseException:
         tarball.unlink(missing_ok=True)
         raise
-    hud_console.success(f"Created tarball: {tarball.stat().st_size} bytes")
+    console.success(f"Created tarball: {tarball.stat().st_size} bytes")
     optional: dict[str, Any] = {
         "registry_id": registry_id,
         "project_id": placement.project_id,
@@ -466,13 +462,13 @@ async def _upload_and_build(
     optional: dict[str, Any],
     link: DirectoryState | None,
 ) -> tuple[_Build, _BuildStatus]:
-    hud_console.progress_message("Getting upload URL...")
+    console.progress_message("Getting upload URL...")
     started = time.time()
     upload = await platform.apost("/builds/upload-url", _BuildUpload)
-    hud_console.success(f"Got upload URL [{time.time() - started:.1f}s]")
-    hud_console.info(f"Build ID: {upload['build_id']}")
+    console.success(f"Got upload URL [{time.time() - started:.1f}s]")
+    console.info(f"Build ID: {upload['build_id']}")
 
-    hud_console.progress_message("Uploading build context...")
+    console.progress_message("Uploading build context...")
     started = time.time()
     content = await asyncio.to_thread(tarball.read_bytes)
     async with httpx2.AsyncClient(timeout=300.0) as client:
@@ -482,9 +478,9 @@ async def _upload_and_build(
             headers={"Content-Type": "application/gzip"},
         )
         response.raise_for_status()
-    hud_console.success(f"Upload complete [{time.time() - started:.1f}s]")
+    console.success(f"Upload complete [{time.time() - started:.1f}s]")
 
-    hud_console.progress_message("Triggering build...")
+    console.progress_message("Triggering build...")
     started = time.time()
     build = await platform.apost(
         "/builds/trigger",
@@ -497,13 +493,13 @@ async def _upload_and_build(
             **{key: value for key, value in optional.items() if value},
         },
     )
-    hud_console.success(f"Build triggered [{time.time() - started:.1f}s]")
+    console.success(f"Build triggered [{time.time() - started:.1f}s]")
     if link is not None:
         link.update(DirectoryLink(registry_id=build.registry_id))
-    hud_console.info(f"Build ID: {build.id}")
-    hud_console.info("")
+    console.info(f"Build ID: {build.id}")
+    console.info("")
 
-    hud_console.section_title("Build Logs")
+    console.section_title("Build Logs")
     http_url = platform.url(f"/builds/{build.id}/logs", params={"api_key": platform.api_key})
     parts = urlsplit(http_url)
     ws_url = urlunsplit(
@@ -516,15 +512,15 @@ async def _upload_and_build(
         )
     )
     try:
-        hud_console.info("Connecting to build logs stream...")
+        console.info("Connecting to build logs stream...")
         async with websockets.connect(ws_url, ping_interval=30, ping_timeout=10) as websocket:
             async for message in websocket:
                 frame = json.loads(message)
                 match frame["type"]:
                     case "status":
-                        hud_console.info(frame["message"])
+                        console.info(frame["message"])
                     case "status_update" if frame.get("status") != "IN_PROGRESS":
-                        hud_console.info(f"Build status: {frame.get('status', '')}")
+                        console.info(f"Build status: {frame.get('status', '')}")
                     case "log" if frame.get("message"):
                         timestamp_ms = frame.get("timestamp")
                         prefix = (
@@ -532,20 +528,20 @@ async def _upload_and_build(
                             if timestamp_ms is not None
                             else ""
                         )
-                        hud_console.info(f"{prefix}{frame['message'].rstrip()}")
+                        console.info(f"{prefix}{frame['message'].rstrip()}")
                     case "complete":
-                        hud_console.info(frame["message"])
+                        console.info(frame["message"])
                         break
                     case "error":
-                        hud_console.error(f"Build error: {frame['error']}")
+                        console.error(f"Build error: {frame['error']}")
                         break
     except ConnectionClosed as e:
         if e.code == 4003:
-            hud_console.error(f"Access denied: {e.reason}")
+            console.error(f"Access denied: {e.reason}")
         else:
-            hud_console.warning(f"Log stream closed: {e.reason}")
+            console.warning(f"Log stream closed: {e.reason}")
     except (OSError, WebSocketException) as e:
-        hud_console.warning(f"Log stream unavailable: {e}")
+        console.warning(f"Log stream unavailable: {e}")
 
     status = await platform.aget(f"/builds/{build.id}/status", _BuildStatus)
     while status["status"] in {"IN_PROGRESS", "MIGRATING", "CANCELLING"}:
@@ -555,10 +551,10 @@ async def _upload_and_build(
     manifest = status.get("manifest") or {}
     tasks = [task["id"] for task in manifest.get("tasks") or []]
     capabilities = [capability["name"] for capability in manifest.get("capabilities") or []]
-    summary: dict[str, str | int | float] = {
+    summary = {
         "Environment": name,
         "Status": status["status"],
-        "Version": status.get("version") or "unknown",
+        "Version": str(status.get("version") or "unknown"),
     }
     if uri := status.get("uri"):
         summary["Image"] = uri
@@ -568,7 +564,8 @@ async def _upload_and_build(
         summary["Tasks"] = ", ".join(tasks)
     if capabilities:
         summary["Capabilities"] = ", ".join(capabilities)
-    hud_console.section_title("Build")
-    hud_console.key_value_table(summary)
-    hud_console.link(f"{PlatformClient.from_settings().web_url}/environments/{build.registry_id}")
+    console.section_title("Build")
+    console.stderr.print(console.key_value_table(summary))
+    url = f"{platform.web_url}/environments/{build.registry_id}"
+    console.stderr.print(url, style="rgb(108,113,196) underline", markup=False)
     return build, status

@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typer._click.exceptions import UsageError
 from typer.core import TyperCommand, TyperGroup
 
-from hud.cli.hud_console import HUDConsole
+from hud.cli import console
 from hud.settings import HudSettings
 from hud.utils.exceptions import HudAuthenticationError, HudRequestError, HudTimeoutError
 
@@ -451,7 +451,6 @@ class CLI(typer.Typer):
                 message="Confirmation required in a non-interactive terminal.",
                 suggestion="Re-run with --yes to continue.",
             )
-        hud_console = HUDConsole()
-        if not hud_console.confirm(message, default=default):
-            hud_console.info("Cancelled.")
+        if not console.confirm(message, default=default):
+            console.info("Cancelled.")
             raise typer.Exit(ExitCode.SUCCESS)

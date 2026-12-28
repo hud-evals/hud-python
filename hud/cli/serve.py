@@ -6,14 +6,11 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
-from hud.cli.hud_console import HUDConsole
+from hud.cli import console
 from hud.environment.env import load_target
 from hud.environment.server import serve
 from hud.types.runtime import CONTROL_PORT
 from hud.utils.process import run_until_terminated
-
-hud_console = HUDConsole()
-
 
 SERVE_HELP = """Serve an Environment's control channel locally over TCP.
 
@@ -47,15 +44,15 @@ def serve_command(
 
     env = load_target(target, arg or [])
 
-    hud_console.section_title("Environment")
-    hud_console.print(f"{hud_console.sym.ITEM} {escape(env.name)}", highlight=False)
-    hud_console.print(f"{hud_console.sym.ITEM} serving on tcp://{host}:{port}", highlight=False)
-    hud_console.print(
-        f"{hud_console.sym.ITEM} {len(env.tasks)} task(s), {len(env.capabilities)} capability(ies)",
-        highlight=False,
-    )
-    hud_console.hint("Press Ctrl+C to stop.")
+    console.section_title("Environment")
+    for line in (
+        escape(env.name),
+        f"serving on tcp://{host}:{port}",
+        f"{len(env.tasks)} task(s), {len(env.capabilities)} capability(ies)",
+    ):
+        console.stderr.print(f"[{console.GOLD}]•[/{console.GOLD}] {line}")
+    console.hint("Press Ctrl+C to stop.")
     try:
         run_until_terminated(serve(env, host, port))
     except KeyboardInterrupt:
-        hud_console.info("Stopped.")
+        console.info("Stopped.")

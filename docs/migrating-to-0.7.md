@@ -195,7 +195,7 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `taskset_id_for` | `hud.eval.taskset` | `hud.cli.tasksets`, as `find_taskset`, which returns the taskset's record |
 | `DEFAULT_SYSTEM_MOUNTS`, `MountKind` | `hud.environment` | `hud.environment.workspace` |
 | `SyncPlan` | `hud`, `hud.eval`, `hud.eval.sync` | `hud.cli.tasksets` |
-| `HUDConsole` | `hud.utils.hud_console` | `hud.cli.hud_console`; flags go by name, `console.info("done", stderr=False)`, `select` takes a dictionary of labels to values, and `debug`, `logger=` and the shared `hud_console` are removed |
+| `HUDConsole` | `hud.utils.hud_console` | The functions of `hud.cli.console`: `console.info("done")` writes to stderr, and `console.stdout` is the Rich console for stdout. `select` takes a dictionary of labels to values, and starts on the first |
 
 ## Settings
 
