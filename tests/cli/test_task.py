@@ -101,6 +101,7 @@ def test_tasks_and_chosen_rollouts_are_copied_into_an_existing_taskset(
     platform: FakeServices, hud: Hud
 ) -> None:
     result = hud(
+        "task",
         "copy",
         SOURCE_ID,
         TARGET_ID,
@@ -144,6 +145,7 @@ def test_a_target_name_no_taskset_has_is_created(platform: FakeServices, hud: Hu
     )
 
     result = hud(
+        "task",
         "copy",
         "tb2",
         "TB2 v2",
@@ -184,7 +186,7 @@ def test_refused_tasks_are_listed_and_the_rest_are_copied_with_exit_1(
         handler=lambda request: copied(request, frozenset({GREET_ID})),
     )
 
-    result = hud("copy", SOURCE_ID, TARGET_ID, "--yes", "--json")
+    result = hud("task", "copy", SOURCE_ID, TARGET_ID, "--yes", "--json")
 
     assert result.exit_code == 1, result
     assert [item["source_task_id"] for item in result.json["copied"]] == [HELLO_ID]
@@ -221,7 +223,7 @@ def test_tasks_go_in_batches_of_500_and_a_failed_batch_is_not_retried(
         Reply(status=503, json={"detail": "Service unavailable"}),
     )
 
-    result = hud("copy", SOURCE_ID, TARGET_ID, "-r", HELLO_TRACE, "--yes", "--json")
+    result = hud("task", "copy", SOURCE_ID, TARGET_ID, "-r", HELLO_TRACE, "--yes", "--json")
 
     assert result.exit_code != 0, result
     first, second = platform.bodies("api", "POST", "/v2/tasks/copy")
@@ -234,8 +236,8 @@ def test_tasks_go_in_batches_of_500_and_a_failed_batch_is_not_retried(
 def test_a_dry_run_or_an_unconfirmed_copy_changes_nothing(platform: FakeServices, hud: Hud) -> None:
     platform.route("api", "GET", "/v2/tasksets", json=page([]))
 
-    planned = hud("copy", SOURCE_ID, "tb2-new", "-r", HELLO_TRACE, "--dry-run", "--json")
-    unconfirmed = hud("copy", SOURCE_ID, TARGET_ID, "--json")
+    planned = hud("task", "copy", SOURCE_ID, "tb2-new", "-r", HELLO_TRACE, "--dry-run", "--json")
+    unconfirmed = hud("task", "copy", SOURCE_ID, TARGET_ID, "--json")
 
     assert planned.exit_code == 0, planned
     assert (planned.json["create_target"], planned.json["rollouts"]) == (True, [HELLO_TRACE])
@@ -269,7 +271,7 @@ def test_a_dry_run_or_an_unconfirmed_copy_changes_nothing(platform: FakeServices
 def test_nothing_is_copied_when_the_request_is_refused_up_front(
     argv: list[str], error: str, platform: FakeServices, hud: Hud
 ) -> None:
-    result = hud("copy", SOURCE_ID, *argv, "--yes", "--json")
+    result = hud("task", "copy", SOURCE_ID, *argv, "--yes", "--json")
 
     assert result.exit_code != 0, result
     assert error in result.json["message"]

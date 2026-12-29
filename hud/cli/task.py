@@ -8,7 +8,7 @@ from pydantic import ConfigDict, with_config
 from rich.table import Table
 from typing_extensions import TypedDict
 
-from hud.cli import AuthScope, CliError, DirectoryState, Result, console, map_exception
+from hud.cli import CLI, AuthScope, CliError, DirectoryState, Result, console, map_exception
 from hud.cli.project import PROJECT_OPTION_HELP, Placement, Project
 from hud.cli.tasksets import TasksetRecord, find_taskset, get_taskset
 from hud.utils.exceptions import HudNetworkError, HudRequestError, HudTimeoutError
@@ -18,25 +18,6 @@ from hud.utils.requests import make_request_sync
 _PAGE_LIMIT = 1000
 _COPY_BATCH = 500
 _ALL = "all"
-
-COPY_HELP = """Copy tasks, and chosen rollouts, from one platform taskset into another.
-
-Each task is copied at its latest version, so only rollouts on that version
-can come along: --rollout picks them one by one, --job picks a job's rollouts
-of the copied tasks, and --rollout all takes all of them. A task on an
-environment private to another Project brings its own copy of that environment
-into the target's Project, which needs edit access to it. Tasks the platform
-refuses (a slug the target already has, no access, another team) are listed
-with the reason, the rest are copied, and the command then exits 1.
-
-[not dim]Examples:
-    hud copy tb2 tb2-hard                         # every task
-    hud copy tb2 tb2-hard -t fix-bug -t add-test  # only these tasks
-    hud copy tb2 tb2-hard -t fix-bug -r <trace>   # a task and one rollout
-    hud copy tb2 tb2-hard --job <job-id>          # tasks and a job's rollouts
-    hud copy tb2 tb2-hard -r all --comments       # every rollout and comment
-    hud copy tb2 tb2-hard --dry-run               # show the plan only
-[/not dim]"""
 
 
 @with_config(ConfigDict(extra="allow"))
@@ -68,6 +49,36 @@ class _CopyReply(TypedDict):
     comments_copied: int
 
 
+task_app = CLI(
+    name="task",
+    help="Work with the tasks of platform tasksets.",
+    add_completion=False,
+    rich_markup_mode="rich",
+    no_args_is_help=True,
+)
+
+
+@task_app.command(
+    "copy",
+    help="""Copy tasks, and chosen rollouts, from one platform taskset into another.
+
+    Each task is copied at its latest version, so only rollouts on that version
+    can come along: --rollout picks them one by one, --job picks a job's
+    rollouts of the copied tasks, and --rollout all takes all of them. A task on
+    an environment private to another Project brings its own copy of that
+    environment into the target's Project, which needs edit access to it. Tasks
+    the platform refuses (a slug the target already has, no access, another
+    team) are listed with the reason, the rest are copied, and the command then
+    exits 1.
+
+    [not dim]Examples:
+        hud task copy tb2 tb2-hard                        # every task
+        hud task copy tb2 tb2-hard -t fix-bug -t add-test # only these tasks
+        hud task copy tb2 tb2-hard -t fix-bug -r <trace>  # a task and a rollout
+        hud task copy tb2 tb2-hard --job <job-id>         # and a job's rollouts
+        hud task copy tb2 tb2-hard -r all --comments      # all rollouts, comments
+        hud task copy tb2 tb2-hard --dry-run              # show the plan only[/not dim]""",
+)
 def copy_command(
     source: str = typer.Argument(help="Taskset name or ID to copy from"),
     target: str = typer.Argument(
