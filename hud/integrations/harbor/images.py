@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 @dataclass(frozen=True, slots=True)
 class ResolvedImages:
     main: dict[str, Any]
-    verifier: dict[str, Any]
     peers: dict[str, dict[str, Any]]
 
 
@@ -98,7 +97,6 @@ def resolve_images(
     source: HarborTask,
     compose_project: HarborCompose,
     *,
-    verifier_image: str,
     peer_services: set[str],
 ) -> ResolvedImages:
     timeout = source.config.environment.build_timeout_sec
@@ -154,37 +152,7 @@ def resolve_images(
                 raise RuntimeError(f"Docker Compose service {service_name!r} has no image")
             resolved[service_name] = inspect_image(image)
     main = resolved.pop("main")
-    peers = resolved
-
-    if source.config.verifier.separate:
-        verifier_root = source.path / "tests"
-        platform = docker(
-            "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", source.base_image
-        )
-        try:
-            docker(
-                "build",
-                "--platform",
-                platform,
-                "--tag",
-                verifier_image,
-                str(verifier_root),
-                timeout=timeout,
-            )
-        except ImageResolutionError as error:
-            host = docker("version", "--format", "{{.Server.Os}}/{{.Server.Arch}}")
-            if host.endswith("/amd64"):
-                raise
-            raise ImageResolutionError(
-                f"{error}\nThe docker server builds for {host}. Tasks authored for linux/amd64 "
-                "often pin dependencies that publish no wheels for other architectures; set "
-                "DOCKER_DEFAULT_PLATFORM=linux/amd64 to adapt the task for one architecture "
-                "throughout."
-            ) from error
-        verifier = inspect_image(verifier_image)
-    else:
-        verifier = main
-    return ResolvedImages(main=main, verifier=verifier, peers=peers)
+    return ResolvedImages(main=main, peers=resolved)
 
 
 def image_environment(config: dict[str, Any]) -> dict[str, str]:

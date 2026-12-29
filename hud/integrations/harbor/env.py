@@ -2,24 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fnmatch
 import json
 import math
 import os
 import shlex
 import shutil
 import socket
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from hud.capabilities import MCP
-from hud.environment.egress import ANY_HOST
 from hud.environment.env import Environment
-from hud.environment.session import session_state_dir
-from hud.environment.workspace import Mount, Workspace
-from hud.integrations.harbor.config import Artifact, ControllerConfig, TaskSpec
+from hud.environment.workspace import Mount
+from hud.integrations.harbor.config import ControllerConfig, TaskSpec
 from hud.integrations.harbor.rewardkit import read_subscores
 from hud.types.grade import Grade
 from hud.utils.process import (
@@ -30,7 +26,7 @@ from hud.utils.process import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from hud.environment.namespace import NamespaceProcess
 
@@ -141,7 +137,6 @@ verifier_mounts = (
 )
 
 env = Environment(CONFIG.name)
-verifier_lock = asyncio.Lock()
 for capability in CONFIG.capabilities:
     env.add_capability(MCP(**capability))
 workspace = env.workspace(
@@ -278,56 +273,6 @@ async def compose_containers() -> dict[str, str]:
     }
 
 
-def exclude_artifact_paths(root: Path, patterns: list[str]) -> None:
-    if not patterns or not root.is_dir() or root.is_symlink():
-        return
-    for entry in sorted(root.rglob("*"), key=lambda path: len(path.parts), reverse=True):
-        relative = entry.relative_to(root).as_posix()
-        parts = Path(relative).parts
-        candidates = (
-            relative,
-            f"./{relative}",
-            *("/".join(parts[index:]) for index in range(1, len(parts))),
-        )
-        if not any(
-            fnmatch.fnmatchcase(candidate, pattern)
-            for candidate in candidates
-            for pattern in patterns
-        ):
-            continue
-        if entry.is_dir() and not entry.is_symlink():
-            shutil.rmtree(entry)
-        else:
-            entry.unlink()
-
-
-def copy_artifact(source: Path, target: Path, exclude: list[str], *, name: str) -> None:
-    if source.is_symlink():
-        raise RuntimeError(f"artifact {name} is a symbolic link")
-    if source.resolve(strict=False) != source.absolute():
-        raise RuntimeError(f"artifact {name} has a symbolic link in its path")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if source.is_dir():
-        shutil.copytree(source, target, symlinks=True)
-        exclude_artifact_paths(target, exclude)
-    elif source.exists() or source.is_symlink():
-        shutil.copy2(source, target, follow_symlinks=False)
-
-
-def task_path(guest: str) -> Path:
-    path = PurePosixPath("/", guest)
-    mounts = [mount for mount in task_mounts if path.is_relative_to(mount.dst)]
-    if not mounts:
-        return TASK_ROOT / path.relative_to("/")
-    mount = max(mounts, key=lambda mount: len(PurePosixPath(mount.dst).parts))
-    return Path(mount.src, path.relative_to(mount.dst))
-
-
-def artifact_path(artifact: Artifact, artifacts: Path) -> Path:
-    relative = artifact.destination or artifact.source.lstrip("/").rstrip("/")
-    return artifacts / relative
-
-
 def compose_services() -> Callable[[str], Awaitable[str]]:
     """Return a lookup from a Compose service to its container id; ``main`` is ``""``."""
     services: dict[str, str] = {}
@@ -380,41 +325,6 @@ async def run_collect_hooks(task: TaskSpec, container: Callable[[str], Awaitable
                 raise RuntimeError(f"collect hook on {service!r} failed: {detail}")
 
 
-async def collect(task: TaskSpec, session: Path) -> None:
-    artifacts = session / "artifacts"
-    clear(artifacts)
-    container = compose_services()
-    await run_collect_hooks(task, container)
-
-    logs_artifacts = session / "logs-artifacts"
-    copy_artifact(ARTIFACTS, logs_artifacts, [], name=str(ARTIFACTS))
-    if any(path.is_symlink() for path in logs_artifacts.rglob("*")):
-        raise RuntimeError(f"artifact {ARTIFACTS} contains a symbolic link")
-
-    for artifact in task.artifacts:
-        source = artifact.source
-        target = artifact_path(artifact, artifacts)
-        exclude = artifact.exclude
-        service = artifact.service
-        container_id = await container(service)
-        if container_id:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            copied = await docker(
-                "cp",
-                f"{container_id}:{source.rstrip('/') or '/'}",
-                str(target),
-                max_wait=task.verifier_timeout,
-                check=False,
-            )
-            if copied.returncode != 0:
-                continue
-            exclude_artifact_paths(target, exclude)
-        else:
-            copy_artifact(task_path(source), target, exclude, name=source)
-        if target.is_symlink() or any(path.is_symlink() for path in target.rglob("*")):
-            raise RuntimeError(f"artifact {source} contains a symbolic link")
-
-
 @env.template(id="run", description="Run a Harbor task")
 async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
     clear_grading_files()
@@ -430,46 +340,14 @@ async def run(instruction: str, task: TaskSpec) -> AsyncGenerator[Any, Any]:
             raise RuntimeError(
                 f"Harbor environment entrypoint exited with status {entrypoint.returncode}"
             )
-        if task.separate_verifier:
-            await workspace.terminate_sessions()
-            session = Path(session_state_dir())
-            collection_error = session / "collection-error.txt"
-            try:
-                await collect(task, session)
-            except (RuntimeError, OSError) as error:
-                collection_error.write_text(str(error), encoding="utf-8")
-                raise
-            collection_error.write_text("", encoding="utf-8")
-            yield Grade(reward=0.0, content="collected for the separate verifier")
-        else:
-            await run_collect_hooks(task, compose_services())
-            yield await grade(task.id, task.verifier_timeout, answer)
+        await run_collect_hooks(task, compose_services())
+        yield await grade(task.id, task.verifier_timeout, answer)
     finally:
         clear_grading_files()
         await workspace.discard_sandbox()
         if entrypoint is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(entrypoint.wait(), 10.0)
-
-
-if CONFIG.verifier_root is not None:
-
-    @env.template(id="verify", description="Verify a Harbor task")
-    async def verify(task: TaskSpec) -> AsyncGenerator[Any, Any]:
-        answer = yield ""
-        session = Path(session_state_dir())
-        if not await asyncio.to_thread(session.is_dir):
-            raise ValueError("Harbor actor session files are unavailable in this runtime")
-        try:
-            collection_error = session / "collection-error.txt"
-            if not await asyncio.to_thread(collection_error.is_file):
-                raise RuntimeError("the Harbor actor's run ended before collecting its files")
-            if error := await asyncio.to_thread(collection_error.read_text, encoding="utf-8"):
-                raise RuntimeError(error)
-            yield await grade_separate(task, session, "" if answer is None else str(answer))
-        finally:
-            clear_grading_files()
-            shutil.rmtree(session, ignore_errors=True)
 
 
 def clear(path: Path) -> None:
@@ -496,15 +374,14 @@ def clear_grading_files() -> None:
             AGENT_ANSWER.unlink()
 
 
-def verifier_command(script: Path, path: str | None = None) -> list[str]:
-    target = path or str(script)
+def verifier_command(script: Path) -> list[str]:
     for line in script.read_text("utf-8").splitlines():
         stripped = line.strip()
         if stripped.startswith("#!"):
-            return [*shlex.split(stripped[2:]), target]
+            return [*shlex.split(stripped[2:]), str(script)]
         if stripped and not stripped.startswith("#"):
             break
-    return ["/bin/sh", target]
+    return ["/bin/sh", str(script)]
 
 
 async def grade(task_id: str, timeout_sec: float, answer: Any) -> Grade:
@@ -535,178 +412,6 @@ async def grade(task_id: str, timeout_sec: float, answer: Any) -> Grade:
         writable_hosts=True,
     )
     return evaluation(execution, timeout_sec)
-
-
-def remove_path(path: Path) -> None:
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path)
-    else:
-        path.unlink(missing_ok=True)
-
-
-def copy_path(source: Path, target: Path) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if source.is_symlink():
-        target.symlink_to(source.readlink())
-    elif source.is_dir():
-        shutil.copytree(source, target, symlinks=True)
-    else:
-        shutil.copy2(source, target, follow_symlinks=False)
-    for path in (source, *source.rglob("*")):
-        relative = path.relative_to(source) if path != source else Path()
-        metadata = path.lstat()
-        os.lchown(target / relative, metadata.st_uid, metadata.st_gid)
-
-
-@contextlib.contextmanager
-def materialized_artifacts(
-    task: TaskSpec,
-    verifier_root: Path,
-    artifacts: Path,
-    verifier_identity: tuple[int, int] | None,
-) -> Generator[None]:
-    with tempfile.TemporaryDirectory(prefix="verifier-backup-", dir=RUNTIME_ROOT) as directory:
-        backup_root = Path(directory)
-        replacements: list[tuple[Path, Path | None]] = []
-        modes: dict[Path, int] = {}
-        entries: dict[Path, set[str]] = {}
-        created: list[Path] = []
-        try:
-            for artifact in task.artifacts:
-                staged = artifact_path(artifact, artifacts)
-                if not staged.exists() and not staged.is_symlink():
-                    continue
-                destination = artifact.source.rstrip("/") or "/"
-                target = verifier_root / destination.lstrip("/")
-                if target == verifier_root:
-                    raise ValueError("the verifier root cannot be replaced by an artifact")
-
-                missing: list[Path] = []
-                parent = target.parent
-                while parent != verifier_root:
-                    if not parent.exists():
-                        missing.append(parent)
-                    parent = parent.parent
-                target.parent.mkdir(parents=True, exist_ok=True)
-                created.extend(reversed(missing))
-                entries.setdefault(target.parent, {path.name for path in target.parent.iterdir()})
-
-                parent = target.parent
-                while parent != verifier_root:
-                    mode = parent.stat().st_mode & 0o7777
-                    modes.setdefault(parent, mode)
-                    required = 0o003 if parent == target.parent else 0o001
-                    parent.chmod(mode | required)
-                    parent = parent.parent
-
-                backup = None
-                if target.exists() or target.is_symlink():
-                    backup = backup_root / destination.lstrip("/")
-                    copy_path(target, backup)
-                    remove_path(target)
-                replacements.append((target, backup))
-                copy_path(staged, target)
-                if verifier_identity is not None:
-                    for path in (target, *target.rglob("*")):
-                        os.lchown(path, *verifier_identity)
-            yield
-        finally:
-            for target, backup in reversed(replacements):
-                remove_path(target)
-                if backup is not None:
-                    copy_path(backup, target)
-            for parent, names in entries.items():
-                for path in parent.iterdir():
-                    if path.name not in names:
-                        remove_path(path)
-            for path, mode in modes.items():
-                path.chmod(mode)
-            for path in reversed(created):
-                with contextlib.suppress(OSError):
-                    path.rmdir()
-
-
-async def grade_separate(
-    task: TaskSpec,
-    session: Path,
-    answer: str,
-) -> Grade:
-    async with verifier_lock:
-        verifier_root = Path(cast("str", CONFIG.verifier_root))
-        test_script = verifier_root / "tests/test.sh"
-        test_mode = (await asyncio.to_thread(test_script.stat)).st_mode
-        await asyncio.to_thread(test_script.chmod, test_mode | 0o111)
-        await asyncio.to_thread(clear, VERIFIER_LOGS)
-        await asyncio.to_thread(VERIFIER_LOGS.chmod, 0o777)
-        await asyncio.to_thread(LOGS.mkdir, parents=True, exist_ok=True)
-        await asyncio.to_thread(AGENT_ANSWER.write_text, answer, encoding="utf-8")
-        await asyncio.to_thread(clear, ARTIFACTS)
-        await asyncio.to_thread(
-            shutil.copytree,
-            session / "logs-artifacts",
-            ARTIFACTS,
-            symlinks=True,
-            dirs_exist_ok=True,
-        )
-
-        try:
-            verifier = CONFIG.verifier
-            public = ANY_HOST in verifier.network.allowed_hosts
-            verifier_access = None if public else verifier.network.allowed_hosts
-            image = CONFIG.verifier_image
-            verifier_account = account(verifier.user, verifier_root)
-            if verifier_account.identity:
-                for path in (ARTIFACTS, *ARTIFACTS.rglob("*")):
-                    await asyncio.to_thread(os.lchown, path, *verifier_account.identity)
-            verifier_env = {
-                **verifier_account.default_env,
-                **CONFIG.environment.env,
-                **image.env,
-                **resolve_env_templates(verifier.env),
-            }
-            with materialized_artifacts(
-                task, verifier_root, session / "artifacts", verifier_account.identity
-            ):
-                isolated = Workspace(
-                    verifier_root,
-                    guest_path="/",
-                    system_mounts=(),
-                    mounts=(
-                        Mount("dev", dst="/dev"),
-                        Mount("proc", dst="/proc"),
-                        Mount("rw", src=str(LOGS), dst="/logs"),
-                        *GPU_DRIVER_MOUNTS,
-                        *(
-                            [Mount("ro", src="/etc/resolv.conf", dst="/etc/resolv.conf")]
-                            if public
-                            else []
-                        ),
-                    ),
-                    env=verifier_env,
-                    network=verifier.network.enabled,
-                    allowed_hosts=verifier_access,
-                    credentials_dir=RUNTIME_ROOT / "verifier-keys",
-                    hand_over_root=False,
-                    require_isolation=True,
-                )
-                try:
-                    await isolated.start()
-                    execution = await isolated.run(
-                        verifier_command(test_script, "/tests/test.sh"),
-                        env=verifier_env,
-                        cwd=image.workdir,
-                        identity=verifier_account.identity,
-                        inherit_workspace_env=False,
-                        allowed_hosts=verifier_access,
-                        no_new_privs=False,
-                        max_wait=task.verifier_timeout,
-                        writable_hosts=True,
-                    )
-                finally:
-                    await isolated.stop()
-        finally:
-            test_script.chmod(test_mode)
-    return evaluation(execution, task.verifier_timeout)
 
 
 def evaluation(execution: ProcessResult, timeout_sec: float) -> Grade:

@@ -167,13 +167,6 @@ class EnvironmentPolicy(BaseModel):
     healthcheck: HealthcheckConfig | None
 
 
-class VerifierImage(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    workdir: str
-    env: dict[str, str]
-
-
 class ControllerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -184,8 +177,6 @@ class ControllerConfig(BaseModel):
     image_env: dict[str, str]
     entrypoint: list[str]
     ports: list[int]
-    verifier_root: str | None
-    verifier_image: VerifierImage
     environment: EnvironmentPolicy
     agent: PhasePolicy
     verifier: PhasePolicy
@@ -207,6 +198,4 @@ class TaskSpec(BaseModel):
     id: str
     description: str
     verifier_timeout: float
-    separate_verifier: bool
     collect: list[Collect]
-    artifacts: list[Artifact]

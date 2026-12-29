@@ -5,9 +5,5 @@ projects = [
 ]
 
 [task.build-pmars]
-"task.artifacts" = [
-  { service = "main", source = "/tmp/result" },
-  { service = "main", source = "/app/outputs", destination = "results/outputs", exclude = ["*.tmp", "cache"] },
-]
 "task.verifier_timeout" = 30.0
 timeout = 45.0

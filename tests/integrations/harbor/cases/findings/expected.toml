@@ -27,7 +27,6 @@ findings = [
   ["missing-instruction", "harbor.invalid.missing_instruction"],
   ["missing-main-dockerfile", "harbor.invalid.missing_compose_main_dockerfile"],
   ["missing-tests", "harbor.invalid.missing_tests"],
-  ["missing-verifier-dockerfile", "harbor.invalid.missing_verifier_dockerfile"],
   ["multi-step", "harbor.unsupported.multi_step"],
   ["no-recipe", "harbor.invalid.environment_recipe"],
   ["non-utf8-toml", "harbor.invalid.task_config_toml"],
@@ -35,5 +34,6 @@ findings = [
   ["reserved-ports", "harbor.invalid.reserved_main_port"],
   ["reserved-ports", "harbor.invalid.reserved_main_port"],
   ["reserved-services", "harbor.invalid.reserved_compose_service"],
+  ["separate-verifier", "harbor.unsupported.separate_verifier"],
   ["sidecar-without-recipe", "harbor.invalid.sidecar_recipe"],
 ]

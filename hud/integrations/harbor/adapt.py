@@ -47,7 +47,6 @@ from .config import (
     HealthcheckError,
     Network,
     PhasePolicy,
-    VerifierImage,
 )
 from .images import (
     ImageResolutionError,
@@ -374,10 +373,10 @@ def _inspect_task(task_dir: Path) -> tuple[HarborTask | None, tuple[AdaptFinding
             )
 
         if not config.steps:
-            if config.verifier.separate and not (task_dir / "tests" / "Dockerfile").is_file():
+            if config.verifier.separate:
                 add(
-                    "harbor.invalid.missing_verifier_dockerfile",
-                    "separate verifier requires tests/Dockerfile",
+                    "harbor.unsupported.separate_verifier",
+                    "a verifier in an environment of its own is not supported",
                 )
             elif not (task_dir / "tests").is_dir():
                 add(
@@ -385,10 +384,10 @@ def _inspect_task(task_dir: Path) -> tuple[HarborTask | None, tuple[AdaptFinding
                     "task requires a tests directory",
                 )
 
-        if {"hud-base", "hud-verifier"} & compose.services.keys():
+        if "hud-base" in compose.services:
             add(
                 "harbor.invalid.reserved_compose_service",
-                "Compose service names 'hud-base' and 'hud-verifier' are reserved",
+                "the Compose service name 'hud-base' is reserved",
             )
         for service_name, service in compose.services.items():
             if service_name == "main":
@@ -462,7 +461,7 @@ def adapt(
         else:
             failures.append(AdaptFailure(task=task_dir.name, path=task_dir, findings=findings))
 
-    grouped: dict[tuple[str, str, str], list[HarborTask]] = {}
+    grouped: dict[tuple[str, str], list[HarborTask]] = {}
     for task in tasks:
         group_config = task.config.model_dump(
             mode="json",
@@ -480,11 +479,7 @@ def adapt(
             sort_keys=True,
         )
         grouped.setdefault(
-            (
-                task.environment_hash,
-                config_json,
-                task.path.name if task.config.verifier.separate else "",
-            ),
+            (task.environment_hash, config_json),
             [],
         ).append(task)
 
@@ -526,15 +521,6 @@ def adapt(
         dockerfile = source.dockerfile
         base_image = source.base_image
 
-        separate = source.config.verifier.separate
-        verifier_environment = source.config.verifier.environment or EnvironmentConfig()
-        verifier_image = base_image
-        if separate:
-            verifier_dockerfile = source.path / "tests" / "Dockerfile"
-            verifier_image = (
-                f"hud-harbor-verifier:{environment_name}-{_tree_hash(verifier_dockerfile.parent)}"
-            )
-
         peers: list[Peer] = []
         peer_services: set[str] = set()
         completed_services: set[str] = set()
@@ -558,7 +544,6 @@ def adapt(
             resolved = resolve_images(
                 source,
                 compose_project,
-                verifier_image=verifier_image,
                 peer_services=peer_services,
             )
         except ImageResolutionError as error:
@@ -609,12 +594,6 @@ def adapt(
         ports = compose_main.tcp_ports | (
             image_ports(resolved.main, image="main image") - RESERVED_PORTS
         )
-        verifier_image_user = (resolved.verifier.get("User") or None) if separate else image_user
-        verifier_workdir = (
-            verifier_environment.workdir or resolved.verifier.get("WorkingDir") or "/"
-        )
-        if not isinstance(verifier_workdir, str):
-            raise ValueError("OCI verifier image WorkingDir must be a string")
         healthcheck = environment.healthcheck
         if healthcheck is None and compose_main.healthcheck is not None:
             healthcheck = HealthcheckConfig.from_compose(compose_main.healthcheck)
@@ -628,11 +607,6 @@ def adapt(
             image_env=image_environment(resolved.main),
             entrypoint=entrypoint,
             ports=sorted(ports),
-            verifier_root="/verifier" if separate else None,
-            verifier_image=VerifierImage(
-                workdir=verifier_workdir,
-                env=image_environment(resolved.verifier),
-            ),
             environment=EnvironmentPolicy(
                 env={**compose_main.environment, **environment.env},
                 network=harbor_network(environment.network_mode, environment.allowed_hosts),
@@ -644,13 +618,9 @@ def adapt(
                 env=agent_phase.env,
             ),
             verifier=PhasePolicy(
-                user=verifier_image_user if verifier_phase.user is None else verifier_phase.user,
-                network=verifier_phase.network(verifier_phase.environment or environment),
-                env=(
-                    verifier_phase.env
-                    if verifier_phase.environment is None
-                    else {**verifier_phase.environment.env, **verifier_phase.env}
-                ),
+                user=image_user if verifier_phase.user is None else verifier_phase.user,
+                network=verifier_phase.network(environment),
+                env=verifier_phase.env,
             ),
             capabilities=to_jsonable_python(
                 [
@@ -680,9 +650,7 @@ def adapt(
         tag = hashlib.sha256(f"{_tree_hash(payload)}\0{requirement}".encode()).hexdigest()[:16]
         image = f"hud-harbor:{environment_name}-{tag}"
         group_service_access = any(
-            item.service != "main"
-            for task in group
-            for item in (*task.config.verifier.collect, *task.config.artifacts)
+            hook.service != "main" for task in group for hook in task.config.verifier.collect
         )
         runtime_command = [
             "/controller/venv/bin/python",
@@ -720,23 +688,12 @@ def adapt(
                 scale=0,
             )
             additional_contexts["hud-base"] = "service:hud-base"
-        if separate:
-            shutil.copytree(source.path / "tests", project / "verifier", symlinks=True)
-            compose_project.services["hud-verifier"] = HarborService(
-                image=verifier_image,
-                build={"context": f"./{PROJECT}/verifier"},
-                scale=0,
-            )
-            additional_contexts["hud-verifier"] = "service:hud-verifier"
 
         wrapper_build: dict[str, Any] = {
             "context": f"./{PROJECT}/main",
-            "target": (
-                "verifier" if separate else "service-access" if group_service_access else "plain"
-            ),
+            "target": "service-access" if group_service_access else "plain",
             "args": {
                 "BASE_IMAGE": "hud-base" if base_build is not None else base_image,
-                "VERIFIER_IMAGE": "hud-verifier" if separate else base_image,
                 "HUD_REQUIREMENT": requirement,
             },
         }
@@ -754,30 +711,29 @@ def adapt(
             }
         )
 
-        if not separate:
-            tests_root = project / "tests"
-            tests_root.mkdir()
-            for task in group:
-                shutil.copytree(
-                    task.path / "tests",
-                    tests_root / task.path.name,
-                    symlinks=True,
-                    ignore=IGNORED,
-                )
-            main = compose_project.services["main"]
-            compose_project.services["main"] = main.model_copy(
-                update={
-                    "volumes": [
-                        *main.volumes,
-                        {
-                            "type": "bind",
-                            "source": f"./{PROJECT}/tests",
-                            "target": f"{CONTROLLER_ROOT}/tests",
-                            "read_only": True,
-                        },
-                    ]
-                }
+        tests_root = project / "tests"
+        tests_root.mkdir()
+        for task in group:
+            shutil.copytree(
+                task.path / "tests",
+                tests_root / task.path.name,
+                symlinks=True,
+                ignore=IGNORED,
             )
+        main = compose_project.services["main"]
+        compose_project.services["main"] = main.model_copy(
+            update={
+                "volumes": [
+                    *main.volumes,
+                    {
+                        "type": "bind",
+                        "source": f"./{PROJECT}/tests",
+                        "target": f"{CONTROLLER_ROOT}/tests",
+                        "read_only": True,
+                    },
+                ]
+            }
+        )
         compose_document = context / "compose.yaml"
         compose_document.write_text(
             json.dumps(
@@ -791,33 +747,13 @@ def adapt(
         group_rows = []
         for task in group:
             config = task.config
-            task_separate = config.verifier.separate
             task_config = {
                 "id": task.path.name,
                 "description": config.task.description,
                 "verifier_timeout": config.verifier.timeout_sec or 600.0,
-                "separate_verifier": task_separate,
                 "collect": [hook.model_dump() for hook in config.verifier.collect],
-                "artifacts": [
-                    artifact.model_dump(
-                        exclude_none=True,
-                        exclude={"exclude"} if not artifact.exclude else None,
-                    )
-                    for artifact in config.artifacts
-                ],
             }
-            verifier_environment = config.verifier.environment
-            verifier_resources = (
-                verifier_environment.runtime_resources if verifier_environment else None
-            )
-            verifier_limits = verifier_environment.runtime_limits if verifier_environment else None
-            needs_service_access = any(
-                item.service != "main" for item in (*config.verifier.collect, *config.artifacts)
-            )
-            runtime_limits = config.environment.runtime_limits
-            verifier_uses_actor = (
-                verifier_resources == task.resources and verifier_limits == runtime_limits
-            )
+            needs_service_access = any(hook.service != "main" for hook in config.verifier.collect)
             metadata = dict(config.metadata)
             if config.task.keywords:
                 metadata.setdefault("keywords", config.task.keywords)
@@ -838,27 +774,7 @@ def adapt(
                         service_access=needs_service_access,
                     ),
                     resources=task.resources,
-                    limits=runtime_limits,
-                ),
-                verifier=(
-                    HudTask(
-                        env=environment_name,
-                        id="verify",
-                        args={"task": task_config},
-                        slug=f"{task.path.name}:verify",
-                        runtime_config=(
-                            RuntimeConfig(
-                                compose=ComposeProject(root=context, file=compose_document.name),
-                                resources=verifier_resources,
-                                limits=verifier_limits,
-                            )
-                            if not verifier_uses_actor
-                            and (verifier_resources is not None or verifier_limits is not None)
-                            else None
-                        ),
-                    )
-                    if task_separate
-                    else None
+                    limits=config.environment.runtime_limits,
                 ),
             )
             rows.append(row)

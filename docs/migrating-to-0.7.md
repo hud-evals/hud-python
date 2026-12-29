@@ -113,6 +113,7 @@ A task that cannot supply a parameter ends as an error before the agent runs.
 | `LLMJudgeGrader` with a negative weight | `ValueError`, where 0.6 warned |
 | `LLMJudgeGrader` scores 0.0 when every weight is 0 | `ValueError` |
 | A Harbor verifier that times out or writes no numeric reward leaves the run ungraded | It scores 0, with the reason in the grade |
+| A Harbor task whose verifier has an environment of its own | Refused when it is adapted, as `harbor.unsupported.separate_verifier` |
 
 ## Results and traces
 
