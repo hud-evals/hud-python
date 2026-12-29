@@ -117,7 +117,7 @@ def _variables(
     return variables | dict(key_values(env, label="--env"))
 
 
-def deploy_command(
+async def deploy_command(
     directory: str = typer.Argument(
         ".", help="A folder with an env.py, or the file that declares the environment"
     ),
@@ -196,76 +196,76 @@ def deploy_command(
         ),
     ] = False,
 ) -> Any:
-    platform = PlatformClient.from_settings()
-    source = Path(directory).expanduser().resolve()
-    file = source / "env.py" if source.is_dir() else source
-    folder = file.parent
-    name = _environment_name(file, name)
-    if registry_id is not None:
-        try:
-            registered = platform.get(f"/registry/{registry_id}", RegistryEnvironment).name
-        except HudRequestError as exc:
-            raise CliError.from_http(
-                exc, resource="Environment", input={"registry_id": registry_id}
-            ) from exc
-        if normalize_environment_name(name) != registered:
-            raise CliError(
-                "usage",
-                f"This environment is named {name!r}, but --registry-id is {registered!r}.",
-                suggestion="Rename the environment, or drop --registry-id to deploy by name.",
-                input={"registry_id": registry_id, "name": name},
-            )
-    state = DirectoryState(AuthScope.resolve(platform), folder)
-    link = state.load()
-    placement = Placement.resolve(platform, link, flag=project)
-    placement.require_writable()
+    async with PlatformClient() as platform:
+        source = Path(directory).expanduser().resolve()
+        file = source / "env.py" if source.is_dir() else source
+        folder = file.parent
+        name = _environment_name(file, name)
+        if registry_id is not None:
+            try:
+                found = await platform.get(f"/registry/{registry_id}", RegistryEnvironment)
+            except HudRequestError as exc:
+                raise CliError.from_http(
+                    exc, resource="Environment", input={"registry_id": registry_id}
+                ) from exc
+            if normalize_environment_name(name) != found.name:
+                raise CliError(
+                    "usage",
+                    f"This environment is named {name!r}, but --registry-id is {found.name!r}.",
+                    suggestion="Rename the environment, or drop --registry-id to deploy by name.",
+                    input={"registry_id": registry_id, "name": name},
+                )
+        state = DirectoryState(await AuthScope.resolve(platform), folder)
+        link = state.load()
+        placement = await Placement.resolve(platform, link, flag=project)
+        placement.require_writable()
 
-    config = None if runtime_config is None else _runtime_config(Path(runtime_config), folder)
-    build_secrets = _build_secrets(secrets or [], folder)
-    first_deploy = link.registry_id is None and registry_id is None
-    has_dotenv = not no_env and env_file is None and (folder / ".env").is_file()
-    if has_dotenv and not first_deploy:
-        console.info("The platform keeps its variables; --env-file .env updates them.")
-    variables = _variables(
-        folder, env_file, env or [], offer_dotenv=has_dotenv and first_deploy and not dry_run
-    )
-    arguments = dict(key_values(build_args or [], label="--build-arg"))
-    if dry_run:
-        console.info(f"Would deploy {name}")
-        return {
-            "dry_run": True,
-            "action": "deploy",
-            "name": name,
-            "registry_id": registry_id,
-            "runtime": runtime,
-            "env_var_keys": sorted(variables),
-            "build_arg_keys": sorted(arguments),
-            "dotenv_pending": has_dotenv and first_deploy,
-        }
-    console.confirm_or_abort(f"Deploy {name}?", yes=yes, default=True)
+        config = None if runtime_config is None else _runtime_config(Path(runtime_config), folder)
+        build_secrets = _build_secrets(secrets or [], folder)
+        first_deploy = link.registry_id is None and registry_id is None
+        has_dotenv = not no_env and env_file is None and (folder / ".env").is_file()
+        if has_dotenv and not first_deploy:
+            console.info("The platform keeps its variables; --env-file .env updates them.")
+        variables = _variables(
+            folder, env_file, env or [], offer_dotenv=has_dotenv and first_deploy and not dry_run
+        )
+        arguments = dict(key_values(build_args or [], label="--build-arg"))
+        if dry_run:
+            console.info(f"Would deploy {name}")
+            return {
+                "dry_run": True,
+                "action": "deploy",
+                "name": name,
+                "registry_id": registry_id,
+                "runtime": runtime,
+                "env_var_keys": sorted(variables),
+                "build_arg_keys": sorted(arguments),
+                "dotenv_pending": has_dotenv and first_deploy,
+            }
+        console.confirm_or_abort(f"Deploy {name}?", yes=yes, default=True)
 
-    request = BuildRequest(
-        name=name,
-        registry_id=registry_id,
-        project_id=placement.project_id,
-        no_cache=no_cache,
-        runtime_provider=runtime,
-        runtime_config=None if config is None else stored_config(config),
-        environment_variables=variables or None,
-        build_args=arguments or None,
-        build_secrets=build_secrets or None,
-    )
-    with tempfile.TemporaryDirectory(prefix="hud-deploy-") as temporary:
-        context = Path(temporary) / "context.tar.gz"
-        pack(folder, context)
-        console.progress_message(f"Uploading {folder} ({context.stat().st_size} bytes)...")
-        build = start_build(platform, context, request)
-    if registry_id is None and project is None:
-        state.update(DirectoryLink(registry_id=build.registry_id))
-    console.section_title(f"Build {build.id}")
-    for line in log_lines(platform, build):
-        console.info(line)
-    ended = wait_for_build(platform, build)
+        request = BuildRequest(
+            name=name,
+            registry_id=registry_id,
+            project_id=placement.project_id,
+            no_cache=no_cache,
+            runtime_provider=runtime,
+            runtime_config=None if config is None else stored_config(config),
+            environment_variables=variables or None,
+            build_args=arguments or None,
+            build_secrets=build_secrets or None,
+        )
+        with tempfile.TemporaryDirectory(prefix="hud-deploy-") as temporary:
+            context = Path(temporary) / "context.tar.gz"
+            pack(folder, context)
+            console.progress_message(f"Uploading {folder} ({context.stat().st_size} bytes)...")
+            build = await start_build(platform, context, request)
+        if registry_id is None and project is None:
+            state.update(DirectoryLink(registry_id=build.registry_id))
+        console.section_title(f"Build {build.id}")
+        async for line in log_lines(platform, build):
+            console.info(line)
+        ended = await wait_for_build(platform, build)
 
     summary = {
         "Environment": name,
@@ -279,7 +279,7 @@ def deploy_command(
         summary["Capabilities"] = ", ".join(one.name for one in ended.manifest.capabilities)
     shown = {label: value for label, value in summary.items() if value}
     console.stderr.print(console.key_value_table(shown))
-    console.info(f"{platform.web_url}/environments/{build.registry_id}")
+    console.info(f"{platform.settings.web_url}/environments/{build.registry_id}")
     succeeded = ended.status == "SUCCEEDED"
     result = {
         "success": succeeded,

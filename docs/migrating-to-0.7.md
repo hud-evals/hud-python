@@ -183,7 +183,9 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `client.start_task(...)`, `client.grade(payload)` | `client.setup(task_id, args)`, `client.grade(task_id, args, rollouts)` |
 | `DockerBindMount(source, target, False)` | `DockerBindMount(source, target, read_only=False)` |
 | `ModalRuntime` starts the image with `hud serve` | It starts it with `python -m hud.environment`, so `python` in the image must be one that imports `hud` |
-| `hud.settings.settings` | `PlatformClient.from_settings()` from `hud.utils.platform` |
+| `hud.settings.settings`, `PlatformClient.from_settings()` for an address or the key | `PlatformSettings()` from `hud.utils.platform` |
+| `platform.get`, `post` and `delete` without `await`; `aget`, `apost` | `async with PlatformClient() as platform`, then `await platform.get(path, reply)`, `post` and `delete` |
+| `make_request`, `make_request_sync` from `hud.utils.requests` | `PlatformClient`, which takes your own `httpx2.AsyncClient` as `http` |
 
 ## Import paths
 

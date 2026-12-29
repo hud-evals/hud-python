@@ -12,7 +12,7 @@ import httpx2
 from hud.telemetry import is_reporting
 from hud.telemetry.context import get_current_trace_id
 from hud.types.runtime import Runtime
-from hud.utils.platform import PlatformClient
+from hud.utils.platform import PlatformSettings
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -65,9 +65,9 @@ class HUDRuntime:
                     "defaults",
                     softly_ignored,
                 )
-        platform = PlatformClient.from_settings()
-        headers = {"Authorization": f"Bearer {platform.require_key()}"}
-        runtime_url = platform.runtime_url
+        settings = PlatformSettings()
+        headers = {"Authorization": f"Bearer {settings.require_key()}"}
+        runtime_url = settings.runtime_url
         payload = {"environment": self.env}
         trace_id = get_current_trace_id()
         if trace_id is not None and is_reporting():

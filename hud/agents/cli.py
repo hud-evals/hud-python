@@ -21,7 +21,7 @@ from hud.capabilities import MCP, RFB, SSH, Connection, SSHClient
 from hud.capabilities.ssh import powershell, powershell_quote
 from hud.telemetry.context import get_trace_headers
 from hud.types.agent import Agent, Run
-from hud.utils.platform import PlatformClient
+from hud.utils.platform import PlatformSettings
 
 CLIConfigT_co = TypeVar("CLIConfigT_co", bound=CLIConfig, covariant=True, default=CLIConfig)
 
@@ -180,14 +180,14 @@ def resolve_model_endpoint(
     """Where the CLI calls its model, or ``None`` to use the workspace's own login."""
     providers = _ProviderSettings()
     own = {"anthropic": providers.anthropic_api_key, "openai": providers.openai_api_key}[provider]
-    platform = PlatformClient.from_settings()
-    if gateway or (not own and platform.api_key):
-        key = platform.require_key()
+    settings = PlatformSettings()
+    if gateway or (not own and settings.api_key):
+        key = settings.require_key()
         if shell.process_connections:
             connection = Connection(
                 name="inference",
                 capability=shell.name,
-                url=platform.gateway_url,
+                url=settings.gateway_url,
                 headers={"Authorization": f"Bearer {key}", **get_trace_headers()},
             )
             return ModelEndpoint(
@@ -198,7 +198,7 @@ def resolve_model_endpoint(
                 connection=connection,
             )
         endpoint = ModelEndpoint(
-            url=platform.gateway_url, key=key, headers=get_trace_headers(), gateway=True
+            url=settings.gateway_url, key=key, headers=get_trace_headers(), gateway=True
         )
     elif own:
         url = {"anthropic": providers.anthropic_base_url, "openai": providers.openai_base_url}

@@ -140,14 +140,17 @@ lint.ignore = [
 
 [tool.ruff.lint.extend-per-file-ignores]
 "**/tests/**/*.py" = ["PYI", "B", "S", "ANN"]
-"hud/cli/*.py" = ["TC003"]
+"hud/cli/*.py" = ["ASYNC109", "ASYNC240", "TC003"]
 # Imports inside functions: optional extras and provider SDKs load where they are used.
 "hud/runtimes/modal.py" = ["PLC0415"]
 "tests/conftest.py" = ["PLC0415"]
+"tests/test_platform.py" = ["TID251"]
 "tests/runtimes/test_runtimes.py" = ["PLC0415"]
 # Imports inside functions: Windows-only modules.
 "hud/environment/workspace.py" = ["PLC0415"]
 "hud/utils/process.py" = ["TID251"]
+"hud/utils/platform.py" = ["TID251"]
+"hud/runtimes/hud.py" = ["TID251"]
 "*.ipynb" = ["ALL"]
 
 
@@ -157,6 +160,15 @@ docstring-code-format = true
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "os.environ".msg = "Configuration is a BaseSettings model in the module that owns it; a spawned process's environment is hud.utils.process.inherited_environment"
 "os.getenv".msg = "Configuration is a BaseSettings model in the module that owns it"
+"httpx2.Client".msg = "Requests go through hud.utils.platform.PlatformClient, or its http client"
+"httpx2.AsyncClient".msg = "Requests go through hud.utils.platform.PlatformClient, or its http client"
+"httpx2.delete".msg = "Requests go through hud.utils.platform.PlatformClient, or its http client"
+"httpx2.get".msg = "Requests go through hud.utils.platform.PlatformClient, or its http client"
+"httpx2.patch".msg = "Requests go through hud.utils.platform.PlatformClient, or its http client"
+"httpx2.post".msg = "Requests go through hud.utils.platform.PlatformClient, or its http client"
+"httpx2.put".msg = "Requests go through hud.utils.platform.PlatformClient, or its http client"
+"httpx2.request".msg = "Requests go through hud.utils.platform.PlatformClient, or its http client"
+"httpx2.stream".msg = "Requests go through hud.utils.platform.PlatformClient, or its http client"
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["typer.Argument", "typer.Option"]

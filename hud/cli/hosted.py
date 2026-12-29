@@ -11,7 +11,7 @@ from hud.agents import OracleAgent
 from hud.cli.platform_row import PlatformRow, stored_config
 from hud.types.trace import TraceStatus
 from hud.utils.exceptions import HudError, HudRequestError
-from hud.utils.platform import Page
+from hud.utils.platform import Page, PlatformClient
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from hud.environment.task import HudTask
     from hud.eval.taskset import Taskset
     from hud.types.agent import Agent, AgentConfig
-    from hud.utils.platform import PlatformClient
 
 logger = logging.getLogger("hud.cli.hosted")
 
@@ -95,7 +94,6 @@ def submissions(
 
 
 async def run_hosted(
-    platform: PlatformClient,
     job_id: uuid.UUID,
     taskset: Taskset[HudTask],
     runs: Collection[Submission],
@@ -108,17 +106,20 @@ async def run_hosted(
         "taskset_id": taskset.taskset_id,
         "max_concurrent": max_concurrent,
     }
-    await platform.apost(f"/trace/job/{job_id}/enter", json=entry)
-    try:
-        refused = await _submit(platform, runs)
-        ended = await _follow(platform, job_id, {run.trace_id for run in runs} - refused.keys())
-    except asyncio.CancelledError:
+    async with PlatformClient() as platform:
+        await platform.post(f"/trace/job/{job_id}/enter", object, json=entry)
         try:
-            async with asyncio.timeout(5):
-                await platform.apost("/rollouts/cancel_job", json={"job_id": str(job_id)})
-        except (HudError, TimeoutError) as exc:
-            logger.warning("cancelling job %s failed: %s", job_id, exc)
-        raise
+            refused = await _submit(platform, runs)
+            ended = await _follow(platform, job_id, {run.trace_id for run in runs} - refused.keys())
+        except asyncio.CancelledError:
+            try:
+                async with asyncio.timeout(5):
+                    await platform.post(
+                        "/rollouts/cancel_job", object, json={"job_id": str(job_id)}
+                    )
+            except (HudError, TimeoutError) as exc:
+                logger.warning("cancelling job %s failed: %s", job_id, exc)
+            raise
     return list((refused | ended).values())
 
 
@@ -131,8 +132,8 @@ async def _submit(
     async def submit(run: Submission) -> None:
         async with limit:
             try:
-                await platform.apost(
-                    "/rollouts/submit", json=run.model_dump(mode="json", exclude_none=True)
+                await platform.post(
+                    "/rollouts/submit", object, json=run.model_dump(mode="json", exclude_none=True)
                 )
             except HudError as exc:
                 refused[run.trace_id] = HostedTrace(
@@ -149,7 +150,7 @@ async def _follow(
     path = f"/jobs/{job_id}/traces"
     while True:
         try:
-            listed = await platform.aget_all(path, Page[HostedTrace], limit=1000)
+            listed = await platform.get_all(path, Page[HostedTrace], limit=1000)
         except HudError as exc:
             if (
                 isinstance(exc, HudRequestError)

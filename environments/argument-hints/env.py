@@ -10,7 +10,7 @@ from typing import Annotated, Any
 import httpx
 from hud import Environment, Grade
 from hud.graders import LLMJudgeGrader, combine
-from hud.utils.platform import PlatformClient
+from hud.utils.platform import PlatformSettings
 from pydantic import BaseModel, ConfigDict, Field
 
 env = Environment(name="argument-hints")
@@ -101,12 +101,12 @@ async def _stage(
 
 
 async def _download(client: httpx.AsyncClient, ref: DataFileRef, root: Path) -> Path:
-    platform = PlatformClient.from_settings()
-    api_key = (platform.api_key or "").strip()
+    settings = PlatformSettings()
+    api_key = (settings.api_key or "").strip()
     if not api_key:
         raise DataFileError("HUD_API_KEY is unset; the environment cannot read data files")
 
-    base = platform.api_url.rstrip("/")
+    base = settings.api_url.rstrip("/")
     headers = {"Authorization": f"Bearer {api_key}"}
 
     async def read_json(path: str) -> dict[str, Any]:

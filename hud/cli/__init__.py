@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import inspect
 import io
 import json
 import os
@@ -43,9 +45,9 @@ class AuthScope(BaseModel, extra="forbid", frozen=True):
     team_id: UUID
 
     @classmethod
-    def resolve(cls, platform: PlatformClient) -> AuthScope:
-        identity = platform.get("/auth/me", Identity)
-        url = urlsplit(platform.api_url)
+    async def resolve(cls, platform: PlatformClient) -> AuthScope:
+        identity = await platform.get("/auth/me", Identity)
+        url = urlsplit(platform.settings.api_url)
         if url.scheme not in {"http", "https"} or not url.hostname:
             raise ValueError("HUD API URL must be an HTTP origin")
         default_port = 443 if url.scheme == "https" else 80
@@ -344,6 +346,9 @@ class CLIGroup(TyperGroup):
                 else contextlib.nullcontext()
             ):
                 result = super().invoke(ctx)
+                if inspect.iscoroutine(result):
+                    with asyncio.Runner() as runner:
+                        result = runner.get_loop().run_until_complete(result)
             payload, code = (
                 (result.payload, result.exit_code) if isinstance(result, Result) else (result, 0)
             )

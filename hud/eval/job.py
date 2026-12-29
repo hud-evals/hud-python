@@ -14,7 +14,7 @@ from hud.telemetry.exporter import export
 from hud.telemetry.span import TRACE_ROOT_SCHEMA
 from hud.types.trace import Observation
 from hud.utils.exceptions import HudError
-from hud.utils.platform import PlatformClient
+from hud.utils.platform import PlatformClient, PlatformSettings
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -65,7 +65,7 @@ async def job_enter(job_id: str, *, name: str, group: int, taskset_id: str | Non
         f"/trace/job/{job_id}/enter",
         {"name": name, "group": group, "taskset_id": taskset_id},
     )
-    logger.info("job: %s/jobs/%s", PlatformClient.from_settings().web_url, uuid.UUID(job_id))
+    logger.info("job: %s/jobs/%s", PlatformSettings().web_url, uuid.UUID(job_id))
 
 
 @contextlib.asynccontextmanager
@@ -119,12 +119,8 @@ async def _report_end(
 
 async def _report(path: str, payload: dict[str, Any]) -> None:
     body = {k: v for k, v in payload.items() if v is not None}
-    for attempt in (1, 2):
-        try:
-            await PlatformClient.from_settings().apost(path, json=body)
-            return
-        except HudError as exc:
-            if attempt == 2:
-                logger.warning("platform report %s failed: %s", path, exc)
-            else:
-                await asyncio.sleep(0.5)
+    try:
+        async with PlatformClient() as platform:
+            await platform.post(path, object, json=body)
+    except HudError as exc:
+        logger.warning("platform report %s failed: %s", path, exc)

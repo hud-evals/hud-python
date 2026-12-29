@@ -37,7 +37,7 @@ class Project(BaseModel):
     can_create: bool = Field(default=False, validation_alias=AliasPath("capabilities", "create"))
 
     @classmethod
-    def resolve(cls, platform: PlatformClient, ref: str) -> Project:
+    async def resolve(cls, platform: PlatformClient, ref: str) -> Project:
         """The Project with this ID or name, within the authenticated scope."""
         try:
             project_id = uuid.UUID(ref)
@@ -45,7 +45,9 @@ class Project(BaseModel):
             project_id = None
         if project_id is None:
             name = normalize_environment_name(ref, default="")
-            found = platform.get("/projects", Page[Project], params={"search": name, "limit": 500})
+            found = await platform.get(
+                "/projects", Page[Project], params={"search": name, "limit": 500}
+            )
             matches = [project for project in found.items if project.name == name]
             if not matches:
                 raise CliError(
@@ -63,7 +65,7 @@ class Project(BaseModel):
                 )
             return matches[0]
         try:
-            return platform.get(f"/projects/{project_id}", cls)
+            return await platform.get(f"/projects/{project_id}", cls)
         except HudRequestError as exc:
             raise CliError.from_http(exc, resource="Project", input={"project": ref}) from exc
 
@@ -87,7 +89,7 @@ class Placement:
         return f"{self.project.name} (via {self.source})"
 
     @classmethod
-    def resolve(
+    async def resolve(
         cls, platform: PlatformClient, link: DirectoryLink, *, flag: str | None
     ) -> Placement:
         for ref, source in (
@@ -96,7 +98,7 @@ class Placement:
             (CLISettings().default_project, "HUD_DEFAULT_PROJECT"),
         ):
             if ref:
-                return cls(Project.resolve(platform, ref), source)
+                return cls(await Project.resolve(platform, ref), source)
         return cls(None, "team default")
 
     def require_writable(self) -> None:
@@ -119,7 +121,7 @@ project_app = CLI(
 
 
 @project_app.command("list", help="List all visible Projects and their canonical IDs.")
-def list_command(
+async def list_command(
     *,
     quiet: Annotated[
         bool,
@@ -128,8 +130,8 @@ def list_command(
         ),
     ] = False,
 ) -> Any:
-    platform = PlatformClient.from_settings()
-    projects = platform.get_all("/projects", Page[Project], limit=500)
+    async with PlatformClient() as platform:
+        projects = await platform.get_all("/projects", Page[Project], limit=500)
     if quiet:
         for project in projects:
             typer.echo(project.id)
@@ -147,7 +149,7 @@ def list_command(
     "create",
     help="Create a Project and link this directory unless --no-use is passed.",
 )
-def create_command(
+async def create_command(
     ctx: typer.Context,
     name: str = typer.Argument(..., help="Name for the new Project"),
     description: str | None = typer.Option(None, "--description"),
@@ -167,24 +169,26 @@ def create_command(
         ),
     ] = False,
 ) -> Any:
-    platform = PlatformClient.from_settings()
     payload = {"name": name}
     if description:
         payload["description"] = description
     if dry_run:
         console.info(f"Would create Project {name}")
         return {"dry_run": True, "action": "create_project", **payload}
-    state = (
-        None
-        if no_use
-        else DirectoryState(AuthScope.resolve(platform), ctx.meta["hud_project_directory"] or ".")
-    )
-    if state is not None:
-        state.load()
-    console.confirm_or_abort(f"Create Project {name}?", yes=yes, default=True)
-    created = platform.post("/projects", Project, json=payload)
-    if state is not None:
-        state.update(DirectoryLink(project_id=created.id))
+    async with PlatformClient() as platform:
+        state = (
+            None
+            if no_use
+            else DirectoryState(
+                await AuthScope.resolve(platform), ctx.meta["hud_project_directory"] or "."
+            )
+        )
+        if state is not None:
+            state.load()
+        console.confirm_or_abort(f"Create Project {name}?", yes=yes, default=True)
+        created = await platform.post("/projects", Project, json=payload)
+        if state is not None:
+            state.update(DirectoryLink(project_id=created.id))
     console.success(f"Created Project: {created.name} ({created.id})")
     return created.model_dump(mode="json")
 
@@ -193,7 +197,7 @@ def create_command(
     "use",
     help="Link a directory to a Project in .hud/config.json for this account and team.",
 )
-def use_command(
+async def use_command(
     ctx: typer.Context,
     ref: str = typer.Argument(..., help="Project name or ID (see hud project list)"),
     *,
@@ -201,11 +205,13 @@ def use_command(
         bool, typer.Option("--dry-run", help="Print the planned action without making changes.")
     ] = False,
 ) -> Any:
-    platform = PlatformClient.from_settings()
-    state = DirectoryState(AuthScope.resolve(platform), ctx.meta["hud_project_directory"] or ".")
-    state.load()
-    project = Project.resolve(platform, ref)
-    Placement(project, "--project").require_writable()
+    async with PlatformClient() as platform:
+        state = DirectoryState(
+            await AuthScope.resolve(platform), ctx.meta["hud_project_directory"] or "."
+        )
+        state.load()
+        project = await Project.resolve(platform, ref)
+        Placement(project, "--project").require_writable()
     if not dry_run:
         state.update(DirectoryLink(project_id=project.id))
     console.success(f"{'Would use' if dry_run else 'Using'} Project: {project.name} ({project.id})")
@@ -218,12 +224,14 @@ def project_callback(
     directory: str | None = typer.Option(None, "--directory", "-C"),
 ) -> Any:
     ctx.meta["hud_project_directory"] = directory
-    if ctx.invoked_subcommand is not None:
-        return
-    platform = PlatformClient.from_settings()
-    platform.get("/projects", Page[Project], params={"limit": 1})
-    state = DirectoryState(AuthScope.resolve(platform), directory or ".")
-    placement = Placement.resolve(platform, state.load(), flag=None)
+    return None if ctx.invoked_subcommand is not None else _show(directory or ".")
+
+
+async def _show(directory: str) -> dict[str, Any]:
+    async with PlatformClient() as platform:
+        await platform.get("/projects", Page[Project], params={"limit": 1})
+        state = DirectoryState(await AuthScope.resolve(platform), directory)
+        placement = await Placement.resolve(platform, state.load(), flag=None)
     console.info(f"Project: {placement.label}")
     return {
         "project": placement.project.model_dump(mode="json") if placement.project else None,

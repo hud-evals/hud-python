@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import shlex
@@ -19,22 +20,28 @@ from hud.cli.tasksets import download_taskset
 from hud.command import read_settings, select_tasks
 from hud.environment.task import HudTask
 from hud.eval.taskset import Taskset
-from hud.utils.platform import PlatformClient
+from hud.utils.platform import PlatformClient, PlatformSettings
 from hud.utils.process import run_until_terminated
 
 
-def _pick_model(platform: PlatformClient, agent: str) -> str | None:
+async def _models(agent: str) -> dict[str, str]:
+    async with PlatformClient() as platform:
+        catalog = await list_gateway_models(platform)
     newest_first = sorted(
-        list_gateway_models(platform),
+        catalog,
         key=lambda entry: entry.released_at or entry.created_at or datetime.min.replace(tzinfo=UTC),
         reverse=True,
     )
-    models = {
+    return {
         f"{entry.name or entry.model_name} ({entry.model_name})": entry.model_name
         for entry in newest_first
         if entry.agent == agent and entry.deprecated_at is None
     }
-    return console.select("Select a model:", models) if models else None
+
+
+async def _platform_taskset(source: str) -> Taskset[HudTask]:
+    async with PlatformClient() as platform:
+        return await download_taskset(platform, source)
 
 
 EVAL_HELP = """Run an agent over a taskset on the HUD platform.
@@ -106,9 +113,8 @@ def eval_command(
             f"no agent is named {agent!r}: name one of {', '.join(AGENTS)}, and give a model with "
             "--model"
         )
-    platform = PlatformClient.from_settings()
     if not dry_run:
-        platform.require_key()
+        PlatformSettings().require_key()
     if verbose:
         logging.basicConfig(format="%(message)s")
         logging.getLogger("hud").setLevel(logging.DEBUG)
@@ -118,10 +124,13 @@ def eval_command(
         if not sys.stdin.isatty():
             raise ValueError(f"name an agent to run: {', '.join(AGENTS)}")
         agent = console.select("Select an agent:", {name: name for name in AGENTS})
-        if "model" not in settings and (picked := _pick_model(platform, agent)):
-            settings["model"] = picked
+        if "model" not in settings and (models := asyncio.run(_models(agent))):
+            settings["model"] = console.select("Select a model:", models)
 
-    taskset = Taskset.from_file(source, HudTask) if is_file else download_taskset(platform, source)
+    if is_file:
+        taskset = Taskset.from_file(source, HudTask)
+    else:
+        taskset = asyncio.run(_platform_taskset(source))
     taskset = select_tasks(taskset, task_ids, all=all)
 
     job_id = uuid.uuid4()
@@ -140,10 +149,8 @@ def eval_command(
         f"Run {len(taskset)} task(s), {group} time(s) each, with {agent}?", yes=yes, default=True
     )
 
-    console.info(f"job: {platform.web_url}/jobs/{job_id}")
-    traces = run_until_terminated(
-        run_hosted(platform, job_id, taskset, runs, max_concurrent=max_concurrent)
-    )
+    console.info(f"job: {PlatformSettings().web_url}/jobs/{job_id}")
+    traces = run_until_terminated(run_hosted(job_id, taskset, runs, max_concurrent=max_concurrent))
     for trace in traces:
         reward = "-" if trace.reward is None or trace.grade_error else f"{trace.reward:.3f}"
         error = trace.error or trace.grade_error or ""

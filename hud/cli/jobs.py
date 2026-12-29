@@ -67,7 +67,7 @@ jobs_app = CLI(
         hud jobs list --quiet | xargs -n1 hud jobs get
         hud jobs list -n 50[/not dim]""",
 )
-def list_command(
+async def list_command(
     *,
     quiet: Annotated[
         bool,
@@ -77,8 +77,8 @@ def list_command(
     ] = False,
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
-    platform = PlatformClient.from_settings()
-    items = platform.get("/jobs", Page[_Row], params={"limit": limit}).items
+    async with PlatformClient() as platform:
+        items = (await platform.get("/jobs", Page[_Row], params={"limit": limit})).items
     if quiet:
         for job in items:
             typer.echo(job["id"])
@@ -103,7 +103,7 @@ def list_command(
             str(job.get("created_at") or ""),
         )
     console.stdout.print(table)
-    console.stdout.print(f"\nView: {platform.web_url}/jobs", style="dim")
+    console.stdout.print(f"\nView: {platform.settings.web_url}/jobs", style="dim")
     console.stdout.print("Tip: hud jobs get <id> to see traces for a specific job", style="dim")
     return items
 
@@ -117,7 +117,7 @@ def list_command(
         hud jobs get <job-id> --json
         hud jobs get <job-id> --quiet[/not dim]""",
 )
-def get_command(
+async def get_command(
     job_id: str = typer.Argument(..., help="Job ID"),
     *,
     quiet: Annotated[
@@ -128,10 +128,11 @@ def get_command(
     ] = False,
     limit: int = typer.Option(20, "--limit", "-n", help="Max rows to show"),
 ) -> Any:
-    platform = PlatformClient.from_settings()
     job_id = str(UUID(job_id))
     try:
-        items = platform.get(f"/jobs/{job_id}/traces", Page[_Row], params={"limit": limit}).items
+        async with PlatformClient() as platform:
+            path = f"/jobs/{job_id}/traces"
+            items = (await platform.get(path, Page[_Row], params={"limit": limit})).items
     except HudRequestError as exc:
         raise CliError.from_http(exc, resource="Job", input={"job_id": job_id}) from exc
     if quiet:
@@ -139,7 +140,7 @@ def get_command(
             typer.echo(trace["id"])
         return items
 
-    view = f"{platform.web_url}/jobs/{job_id}"
+    view = f"{platform.settings.web_url}/jobs/{job_id}"
     if not items:
         console.stdout.print("No traces found for this job.", style="yellow")
         console.stdout.print(f"View: {view}", style="dim")
@@ -181,7 +182,7 @@ def get_command(
         hud jobs cancel --all --yes
         hud jobs cancel <job-id> --dry-run --json[/not dim]""",
 )
-def cancel_job_command(
+async def cancel_job_command(
     job_id: str | None = typer.Argument(
         None, help="Job ID to cancel. Omit to cancel all active jobs with --all."
     ),
@@ -233,45 +234,51 @@ def cancel_job_command(
             "all": all_jobs,
         }
 
-    platform = PlatformClient.from_settings()
-    try:
-        if all_jobs:
-            console.confirm_or_abort(
-                "This will cancel ALL your active jobs. Continue?", yes=yes, default=False
-            )
-            console.info("Cancelling all active jobs...")
-            result = platform.post("/rollouts/cancel_user_jobs", _AllCancelled, json={})
-            jobs_cancelled = result["jobs_cancelled"]
-            if jobs_cancelled == 0:
-                console.info("No active jobs found.")
-            else:
-                console.success(
-                    f"Cancelled {jobs_cancelled} job(s), "
-                    f"{result['total_tasks_cancelled']} task(s) total."
+    async with PlatformClient() as platform:
+        try:
+            if all_jobs:
+                console.confirm_or_abort(
+                    "This will cancel ALL your active jobs. Continue?", yes=yes, default=False
                 )
-                for job in result["job_details"]:
-                    console.info(f"  • {job['job_id']}: {job['cancelled']} tasks cancelled")
-        elif trace_id:
-            console.confirm_or_abort(
-                f"Cancel trace {trace_id} in job {job_id}?", yes=yes, default=False
-            )
-            console.info(f"Cancelling trace {trace_id} in job {job_id}...")
-            result = platform.post(
-                "/rollouts/cancel", _TraceCancelled, json={"job_id": job_id, "trace_id": trace_id}
-            )
-            if result["status"] == "accepted":
-                console.success("Task cancellation requested.")
+                console.info("Cancelling all active jobs...")
+                result = await platform.post("/rollouts/cancel_user_jobs", _AllCancelled, json={})
+                jobs_cancelled = result["jobs_cancelled"]
+                if jobs_cancelled == 0:
+                    console.info("No active jobs found.")
+                else:
+                    console.success(
+                        f"Cancelled {jobs_cancelled} job(s), "
+                        f"{result['total_tasks_cancelled']} task(s) total."
+                    )
+                    for job in result["job_details"]:
+                        console.info(f"  • {job['job_id']}: {job['cancelled']} tasks cancelled")
+            elif trace_id:
+                console.confirm_or_abort(
+                    f"Cancel trace {trace_id} in job {job_id}?", yes=yes, default=False
+                )
+                console.info(f"Cancelling trace {trace_id} in job {job_id}...")
+                result = await platform.post(
+                    "/rollouts/cancel",
+                    _TraceCancelled,
+                    json={"job_id": job_id, "trace_id": trace_id},
+                )
+                if result["status"] == "accepted":
+                    console.success("Task cancellation requested.")
+                else:
+                    console.warning("Task not found or already finished.")
             else:
-                console.warning("Task not found or already finished.")
-        else:
-            console.confirm_or_abort(f"Cancel all tasks in job {job_id}?", yes=yes, default=False)
-            console.info(f"Cancelling job {job_id}...")
-            result = platform.post("/rollouts/cancel_job", _JobCancelled, json={"job_id": job_id})
-            cancelled = result["cancelled"]
-            if cancelled == 0:
-                console.warning(f"No active tasks found for job {job_id}")
-            else:
-                console.success(f"Cancellation requested for {cancelled} task(s).")
-    except HudError as exc:
-        raise map_exception(exc, input={"job_id": job_id, "trace_id": trace_id}) from exc
+                console.confirm_or_abort(
+                    f"Cancel all tasks in job {job_id}?", yes=yes, default=False
+                )
+                console.info(f"Cancelling job {job_id}...")
+                result = await platform.post(
+                    "/rollouts/cancel_job", _JobCancelled, json={"job_id": job_id}
+                )
+                cancelled = result["cancelled"]
+                if cancelled == 0:
+                    console.warning(f"No active tasks found for job {job_id}")
+                else:
+                    console.success(f"Cancellation requested for {cancelled} task(s).")
+        except HudError as exc:
+            raise map_exception(exc, input={"job_id": job_id, "trace_id": trace_id}) from exc
     return {"action": action, "job_id": job_id, "trace_id": trace_id, **result}
