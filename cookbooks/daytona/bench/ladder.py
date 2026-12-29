@@ -11,6 +11,7 @@ from pathlib import Path
 from daytona import Image
 from hud import rollout
 from hud.agents import ClaudeCLIAgent
+from hud.environment.client import connect
 from timing import TimedProvider
 
 from env import fix_calc
@@ -26,11 +27,10 @@ async def one_infra(provider, idx: int) -> dict:
     t0 = time.perf_counter()
     row = {"idx": idx, "spin_up_s": None, "connect_s": None, "ok": False, "error": ""}
     try:
-        task = fix_calc()
-        async with provider(task) as rt:
+        async with provider(fix_calc().env, None) as rt:
             row["spin_up_s"] = time.perf_counter() - t0
             t1 = time.perf_counter()
-            async with task.session(rt, f"bench-{idx}"):
+            async with connect(rt, f"bench-{idx}"):
                 row["connect_s"] = time.perf_counter() - t1
             row["ok"] = True
     except Exception as exc:

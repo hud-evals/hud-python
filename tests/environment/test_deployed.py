@@ -3,10 +3,11 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+import pytest
 from starlette.responses import Response
 
 from hud import HudTask, Taskset, rollout
-from hud.runtimes import HUDRuntime
+from hud.types import RuntimeConfig, RuntimeGPU, RuntimeLimits, RuntimeResources
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.environments import checked
@@ -23,13 +24,11 @@ if TYPE_CHECKING:
 async def test_a_reported_run_opens_its_hosted_environment_under_its_trace(
     reporting: FakeServices,
 ) -> None:
-    row = HudTask(env="checked", id="check")
+    row = HudTask(env="checked", id="check").at("hud")
 
     async with serving(checked()) as served:
         host_on_runtime(reporting, served.url)
-        job = await Taskset("remote", [row], taskset_id="ts-1").run(
-            ScriptedAgent("yes"), runtime=HUDRuntime("checked")
-        )
+        job = await Taskset("remote", [row], taskset_id="ts-1").run(ScriptedAgent("yes"))
 
     (trace,) = job.traces
     assert trace.reward == 1.0
@@ -48,13 +47,11 @@ async def test_with_telemetry_off_the_hosted_environment_opens_without_a_trace(
     services: FakeServices, hud_env: HudEnv
 ) -> None:
     hud_env.set(HUD_API_KEY="k", HUD_TELEMETRY_ENABLED="0")
-    row = HudTask(env="checked", id="check")
+    row = HudTask(env="checked", id="check").at("hud")
 
     async with serving(checked()) as served:
         host_on_runtime(services, served.url)
-        job = await Taskset("remote", [row], taskset_id="ts-1").run(
-            ScriptedAgent("yes"), runtime=HUDRuntime("checked")
-        )
+        job = await Taskset("remote", [row], taskset_id="ts-1").run(ScriptedAgent("yes"))
 
     (trace,) = job.traces
     assert trace.reward == 1.0
@@ -76,9 +73,7 @@ async def test_a_refused_session_fails_the_run_with_the_platform_reason(
         json={"error": "bad_request", "source": "user", "detail": reason},
     )
 
-    trace = await rollout(
-        HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=HUDRuntime("checked")
-    )
+    trace = await rollout(HudTask(env="checked", id="check").at("hud"), ScriptedAgent("yes"))
 
     assert trace.grade is None
     assert trace.error is not None
@@ -100,15 +95,10 @@ async def test_a_tunnel_that_keeps_dropping_ends_at_the_deadline_and_releases_th
     services.websocket("runtime", TUNNEL, dropped)
 
     trace = await rollout(
-        HudTask(env="checked", id="check"),
-        ScriptedAgent("yes"),
-        runtime=HUDRuntime("checked"),
-        rollout_timeout=2,
+        HudTask(env="checked", id="check").at("hud"), ScriptedAgent("yes"), rollout_timeout=2
     )
 
     assert trace.status == "timeout"
-    assert trace.error is not None
-    assert "during starting task" in trace.error
     await eventually(lambda: len(services.requests("runtime", "DELETE", SESSION)) == 1)
 
 
@@ -129,8 +119,35 @@ async def test_a_tunnel_that_answers_503_while_warming_up_is_dialed_again_until_
             await forward(websocket, params)
 
         services.websocket("runtime", TUNNEL, warming)
-        trace = await rollout(
-            HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=HUDRuntime("checked")
-        )
+        trace = await rollout(HudTask(env="checked", id="check").at("hud"), ScriptedAgent("yes"))
 
     assert trace.reward == 1.0
+
+
+@pytest.mark.parametrize(
+    ("config", "setting"),
+    [
+        (RuntimeConfig(limits=RuntimeLimits(run_timeout_s=60)), "limits"),
+        (RuntimeConfig(resources=RuntimeResources(gpu=RuntimeGPU())), "gpu"),
+    ],
+)
+async def test_what_a_deployed_environment_cannot_change_is_refused_before_it_is_leased(
+    reporting: FakeServices, config: RuntimeConfig, setting: str
+) -> None:
+    row = HudTask(env="checked", id="check", runtime_config=config).at("hud")
+
+    trace = await rollout(row, ScriptedAgent("yes"))
+
+    assert trace.error is not None
+    assert setting in trace.error
+    assert reporting.requests("runtime", "POST", SESSIONS) == []
+
+
+@pytest.mark.parametrize(
+    "address", ["http://host:1", "tcp://elsewhere", "tcp://user:secret@host:1", "tcp://host:1/path"]
+)
+def test_an_address_that_cannot_be_dialed_is_refused_without_repeating_it(address: str) -> None:
+    with pytest.raises(ValueError, match="an address is tcp://host:port") as refused:
+        HudTask(env="checked", id="check").at(address)
+
+    assert address not in str(refused.value)

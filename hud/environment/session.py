@@ -1,16 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import inspect
 import logging
-from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, final
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from hud.runtimes.serve import SESSION_STATE_ROOT
 from hud.types.grade import Grade
 from hud.types.task import Setup
 from hud.types.trace import Observation
@@ -19,11 +16,7 @@ from hud.utils.validation import validation_problems
 from .wire import HudProtocolError
 
 if TYPE_CHECKING:
-    from collections.abc import (
-        AsyncGenerator,
-        Generator,
-    )
-    from pathlib import PurePosixPath
+    from collections.abc import AsyncGenerator
 
     from hud.types.capability import Capability
 
@@ -32,22 +25,12 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("hud.environment.session")
 
-current_session_id: ContextVar[str | None] = ContextVar("hud_current_session_id", default=None)
-
 
 class Answer[T](BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     content: T = Field(description="The parsed structured answer")
     raw: str = Field(default="", description="Original answer string before parsing")
-
-
-def session_state_dir() -> PurePosixPath:
-    """The state directory of the session whose task code is running."""
-    session_id = current_session_id.get()
-    if session_id is None:
-        raise RuntimeError("session_state_dir() names the current session only in task code")
-    return SESSION_STATE_ROOT / session_id
 
 
 def _coerce_args(sig: inspect.Signature, args: dict[str, Any]) -> dict[str, Any]:
@@ -87,19 +70,18 @@ class Session:
         except TypeError as exc:
             raise TypeError(f"task {task.id!r}: bad args {sorted(args)}: {exc}") from exc
         gen: AsyncGenerator[Any, Any] | None = None
-        with self._current():
-            try:
-                gen = task.func(**_coerce_args(task.sig, args))
-                first = await gen.__anext__()
-                if not isinstance(first, Setup | str | list):
-                    raise TypeError(
-                        f"task {task.id!r} first yielded {type(first).__name__}; yield a "
-                        "`hud.Setup`, a string, or a list of `PromptMessage`"
-                    )
-                setup = first if isinstance(first, Setup) else Setup(first)
-            except BaseException:
-                await self._teardown(gen)
-                raise
+        try:
+            gen = task.func(**_coerce_args(task.sig, args))
+            first = await gen.__anext__()
+            if not isinstance(first, Setup | str | list):
+                raise TypeError(
+                    f"task {task.id!r} first yielded {type(first).__name__}; yield a "
+                    "`hud.Setup`, a string, or a list of `PromptMessage`"
+                )
+            setup = first if isinstance(first, Setup) else Setup(first)
+        except BaseException:
+            await self._teardown(gen)
+            raise
         run = {capability.name: capability for capability in setup.capabilities}
         held = [run.pop(capability.name, capability) for capability in self.env.capabilities]
         setup = Setup(setup.prompt, capabilities=[*held, *run.values()])
@@ -131,13 +113,12 @@ class Session:
             except ValidationError:
                 content = answer
             answer = Answer(content=content, raw=raw)
-        with self._current():
-            try:
-                evaluation = await gen.asend(answer)
-            except StopAsyncIteration:
-                raise ValueError(f"task {task.id!r} ended without yielding a reward") from None
-            finally:
-                await self._teardown(gen)
+        try:
+            evaluation = await gen.asend(answer)
+        except StopAsyncIteration:
+            raise ValueError(f"task {task.id!r} ended without yielding a reward") from None
+        finally:
+            await self._teardown(gen)
         if isinstance(evaluation, (int, float)):
             evaluation = {"score": float(evaluation)}
         try:
@@ -172,16 +153,7 @@ class Session:
     async def cancel(self) -> None:
         held, self._held = self._held, None
         if held is not None:
-            with self._current():
-                await self._teardown(held[1])
-
-    @contextlib.contextmanager
-    def _current(self) -> Generator[None]:
-        token = current_session_id.set(self.session_id)
-        try:
-            yield
-        finally:
-            current_session_id.reset(token)
+            await self._teardown(held[1])
 
     async def _teardown(self, gen: AsyncGenerator[Any, Any] | None) -> None:
         if gen is not None:

@@ -11,19 +11,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pydantic import ValidationError
 
-from hud import Agent, HudTask, Task, Taskset, rollout
+from hud import Agent, HudTask, Taskset, rollout
 from hud.environment import load_environment
-from hud.runtimes import (
-    DockerEndpoint,
-    DockerRuntime,
-    HUDRuntime,
-    LocalRuntime,
-    ModalRuntime,
-    Shared,
-    SubprocessRuntime,
-)
+from hud.runtimes import DockerRuntime, LocalRuntime, ModalRuntime, Shared, SubprocessRuntime
 from hud.runtimes.modal import ModalEndpoint
-from hud.types import Provider, Runtime, RuntimeConfig, Volume
+from hud.types import RuntimeConfig
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.envs import source
@@ -33,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from hud import Run
-    from hud.types import Provider
+    from hud.types import Provider, Runtime
     from tests.fixtures.services import FakeServices
 
 CONTAINER = pytest.param("DockerRuntime", marks=[pytest.mark.e2e, pytest.mark.docker])
@@ -42,8 +34,8 @@ EVERY_RUNTIME = [
     "LocalRuntime",
     "SubprocessRuntime",
     "Shared",
-    "Runtime",
-    "HUDRuntime",
+    "an-address",
+    "hud",
     CONTAINER,
     MODAL,
 ]
@@ -60,9 +52,9 @@ def serves(url: str) -> bool:
 
 @asynccontextmanager
 async def placed(
-    runtime: str, fixture: str, request: pytest.FixtureRequest, startup: int = 120
-) -> AsyncGenerator[tuple[Provider, Callable[[], Awaitable[bool]]]]:
-    path = source(fixture)
+    runtime: str, row: HudTask, request: pytest.FixtureRequest, startup: int = 120
+) -> AsyncGenerator[tuple[HudTask, Provider | None, Callable[[], Awaitable[bool]]]]:
+    path = source(row.env)
     log = request.getfixturevalue("tmp_path") / "lifecycle.log"
     request.getfixturevalue("hud_env").set(HUD_FIXTURE_LIFECYCLE=str(log))
 
@@ -78,31 +70,24 @@ async def placed(
 
     match runtime:
         case "LocalRuntime":
-            yield (
-                LocalRuntime(lambda _task: load_environment(path), ready_timeout=startup),
-                nothing_left,
-            )
+            local = LocalRuntime(lambda _name: load_environment(path), ready_timeout=startup)
+            yield row, local, nothing_left
         case "SubprocessRuntime":
-            yield SubprocessRuntime(path, ready_timeout=startup), nothing_left
+            yield row, SubprocessRuntime(path, ready_timeout=startup), nothing_left
         case "Shared":
-            yield (
-                Shared(
-                    LocalRuntime(lambda _task: load_environment(path), ready_timeout=startup),
-                    width=2,
-                ),
-                nothing_left,
-            )
-        case "Runtime":
-            async with SubprocessRuntime(path)(HudTask(env=fixture, id="serve")) as served:
+            local = LocalRuntime(lambda _name: load_environment(path), ready_timeout=startup)
+            yield row, Shared(local, width=2), nothing_left
+        case "an-address":
+            async with SubprocessRuntime(path)(row.env, None) as served:
 
                 async def still_serving() -> bool:
                     return serves(served.url)
 
-                yield Runtime(served.url), still_serving
-        case "HUDRuntime":
+                yield row.at(served.url), None, still_serving
+        case "hud":
             services: FakeServices = request.getfixturevalue("services")
             request.getfixturevalue("hud_env").set(HUD_API_KEY="k")
-            async with SubprocessRuntime(path)(HudTask(env=fixture, id="serve")) as served:
+            async with SubprocessRuntime(path)(row.env, None) as served:
                 host_on_runtime(services, served.url)
 
                 async def released() -> bool:
@@ -110,66 +95,36 @@ async def placed(
                     deleted = len(services.requests("runtime", "DELETE", SESSION))
                     return created == deleted > 0
 
-                yield HUDRuntime(fixture), released
+                yield row.at("hud"), None, released
         case "DockerRuntime":
             label = uuid.uuid4().hex
-            image = request.getfixturevalue("fixture_image")(fixture)
+            image = request.getfixturevalue("fixture_image")(row.env)
             limits = RuntimeConfig.model_validate({"limits": {"startup_timeout_s": startup}})
-            inner = DockerRuntime(
+            docker = DockerRuntime(
                 image, run_args=["--label", f"hud-test={label}"], runtime_config=limits
             )
-            volumes: set[str] = set()
-
-            async def docker(*args: str) -> tuple[int, str]:
-                process = await asyncio.create_subprocess_exec(
-                    "docker",
-                    *args,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                out, _ = await process.communicate()
-                assert process.returncode is not None
-                return process.returncode, out.decode()
-
-            @asynccontextmanager
-            async def recorded(task: Task) -> AsyncGenerator[Runtime]:
-                async with inner(task) as placed_runtime:
-                    assert isinstance(placed_runtime, DockerEndpoint)
-                    code, mounts = await docker(
-                        "inspect",
-                        "--format",
-                        "{{range .Mounts}}{{.Name}} {{end}}",
-                        placed_runtime.container,
-                    )
-                    assert code == 0 and mounts.split(), placed_runtime.container
-                    volumes.update(mounts.split())
-                    yield placed_runtime
 
             async def removed() -> bool:
-                _, listed = await docker(
-                    "ps", "--all", "--quiet", "--filter", f"label=hud-test={label}"
+                process = await asyncio.create_subprocess_exec(
+                    *("docker", "ps", "--all", "--quiet", "--filter", f"label=hud-test={label}"),
+                    stdout=asyncio.subprocess.PIPE,
                 )
-                if listed.split():
-                    return False
-                for volume in volumes:
-                    code, _ = await docker("volume", "inspect", volume)
-                    if code == 0:
-                        return False
-                return True
+                listed, _ = await process.communicate()
+                return process.returncode == 0 and not listed
 
-            yield recorded, removed
+            yield row, docker, removed
         case "ModalRuntime":
             import modal
 
             request.getfixturevalue("modal_account")
-            image = request.getfixturevalue("modal_image")(fixture)
+            image = request.getfixturevalue("modal_image")(row.env)
             limits = RuntimeConfig.model_validate({"limits": {"startup_timeout_s": startup}})
             inner = ModalRuntime(image=image, workdir="/hud", runtime_config=limits)
             sandboxes = []
 
             @asynccontextmanager
-            async def recorded(task: Task) -> AsyncGenerator[Runtime]:
-                async with inner(task) as placed_runtime:
+            async def recorded(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
+                async with inner(name, config) as placed_runtime:
                     assert isinstance(placed_runtime, ModalEndpoint)
                     sandboxes.append(placed_runtime.sandbox.object_id)
                     yield placed_runtime
@@ -181,7 +136,7 @@ async def placed(
                         return False
                 return True
 
-            yield recorded, terminated
+            yield row, recorded, terminated
 
 
 LARGE = "x" * (4 * 1024 * 1024)
@@ -207,7 +162,7 @@ async def test_a_runtime_places_the_env_carries_its_frames_and_leaves_nothing_be
 ) -> None:
     row = HudTask(env=fixture, id=template, args={"word": word} if word else {})
 
-    async with placed(runtime, fixture, request) as (provider, nothing_left):
+    async with placed(runtime, row, request) as (row, provider, nothing_left):
         job = await Taskset(row.slug, [row]).run(ScriptedAgent(word or "x"), runtime=provider)
         await eventually(nothing_left)
 
@@ -226,16 +181,15 @@ async def test_a_runtime_places_the_env_carries_its_frames_and_leaves_nothing_be
 async def test_an_env_that_cannot_serve_fails_the_run_before_the_prompt_and_is_cleaned_up(
     fixture: str, runtime: str, request: pytest.FixtureRequest
 ) -> None:
-    async with placed(runtime, fixture, request, startup=5) as (provider, nothing_left):
-        row = HudTask(env=fixture, id="never")
+    row = HudTask(env=fixture, id="never")
+    async with placed(runtime, row, request, startup=5) as (row, provider, nothing_left):
         job = await Taskset(row.slug, [row]).run(ScriptedAgent("x"), runtime=provider)
         await eventually(nothing_left)
 
     (trace,) = job.traces
     assert (trace.status, job.errors) == ("error", [trace])
     assert not any(step.source == "user" for step in trace.steps)
-    assert trace.error is not None
-    assert trace.error.startswith(("[provisioning] ", "[starting task] "))
+    assert (trace.error or "").startswith("[task] ")
 
 
 @pytest.mark.parametrize("runtime", EVERY_RUNTIME)
@@ -249,8 +203,8 @@ async def test_cancelling_a_rollout_propagates_and_leaves_nothing_behind(
             prompted.set()
             await asyncio.sleep(3600)
 
-    async with placed(runtime, "echo", request) as (provider, nothing_left):
-        row = HudTask(env="echo", id="echo", args={"word": "tangerine"})
+    row = HudTask(env="echo", id="echo", args={"word": "tangerine"})
+    async with placed(runtime, row, request) as (row, provider, nothing_left):
         pending = asyncio.create_task(Taskset(row.slug, [row]).run(Waits(), runtime=provider))
         await asyncio.wait_for(prompted.wait(), timeout=90)
         pending.cancel()
@@ -261,43 +215,28 @@ async def test_cancelling_a_rollout_propagates_and_leaves_nothing_behind(
 
 
 @pytest.mark.parametrize("runtime", [CONTAINER, MODAL])
-@pytest.mark.parametrize(("link", "reward"), [(False, 1.0), (True, None)], ids=["files", "a-link"])
-async def test_a_verifier_in_its_own_sandbox_receives_the_actors_session_files(
-    *, link: bool, reward: float, runtime: str, request: pytest.FixtureRequest
+async def test_a_verifier_in_its_own_sandbox_grades_the_answer_and_both_are_removed(
+    runtime: str, request: pytest.FixtureRequest
 ) -> None:
     row = HudTask.model_validate(
         {
-            "env": "sessions",
-            "id": "solve",
-            "args": {"link": link},
+            "env": "echo",
+            "id": "echo",
+            "args": {"word": "plum"},
             "verifier": {
-                "env": "sessions",
-                "id": "verify",
+                "env": "echo",
+                "id": "echo",
+                "args": {"word": "tangerine"},
                 "runtime_config": {"limits": {"startup_timeout_s": 600}},
             },
         }
     )
 
-    async with placed(runtime, "sessions", request) as (provider, nothing_left):
-        trace = await rollout(row, ScriptedAgent("secret"), runtime=provider)
+    async with placed(runtime, row, request) as (row, provider, nothing_left):
+        trace = await rollout(row, ScriptedAgent("tangerine"), runtime=provider)
         await eventually(nothing_left)
 
-    assert trace.reward == reward
-    assert ("runtime session contains" in (trace.error or "")) is link
-
-
-async def test_a_runtime_that_cannot_mount_volumes_refuses_them() -> None:
-    task = HudTask(
-        env="echo",
-        id="echo",
-        runtime_config=RuntimeConfig(
-            volumes=[Volume(name="datasets", path="/data/set", sub_path="sets/a")],
-        ),
-    )
-
-    with pytest.raises(ValueError, match="volumes"):
-        async with HUDRuntime("echo")(task):
-            pass
+    assert (trace.reward, trace.error) == (1.0, None)
 
 
 @pytest.mark.parametrize(

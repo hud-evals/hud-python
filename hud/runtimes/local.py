@@ -22,8 +22,9 @@ from .serve import PORT_ANNOUNCEMENT
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
+    from contextlib import AbstractAsyncContextManager
 
-    from hud.types.task import Task
+    from hud.types.runtime import RuntimeConfig
 
     from .serve import Servable
 
@@ -34,25 +35,30 @@ _TURNS: WeakValueDictionary[tuple[Servable, asyncio.AbstractEventLoop], asyncio.
 
 
 class LocalRuntime:
-    """Serve an environment in this process on a loopback port."""
+    """Serve an environment in this process on a loopback port; a callable is given its name."""
 
     def __init__(
         self,
-        source: Servable | Callable[[Task], Servable],
+        source: Servable | Callable[[str], Servable],
         /,
         *,
         ready_timeout: float = 300.0,
     ) -> None:
         self.ready_timeout = ready_timeout
         self._build = (
-            cast("Callable[[Task], Servable]", source) if callable(source) else lambda _task: source
+            cast("Callable[[str], Servable]", source) if callable(source) else lambda _name: source
         )
 
+    def __call__(
+        self, name: str, config: RuntimeConfig | None, /
+    ) -> AbstractAsyncContextManager[Runtime]:
+        if config is not None:
+            raise ValueError(f"LocalRuntime does not support the runtime_config of {name!r}")
+        return self._serve(name)
+
     @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
-        if task.runtime_config is not None:
-            raise ValueError("LocalRuntime does not support task runtime_config")
-        servable = self._build(task)
+    async def _serve(self, name: str) -> AsyncGenerator[Runtime]:
+        servable = self._build(name)
         turn = _TURNS.setdefault((servable, asyncio.get_running_loop()), asyncio.Lock())
         async with turn, contextlib.AsyncExitStack() as stack:
             async with asyncio.timeout(self.ready_timeout):
@@ -61,31 +67,33 @@ class LocalRuntime:
 
 
 class SubprocessRuntime:
-    """Serve an environment of the file ``source`` in a child process."""
+    """Serve the environment a task names, from the file ``source``, in a child process."""
 
     def __init__(
         self,
         source: str | Path,
-        env: str | None = None,
         *,
         ready_timeout: float = 300.0,
     ) -> None:
         self.source = Path(source).resolve()
-        self.env = env
         self.ready_timeout = ready_timeout
 
-    @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
-        if task.runtime_config is not None:
-            raise ValueError("SubprocessRuntime does not support task runtime_config")
+    def __call__(
+        self, name: str, config: RuntimeConfig | None, /
+    ) -> AbstractAsyncContextManager[Runtime]:
+        if config is not None:
+            raise ValueError(f"SubprocessRuntime does not support the runtime_config of {name!r}")
         if not self.source.is_file():
             raise FileNotFoundError(f"SubprocessRuntime: no file at {self.source}")
-        target = f"{self.source.name}:{self.env}" if self.env else self.source.name
+        return self._serve(name)
+
+    @asynccontextmanager
+    async def _serve(self, name: str) -> AsyncGenerator[Runtime]:
         proc = await create_process_group_exec(
             sys.executable,
             "-m",
             "hud.environment",
-            target,
+            f"{self.source.name}:{name}",
             term_timeout=10.0,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,

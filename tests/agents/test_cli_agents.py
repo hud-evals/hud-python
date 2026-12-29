@@ -166,7 +166,7 @@ async def test_how_the_cli_exits_decides_how_the_run_ends(
     trace = await rollout(task(), ClaudeCLIAgent(), runtime=LocalRuntime(task.env))
 
     assert (trace.status, trace.content) == (status, content)
-    assert trace.error == (None if error is None else f"[agent loop] RuntimeError: {error}")
+    assert trace.error == (None if error is None else f"[agent] RuntimeError: {error}")
 
 
 @BACKINGS
@@ -560,7 +560,7 @@ async def test_how_codex_exits_decides_how_the_run_ends(
     assert (trace.status, trace.content, trace.error) == (
         "completed" if error is None else "error",
         content,
-        None if error is None else f"[agent loop] RuntimeError: {error}",
+        None if error is None else f"[agent] RuntimeError: {error}",
     )
     if stderr and (exit == 0 or error == stderr):
         assert trace.extra["stderr"] == stderr
@@ -672,7 +672,7 @@ async def test_how_pi_exits_decides_how_the_run_ends(
     assert (trace.status, trace.content, trace.error) == (
         "error",
         content,
-        f"[agent loop] RuntimeError: {error}",
+        f"[agent] RuntimeError: {error}",
     )
 
 
@@ -776,7 +776,7 @@ async def test_a_run_pi_aborts_ends_as_an_error(tmp_path: Path) -> None:
 
     assert (trace.status, trace.error, trace.content) == (
         "error",
-        "[agent loop] RuntimeError: Request was aborted",
+        "[agent] RuntimeError: Request was aborted",
         "writing",
     )
 

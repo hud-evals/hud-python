@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
-IMAGE_FIXTURES = ("echo", "faulty", "sessions", "broken", "stalls")
+IMAGE_FIXTURES = ("echo", "faulty", "broken", "stalls")
 
 SANDBOX = (pytest.mark.e2e, pytest.mark.sandbox)
 

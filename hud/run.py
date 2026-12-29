@@ -7,15 +7,14 @@ import logging
 import shlex
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from hud.agents import AGENTS
 from hud.command import read_settings, select_tasks
 from hud.environment.task import HudTask
 from hud.eval.taskset import Taskset
-from hud.runtimes import DockerRuntime, HUDRuntime, ModalRuntime, SubprocessRuntime
+from hud.runtimes import DockerRuntime, ModalRuntime, SubprocessRuntime
 from hud.telemetry import trace_dir
-from hud.types.runtime import Runtime
 from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.platform import PlatformSettings
 from hud.utils.process import run_until_terminated
@@ -24,17 +23,17 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
     from hud.eval.job import Job
-    from hud.types.runtime import Provider
-    from hud.types.task import Task
+    from hud.types.runtime import Provider, Runtime, RuntimeConfig
 
 
-def _provider(runtime: str, source: Path) -> Provider:
-    def beside_the_tasks(task: Task) -> AbstractAsyncContextManager[Runtime]:
-        config = task.runtime_config
+def _provider(runtime: str, source: Path) -> Provider | None:
+    def beside_the_tasks(
+        name: str, config: RuntimeConfig | None, /
+    ) -> AbstractAsyncContextManager[Runtime]:
         if config is not None and (config.image is not None or config.compose is not None):
-            return DockerRuntime()(task)
+            return DockerRuntime()(name, config)
         file = source if source.suffix == ".py" else source.with_name("env.py")
-        return SubprocessRuntime(file, cast("HudTask", task).env)(task)
+        return SubprocessRuntime(file)(name, config)
 
     match runtime:
         case "local":
@@ -43,10 +42,8 @@ def _provider(runtime: str, source: Path) -> Provider:
             return DockerRuntime()
         case "modal":
             return ModalRuntime()
-        case "hud":
-            return lambda task: HUDRuntime(cast("HudTask", task).env)(task)
-        case _ if runtime.startswith("tcp://"):
-            return Runtime(runtime)
+        case _ if runtime == "hud" or runtime.startswith("tcp://"):
+            return None
         case _:
             raise ValueError(
                 f"--runtime takes local, docker, modal, hud or a tcp:// url, got {runtime!r}"
@@ -139,12 +136,16 @@ def main() -> None:
             kind = AGENTS[options.agent]
             settings = read_settings(options.config, options.model)
             agent = kind(kind.config_cls.model_validate(settings))
+            provider = _provider(options.runtime, source)
+            if provider is None:
+                rows = [row.at(options.runtime) for row in taskset]
+                taskset = Taskset(taskset.name, rows, taskset_id=taskset.taskset_id)
             if options.runtime == "hud":
                 PlatformSettings().require_key()
             job = run_until_terminated(
                 taskset.run(
                     agent,
-                    runtime=_provider(options.runtime, source),
+                    runtime=provider,
                     group=options.group,
                     max_concurrent=options.max_concurrent,
                     agent_timeout=options.agent_timeout,

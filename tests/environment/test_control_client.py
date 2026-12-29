@@ -68,9 +68,7 @@ async def test_connect_retries_a_port_that_refuses_until_the_env_starts_listenin
 
     later = asyncio.create_task(serve_later())
     trace = await rollout(
-        HudTask(env="checked", id="check"),
-        ScriptedAgent("yes"),
-        runtime=Runtime(f"tcp://127.0.0.1:{port}", within(10)),
+        HudTask(env="checked", id="check").at(f"tcp://127.0.0.1:{port}"), ScriptedAgent("yes")
     )
     later.cancel()
 
@@ -128,7 +126,7 @@ async def test_each_capability_resolves_to_its_own_local_tunnel(name: str, schem
                 },
             ) as peer,
             connect(Runtime(peer.url), "run") as client,
-            HudTask(env="peer", id="task").setup(client) as setup,
+            client.setup("task", {}) as setup,
         ):
             routed = next(cap for cap in setup.capabilities if cap.name == name)
             reader, writer = await asyncio.open_connection(*routed.address)
@@ -145,7 +143,7 @@ async def test_a_stream_the_env_refuses_ends_the_local_connection() -> None:
     async with (
         control_peer([Action("answer", result=HELLO), started(CAPABILITIES[:1])]) as peer,
         connect(Runtime(peer.url), "run") as client,
-        HudTask(env="peer", id="task").setup(client) as setup,
+        client.setup("task", {}) as setup,
     ):
         local = next(cap for cap in setup.capabilities if cap.name == "shell")
         reader, writer = await asyncio.open_connection(*local.address)

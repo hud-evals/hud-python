@@ -6,6 +6,7 @@ import statistics
 import time
 
 from daytona import AsyncDaytona, Image
+from hud.environment.client import connect
 
 import pool
 from env import fix_calc
@@ -16,10 +17,9 @@ from snapshot import snapshot_name
 async def one(provider) -> tuple[float | None, str]:
     t0 = time.perf_counter()
     try:
-        task = fix_calc(variant=0)
-        async with provider(task) as rt:
+        async with provider(fix_calc(variant=0).env, None) as rt:
             elapsed = time.perf_counter() - t0
-            async with task.session(rt, "warmpool"):
+            async with connect(rt, "warmpool"):
                 pass
             return elapsed, ""
     except Exception as exc:
@@ -63,7 +63,7 @@ async def main(n: int) -> None:
     print(f"pool target snapshot: {built}")
 
     provider = DaytonaRuntime(built, image=Image.from_dockerfile("Dockerfile.hud"))
-    async with provider(fix_calc(variant=0)) as probe:
+    async with provider(fix_calc(variant=0).env, None) as probe:
         target = await pool.region_of(probe.sandbox.id)
     print(f"region: {target}")
 

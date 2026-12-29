@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import shlex
 import sys
-import tempfile
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
 from hud.types.runtime import (
@@ -21,84 +19,22 @@ from hud.utils.process import finish_output, stream_output
 
 from .compose import SECCOMP_PROFILE, load_compose, stage
 from .resources import require_support
-from .serve import CONTROL_PORT, SESSION_STATE_ROOT, serve_command
+from .serve import CONTROL_PORT, serve_command
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
+    from contextlib import AbstractAsyncContextManager
 
     import modal
 
-    from hud.types.task import Task
+    from .compose import ComposeConfig
 
 logger = logging.getLogger("hud.runtimes")
-
-_SESSION_ARCHIVE = "/runtime/session.tar.gz"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModalEndpoint(Runtime):
     sandbox: modal.Sandbox
-
-
-@dataclass(frozen=True, slots=True)
-class ModalSessions:
-    sandbox: modal.Sandbox
-    compose_command: str | None
-
-    async def _exec(self, command: str) -> str:
-        if self.compose_command is not None:
-            command = f"CONTAINER=$({self.compose_command} ps --quiet main); {command}"
-        process = await self.sandbox.exec.aio("sh", "-c", command)
-        returncode = await process.wait.aio()
-        stdout = await process.stdout.read.aio()
-        if returncode != 0:
-            raise RuntimeError((await process.stderr.read.aio()).strip())
-        return stdout
-
-    @asynccontextmanager
-    async def snapshot(self, session_id: str) -> AsyncGenerator[Path | None]:
-        session = str(SESSION_STATE_ROOT / session_id)
-        with tempfile.TemporaryDirectory(prefix="hud-session-") as directory:
-            destination = Path(directory) / "session.tar.gz"
-            if self.compose_command is None:
-                root = session
-                command = ""
-                check = f"if [ -d {root} ]; then printf 1; fi"
-            else:
-                root = "/runtime/session-export"
-                command = (
-                    f"rm -rf {root} && mkdir -p {root} && "
-                    f'docker cp "$CONTAINER":{session}/. {root} && '
-                )
-                check = f'docker exec "$CONTAINER" test -d {session} && printf 1 || true'
-            if not (await self._exec(check)).strip():
-                yield None
-                return
-            command += (
-                f"if find {root} -mindepth 1 ! -type f ! -type d -print -quit | grep -q .; "
-                "then echo 'runtime session contains an unsupported entry' >&2; exit 1; fi; "
-                f"tar -czf {_SESSION_ARCHIVE} -C {root} ."
-            )
-            await self._exec(command)
-            await self.sandbox.filesystem.copy_to_local.aio(_SESSION_ARCHIVE, destination)
-            yield destination
-
-    async def restore(self, session_id: str, source: Path) -> None:
-        session = str(SESSION_STATE_ROOT / session_id)
-        await self.sandbox.filesystem.copy_from_local.aio(source, _SESSION_ARCHIVE)
-        if self.compose_command is None:
-            command = (
-                f"rm -rf {session} && mkdir -p {session} && "
-                f"tar -xzf {_SESSION_ARCHIVE} -C {session}"
-            )
-        else:
-            command = (
-                "rm -rf /runtime/session-import && mkdir -p /runtime/session-import && "
-                f"tar -xzf {_SESSION_ARCHIVE} -C /runtime/session-import && "
-                f'docker exec "$CONTAINER" sh -c "rm -rf {session} && mkdir -p {session}" && '
-                f'docker cp /runtime/session-import/. "$CONTAINER":{session}'
-            )
-        await self._exec(command)
 
 
 class ModalRuntime:
@@ -142,11 +78,10 @@ class ModalRuntime:
         self._resolved: modal.Image | None = None
         self._image_lock = asyncio.Lock()
 
-    @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
-        import modal
-
-        config = (self.runtime_config or RuntimeConfig()).with_overrides(task.runtime_config)
+    def __call__(
+        self, name: str, config: RuntimeConfig | None, /
+    ) -> AbstractAsyncContextManager[Runtime]:
+        config = (self.runtime_config or RuntimeConfig()).with_overrides(config)
         if config.volumes is not None:
             raise ValueError("ModalRuntime does not support runtime_config.volumes")
         resources = config.resources or RuntimeResources()
@@ -168,11 +103,24 @@ class ModalRuntime:
                 "ModalRuntime sandbox secrets require an image runtime; attaching them to "
                 "the outer Docker-in-Docker sandbox would not expose them to main"
             )
-        awaited = (
-            load_compose(project.root / project.file).healthchecked_services()
-            if project is not None
-            else []
-        )
+        if project is None and not (config.image or self.image_name or self._image):
+            raise ValueError(
+                "ModalRuntime requires image=, image_name=, runtime_config.image, "
+                f"or runtime_config.compose for {name!r}"
+            )
+        compose = None if project is None else load_compose(project.root / project.file)
+        return self._start(config, compose, gpu_type)
+
+    @asynccontextmanager
+    async def _start(
+        self, config: RuntimeConfig, compose: ComposeConfig | None, gpu_type: str | None
+    ) -> AsyncGenerator[ModalEndpoint]:
+        import modal
+
+        project = config.compose
+        resources = config.resources or RuntimeResources()
+        gpu = resources.gpu
+        awaited = compose.healthchecked_services() if compose is not None else []
         if project is not None:
             image = modal.Image.from_registry("docker:28.3.3-dind")
         elif config.image is not None:
@@ -183,11 +131,6 @@ class ModalRuntime:
             )
         elif self.image_name is not None:
             image = modal.Image.from_name(self.image_name)
-        elif self._image is None:
-            raise ValueError(
-                "ModalRuntime requires image=, image_name=, runtime_config.image, "
-                "or runtime_config.compose"
-            )
         else:
             image = self._resolved
 
@@ -220,28 +163,18 @@ class ModalRuntime:
             sandbox_kwargs["gpu"] = gpu_type if gpu.count == 1 else f"{gpu_type}:{gpu.count}"
 
         limits = config.limits or RuntimeLimits()
-        run_timeout = limits.run_timeout_s or 3600 + math.ceil(task.timeout or 0)
+        run_timeout = limits.run_timeout_s or 24 * 60 * 60
         startup_timeout = limits.startup_timeout_s
 
-        command = (
-            ()
-            if project is not None
-            else (
-                "sh",
-                "-c",
-                f'mkdir -p {SESSION_STATE_ROOT} && exec "$@"',
-                "hud-runtime",
-                *self.command,
-            )
-        )
         sb = await modal.Sandbox.create.aio(
-            *command,
+            *(self.command if project is None else ()),
             app=app,
             image=image,
             workdir=None if project is not None else self.workdir,
             unencrypted_ports=[self.port],
             readiness_probe=(None if project is not None else modal.Probe.with_tcp(self.port)),
             timeout=run_timeout,
+            idle_timeout=60 * 60,
             runtime="vm" if project is not None else None,
             **sandbox_kwargs,
         )
@@ -276,7 +209,7 @@ class ModalRuntime:
                         SECCOMP_PROFILE, "/hud/docker-seccomp.json"
                     )
                 command = (
-                    "mkdir -p /hud/project /runtime && "
+                    "mkdir -p /hud/project && "
                     "tar -xzf /hud/project.tar.gz -C /hud/project && "
                     "until docker info >/dev/null 2>&1; do sleep 1; done && "
                     f"{compose_command} up --detach --build --remove-orphans"
@@ -307,8 +240,7 @@ class ModalRuntime:
             host, port = (await sb.tunnels.aio())[self.port].tcp_socket
             yield ModalEndpoint(
                 url=f"tcp://{host}:{port}",
-                config=config if config != RuntimeConfig() else None,
-                sessions=ModalSessions(sb, compose_command),
+                config=config,
                 sandbox=sb,
             )
         finally:

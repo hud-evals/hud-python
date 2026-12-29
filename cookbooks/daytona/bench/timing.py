@@ -15,10 +15,10 @@ class TimedProvider:
     failures: list[str] = field(default_factory=list)
 
     @asynccontextmanager
-    async def __call__(self, task: Any):
+    async def __call__(self, name: str, config: Any):
         t0 = time.perf_counter()
         try:
-            async with self.inner(task) as rt:
+            async with self.inner(name, config) as rt:
                 self.spin_ups.append(time.perf_counter() - t0)
                 yield rt
         except Exception as exc:

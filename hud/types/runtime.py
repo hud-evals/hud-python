@@ -1,17 +1,24 @@
 from __future__ import annotations
 
-from contextlib import AbstractAsyncContextManager, nullcontext
+import os
 from dataclasses import KW_ONLY, dataclass, field
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializationInfo,
+    ValidationInfo,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-
-    from .task import Task
+    from contextlib import AbstractAsyncContextManager
 
 
 class RuntimeGPU(BaseModel, extra="forbid", frozen=True):
@@ -62,6 +69,16 @@ class ComposeProject(BaseModel, extra="forbid", frozen=True):
     file: str = "compose.yaml"
     service_access: bool = False
 
+    @field_validator("root")
+    @classmethod
+    def _resolve_root(cls, value: Path, info: ValidationInfo) -> Path:
+        return value if info.context is None else (info.context / value).resolve()
+
+    @field_serializer("root", when_used="json")
+    def _relative_root(self, value: Path, info: SerializationInfo) -> str:
+        base = info.context
+        return str(value if base is None else os.path.relpath(value.resolve(), base))
+
     @field_validator("file")
     @classmethod
     def _is_inside_root(cls, value: str) -> str:
@@ -106,13 +123,11 @@ class RuntimeConfig(BaseModel, extra="forbid", frozen=True):
 
 
 class Provider(Protocol):
-    def __call__(self, task: Task, /) -> AbstractAsyncContextManager[Runtime]: ...
+    """Makes the runtime ``name`` runs on: refuses it when called, starts it when entered."""
 
-
-class SessionFiles(Protocol):
-    def snapshot(self, session_id: str, /) -> AbstractAsyncContextManager[Path | None]: ...
-
-    async def restore(self, session_id: str, source: Path, /) -> None: ...
+    def __call__(
+        self, name: str, config: RuntimeConfig | None, /
+    ) -> AbstractAsyncContextManager[Runtime]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +136,3 @@ class Runtime:
     config: RuntimeConfig | None = None
     _: KW_ONLY
     headers: Mapping[str, str] = field(default_factory=dict)
-    sessions: SessionFiles | None = None
-
-    def __call__(self, task: Task) -> AbstractAsyncContextManager[Runtime]:
-        return nullcontext(self)

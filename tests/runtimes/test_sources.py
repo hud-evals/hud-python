@@ -70,7 +70,7 @@ async def where():
 """
 
 
-async def test_a_source_with_several_envs_serves_the_one_the_runtime_names(
+async def test_a_source_with_several_envs_serves_each_row_the_one_it_names(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "project"
@@ -86,11 +86,9 @@ async def test_a_source_with_several_envs_serves_the_one_the_runtime_names(
         async def __call__(self, run: Run, prompt: str) -> None:
             prompts.append(prompt.split(" serves", maxsplit=1)[0])
 
-    await Taskset("mixed", rows).run(Reader(), runtime=SubprocessRuntime(source, "beta"))
-    unnamed = await Taskset("mixed", rows[:1]).run(Reader(), runtime=SubprocessRuntime(source))
+    await Taskset("mixed", rows).run(Reader(), runtime=SubprocessRuntime(source))
 
-    assert prompts == ["beta", "beta"]
-    assert "select one by name" in (unnamed.traces[0].error or "")
+    assert sorted(prompts) == ["alpha", "beta"]
 
 
 async def test_a_child_process_serves_from_its_sources_directory(tmp_path: Path) -> None:
@@ -206,7 +204,7 @@ async def test_a_child_that_exits_before_serving_reports_its_output_and_takes_it
     )
 
     assert trace.error is not None
-    assert trace.error.startswith("[provisioning] ")
+    assert trace.error.startswith("[task] ")
     assert "exited with code 3" in trace.error
     assert "daemon starting" in trace.error
     pid = int((tmp_path / "child.pid").read_text())

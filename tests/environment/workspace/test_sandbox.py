@@ -13,8 +13,9 @@ from typing import Any
 
 import pytest
 
-from hud import Environment, HudTask
+from hud import Environment
 from hud.environment import Mount, Workspace
+from hud.environment.client import connect
 from hud.environment.egress import Peer
 from hud.environment.workspace import MountKind, usable_bwrap
 from hud.runtimes import LocalRuntime
@@ -193,10 +194,9 @@ def sandboxes_over(root: Path) -> list[int]:
 async def test_a_new_session_starts_the_sandbox_before_its_first_command(tmp_path: Path) -> None:
     env = Environment("warm")
     env.workspace(tmp_path, track_files=False, require_isolation=True)
-    task = HudTask(env=env.name, id="scenario")
-    async with LocalRuntime(env)(task) as runtime:
+    async with LocalRuntime(env)(env.name, None) as runtime:
         assert sandboxes_over(tmp_path) == []
-        async with task.session(runtime, "run"):
+        async with connect(runtime, "run"):
             assert sandboxes_over(tmp_path) != []
 
 

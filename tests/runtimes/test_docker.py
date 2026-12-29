@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import io
 import json
 import subprocess
-import tarfile
 import textwrap
 import time
 import uuid
@@ -77,17 +75,15 @@ async def test_an_image_row_runs_in_a_confined_container_that_is_removed_after(
 ) -> None:
     label, flags = labelled()
 
-    async with DockerRuntime(fixture_image("echo"), run_args=flags)(ECHO) as runtime:
+    async with DockerRuntime(fixture_image("echo"), run_args=flags)("echo", None) as runtime:
         assert isinstance(runtime, DockerEndpoint)
         held = inspect(runtime.container)
-        trace = await rollout(ECHO, ScriptedAgent("tangerine"), runtime=runtime)
+        trace = await rollout(ECHO.at(runtime.url), ScriptedAgent("tangerine"))
 
-    sessions = [mount["Name"] for mount in held["Mounts"] if mount["Type"] == "volume"]
     assert trace.reward == 1.0
     assert any(option.startswith("seccomp=") for option in held["HostConfig"]["SecurityOpt"])
     assert held["HostConfig"]["Privileged"] is False
     assert containers(**{"hud-test": label}) == []
-    assert sessions and not any(volume_exists(name) for name in sessions)
 
 
 @pytest.mark.e2e
@@ -104,18 +100,14 @@ async def test_the_rows_settings_win_over_the_providers_and_reach_the_container(
         bind_mounts=[DockerBindMount(str(tmp_path / "data"), "/data")],
         runtime_config=RuntimeConfig(resources=RuntimeResources(cpu=2, memory_mb=1024)),
     )
-    row = ECHO.model_copy(
-        update={
-            "runtime_config": RuntimeConfig(
-                image=fixture_image("echo"), resources=RuntimeResources(cpu=1, memory_mb=512)
-            )
-        }
+    config = RuntimeConfig(
+        image=fixture_image("echo"), resources=RuntimeResources(cpu=1, memory_mb=512)
     )
 
-    async with provider(row) as runtime:
+    async with provider("echo", config) as runtime:
         assert isinstance(runtime, DockerEndpoint)
         held = inspect(runtime.container)
-        trace = await rollout(row, ScriptedAgent("tangerine"), runtime=runtime)
+        trace = await rollout(ECHO.at(runtime.url), ScriptedAgent("tangerine"))
 
     (data,) = [mount for mount in held["Mounts"] if mount["Destination"] == "/data"]
     assert trace.reward == 1.0
@@ -139,9 +131,8 @@ async def test_a_rows_volumes_are_mounted_read_only_and_outlive_the_container(
     else:
         project = compose_file(tmp_path, f"services: {{main: {{image: {fixture_image('echo')}}}}}")
         config = RuntimeConfig(compose=project, volumes=volumes)
-    row = ECHO.model_copy(update={"runtime_config": config})
 
-    async with DockerRuntime()(row) as runtime:
+    async with DockerRuntime()("echo", config) as runtime:
         assert isinstance(runtime, DockerEndpoint)
         read = run("docker", "exec", runtime.container, "cat", "/data/set/word.txt")
         whole = run("docker", "exec", runtime.container, "cat", "/data/all/sets/a/word.txt")
@@ -158,16 +149,10 @@ async def test_a_row_naming_a_volume_docker_does_not_hold_fails_and_creates_none
     fixture_image: Callable[[str], str],
 ) -> None:
     name = f"hud-test-{uuid.uuid4().hex}"
-    row = ECHO.model_copy(
-        update={
-            "runtime_config": RuntimeConfig(
-                image=fixture_image("echo"), volumes=[Volume(name=name, path="/data")]
-            )
-        }
-    )
+    config = RuntimeConfig(image=fixture_image("echo"), volumes=[Volume(name=name, path="/data")])
 
     with pytest.raises(RuntimeError, match="no such volume"):
-        async with DockerRuntime()(row):
+        async with DockerRuntime()("echo", config):
             pytest.fail("the container should not start")
 
     assert not volume_exists(name)
@@ -179,16 +164,10 @@ async def test_a_row_whose_sub_path_its_volume_does_not_hold_fails_and_leaves_no
     fixture_image: Callable[[str], str], stored_volume: str
 ) -> None:
     label, flags = labelled()
-    row = ECHO.model_copy(
-        update={
-            "runtime_config": RuntimeConfig(
-                volumes=[Volume(name=stored_volume, path="/data", sub_path="sets/b")]
-            )
-        }
-    )
+    config = RuntimeConfig(volumes=[Volume(name=stored_volume, path="/data", sub_path="sets/b")])
 
     with pytest.raises(RuntimeError, match="sets/b"):
-        async with DockerRuntime(fixture_image("echo"), run_args=flags)(row):
+        async with DockerRuntime(fixture_image("echo"), run_args=flags)("echo", config):
             pytest.fail("the container should not start")
 
     assert containers(**{"hud-test": label}) == []
@@ -200,32 +179,10 @@ async def test_a_container_past_its_run_limit_is_removed_while_held(
     fixture_image: Callable[[str], str],
 ) -> None:
     label, flags = labelled()
-    row = ECHO.model_copy(
-        update={"runtime_config": RuntimeConfig(limits=RuntimeLimits(run_timeout_s=2))}
-    )
+    config = RuntimeConfig(limits=RuntimeLimits(run_timeout_s=2))
 
-    async with DockerRuntime(fixture_image("echo"), run_args=flags)(row):
+    async with DockerRuntime(fixture_image("echo"), run_args=flags)("echo", config):
         await eventually(lambda: containers(**{"hud-test": label}) == [])
-
-
-@pytest.mark.e2e
-@pytest.mark.docker
-async def test_a_restored_session_archive_may_hold_only_files_and_directories(
-    fixture_image: Callable[[str], str], tmp_path: Path
-) -> None:
-    archive = tmp_path / "session.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        link = tarfile.TarInfo("escape")
-        link.type = tarfile.SYMTYPE
-        link.linkname = "/etc/passwd"
-        tar.addfile(link, io.BytesIO())
-
-    async with DockerRuntime(fixture_image("echo"))(ECHO) as runtime:
-        with pytest.raises(
-            ValueError, match="runtime session archive contains an unsupported entry"
-        ):
-            assert runtime.sessions is not None
-            await runtime.sessions.restore("sess-12345678", archive)
 
 
 @pytest.mark.e2e
@@ -234,16 +191,12 @@ async def test_a_container_that_exits_before_serving_fails_at_once_with_its_outp
     fixture_image: Callable[[str], str],
 ) -> None:
     label, flags = labelled()
-    row = HudTask(
-        env="broken",
-        id="never",
-        runtime_config=RuntimeConfig(limits=RuntimeLimits(startup_timeout_s=60)),
-    )
+    config = RuntimeConfig(limits=RuntimeLimits(startup_timeout_s=60))
     image = fixture_image("broken")
     started = time.monotonic()
 
     with pytest.raises(RuntimeError, match="exited with code 1") as raised:
-        async with DockerRuntime(image, run_args=flags)(row):
+        async with DockerRuntime(image, run_args=flags)("broken", config):
             pytest.fail("the container should not serve")
 
     assert "no module named bugs" in str(raised.value)
@@ -281,12 +234,11 @@ async def test_a_compose_project_serves_main_confined_through_its_network_owner(
         """,
         env_file="MODE=eval\n",
     )
-    row = ECHO.model_copy(update={"runtime_config": RuntimeConfig(compose=project)})
 
-    async with DockerRuntime()(row) as runtime:
+    async with DockerRuntime()("echo", RuntimeConfig(compose=project)) as runtime:
         assert isinstance(runtime, DockerEndpoint)
         held = inspect(runtime.container)
-        trace = await rollout(row, ScriptedAgent("tangerine"), runtime=runtime)
+        trace = await rollout(ECHO.at(runtime.url), ScriptedAgent("tangerine"))
 
     compose = held["Config"]["Labels"]["com.docker.compose.project"]
     assert trace.reward == 1.0
@@ -312,10 +264,9 @@ async def test_a_compose_project_whose_network_owner_dies_is_taken_down(
             command: python -c "print('gateway gave up'); raise SystemExit(1)"
         """,
     )
-    row = ECHO.model_copy(update={"runtime_config": RuntimeConfig(compose=project)})
 
     with pytest.raises(RuntimeError):
-        async with DockerRuntime()(row):
+        async with DockerRuntime()("echo", RuntimeConfig(compose=project)):
             pytest.fail("the project should not serve")
 
     working_dir = {"com.docker.compose.project.working_dir": str(tmp_path)}
@@ -335,15 +286,11 @@ async def test_a_compose_project_whose_main_exits_before_serving_fails_at_once_w
             image: {fixture_image("broken")}
         """,
     )
-    row = HudTask(
-        env="broken",
-        id="never",
-        runtime_config=RuntimeConfig(compose=project, limits=RuntimeLimits(startup_timeout_s=60)),
-    )
+    config = RuntimeConfig(compose=project, limits=RuntimeLimits(startup_timeout_s=60))
     started = time.monotonic()
 
     with pytest.raises(RuntimeError, match="exited with code 1") as raised:
-        async with DockerRuntime()(row):
+        async with DockerRuntime()("broken", config):
             pytest.fail("the project should not serve")
 
     assert "no module named bugs" in str(raised.value)
