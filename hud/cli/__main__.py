@@ -17,6 +17,7 @@ from packaging.version import parse as parse_version
 from rich.text import Text
 
 from hud.cli import CLI, CliError, CLISettings, Identity, console, set_env_values
+from hud.cli.copy import COPY_HELP, copy_command
 from hud.cli.deploy import DEPLOY_HELP, deploy_command
 from hud.cli.eval import EVAL_HELP, eval_command
 from hud.cli.harbor import harbor_app
@@ -267,6 +268,7 @@ app.command(name="init", help=INIT_HELP)(init_command)
 app.command(name="serve", help=SERVE_HELP)(serve_command)
 app.command(name="deploy", help=DEPLOY_HELP)(deploy_command)
 app.command(name="eval", help=EVAL_HELP)(eval_command)
+app.command(name="copy", help=COPY_HELP)(copy_command)
 app.add_typer(project_app, name="project")
 app.add_typer(sync_app, name="sync")
 app.add_typer(harbor_app, name="harbor")
