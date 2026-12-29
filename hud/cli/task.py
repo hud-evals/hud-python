@@ -143,14 +143,16 @@ def copy_command(
     origin = get_taskset(platform, source)
     tasks = platform.get_all(f"/tasksets/{origin.id}/tasks", Page[_TaskRow], limit=_PAGE_LIMIT)
     if task_refs:
-        tasks = [task for task in tasks if {task["id"], task["external_id"]} & set(task_refs)]
-        found = {ref for task in tasks for ref in (task["id"], task["external_id"])}
-        if missing := set(task_refs) - found:
+        by_ref = {ref: task for task in tasks for ref in (task["id"], task["external_id"]) if ref}
+        chosen = {ref: by_ref.get(ref) or by_ref.get(_canonical(ref)) for ref in task_refs}
+        if missing := sorted(ref for ref, task in chosen.items() if task is None):
             raise CliError(
                 "not_found",
-                f"Taskset {origin.name} has no task {', '.join(sorted(missing))}.",
-                input={"task": sorted(missing)},
+                f"Taskset {origin.name} has no task {', '.join(missing)}.",
+                input={"task": missing},
             )
+        picked = {task["id"] for task in chosen.values() if task}
+        tasks = [task for task in tasks if task["id"] in picked]
     if not tasks:
         raise CliError(
             "not_found", f"Taskset {origin.name} has no tasks.", input={"source": source}
@@ -334,6 +336,13 @@ def _chosen_rollouts(
             )
         chosen[trace_id] = task_of_version[version]
     return chosen
+
+
+def _canonical(ref: str) -> str:
+    try:
+        return str(uuid.UUID(ref))
+    except ValueError:
+        return ref
 
 
 def _ids(flag: str, refs: list[str]) -> list[str]:
