@@ -207,8 +207,10 @@ if behavior.get("sends_model_request"):
     record["model_reply"] = ask_model()
 
 # Named by time, not pid: sandboxed invocations share pids across pid namespaces.
-with open(os.path.join({captures!r}, f"{{time.time_ns()}}-{{os.getpid()}}.json"), "w") as capture:
-    json.dump(record, capture)
+capture = os.path.join({captures!r}, f"{{time.time_ns()}}-{{os.getpid()}}")
+with open(capture, "w") as partial:
+    json.dump(record, partial)
+os.rename(capture, capture + ".json")
 
 sys.stdout.write(behavior["stdout"])
 sys.stdout.flush()
