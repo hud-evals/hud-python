@@ -50,8 +50,8 @@ uv run pytest tests/cli -n auto        # one area, in parallel
 uv run pytest -n auto                  # everything not marked e2e
 ```
 
-Tests that need something outside the process are marked `e2e` and run only when selected. They skip
-themselves when what they need is missing:
+Tests that need something outside the process are marked `e2e` and run only when selected. When what
+they need is missing, a run that names their mark fails, and any other run skips them:
 
 ```bash
 uv run pytest -m "e2e and docker"      # a running Docker daemon

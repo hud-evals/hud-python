@@ -375,6 +375,7 @@ def live(hud_env: HudEnv) -> HudEnv:
     return hud_env
 
 
+@functools.cache
 def _docker_available() -> bool:
     if shutil.which("docker") is None:
         return False
@@ -385,9 +386,7 @@ def _docker_available() -> bool:
     return probe.returncode == 0
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    del config
+def pytest_runtest_setup(item: pytest.Item) -> None:
     checks = {
         "docker": (_docker_available, "needs a running Docker daemon"),
         "sandbox": (
@@ -397,12 +396,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         "live": (lambda: real_hud_api_key() is not None, "needs HUD_API_KEY"),
         "modal": (lambda: real_modal_token() is not None, "needs a Modal account"),
     }
-    available: dict[str, bool] = {}
-    for item in items:
-        for mark, (check, reason) in checks.items():
-            if mark not in item.keywords:
-                continue
-            if mark not in available:
-                available[mark] = check()
-            if not available[mark]:
-                item.add_marker(pytest.mark.skip(reason=reason))
+    for mark, (available, reason) in checks.items():
+        if mark in item.keywords and not available():
+            if mark in item.config.option.markexpr:
+                pytest.fail(reason, pytrace=False)
+            pytest.skip(reason)
