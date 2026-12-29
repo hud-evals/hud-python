@@ -64,7 +64,6 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
         executable = await resolve_executable(
             ssh, "claude", _MANAGED_CLAUDE_PATHS, run.runtime_config
         )
-        rfb_count = sum(cap.protocol.partition("/")[0] == "rfb" for cap in manifest.bindings)
 
         async with AsyncExitStack() as resources:
             mcp_servers: dict[str, dict[str, Any]] = {}
@@ -81,7 +80,7 @@ class ClaudeCLIAgent(CLIAgent[ClaudeCLIConfig]):
                         "headers": headers,
                     }
                 elif family == "rfb":
-                    name = "computer-use" if rfb_count == 1 else f"computer-use-{cap.name}"
+                    name = f"computer-use-{cap.name}"
                     server = await resources.enter_async_context(
                         computer_mcp.bridge_computer_mcp(
                             ssh,
