@@ -101,14 +101,14 @@ async def test_a_run_capability_replaces_the_environments_for_that_run() -> None
             read.append((prompt, robot.token))
 
     async with serving(env) as served:
-        trace = await rollout(claim().at(served.url), Robot())
+        trace = await rollout(claim().at(served.name), Robot())
 
     (recorded,) = [
         step.task_call.result
         for step in trace.steps
         if isinstance(step, TaskStep) and step.task_call.phase == "setup"
     ]
-    assert (read, trace.runtime) == ([("pick up the cube", "slot-7")], served.url)
+    assert (read, trace.runtime) == ([("pick up the cube", "slot-7")], served.name)
     assert isinstance(recorded, dict)
     assert recorded["capabilities"] == [{"name": "robot", "protocol": "openpi", "observations": {}}]
     assert "slot-7" not in trace.model_dump_json()
@@ -120,9 +120,11 @@ async def test_an_agent_with_a_parameter_no_run_can_supply_is_refused_before_any
     placed: list[str] = []
 
     @asynccontextmanager
-    async def placing(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
+    async def placing(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
         placed.append(name)
-        async with LocalRuntime(checked())(name, config) as runtime:
+        async with LocalRuntime(checked())(name, config, **wanted) as runtime:
             yield runtime
 
     class Counter(Agent):
@@ -574,7 +576,7 @@ async def test_a_rollout_cancelled_on_an_env_served_elsewhere_closes_its_task_th
             await asyncio.sleep(30)
 
     async with serving(env) as served:
-        pending = asyncio.create_task(rollout(wait().at(served.url), Waits()))
+        pending = asyncio.create_task(rollout(wait().at(served.name), Waits()))
         await eventually(lambda: events == ["prompted"])
         pending.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -641,7 +643,7 @@ async def test_a_rollout_timed_out_on_an_env_served_elsewhere_closes_its_task_th
             await asyncio.sleep(30)
 
     async with serving(env) as served:
-        task = HudTask(env="served", id=template).at(served.url)
+        task = HudTask(env="served", id=template).at(served.name)
         trace = await rollout(task, Waits(), rollout_timeout=0.3)
 
         await eventually(lambda: events == ["task closed"])
@@ -650,9 +652,12 @@ async def test_a_rollout_timed_out_on_an_env_served_elsewhere_closes_its_task_th
 
 async def test_the_rollout_timeout_ends_a_run_still_being_provisioned() -> None:
     @asynccontextmanager
-    async def never_ready(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
+    async def never_ready(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
         await asyncio.sleep(30)
-        yield Runtime("tcp://127.0.0.1:1")
+        async with LocalRuntime(checked())(name, config, **wanted) as runtime:
+            yield runtime
 
     task = HudTask(env="checked", id="check")
     trace = await rollout(task, ScriptedAgent("yes"), runtime=never_ready, rollout_timeout=0.3)
@@ -684,11 +689,14 @@ async def test_the_rollout_timeout_ends_a_run_whose_agent_ignores_its_cancellati
 
 async def test_a_placement_failure_shows_the_notes_its_provider_attached() -> None:
     @asynccontextmanager
-    async def fails_to_start(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
+    async def fails_to_start(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
         error = RuntimeError("env exited")
         error.add_note("env output: no module named sums")
         raise error
-        yield Runtime("tcp://127.0.0.1:1")
+        async with LocalRuntime(checked())(name, config, **wanted) as runtime:
+            yield runtime
 
     trace = await rollout(
         HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=fails_to_start
@@ -702,9 +710,12 @@ async def test_a_limit_the_placed_runtime_applied_that_does_not_fit_errors_the_r
     applied = RuntimeConfig(limits=RuntimeLimits(run_timeout_s=600))
 
     @asynccontextmanager
-    async def limited(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
-        async with LocalRuntime(checked())(name, config) as runtime:
-            yield Runtime(runtime.url, applied)
+    async def limited(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
+        async with LocalRuntime(checked())(name, config, **wanted) as runtime:
+            runtime.config = applied
+            yield runtime
 
     trace = await rollout(
         HudTask(env="checked", id="check"),
@@ -724,8 +735,10 @@ async def test_a_rollout_timeout_in_teardown_keeps_the_grade_and_lets_teardown_f
     events = []
 
     @asynccontextmanager
-    async def slow_to_stop(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
-        async with LocalRuntime(checked())(name, config) as runtime:
+    async def slow_to_stop(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
+        async with LocalRuntime(checked())(name, config, **wanted) as runtime:
             yield runtime
         await release.wait()
         events.append("torn down")

@@ -18,9 +18,9 @@ from hud.environment import Mount, Workspace
 from hud.environment.client import connect
 from hud.environment.egress import Peer
 from hud.environment.workspace import MountKind, usable_bwrap
-from hud.runtimes import LocalRuntime
 from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX, eventually
+from tests.serving import serving
 
 from .conftest import shell
 
@@ -194,7 +194,7 @@ def sandboxes_over(root: Path) -> list[int]:
 async def test_a_new_session_starts_the_sandbox_before_its_first_command(tmp_path: Path) -> None:
     env = Environment("warm")
     env.workspace(tmp_path, track_files=False, require_isolation=True)
-    async with LocalRuntime(env)(env.name, None) as runtime:
+    async with serving(env) as runtime:
         assert sandboxes_over(tmp_path) == []
         async with connect(runtime, "run"):
             assert sandboxes_over(tmp_path) != []

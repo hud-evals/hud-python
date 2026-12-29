@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import os
-from dataclasses import KW_ONLY, dataclass, field
+from abc import ABC, abstractmethod
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal, Protocol, Self
@@ -17,7 +18,7 @@ from pydantic import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Sequence
     from contextlib import AbstractAsyncContextManager
 
 
@@ -94,6 +95,11 @@ class RuntimeConfig(BaseModel, extra="forbid", frozen=True):
     resources: RuntimeResources | None = None
     limits: RuntimeLimits | None = None
     volumes: list[Volume] | None = Field(default=None, min_length=1, max_length=8)
+    env: dict[str, str] | None = Field(
+        default=None,
+        description="Variables for the machine, saved and uploaded with the task as written; "
+        "not for secrets",
+    )
 
     @model_validator(mode="after")
     def _image_or_compose(self) -> Self:
@@ -122,17 +128,29 @@ class RuntimeConfig(BaseModel, extra="forbid", frozen=True):
         return self.model_copy(update=changes)
 
 
+Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+
+
+class Runtime(ABC):
+    """A machine that a run takes place on."""
+
+    name: str
+    config: RuntimeConfig
+
+    @abstractmethod
+    async def connect(self, port: int, /) -> Streams:
+        """A connection to ``port``; ``OSError`` until it answers, ``RuntimeError`` once ended."""
+
+
 class Provider(Protocol):
     """Makes the runtime ``name`` runs on: refuses it when called, starts it when entered."""
 
     def __call__(
-        self, name: str, config: RuntimeConfig | None, /
+        self,
+        name: str,
+        config: RuntimeConfig | None,
+        /,
+        *,
+        ports: Sequence[int] = (),
+        nested: bool = False,
     ) -> AbstractAsyncContextManager[Runtime]: ...
-
-
-@dataclass(frozen=True, slots=True)
-class Runtime:
-    url: str
-    config: RuntimeConfig | None = None
-    _: KW_ONLY
-    headers: Mapping[str, str] = field(default_factory=dict)

@@ -20,6 +20,7 @@ from hud.utils.platform import PlatformSettings
 from hud.utils.process import run_until_terminated
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from contextlib import AbstractAsyncContextManager
 
     from hud.eval.job import Job
@@ -28,12 +29,17 @@ if TYPE_CHECKING:
 
 def _provider(runtime: str, source: Path) -> Provider | None:
     def beside_the_tasks(
-        name: str, config: RuntimeConfig | None, /
+        name: str,
+        config: RuntimeConfig | None,
+        /,
+        *,
+        ports: Sequence[int] = (),
+        nested: bool = False,
     ) -> AbstractAsyncContextManager[Runtime]:
         if config is not None and (config.image is not None or config.compose is not None):
-            return DockerRuntime()(name, config)
+            return DockerRuntime()(name, config, ports=ports, nested=nested)
         file = source if source.suffix == ".py" else source.with_name("env.py")
-        return SubprocessRuntime(file)(name, config)
+        return SubprocessRuntime(file)(name, config, ports=ports, nested=nested)
 
     match runtime:
         case "local":

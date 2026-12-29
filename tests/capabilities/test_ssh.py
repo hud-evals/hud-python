@@ -13,12 +13,12 @@ from hud import Environment
 from hud.capabilities import SSHClient
 from hud.environment.client import connect
 from hud.runtimes import LocalRuntime
-from hud.types import Runtime
 from tests.capabilities.conftest import relayed
 from tests.conftest import eventually
 from tests.fixtures.control_peer import Action, control_peer
 from tests.fixtures.environments import published_shell, scenario
 from tests.fixtures.relay import FlakyRelay, relay
+from tests.serving import at
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -122,7 +122,7 @@ async def test_an_opened_client_reaches_its_capability_through_the_tunnel_and_cl
                 upstreams={"shell": ("127.0.0.1", flaky.port)},
             ) as peer:
                 async with (
-                    connect(Runtime(peer.url), "run") as client,
+                    connect(at(peer.url), "run") as client,
                     client.setup("task", {}) as tunneled,
                     published_shell(tunneled).open() as opened,
                 ):

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import ValidationError
@@ -25,10 +25,12 @@ JUDGE_RUNTIME = RuntimeConfig(image="judge")
 def runtimes(*envs: Environment) -> Provider:
     served = {env.name: env for env in envs}
 
-    def place(name: str, config: RuntimeConfig | None, /) -> AbstractAsyncContextManager[Runtime]:
+    def place(
+        name: str, config: RuntimeConfig | None, /, **wanted: Any
+    ) -> AbstractAsyncContextManager[Runtime]:
         if name not in served:
             raise ValueError(f"no {name} here")
-        return LocalRuntime(served[name])(name, None)
+        return LocalRuntime(served[name])(name, None, **wanted)
 
     return place
 
@@ -203,7 +205,7 @@ async def test_a_verifier_that_cannot_be_placed_is_refused_before_the_agent_runs
         refusal = "no judge here"
     else:
         async with serving(actor) as served:
-            trace = await rollout(task.at(served.url), Records())
+            trace = await rollout(task.at(served.name), Records())
         refusal = "'judge' needs a runtime"
 
     assert (trace.status, trace.grade, ran) == ("error", None, [])

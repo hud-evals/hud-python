@@ -9,9 +9,9 @@ CONTROL_PORT: Final = 8765
 PORT_ANNOUNCEMENT: Final = "HUD_SERVE_PORT="
 
 
-def serve_command(target: str, port: int = CONTROL_PORT) -> str:
+def serve_command(target: str) -> str:
     """The shell command that serves the environment ``target`` names on every interface."""
-    return f"python -m hud.environment {target} --host 0.0.0.0 --port {port}"
+    return f"python -m hud.environment {target} --host 0.0.0.0 --port {CONTROL_PORT}"
 
 
 class Servable(Protocol):

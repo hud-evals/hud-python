@@ -6,15 +6,17 @@ import logging
 import re
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
 from hud.capabilities import Command, MCPCall
-from hud.types.runtime import Runtime
+from hud.runtimes.dial import dialer
+from hud.runtimes.serve import CONTROL_PORT
 from hud.types.task import Solution, Task
 
-from .client import HudClient, connect
+from .client import HudClient, Served, connect
 from .deployed import leased
 
 if TYPE_CHECKING:
@@ -22,7 +24,7 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
     from hud.types.grade import Grade
-    from hud.types.runtime import Provider
+    from hud.types.runtime import Provider, Runtime
     from hud.types.task import Setup
     from hud.types.trace import Observation, Trace
 
@@ -73,9 +75,9 @@ class HudTask(Task, frozen=True):
 
     def session(self, place: Provider, run_id: str, /) -> AbstractAsyncContextManager[_Session]:
         """Open this row's environment, at its address or on a runtime of ``place``."""
-        if self._address == "hud":
-            place = leased
         verifier, judging = self.verifier, None
+        if self._address == "hud" and verifier is not None and verifier._address is None:  # noqa: SLF001
+            verifier = verifier.at("hud")
         if verifier is not None and verifier.runtime_config is not None:
             judging = verifier.session(place, f"{run_id}-verifier")
         elif verifier is not None and verifier._address not in (None, self._address):  # noqa: SLF001
@@ -83,10 +85,14 @@ class HudTask(Task, frozen=True):
                 f"verifier {verifier.slug!r} has an address of its own and no runtime_config, so "
                 "it would grade on the run's environment: give it runtime_config={}"
             )
-        if self._address is None or self._address == "hud":
-            serving = place(self.env, self.runtime_config)
-        else:
-            serving = nullcontext(Runtime(self._address))
+        match self._address:
+            case None:
+                machine = place(self.env, self.runtime_config, ports=[CONTROL_PORT], nested=True)
+                serving = _serving(machine)
+            case "hud":
+                serving = leased(self.env, self.runtime_config)
+            case address:
+                serving = nullcontext(Served(address, dialer(address)))
         return _open(serving, run_id, judging)
 
     @asynccontextmanager
@@ -95,11 +101,10 @@ class HudTask(Task, frozen=True):
     ) -> AsyncGenerator[Setup]:
         """Set up this row's template; its capabilities are reachable until the block ends."""
         async with session.client.setup(self.id, self.args, observe=observe) as setup:
-            runtime = session.runtime
-            limits = runtime.config.limits if runtime.config else None
+            served = session.served
             arguments = self.model_dump(mode="json", include={"env", "id", "args"})
             yield setup.model_copy(
-                update={"runtime": runtime.url, "limits": limits, "arguments": arguments}
+                update={"runtime": served.name, "limits": served.limits, "arguments": arguments}
             )
 
     async def grade(self, session: _Session, rollouts: Sequence[Trace], /) -> list[Grade]:
@@ -137,16 +142,22 @@ class HudTask(Task, frozen=True):
 @dataclass(frozen=True, slots=True)
 class _Session:
     client: HudClient
-    runtime: Runtime
+    served: Served
     judging: AbstractAsyncContextManager[_Session] | None
     stack: AsyncExitStack
 
 
 @asynccontextmanager
+async def _serving(machine: AbstractAsyncContextManager[Runtime]) -> AsyncGenerator[Served]:
+    async with machine as runtime:
+        yield Served(runtime.name, partial(runtime.connect, CONTROL_PORT), runtime.config.limits)
+
+
+@asynccontextmanager
 async def _open(
-    serving: AbstractAsyncContextManager[Runtime],
+    serving: AbstractAsyncContextManager[Served],
     run_id: str,
     judging: AbstractAsyncContextManager[_Session] | None,
 ) -> AsyncGenerator[_Session]:
-    async with serving as runtime, connect(runtime, run_id) as client, AsyncExitStack() as stack:
-        yield _Session(client, runtime, judging, stack)
+    async with serving as served, connect(served, run_id) as client, AsyncExitStack() as stack:
+        yield _Session(client, served, judging, stack)

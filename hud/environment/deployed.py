@@ -10,13 +10,16 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
+from hud.runtimes.dial import dialer
 from hud.runtimes.resources import require_support
 from hud.telemetry import is_reporting
 from hud.telemetry.context import get_current_trace_id
-from hud.types.runtime import Runtime, RuntimeConfig
+from hud.types.runtime import RuntimeConfig
 from hud.utils.exceptions import HudError, HudRequestError
 from hud.utils.futures import uninterrupted
 from hud.utils.platform import PlatformClient
+
+from .client import Served
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -25,12 +28,12 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger("hud.environment.deployed")
 
 
-def leased(name: str, config: RuntimeConfig | None, /) -> AbstractAsyncContextManager[Runtime]:
+def leased(name: str, config: RuntimeConfig | None, /) -> AbstractAsyncContextManager[Served]:
     """Lease a session on the environment ``name`` deployed on HUD, at the size it has there."""
     config = config or RuntimeConfig()
     deployed = f"environment {name!r} deployed on HUD"
-    if config.limits is not None or config.volumes is not None:
-        raise ValueError(f"{deployed} does not support runtime_config.limits or .volumes")
+    if not (config.limits is config.volumes is config.env is None):
+        raise ValueError(f"{deployed} does not support runtime_config.limits, .volumes or .env")
     if config.resources is not None:
         require_support(config.resources, provider=deployed, supported={"cpu", "memory_mb"})
         LOGGER.warning("%s keeps its own size, not runtime_config.resources", deployed)
@@ -42,7 +45,7 @@ class _Session(BaseModel):
 
 
 @asynccontextmanager
-async def _lease(env: str) -> AsyncGenerator[Runtime]:
+async def _lease(env: str) -> AsyncGenerator[Served]:
     payload = {"environment": env}
     trace_id = get_current_trace_id()
     if trace_id is not None and is_reporting():
@@ -63,8 +66,8 @@ async def _lease(env: str) -> AsyncGenerator[Runtime]:
                 exc.status_code,
             ) from exc
         try:
-            tunnel_url = re.sub(r"^http", "ws", runtime_url)
-            yield Runtime(f"{tunnel_url}/runtime/tunnels/{session.id}", headers=headers)
+            tunnel = f"{re.sub(r'^http', 'ws', runtime_url)}/runtime/tunnels/{session.id}"
+            yield Served(tunnel, dialer(tunnel, headers))
         finally:
             try:
                 async with asyncio.timeout(15):

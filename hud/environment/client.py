@@ -5,15 +5,15 @@ import contextlib
 import itertools
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast, final
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import AnyUrl
 
-from hud.runtimes.dial import dialer
 from hud.types.grade import Grade
-from hud.types.runtime import RuntimeConfig, RuntimeLimits
+from hud.types.runtime import RuntimeLimits
 from hud.types.task import Setup
 from hud.utils.futures import settle
 
@@ -39,12 +39,20 @@ if TYPE_CHECKING:
 
     from pydantic import BaseModel
 
-    from hud.runtimes.dial import Streams
     from hud.types.capability import Capability
-    from hud.types.runtime import Runtime
+    from hud.types.runtime import Streams
     from hud.types.trace import Observation
 
 LOGGER = logging.getLogger("hud.environment.client")
+
+
+@dataclass(frozen=True, slots=True)
+class Served:
+    """Where an environment is served: the name a trace shows, and how to reach it."""
+
+    name: str
+    dial: Callable[[], Awaitable[Streams]]
+    limits: RuntimeLimits | None = None
 
 
 @final
@@ -167,7 +175,7 @@ class HudClient:
                     TunnelOpen(capability=name, session_id=self._run_id),
                     Opened,
                 )
-            except (OSError, EOFError, HudProtocolError) as exc:
+            except (HudProtocolError, OSError, EOFError, RuntimeError) as exc:
                 LOGGER.warning("tunnel to capability %r failed: %s", name, exc)
                 writer.close()
                 return
@@ -232,21 +240,26 @@ async def _open[Result: BaseModel](
 
 
 @asynccontextmanager
-async def connect(runtime: Runtime, run_id: str) -> AsyncGenerator[HudClient]:
-    """Open the session of the run ``run_id`` on the environment ``runtime`` places."""
-    dial = dialer(runtime.url, runtime.headers)
-    loop = asyncio.get_running_loop()
-    limits = (runtime.config or RuntimeConfig()).limits or RuntimeLimits()
-    deadline = loop.time() + limits.startup_timeout_s
-    while True:
-        try:
-            streams, _ = await _open(dial, Method.HELLO, Hello(run_id=run_id), Opened)
-            break
-        except (EOFError, OSError):
-            if loop.time() >= deadline:
-                raise
-            await asyncio.sleep(0.5)
-    client = HudClient(streams, run_id, dial=dial)
+async def connect(served: Served, run_id: str) -> AsyncGenerator[HudClient]:
+    """Open the session of the run ``run_id`` on the environment ``served`` reaches."""
+    startup_timeout = (served.limits or RuntimeLimits()).startup_timeout_s
+    unanswered: Exception | None = None
+    try:
+        async with asyncio.timeout(startup_timeout):
+            while True:
+                try:
+                    streams, _ = await _open(
+                        served.dial, Method.HELLO, Hello(run_id=run_id), Opened
+                    )
+                    break
+                except (EOFError, OSError) as exc:
+                    unanswered = exc
+                    await asyncio.sleep(0.5)
+    except TimeoutError:
+        raise TimeoutError(
+            f"{served.name} did not serve an environment within {startup_timeout}s"
+        ) from unanswered
+    client = HudClient(streams, run_id, dial=served.dial)
 
     owner = cast("asyncio.Task[Any]", asyncio.current_task())
     heartbeat_error: Exception | None = None

@@ -6,8 +6,7 @@ import re
 import shlex
 import tarfile
 import tempfile
-from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 import yaml
@@ -16,7 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping, Sequence
+    from collections.abc import Generator, Mapping
 
     from hud.types.runtime import ComposeProject, RuntimeConfig
 
@@ -248,60 +247,25 @@ def load_compose(path: Path, *, variables: Mapping[str, str] | None = None) -> C
     return config
 
 
-@dataclass(frozen=True, slots=True)
-class DockerBindMount:
-    source: Path
-    target: PurePosixPath
-    read_only: bool = True
-
-    def __init__(
-        self,
-        source: str | Path,
-        target: str | PurePosixPath,
-        *,
-        read_only: bool = True,
-    ) -> None:
-        resolved_source = Path(source)
-        resolved_target = PurePosixPath(target)
-        if not resolved_source.is_absolute():
-            raise ValueError("Docker bind mount source must be absolute")
-        if not resolved_target.is_absolute():
-            raise ValueError("Docker bind mount target must be absolute")
-        if "," in str(resolved_source) or "," in str(resolved_target):
-            raise ValueError("Docker bind mount paths cannot contain commas")
-        object.__setattr__(self, "source", resolved_source)
-        object.__setattr__(self, "target", resolved_target)
-        object.__setattr__(self, "read_only", read_only)
-
-    def docker_argument(self) -> str:
-        argument = f"type=bind,source={self.source},target={self.target}"
-        return f"{argument},readonly" if self.read_only else argument
+def nested_security(seccomp: str | Path) -> list[str]:
+    """The Docker security options that let a container make sandboxes of its own."""
+    return [f"seccomp={seccomp}", "systempaths=unconfined", "apparmor=unconfined"]
 
 
 @contextlib.contextmanager
 def stage(
     config: RuntimeConfig,
-    published_port: str,
     *,
-    seccomp: str | Path,
+    published: list[str],
+    security: list[str],
     service_socket: str | None = None,
-    bind_mounts: Sequence[DockerBindMount] = (),
-    env_vars: Mapping[str, str],
     archive: bool = False,
 ) -> Generator[Path]:
     """The files that launch ``config``'s project; ``archive`` adds it as ``project.tar.gz``."""
     project = cast("ComposeProject", config.compose)
     document = load_compose(project.root / project.file)
     port_service = document.network_owner("main")
-    mounts: list[dict[str, Any]] = [
-        {
-            "type": "bind",
-            "source": str(mount.source),
-            "target": str(mount.target),
-            "read_only": mount.read_only,
-        }
-        for mount in bind_mounts
-    ]
+    mounts: list[dict[str, Any]] = []
     external: dict[str, dict[str, Any]] = {}
     for index, volume in enumerate(config.volumes or ()):
         source = f"hud-volume-{index}"
@@ -327,16 +291,11 @@ def stage(
             }
             for target in ("/var/run/docker.sock", "/media/hud/docker.sock")
         )
-    main: dict[str, Any] = {
-        "security_opt": [
-            f"seccomp={seccomp}",
-            "systempaths=unconfined",
-            "apparmor=unconfined",
-        ],
-        "volumes": mounts,
-    }
-    if env_vars:
-        main["environment"] = dict(env_vars)
+    main: dict[str, Any] = {"volumes": mounts}
+    if security:
+        main["security_opt"] = security
+    if config.env:
+        main["environment"] = {name: value.replace("$", "$$") for name, value in config.env.items()}
     if (resources := config.resources) is not None:
         if resources.cpu is not None:
             main["cpus"] = resources.cpu
@@ -357,7 +316,7 @@ def stage(
             encoding="utf-8",
         )
         (root / "ports.yaml").write_text(
-            f'services:\n  {port_service}:\n    ports: !override ["{published_port}"]\n',
+            f"services:\n  {port_service}:\n    ports: !override {json.dumps(published)}\n",
             encoding="utf-8",
         )
         if archive:

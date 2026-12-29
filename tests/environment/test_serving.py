@@ -10,11 +10,11 @@ import pytest
 from hud import Environment, HudTask
 from hud.environment.client import connect
 from hud.runtimes import LocalRuntime
-from hud.types import Runtime
 from hud.utils.process import inherit_environment
 from tests.conftest import write_files
 from tests.environment.conftest import wire
 from tests.fixtures.environments import published_shell
+from tests.serving import at
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -140,7 +140,7 @@ async def test_hud_serve_keeps_saved_keys_out_of_the_agents_shell(
         env=inherit_environment({"NO_COLOR": "1"}),
     )
     try:
-        runtime = Runtime(f"tcp://127.0.0.1:{await announced_port(process)}")
+        runtime = at(f"tcp://127.0.0.1:{await announced_port(process)}")
         async with (
             connect(runtime, "run") as client,
             client.setup("idle", {}) as setup,

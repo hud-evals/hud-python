@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
-import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
@@ -14,18 +13,18 @@ from pydantic import ValidationError
 from hud import Agent, HudTask, Taskset, rollout
 from hud.environment import load_environment
 from hud.runtimes import DockerRuntime, LocalRuntime, ModalRuntime, Shared, SubprocessRuntime
-from hud.runtimes.modal import ModalEndpoint
 from hud.types import RuntimeConfig
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.envs import source
-from tests.runtimes.conftest import SESSION, SESSIONS, gone, host_on_runtime
+from tests.runtimes.conftest import SESSION, SESSIONS, Recorded, gone, host_on_runtime
+from tests.serving import serving
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from hud import Run
-    from hud.types import Provider, Runtime
+    from hud.types import Provider
     from tests.fixtures.services import FakeServices
 
 CONTAINER = pytest.param("DockerRuntime", marks=[pytest.mark.e2e, pytest.mark.docker])
@@ -78,17 +77,17 @@ async def placed(
             local = LocalRuntime(lambda _name: load_environment(path), ready_timeout=startup)
             yield row, Shared(local, width=2), nothing_left
         case "an-address":
-            async with SubprocessRuntime(path)(row.env, None) as served:
+            async with serving(load_environment(path)) as served:
 
                 async def still_serving() -> bool:
-                    return serves(served.url)
+                    return serves(served.name)
 
-                yield row.at(served.url), None, still_serving
+                yield row.at(served.name), None, still_serving
         case "hud":
             services: FakeServices = request.getfixturevalue("services")
             request.getfixturevalue("hud_env").set(HUD_API_KEY="k")
-            async with SubprocessRuntime(path)(row.env, None) as served:
-                host_on_runtime(services, served.url)
+            async with serving(load_environment(path)) as served:
+                host_on_runtime(services, served.name)
 
                 async def released() -> bool:
                     created = len(services.requests("runtime", "POST", SESSIONS))
@@ -97,46 +96,36 @@ async def placed(
 
                 yield row.at("hud"), None, released
         case "DockerRuntime":
-            label = uuid.uuid4().hex
             image = request.getfixturevalue("fixture_image")(row.env)
             limits = RuntimeConfig.model_validate({"limits": {"startup_timeout_s": startup}})
-            docker = DockerRuntime(
-                image, run_args=["--label", f"hud-test={label}"], runtime_config=limits
-            )
+            containers = Recorded(DockerRuntime(image, runtime_config=limits))
 
             async def removed() -> bool:
                 process = await asyncio.create_subprocess_exec(
-                    *("docker", "ps", "--all", "--quiet", "--filter", f"label=hud-test={label}"),
-                    stdout=asyncio.subprocess.PIPE,
+                    *("docker", "ps", "--all", "--quiet"), stdout=asyncio.subprocess.PIPE
                 )
                 listed, _ = await process.communicate()
-                return process.returncode == 0 and not listed
+                return process.returncode == 0 and not {*listed.decode().split()} & {
+                    *containers.ids
+                }
 
-            yield row, docker, removed
+            yield row, containers, removed
         case "ModalRuntime":
             import modal
 
             request.getfixturevalue("modal_account")
             image = request.getfixturevalue("modal_image")(row.env)
             limits = RuntimeConfig.model_validate({"limits": {"startup_timeout_s": startup}})
-            inner = ModalRuntime(image=image, workdir="/hud", runtime_config=limits)
-            sandboxes = []
-
-            @asynccontextmanager
-            async def recorded(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
-                async with inner(name, config) as placed_runtime:
-                    assert isinstance(placed_runtime, ModalEndpoint)
-                    sandboxes.append(placed_runtime.sandbox.object_id)
-                    yield placed_runtime
+            sandboxes = Recorded(ModalRuntime(image=image, workdir="/hud", runtime_config=limits))
 
             async def terminated() -> bool:
-                for instance in sandboxes:
+                for instance in sandboxes.ids:
                     sandbox = modal.Sandbox.from_id(instance)
                     if await sandbox.poll.aio() is None:
                         return False
                 return True
 
-            yield row, recorded, terminated
+            yield row, sandboxes, terminated
 
 
 LARGE = "x" * (4 * 1024 * 1024)

@@ -1,16 +1,12 @@
-from .compose import DockerBindMount
-from .docker import DockerEndpoint, DockerRuntime
+from .docker import DockerRuntime
 from .local import LocalRuntime, SubprocessRuntime
-from .modal import ModalEndpoint, ModalRuntime
+from .modal import ModalRuntime
 from .serve import Servable
 from .shared import Shared
 
 __all__ = [
-    "DockerBindMount",
-    "DockerEndpoint",
     "DockerRuntime",
     "LocalRuntime",
-    "ModalEndpoint",
     "ModalRuntime",
     "Servable",
     "Shared",

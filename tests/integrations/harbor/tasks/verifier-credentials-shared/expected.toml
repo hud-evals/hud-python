@@ -6,4 +6,4 @@ error = "HARBOR_VERIFIER_KEY"
 
 [[case]]
 name = "provided"
-runtime.env_vars = { HARBOR_VERIFIER_KEY = "judge-value" }
+runtime.env = { HARBOR_VERIFIER_KEY = "judge-value" }

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from weakref import WeakValueDictionary
 
-from hud.types.runtime import Runtime
+from hud.types.runtime import Runtime, RuntimeConfig
 from hud.utils.process import (
     OUTPUT_DRAIN_TIMEOUT,
     create_process_group_exec,
@@ -18,13 +18,14 @@ from hud.utils.process import (
     stream_output,
 )
 
-from .serve import PORT_ANNOUNCEMENT
+from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable
+    from collections.abc import AsyncGenerator, Callable, Sequence
     from contextlib import AbstractAsyncContextManager
 
-    from hud.types.runtime import RuntimeConfig
+    from hud.types.runtime import Streams
+    from hud.utils.process import ProcessGroup
 
     from .serve import Servable
 
@@ -32,6 +33,22 @@ if TYPE_CHECKING:
 _TURNS: WeakValueDictionary[tuple[Servable, asyncio.AbstractEventLoop], asyncio.Lock] = (
     WeakValueDictionary()
 )
+
+
+class _ThisMachine(Runtime):
+    name = "this machine"
+    config = RuntimeConfig()
+
+    def __init__(self, port: int, *, process: ProcessGroup | None = None) -> None:
+        self._port = port
+        self._process = process
+
+    async def connect(self, port: int, /) -> Streams:
+        if port != CONTROL_PORT:
+            raise ValueError(f"{self.name} serves an environment on {CONTROL_PORT}, not {port}")
+        if self._process is not None and self._process.returncode is not None:
+            raise RuntimeError(f"the environment exited with code {self._process.returncode}")
+        return await asyncio.open_connection("127.0.0.1", self._port)
 
 
 class LocalRuntime:
@@ -50,7 +67,13 @@ class LocalRuntime:
         )
 
     def __call__(
-        self, name: str, config: RuntimeConfig | None, /
+        self,
+        name: str,
+        config: RuntimeConfig | None,
+        /,
+        *,
+        ports: Sequence[int] = (),
+        nested: bool = False,
     ) -> AbstractAsyncContextManager[Runtime]:
         if config is not None:
             raise ValueError(f"LocalRuntime does not support the runtime_config of {name!r}")
@@ -63,7 +86,7 @@ class LocalRuntime:
         async with turn, contextlib.AsyncExitStack() as stack:
             async with asyncio.timeout(self.ready_timeout):
                 port = await stack.enter_async_context(servable.serve(host="127.0.0.1", port=0))
-            yield Runtime(f"tcp://127.0.0.1:{port}")
+            yield _ThisMachine(port)
 
 
 class SubprocessRuntime:
@@ -79,7 +102,13 @@ class SubprocessRuntime:
         self.ready_timeout = ready_timeout
 
     def __call__(
-        self, name: str, config: RuntimeConfig | None, /
+        self,
+        name: str,
+        config: RuntimeConfig | None,
+        /,
+        *,
+        ports: Sequence[int] = (),
+        nested: bool = False,
     ) -> AbstractAsyncContextManager[Runtime]:
         if config is not None:
             raise ValueError(f"SubprocessRuntime does not support the runtime_config of {name!r}")
@@ -168,7 +197,7 @@ class SubprocessRuntime:
                 )
 
             stdout_drain = asyncio.create_task(stream_output(output, sys.stdout))
-            yield Runtime(f"tcp://127.0.0.1:{port}")
+            yield _ThisMachine(port, process=proc)
         finally:
             await proc.terminate()
             await finish_output(
