@@ -30,7 +30,7 @@ task_app = CLI(
 
 _SERVE_AND_EVAL = (
     "serve the environment with `hud serve` and run "
-    "`python -m hud.eval <source> <agent> --runtime tcp://host:port` there"
+    "`python -m hud.run <source> <agent> --runtime tcp://host:port` there"
 )
 
 

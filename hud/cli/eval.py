@@ -385,7 +385,7 @@ def eval_command(
     if cfg.runtime is not Placement.HOSTED:
         warn_deprecated(
             "Running `hud eval` on this machine",
-            "use `python -m hud.eval <source> <agent>` there, or `hud eval --runtime hosted` "
+            "use `python -m hud.run <source> <agent>` there, or `hud eval --runtime hosted` "
             "to run on the HUD platform",
         )
 
