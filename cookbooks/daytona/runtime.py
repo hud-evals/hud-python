@@ -72,7 +72,7 @@ class DaytonaRuntime:
         self.snapshot_lock = asyncio.Lock()
 
     @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
+    async def __call__(self, task: Task) -> AsyncGenerator[DaytonaEndpoint]:
         if task.runtime_config:
             raise ValueError(
                 "DaytonaRuntime sizes sandboxes through its snapshot; "

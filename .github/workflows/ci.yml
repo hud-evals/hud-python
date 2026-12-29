@@ -72,6 +72,12 @@ jobs:
           uv run --locked --all-extras
           ty check --error-on-warning
 
+      - name: Check the names the cookbooks and environments use
+        run: >-
+          uv run --locked --all-extras
+          ty check -c 'src.include=["cookbooks","environments"]'
+          --ignore all --error missing-attribute --error unknown-argument --error missing-argument
+
   lint-design:
     runs-on: ubuntu-latest
     steps:
