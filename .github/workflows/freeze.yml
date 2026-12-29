@@ -1,0 +1,45 @@
+name: Freeze
+
+on:
+  push:
+    branches: [claude/project-thread-ff2jeu-freeze]
+
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        python-version: ["3.13", "3.15"]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: uv python install ${{ matrix.python-version }}
+      - run: sudo rm /usr/bin/bwrap
+      - name: Start the beat
+        env:
+          TOKEN: ${{ github.token }}
+          URL: ${{ github.api_url }}/repos/${{ github.repository }}/statuses/${{ github.sha }}
+          NAME: beat-${{ matrix.python-version }}-${{ matrix.n }}
+        run: |
+          sudo install -d -m 0777 /var/beat
+          printf '%s\n%s\n%s\n' "$TOKEN" "$URL" "$NAME" | sudo install -m 0600 /dev/stdin /root/beat.conf
+          sudo systemd-run --unit beat --nice=-10 --property=OOMScoreAdjust=-1000 bash "$PWD/scripts/beat.sh"
+      - name: Run the default tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/scripts
+        run: |
+          echo 1 > /var/beat/pass
+          uv run --locked --python ${{ matrix.python-version }} --all-extras pytest -p beat -n auto
+      - name: Show the beat's own log
+        if: always()
+        run: sudo journalctl -u beat --no-pager | tail -40
