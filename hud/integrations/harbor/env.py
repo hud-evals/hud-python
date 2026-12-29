@@ -815,13 +815,13 @@ def evaluation(execution: ProcessResult, timeout_sec: float) -> Grade:
             info=info,
         )
 
-    score, reward_info, unchosen = reward()
+    score, reward_info, unscored = reward()
     info.update(reward_info)
     if score is None:
         return Grade(
             reward=0.0,
-            is_error=unchosen,
-            content="Harbor verifier did not write a numeric reward",
+            is_error=unscored is not None,
+            content=unscored or "Harbor verifier did not write a numeric reward",
             info=info,
         )
     return Grade(reward=score, info=info)
@@ -831,26 +831,32 @@ def finite_number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def reward() -> tuple[float | None, dict[str, Any], bool]:
-    """The verifier's reward, what was read, and whether it named rewards without choosing one."""
+def reward() -> tuple[float | None, dict[str, Any], str | None]:
+    """The verifier's reward, what was read, and why named rewards don't say which one it is."""
     reward_json = VERIFIER_LOGS / "reward.json"
     if reward_json.is_file():
         try:
-            data = json.loads(reward_json.read_text("utf-8"))
+            data = json.loads(reward_json.read_text("utf-8"), parse_constant=str)
         except ValueError:
-            return None, {"reward_parse_error": "reward.json is not valid JSON"}, False
+            return None, {"reward_parse_error": "reward.json is not valid JSON"}, None
+        info: dict[str, Any] = {}
         candidates = [data]
         if isinstance(data, dict):
-            candidates.extend((data.get("reward"), data.get("score")))
+            info["rewards"] = data
+            candidates = (
+                list(data.values()) if len(data) == 1 else [data.get("reward"), data.get("score")]
+            )
         for value in candidates:
             if finite_number(value):
-                return float(value), {"reward_file": str(reward_json)}, False
-        unchosen = (
+                return float(value), {"reward_file": str(reward_json), **info}, None
+        unscored = None
+        if (
             isinstance(data, dict)
             and data.keys().isdisjoint(("reward", "score"))
             and any(finite_number(value) for value in data.values())
-        )
-        return None, {"reward_parse_error": "reward.json has no numeric reward"}, unchosen
+        ):
+            unscored = f"Harbor verifier wrote no 'reward' among its rewards: {', '.join(data)}"
+        return None, {"reward_parse_error": "reward.json has no numeric reward", **info}, unscored
 
     reward_text = VERIFIER_LOGS / "reward.txt"
     if reward_text.is_file():
@@ -860,6 +866,6 @@ def reward() -> tuple[float | None, dict[str, Any], bool]:
         except ValueError:
             score = math.nan
         if math.isfinite(score):
-            return score, {"reward_file": str(reward_text)}, False
-        return None, {"reward_parse_error": text}, False
-    return None, {}, False
+            return score, {"reward_file": str(reward_text)}, None
+        return None, {"reward_parse_error": text}, None
+    return None, {}, None

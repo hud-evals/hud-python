@@ -10,6 +10,7 @@ at the top level or per ``[[case]]`` (a case adds to the top level):
 - ``reward``: the reward every run must get (default ``1.0``);
 - ``error``: the run ends ungraded, with this text in its error or evaluation;
 - ``report``: text a graded run's evaluation must contain;
+- ``rewards``: the named rewards the evaluation must keep;
 - ``repeat``: run the solution in this many SSH sessions;
 - ``group`` and ``shared_width``: rollouts per task, sharing placements;
 - ``capability_probe``: ``{name, tools}`` an MCP capability opened host-side lists;
@@ -55,6 +56,7 @@ class Case:
     reward: float
     error: str | None
     report: str | None
+    rewards: dict[str, Any] | None
     repeat: int
     group: int | None
     shared_width: int | None
@@ -84,6 +86,7 @@ def load_cases() -> list[Case]:
                     reward=merged.get("reward", 1.0),
                     error=merged.get("error"),
                     report=merged.get("report"),
+                    rewards=merged.get("rewards"),
                     repeat=merged.get("repeat", 1),
                     group=merged.get("group"),
                     shared_width=merged.get("shared_width"),
@@ -179,6 +182,8 @@ async def test_a_harbor_task_grades_as_its_fixture_expects(
         assert trace.reward == case.reward, detail
         assert trace.grade.is_error == (case.error is not None), detail
         assert (case.error or case.report or "") in detail
+        if case.rewards is not None:
+            assert trace.grade.info["rewards"] == case.rewards
     if case.probe is not None:
         assert oracle.probed == [sorted(case.probe["tools"])] * len(job.traces)
 

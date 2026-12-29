@@ -28,9 +28,22 @@ report = "Harbor verifier did not write a numeric reward"
 runtime.env_vars = { REWARD_SHAPE = "json-broken" }
 
 [[case]]
+name = "a reward among named rewards"
+reward = 0.75
+rewards = { reward = 0.75, style = 1.0, loss = "NaN" }
+runtime.env_vars = { REWARD_SHAPE = "json-among" }
+
+[[case]]
+name = "one named reward"
+reward = 0.5
+rewards = { correctness = 0.5 }
+runtime.env_vars = { REWARD_SHAPE = "json-one" }
+
+[[case]]
 name = "named rewards without a reward"
 reward = 0.0
-error = "Harbor verifier did not write a numeric reward"
+error = "style, correctness"
+rewards = { style = 1.0, correctness = 0.5 }
 runtime.env_vars = { REWARD_SHAPE = "json-named" }
 
 [[case]]
