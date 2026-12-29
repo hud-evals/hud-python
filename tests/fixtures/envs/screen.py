@@ -6,7 +6,10 @@ its coordinates still lands.
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 from contextlib import AsyncExitStack
+from pathlib import Path
 
 from hud import Environment
 from hud.capabilities import Capability
@@ -15,8 +18,10 @@ from tests.fixtures.screen import fake_screen
 WIDTH, HEIGHT = 200, 100
 TARGET = (100, 50)
 SLACK = 2
+ROOT = Path(tempfile.mkdtemp(prefix="hud-fixture-screen-"))
 
 env = Environment("screen")
+env.workspace(ROOT, guest_path=str(ROOT))
 stack = AsyncExitStack()
 screens = []
 
@@ -32,6 +37,7 @@ async def show_screen() -> None:
 async def hide_screen() -> None:
     await stack.aclose()
     screens.clear()
+    shutil.rmtree(ROOT, ignore_errors=True)
 
 
 @env.template()

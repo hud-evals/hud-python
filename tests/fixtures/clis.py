@@ -103,12 +103,16 @@ def drive_computer(server, actions):
 
 
 
-# The entry for MCP server ``name`` in this CLI's config file, if it has one: pi reads
-# mcp.json from its agent directory, Claude Code its --mcp-config file.
-def configured_server(name):
+NAME_CLAUDE_CODE_RESERVES = "computer-use"
+
+
+def configured_servers():
     home = os.environ.get("PI_CODING_AGENT_DIR")
     path = os.path.join(home, "mcp.json") if home else ".hud_mcp_config.json"
-    return json.load(open(path))["mcpServers"][name] if os.path.exists(path) else None
+    servers = json.load(open(path))["mcpServers"] if os.path.exists(path) else {{}}
+    if not home:
+        servers.pop(NAME_CLAUDE_CODE_RESERVES, None)
+    return servers
 
 
 # The url and headers this CLI was configured with for MCP server ``name``; codex takes
@@ -116,7 +120,7 @@ def configured_server(name):
 def mcp_server(name):
     import re
 
-    server = configured_server(name)
+    server = configured_servers().get(name)
     if server is not None:
         return server["url"], {{
             key: re.sub(r"\\$\\{{(\\w+)\\}}", lambda m: os.environ[m.group(1)], value)
@@ -176,7 +180,8 @@ def call_mcp_tool(name, tool, arguments):
 
 
 if behavior.get("computer"):
-    record["computer"] = drive_computer(configured_server("computer-use"), behavior["computer"])
+    (screen,) = [server for server in configured_servers().values() if "command" in server]
+    record["computer"] = drive_computer(screen, behavior["computer"])
 
 if behavior.get("mcp"):
     record["mcp"] = [call_mcp_tool(**call) for call in behavior["mcp"]]
