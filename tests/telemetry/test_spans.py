@@ -160,17 +160,17 @@ async def test_flush_returns_false_at_its_deadline_while_an_upload_hangs(
     assert reporting.requests("telemetry", "POST", UPLOAD) != []
 
 
+@pytest.mark.parametrize("runs", [1, 60])
 def test_spans_still_queued_at_interpreter_exit_are_uploaded(
-    reporting: FakeServices, tmp_path: Path
+    runs: int, reporting: FakeServices, hud_env: HudEnv, tmp_path: Path
 ) -> None:
+    hud_env.set(HUD_TELEMETRY_URL=reporting.url("telemetry").replace("127.0.0.1", "localhost"))
     script = tmp_path / "rollout_then_exit.py"
     script.write_text(
         textwrap.dedent(
-            """
+            f"""
             import asyncio
-            from hud import Environment
-            from hud import HudTask
-            from hud.eval.run import rollout
+            from hud import Environment, HudTask, rollout
             from hud.runtimes import LocalRuntime
             from tests.fixtures.agents import ScriptedAgent
 
@@ -182,8 +182,14 @@ def test_spans_still_queued_at_interpreter_exit_are_uploaded(
                 yield 1.0 if reply == "ok" else 0.0
 
             task = HudTask(env="upload", id="answer")
-            run = asyncio.run(rollout(task, ScriptedAgent("ok"), runtime=LocalRuntime(env)))
-            print(run.trace_id)
+
+            async def main():
+                agent, runtime = ScriptedAgent("ok"), LocalRuntime(env)
+                return await asyncio.gather(
+                    *(rollout(task, agent, runtime=runtime) for _ in range({runs}))
+                )
+
+            print(*(trace.trace_id for trace in asyncio.run(main())))
             """
         )
     )
@@ -197,6 +203,11 @@ def test_spans_still_queued_at_interpreter_exit_are_uploaded(
         cwd=ROOT,
     )
 
-    trace_id = completed.stdout.strip().replace("-", "")
-    uploaded = {r.path.split("/")[2].replace("-", "") for r in reporting.requests("telemetry")}
-    assert uploaded == {trace_id}
+    ended = {
+        span["attributes"]["hud.task_run_id"]
+        for body in reporting.bodies("telemetry", "POST", UPLOAD)
+        for span in body["telemetry"]
+        if span["name"] == "trace"
+    }
+    assert ended == set(completed.stdout.split())
+    assert len(ended) == runs

@@ -13,7 +13,6 @@ from hud.cli.project import PROJECT_OPTION_HELP, Placement, Project
 from hud.cli.tasksets import TasksetRecord, find_taskset, get_taskset
 from hud.utils.exceptions import HudNetworkError, HudRequestError, HudTimeoutError
 from hud.utils.platform import Page, PlatformClient
-from hud.utils.requests import make_request_sync
 
 _PAGE_LIMIT = 1000
 _COPY_BATCH = 500
@@ -79,7 +78,7 @@ task_app = CLI(
         hud task copy tb2 tb2-hard -r all --comments      # all rollouts, comments
         hud task copy tb2 tb2-hard --dry-run              # show the plan only[/not dim]""",
 )
-def copy_command(
+async def copy_command(
     source: str = typer.Argument(help="Taskset name or ID to copy from"),
     target: str = typer.Argument(
         help="Taskset name or ID to copy into; a name no taskset has creates one"
@@ -139,137 +138,136 @@ def copy_command(
             input={"rollout": rollout_ids, "job": jobs},
         )
 
-    platform = PlatformClient.from_settings()
-    origin = get_taskset(platform, source)
-    tasks = platform.get_all(f"/tasksets/{origin.id}/tasks", Page[_TaskRow], limit=_PAGE_LIMIT)
-    if task_refs:
-        by_ref = {ref: task for task in tasks for ref in (task["id"], task["external_id"]) if ref}
-        chosen = {ref: by_ref.get(ref) or by_ref.get(_canonical(ref)) for ref in task_refs}
-        if missing := sorted(ref for ref, task in chosen.items() if task is None):
-            raise CliError(
-                "not_found",
-                f"Taskset {origin.name} has no task {', '.join(missing)}.",
-                input={"task": missing},
-            )
-        picked = {task["id"] for task in chosen.values() if task}
-        tasks = [task for task in tasks if task["id"] in picked]
-    if not tasks:
-        raise CliError(
-            "not_found", f"Taskset {origin.name} has no tasks.", input={"source": source}
+    async with PlatformClient() as platform:
+        origin = await get_taskset(platform, source)
+        tasks = await platform.get_all(
+            f"/tasksets/{origin.id}/tasks", Page[_TaskRow], limit=_PAGE_LIMIT
         )
-    rollouts = _chosen_rollouts(platform, tasks, trace_ids, job_ids)
-
-    existing = find_taskset(platform, target)
-    placement: Placement | None = None
-    if existing is None:
-        link = DirectoryState(AuthScope.resolve(platform)).load()
-        placement = Placement.resolve(platform, link, flag=project)
-        placement.require_writable()
-        into = f"{target} (new, in {placement.label})"
-    else:
-        _require_target(platform, existing, origin=origin, target=target, project=project)
-        into = f"{existing.name} ({existing.id})"
-
-    console.stderr.print(
-        console.key_value_table(
-            {
-                "From": origin.name,
-                "Into": into,
-                "Tasks": str(len(tasks)),
-                "Rollouts": _ALL if all_rollouts else str(len(rollouts)),
-                "Comments": "yes" if comments else "no",
-                "Review state": "yes" if review_state else "no",
+        if task_refs:
+            by_ref = {
+                ref: task for task in tasks for ref in (task["id"], task["external_id"]) if ref
             }
+            chosen = {ref: by_ref.get(ref) or by_ref.get(_canonical(ref)) for ref in task_refs}
+            if missing := sorted(ref for ref, task in chosen.items() if task is None):
+                raise CliError(
+                    "not_found",
+                    f"Taskset {origin.name} has no task {', '.join(missing)}.",
+                    input={"task": missing},
+                )
+            picked = {task["id"] for task in chosen.values() if task}
+            tasks = [task for task in tasks if task["id"] in picked]
+        if not tasks:
+            raise CliError(
+                "not_found", f"Taskset {origin.name} has no tasks.", input={"source": source}
+            )
+        rollouts = await _chosen_rollouts(platform, tasks, trace_ids, job_ids)
+
+        existing = await find_taskset(platform, target)
+        placement: Placement | None = None
+        if existing is None:
+            link = DirectoryState(await AuthScope.resolve(platform)).load()
+            placement = await Placement.resolve(platform, link, flag=project)
+            placement.require_writable()
+            into = f"{target} (new, in {placement.label})"
+        else:
+            await _require_target(platform, existing, origin=origin, target=target, project=project)
+            into = f"{existing.name} ({existing.id})"
+
+        console.stderr.print(
+            console.key_value_table(
+                {
+                    "From": origin.name,
+                    "Into": into,
+                    "Tasks": str(len(tasks)),
+                    "Rollouts": _ALL if all_rollouts else str(len(rollouts)),
+                    "Comments": "yes" if comments else "no",
+                    "Review state": "yes" if review_state else "no",
+                }
+            )
         )
-    )
-    plan = {
-        "source": origin.name,
-        "source_id": str(origin.id),
-        "target": existing.name if existing else target,
-        "target_id": str(existing.id) if existing else None,
-        "create_target": existing is None,
-        "task_count": len(tasks),
-        "rollouts": _ALL if all_rollouts else list(rollouts),
-    }
-    if dry_run:
-        console.info("\n  --dry-run: no changes made")
-        return {**plan, "dry_run": True}
-    console.confirm_or_abort("Copy as planned?", yes=yes, default=False)
-
-    destination = existing or platform.post(
-        "/tasksets",
-        TasksetRecord,
-        json={"name": target, "project_id": cast("Placement", placement).project_id},
-    )
-    link = f"{platform.web_url}/tasksets/{destination.id}"
-
-    copied: list[dict[str, Any]] = []
-    failures: list[_Failure] = []
-    environments: list[dict[str, Any]] = []
-    rollouts_copied = comments_copied = 0
-    for start in range(0, len(tasks), _COPY_BATCH):
-        batch = [task["id"] for task in tasks[start : start + _COPY_BATCH]]
-        payload: dict[str, Any] = {
-            "task_ids": batch,
-            "target_taskset_id": str(destination.id),
-            "include_traces": all_rollouts,
-            "include_comments": comments,
-            "include_review_state": review_state,
-            "on_slug_conflict": "suffix" if number_duplicates else "fail",
+        plan = {
+            "source": origin.name,
+            "source_id": str(origin.id),
+            "target": existing.name if existing else target,
+            "target_id": str(existing.id) if existing else None,
+            "create_target": existing is None,
+            "task_count": len(tasks),
+            "rollouts": _ALL if all_rollouts else list(rollouts),
         }
-        if picked := [trace for trace, task in rollouts.items() if task in batch]:
-            payload["trace_ids"] = picked
-        try:
-            reply = make_request_sync(
-                "POST",
-                platform.url("/tasks/copy"),
-                json=payload,
-                api_key=platform.require_key(),
-                max_retries=0,
-                reply=_CopyReply,
-            )
-        except (HudRequestError, HudNetworkError, HudTimeoutError) as exc:
-            error = map_exception(exc, input={"target": str(destination.id)})
-            error.suggestion = (
-                f"{len(copied)} of {len(tasks)} tasks were copied before this request failed. "
-                f"Open {link} to see what landed before copying the rest."
-            )
-            raise error from exc
-        copied += reply["copied"]
-        failures += reply["failures"]
-        environments += reply["environments"]
-        rollouts_copied += reply["traces_copied"]
-        comments_copied += reply["comments_copied"]
+        if dry_run:
+            console.info("\n  --dry-run: no changes made")
+            return {**plan, "dry_run": True}
+        console.confirm_or_abort("Copy as planned?", yes=yes, default=False)
 
-    if failures:
-        slugs = {task["id"]: task["external_id"] or task["name"] for task in tasks}
-        table = Table(title="Not copied", title_justify="left")
-        table.add_column("Task", style="cyan")
-        table.add_column("ID", style="blue", no_wrap=True)
-        table.add_column("Reason")
-        for failure in failures:
-            table.add_row(slugs.get(failure["task_id"], ""), failure["task_id"], failure["reason"])
-        console.stdout.print(table)
-    (console.success if copied else console.error)(
-        f"Copied into {destination.name}: tasks {len(copied)}/{len(tasks)}, "
-        f"rollouts {rollouts_copied}, comments {comments_copied}, "
-        f"environment copies {len(environments)}"
-    )
-    console.info(f"  {link}")
-    result = {
-        **plan,
-        "target": destination.name,
-        "target_id": str(destination.id),
-        "copied": copied,
-        "failures": failures,
-        "environments": environments,
-        "rollouts_copied": rollouts_copied,
-        "comments_copied": comments_copied,
-    }
-    return Result(result) if failures else result
+        destination = existing or await platform.post(
+            "/tasksets",
+            TasksetRecord,
+            json={"name": target, "project_id": cast("Placement", placement).project_id},
+        )
+        link = f"{platform.settings.web_url}/tasksets/{destination.id}"
+
+        copied: list[dict[str, Any]] = []
+        failures: list[_Failure] = []
+        environments: list[dict[str, Any]] = []
+        rollouts_copied = comments_copied = 0
+        for start in range(0, len(tasks), _COPY_BATCH):
+            batch = [task["id"] for task in tasks[start : start + _COPY_BATCH]]
+            payload: dict[str, Any] = {
+                "task_ids": batch,
+                "target_taskset_id": str(destination.id),
+                "include_traces": all_rollouts,
+                "include_comments": comments,
+                "include_review_state": review_state,
+                "on_slug_conflict": "suffix" if number_duplicates else "fail",
+            }
+            if picked := [trace for trace, task in rollouts.items() if task in batch]:
+                payload["trace_ids"] = picked
+            try:
+                reply = await platform.post("/tasks/copy", _CopyReply, json=payload, retry=False)
+            except (HudRequestError, HudNetworkError, HudTimeoutError) as exc:
+                error = map_exception(exc, input={"target": str(destination.id)})
+                error.suggestion = (
+                    f"{len(copied)} of {len(tasks)} tasks were copied before this request failed. "
+                    f"Open {link} to see what landed before copying the rest."
+                )
+                raise error from exc
+            copied += reply["copied"]
+            failures += reply["failures"]
+            environments += reply["environments"]
+            rollouts_copied += reply["traces_copied"]
+            comments_copied += reply["comments_copied"]
+
+        if failures:
+            slugs = {task["id"]: task["external_id"] or task["name"] for task in tasks}
+            table = Table(title="Not copied", title_justify="left")
+            table.add_column("Task", style="cyan")
+            table.add_column("ID", style="blue", no_wrap=True)
+            table.add_column("Reason")
+            for failure in failures:
+                table.add_row(
+                    slugs.get(failure["task_id"], ""), failure["task_id"], failure["reason"]
+                )
+            console.stdout.print(table)
+        (console.success if copied else console.error)(
+            f"Copied into {destination.name}: tasks {len(copied)}/{len(tasks)}, "
+            f"rollouts {rollouts_copied}, comments {comments_copied}, "
+            f"environment copies {len(environments)}"
+        )
+        console.info(f"  {link}")
+        result = {
+            **plan,
+            "target": destination.name,
+            "target_id": str(destination.id),
+            "copied": copied,
+            "failures": failures,
+            "environments": environments,
+            "rollouts_copied": rollouts_copied,
+            "comments_copied": comments_copied,
+        }
+        return Result(result) if failures else result
 
 
-def _require_target(
+async def _require_target(
     platform: PlatformClient,
     record: TasksetRecord,
     *,
@@ -287,7 +285,9 @@ def _require_target(
             f"You cannot edit taskset {record.name!r}, so nothing can be copied into it.",
             input={"target": target},
         )
-    if project is not None and Project.resolve(platform, project).id != str(record.project_id):
+    if project is not None and (await Project.resolve(platform, project)).id != str(
+        record.project_id
+    ):
         raise CliError(
             "usage",
             f"Taskset {record.name!r} is in another Project; --project only places a "
@@ -296,7 +296,7 @@ def _require_target(
         )
 
 
-def _chosen_rollouts(
+async def _chosen_rollouts(
     platform: PlatformClient, tasks: list[_TaskRow], trace_ids: list[str], job_ids: list[str]
 ) -> dict[str, str]:
     task_of_version: dict[str | None, str] = {
@@ -305,7 +305,9 @@ def _chosen_rollouts(
     chosen: dict[str, str] = {}
     for job_id in dict.fromkeys(job_ids):
         try:
-            traces = platform.get_all(f"/jobs/{job_id}/traces", Page[_TraceRow], limit=_PAGE_LIMIT)
+            traces = await platform.get_all(
+                f"/jobs/{job_id}/traces", Page[_TraceRow], limit=_PAGE_LIMIT
+            )
         except HudRequestError as exc:
             raise CliError.from_http(exc, resource="Job", input={"job": job_id}) from exc
         found = {
@@ -322,7 +324,7 @@ def _chosen_rollouts(
         chosen.update(found)
     for trace_id in dict.fromkeys(trace_ids):
         try:
-            trace = platform.get(f"/trace/{trace_id}/info", _TraceRow)
+            trace = await platform.get(f"/trace/{trace_id}/info", _TraceRow)
         except HudRequestError as exc:
             raise CliError.from_http(exc, resource="Rollout", input={"rollout": trace_id}) from exc
         version = trace["task_version_id"]

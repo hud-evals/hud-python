@@ -1,20 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import tarfile
-import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlencode
 from uuid import UUID
 
-import httpx2
 from pydantic import BaseModel
+from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
-from websockets.sync.client import connect
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import AsyncIterator
     from pathlib import Path
 
     from hud.utils.platform import PlatformClient
@@ -135,26 +135,30 @@ def pack(directory: Path, context: Path) -> None:
             archive.add(child, arcname=child.name, filter=keep)
 
 
-def start_build(platform: PlatformClient, context: Path, request: BuildRequest) -> Build:
+async def start_build(platform: PlatformClient, context: Path, request: BuildRequest) -> Build:
     """Upload ``context`` and start building it."""
-    upload = platform.post("/builds/upload-url", _Upload)
-    httpx2.put(
+    upload = await platform.post("/builds/upload-url", _Upload)
+    stored = await platform.http.put(
         upload.upload_url,
         content=context.read_bytes(),
         headers={"Content-Type": "application/gzip"},
         timeout=300.0,
-    ).raise_for_status()
+    )
+    stored.raise_for_status()
     asked = request.model_dump(mode="json", exclude_none=True)
     body = {"source": "direct", "build_id": upload.build_id, **asked}
-    return platform.post("/builds/trigger", Build, json=body)
+    return await platform.post("/builds/trigger", Build, json=body)
 
 
-def log_lines(platform: PlatformClient, build: Build) -> Iterator[str]:
+async def log_lines(platform: PlatformClient, build: Build) -> AsyncIterator[str]:
     """The build's log, line by line."""
-    url = platform.url(f"/builds/{build.id}/logs", params={"api_key": platform.api_key})
+    query = urlencode({"api_key": platform.settings.require_key()})
+    url = platform.url(f"/builds/{build.id}/logs?{query}")
     try:
-        with connect(url.replace("http", "ws", 1), ping_interval=30, ping_timeout=10) as stream:
-            for message in stream:
+        async with connect(
+            url.replace("http", "ws", 1), ping_interval=30, ping_timeout=10
+        ) as stream:
+            async for message in stream:
                 match json.loads(message):
                     case {"type": "log", "message": str(text), "timestamp": int() | float() as at}:
                         yield f"[{datetime.fromtimestamp(at / 1000):%H:%M:%S}] {text.rstrip()}"
@@ -170,10 +174,10 @@ def log_lines(platform: PlatformClient, build: Build) -> Iterator[str]:
         yield f"Build log unavailable: {exc}"
 
 
-def wait_for_build(platform: PlatformClient, build: Build) -> BuildStatus:
+async def wait_for_build(platform: PlatformClient, build: Build) -> BuildStatus:
     """Wait for ``build`` to end."""
     while True:
-        status = platform.get(f"/builds/{build.id}/status", BuildStatus)
+        status = await platform.get(f"/builds/{build.id}/status", BuildStatus)
         if status.status not in {"IN_PROGRESS", "MIGRATING", "CANCELLING"}:
             return status
-        time.sleep(5)
+        await asyncio.sleep(5)

@@ -105,27 +105,53 @@ def sync_tasks_command(
 ) -> Any:
     console.header("Sync Tasks", icon="")
 
-    platform = PlatformClient.from_settings()
-    state = DirectoryState(AuthScope.resolve(platform))
-    link = state.load()
+    if export:
+        if link_target:
+            raise ValueError("--link cannot be combined with --export")
+        return _export(taskset, Path(export))
 
-    target_ref = taskset or (str(link.taskset_id) if link.taskset_id else None)
-    if not target_ref:
+    console.progress_message(f"Collecting tasks from {source}...")
+    local_taskset = Taskset.from_file(source, HudTask)
+    if not local_taskset:
+        raise ValueError(f"No Task objects found in: {source}")
+    console.success(f"Found {len(local_taskset)} task(s)")
+    if task_filter:
+        local_taskset = local_taskset.filter([task_filter])
+        if not local_taskset:
+            raise ValueError(f"No task found with slug '{task_filter}'")
+
+    return _sync(
+        local_taskset,
+        taskset,
+        project=project,
+        link_target=link_target,
+        yes=yes,
+        dry_run=dry_run,
+        force=force,
+    )
+
+
+def _target_ref(taskset: str | None, link: DirectoryLink) -> str:
+    if taskset:
+        return taskset
+    if link.taskset_id is None:
         raise ValueError(
             "No taskset specified. Pass a taskset name/ID or run "
             "'hud sync tasks <name>' first to store it."
         )
-    if taskset is None:
-        console.info(f"Using taskset ID from {CONFIG_PATH}")
+    console.info(f"Using taskset ID from {CONFIG_PATH}")
+    return str(link.taskset_id)
 
-    if export:
-        if link_target:
-            raise ValueError("--link cannot be combined with --export")
+
+async def _export(taskset: str | None, out: Path) -> dict[str, Any]:
+    async with PlatformClient() as platform:
+        state = DirectoryState(await AuthScope.resolve(platform))
+        link = state.load()
+        target_ref = _target_ref(taskset, link)
         console.progress_message("Fetching remote taskset...")
-        remote = download_taskset(platform, target_ref)
+        remote = await download_taskset(platform, target_ref)
         if not remote:
             console.warning("No tasks found in taskset")
-        out = Path(export)
         if out.suffix.lower() == ".csv":
             _write_csv(remote, out)
         else:
@@ -138,105 +164,114 @@ def sync_tasks_command(
             "task_count": len(remote),
         }
 
-    console.progress_message(f"Collecting tasks from {source}...")
-    local_taskset = Taskset.from_file(source, HudTask)
-    if not local_taskset:
-        raise ValueError(f"No Task objects found in: {source}")
-    console.success(f"Found {len(local_taskset)} task(s)")
-    if task_filter:
-        local_taskset = local_taskset.filter([task_filter])
-        if not local_taskset:
-            raise ValueError(f"No task found with slug '{task_filter}'")
 
-    if link.registry_id is not None:
+async def _sync(
+    local_taskset: Taskset[HudTask],
+    taskset: str | None,
+    *,
+    project: str | None,
+    link_target: bool,
+    yes: bool,
+    dry_run: bool,
+    force: bool,
+) -> dict[str, Any]:
+    async with PlatformClient() as platform:
+        state = DirectoryState(await AuthScope.resolve(platform))
+        link = state.load()
+        target_ref = _target_ref(taskset, link)
+
+        if link.registry_id is not None:
+            try:
+                linked = await platform.get(f"/registry/{link.registry_id}", RegistryEnvironment)
+            except HudRequestError as exc:
+                if exc.status_code != 404:
+                    raise
+                raise CliError(
+                    "not_found",
+                    f"Environment {link.registry_id} is inaccessible or deleted.",
+                    suggestion="Run 'hud deploy' to link this directory to the environment it "
+                    "deploys.",
+                ) from exc
+            linked_name = linked.name
+            named = {row.env for task in local_taskset for row in (task, task.verifier) if row}
+            mismatched = named - {linked_name}
+            if mismatched:
+                console.warning(
+                    "Local task env names do not match the linked platform environment "
+                    f"'{linked_name}': {', '.join(sorted(mismatched))}"
+                )
+
+        placement = await Placement.resolve(platform, link, flag=project)
+
+        record = await find_taskset(platform, target_ref)
+        name = target_ref if record is None else record.name
+        if record is None:
+            console.info(f"Taskset '{name}' not found; it will be created")
+            rows = []
+        elif force:
+            rows = []
+        else:
+            remote = await platform.get(f"/tasksets/{record.id}/export", TasksetExport)
+            rows = remote.tasks
+        plan = plan_sync(local_taskset, rows)
+
+        plan_payload = {
+            "taskset": name,
+            "create_count": len(plan.to_create),
+            "update_count": len(plan.to_update),
+            "unchanged_count": len(plan.unchanged),
+            "remote_only_count": len(plan.remote_only),
+            "to_apply": [task.id for task in plan.to_apply],
+        }
+        if force:
+            console.info(f"\n  --force: uploading all {len(plan.to_apply)} task(s)")
+        else:
+            console.info(f"\nSync plan for '{name}'")
+            console.info(f"  Create: {len(plan.to_create)}")
+            console.info(f"  Update: {len(plan.to_update)}")
+            console.info(f"  Unchanged: {len(plan.unchanged)}")
+            console.info(f"  Remote-only: {len(plan.remote_only)}")
+
+        if not plan.to_apply:
+            if link_target and not dry_run:
+                if record is None:
+                    raise CliError("not_found", "Cannot link a taskset that does not exist")
+                state.update(DirectoryLink(taskset_id=record.id))
+            console.success("All tasks up to date")
+            return {**plan_payload, "status": "up_to_date", "dry_run": dry_run}
+        if dry_run:
+            console.info("\n  --dry-run: no changes made")
+            return {**plan_payload, "dry_run": True, "action": "sync_tasks"}
+
+        console.confirm_or_abort("Proceed?", yes=yes, default=False)
+        placement.require_writable()
+
+        console.progress_message("Uploading tasks...")
         try:
-            linked_name = platform.get(f"/registry/{link.registry_id}", RegistryEnvironment).name
-        except HudRequestError as exc:
-            if exc.status_code != 404:
-                raise
-            raise CliError(
-                "not_found",
-                f"Environment {link.registry_id} is inaccessible or deleted.",
-                suggestion="Run 'hud deploy' to link this directory to the environment it deploys.",
-            ) from exc
-        named = {row.env for task in local_taskset for row in (task, task.verifier) if row}
-        mismatched = named - {linked_name}
-        if mismatched:
-            console.warning(
-                "Local task env names do not match the linked platform environment "
-                f"'{linked_name}': {', '.join(sorted(mismatched))}"
+            result = await upload_taskset(
+                platform,
+                name,
+                plan.to_apply,
+                project_id=placement.project_id,
+                taskset_id=record.id if record else None,
             )
+        except HudRequestError as exc:
+            raise CliError.from_http(exc, input={"taskset": name}) from exc
 
-    placement = Placement.resolve(platform, link, flag=project)
+        if link_target or (link.taskset_id is None and project is None):
+            if state.update(DirectoryLink(taskset_id=result["taskset_id"])):
+                console.dim_info("Taskset ID saved to:", str(CONFIG_PATH))
+            console.info(f"  {platform.settings.web_url}/tasksets/{result['taskset_id']}")
 
-    record = find_taskset(platform, target_ref)
-    name = target_ref if record is None else record.name
-    if record is None:
-        console.info(f"Taskset '{name}' not found; it will be created")
-        rows = []
-    elif force:
-        rows = []
-    else:
-        rows = platform.get(f"/tasksets/{record.id}/export", TasksetExport).tasks
-    plan = plan_sync(local_taskset, rows)
-
-    plan_payload = {
-        "taskset": name,
-        "create_count": len(plan.to_create),
-        "update_count": len(plan.to_update),
-        "unchanged_count": len(plan.unchanged),
-        "remote_only_count": len(plan.remote_only),
-        "to_apply": [task.id for task in plan.to_apply],
-    }
-    if force:
-        console.info(f"\n  --force: uploading all {len(plan.to_apply)} task(s)")
-    else:
-        console.info(f"\nSync plan for '{name}'")
-        console.info(f"  Create: {len(plan.to_create)}")
-        console.info(f"  Update: {len(plan.to_update)}")
-        console.info(f"  Unchanged: {len(plan.unchanged)}")
-        console.info(f"  Remote-only: {len(plan.remote_only)}")
-
-    if not plan.to_apply:
-        if link_target and not dry_run:
-            if record is None:
-                raise CliError("not_found", "Cannot link a taskset that does not exist")
-            state.update(DirectoryLink(taskset_id=record.id))
-        console.success("All tasks up to date")
-        return {**plan_payload, "status": "up_to_date", "dry_run": dry_run}
-    if dry_run:
-        console.info("\n  --dry-run: no changes made")
-        return {**plan_payload, "dry_run": True, "action": "sync_tasks"}
-
-    console.confirm_or_abort("Proceed?", yes=yes, default=False)
-    placement.require_writable()
-
-    console.progress_message("Uploading tasks...")
-    try:
-        result = upload_taskset(
-            platform,
-            name,
-            plan.to_apply,
-            project_id=placement.project_id,
-            taskset_id=record.id if record else None,
-        )
-    except HudRequestError as exc:
-        raise CliError.from_http(exc, input={"taskset": name}) from exc
-
-    if link_target or (link.taskset_id is None and project is None):
-        if state.update(DirectoryLink(taskset_id=result["taskset_id"])):
-            console.dim_info("Taskset ID saved to:", str(CONFIG_PATH))
-        console.info(f"  {platform.web_url}/tasksets/{result['taskset_id']}")
-
-    console.success("Sync complete")
-    console.info(f"  + {result['tasks_created']} created, ~ {result['tasks_updated']} updated")
-    return {
-        **plan_payload,
-        "status": "synced",
-        "tasks_created": result["tasks_created"],
-        "tasks_updated": result["tasks_updated"],
-        "taskset_id": str(result["taskset_id"]),
-    }
+        console.success("Sync complete")
+        console.info(f"  + {result['tasks_created']} created, ~ {result['tasks_updated']} updated")
+        return {
+            **plan_payload,
+            "status": "synced",
+            "tasks_created": result["tasks_created"],
+            "tasks_updated": result["tasks_updated"],
+            "taskset_id": str(result["taskset_id"]),
+        }
 
 
 def _write_csv(rows: Taskset[HudTask], path: Path) -> None:

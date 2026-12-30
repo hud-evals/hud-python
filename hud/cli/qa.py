@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -234,7 +235,7 @@ def _print_result(result: dict[str, Any], web_url: str) -> None:
         console.stdout.print(link, style="dim")
 
 
-def _results(
+async def _results(
     platform: PlatformClient,
     level: Level,
     ids: list[str],
@@ -244,11 +245,11 @@ def _results(
     params: dict[str, Any] = {_IDS_FIELD[level]: ids}
     if history:
         params["include_history"] = True
-    return platform.get("/qa/results", _Results, params=params)["results"]
+    return (await platform.get("/qa/results", _Results, params=params))["results"]
 
 
-def _checks_level(platform: PlatformClient, check_keys: list[str]) -> Level:
-    catalog = platform.get("/qa/checks", _Catalog)["checks"]
+async def _checks_level(platform: PlatformClient, check_keys: list[str]) -> Level:
+    catalog = (await platform.get("/qa/checks", _Catalog))["checks"]
     levels = {check["key"]: check["subject_type"] for check in catalog}
     unknown = [key for key in check_keys if key not in levels]
     if unknown:
@@ -294,7 +295,7 @@ qa_app = CLI(
         hud qa list --json
         hud qa list --quiet[/not dim]""",
 )
-def list_command(
+async def list_command(
     *,
     quiet: Annotated[
         bool,
@@ -306,7 +307,8 @@ def list_command(
         None, "--level", case_sensitive=False, help="Only the checks that run at this level."
     ),
 ) -> Any:
-    catalog = PlatformClient.from_settings().get("/qa/checks", _Catalog)
+    async with PlatformClient() as platform:
+        catalog = await platform.get("/qa/checks", _Catalog)
     checks = [
         check for check in catalog["checks"] if level is None or check["subject_type"] == level
     ]
@@ -348,7 +350,7 @@ def list_command(
         hud qa run failure_analysis <trace-id> --yes --json
         hud qa run failure_analysis <trace-id> --dry-run --json[/not dim]""",
 )
-def run_checks(
+async def run_checks(
     checks: str = typer.Argument(
         ...,
         help="QA check key from `hud qa list`, or several separated by commas.",
@@ -401,55 +403,62 @@ def run_checks(
             input={"checks": checks},
         )
     subject_ids = [str(subject_id) for subject_id in ids]
-    platform = PlatformClient.from_settings()
-    level = _checks_level(platform, check_keys)
-    ids_field = _IDS_FIELD[level]
-    if dry_run:
-        typer.echo(
-            f"--dry-run: would run {len(check_keys)} check(s) on {len(subject_ids)} {level}(s)"
+    async with PlatformClient() as platform:
+        level = await _checks_level(platform, check_keys)
+        ids_field = _IDS_FIELD[level]
+        if dry_run:
+            typer.echo(
+                f"--dry-run: would run {len(check_keys)} check(s) on {len(subject_ids)} {level}(s)"
+            )
+            return {
+                "dry_run": True,
+                "action": "qa_run",
+                "check_keys": check_keys,
+                "level": level.value,
+                ids_field: subject_ids,
+                "overwrite": overwrite,
+                "wait": wait,
+            }
+        console.confirm_or_abort(
+            f"Run {len(check_keys)} check(s) on {len(subject_ids)} {level}(s)?",
+            yes=yes,
+            default=True,
         )
-        return {
-            "dry_run": True,
-            "action": "qa_run",
-            "check_keys": check_keys,
-            "level": level.value,
-            ids_field: subject_ids,
-            "overwrite": overwrite,
-            "wait": wait,
+
+        try:
+            started = await platform.post(
+                "/qa/runs",
+                _Results,
+                json={"check_keys": check_keys, ids_field: subject_ids, "overwrite": overwrite},
+            )
+            results = started["results"]
+        except HudError as exc:
+            raise map_exception(
+                exc, input={"check_keys": check_keys, ids_field: subject_ids}
+            ) from exc
+        if not wait:
+            _print_results(results, level)
+            return results
+
+        requested = {
+            (subject_id, check_key) for subject_id in subject_ids for check_key in check_keys
         }
-    console.confirm_or_abort(
-        f"Run {len(check_keys)} check(s) on {len(subject_ids)} {level}(s)?", yes=yes, default=True
-    )
+        deadline = time.monotonic() + timeout
+        while len(results) < len(requested) or any(
+            result["status"] not in _TERMINAL_STATUSES for result in results
+        ):
+            if time.monotonic() >= deadline:
+                raise HudTimeoutError(f"Timed out after {timeout:g}s waiting for QA checks.")
+            await asyncio.sleep(_POLL_INTERVAL_SECONDS)
+            results = [
+                result
+                for result in await _results(platform, level, subject_ids)
+                if (_subject_id(result), result["check_key"]) in requested
+            ]
 
-    try:
-        results = platform.post(
-            "/qa/runs",
-            _Results,
-            json={"check_keys": check_keys, ids_field: subject_ids, "overwrite": overwrite},
-        )["results"]
-    except HudError as exc:
-        raise map_exception(exc, input={"check_keys": check_keys, ids_field: subject_ids}) from exc
-    if not wait:
         _print_results(results, level)
-        return results
-
-    requested = {(subject_id, check_key) for subject_id in subject_ids for check_key in check_keys}
-    deadline = time.monotonic() + timeout
-    while len(results) < len(requested) or any(
-        result["status"] not in _TERMINAL_STATUSES for result in results
-    ):
-        if time.monotonic() >= deadline:
-            raise HudTimeoutError(f"Timed out after {timeout:g}s waiting for QA checks.")
-        time.sleep(_POLL_INTERVAL_SECONDS)
-        results = [
-            result
-            for result in _results(platform, level, subject_ids)
-            if (_subject_id(result), result["check_key"]) in requested
-        ]
-
-    _print_results(results, level)
-    failed = any(_presentation(result).verdict != "passed" for result in results)
-    return Result(results) if failed else results
+        failed = any(_presentation(result).verdict != "passed" for result in results)
+        return Result(results) if failed else results
 
 
 @qa_app.command(
@@ -463,7 +472,7 @@ def run_checks(
         hud qa results --level task <task-id>
         hud qa results --level task <task-id> --history --json[/not dim]""",
 )
-def list_results(
+async def list_results(
     ids: list[UUID] = typer.Argument(
         ...,
         help="Evaluation trace UUIDs, or task UUIDs with --level task (at most 100).",
@@ -483,13 +492,13 @@ def list_results(
         ),
     ] = False,
 ) -> Any:
-    platform = PlatformClient.from_settings()
-    results = _results(
-        platform,
-        level,
-        [str(subject_id) for subject_id in ids],
-        history=history,
-    )
+    async with PlatformClient() as platform:
+        results = await _results(
+            platform,
+            level,
+            [str(subject_id) for subject_id in ids],
+            history=history,
+        )
     if not results:
         console.stdout.print("No QA results found.", style="yellow")
         return results
@@ -497,5 +506,5 @@ def list_results(
     for index, result in enumerate(results):
         if index:
             console.stdout.print()
-        _print_result(result, platform.web_url)
+        _print_result(result, platform.settings.web_url)
     return results

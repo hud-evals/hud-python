@@ -7,7 +7,7 @@ from hud import Environment
 from hud.capabilities import RFB
 from hud.graders import BashGrader, LLMJudgeGrader, combine
 from hud.types import SubScore
-from hud.utils.platform import PlatformClient
+from hud.utils.platform import PlatformSettings
 from pydantic import Field
 
 env = Environment(name="cua")
@@ -53,7 +53,7 @@ async def cua_task(
     bash_total = sum(c.get("weight", 1.0) for c in (bash_checks or []))
     if bash_checks and bash_total <= 0:
         raise ValueError("bash check weights must sum to a positive value")
-    if grading_criteria and not PlatformClient.from_settings().api_key:
+    if grading_criteria and not PlatformSettings().api_key:
         raise RuntimeError("HUD_API_KEY is required for CUA tasks with grading_criteria")
     if _task_started:
         raise RuntimeError("CUA supports one task per host; start a fresh runtime")

@@ -40,9 +40,9 @@ class GatewayModel(BaseModel):
     deprecated_at: datetime | None = None
 
 
-def list_gateway_models(platform: PlatformClient) -> list[GatewayModel]:
+async def list_gateway_models(platform: PlatformClient) -> list[GatewayModel]:
     """The platform's whole gateway model catalog."""
-    return platform.get_all("/models", Page[GatewayModel], limit=100)
+    return await platform.get_all("/models", Page[GatewayModel], limit=100)
 
 
 models_app = CLI(
@@ -65,7 +65,7 @@ models_app = CLI(
         hud models list --json
         hud models list --quiet[/not dim]""",
 )
-def list_models(
+async def list_models(
     *,
     quiet: Annotated[
         bool,
@@ -74,8 +74,9 @@ def list_models(
         ),
     ] = False,
 ) -> Any:
-    platform = PlatformClient.from_settings()
-    models = sorted(list_gateway_models(platform), key=lambda m: (m.name or m.id).lower())
+    async with PlatformClient() as platform:
+        catalog = await list_gateway_models(platform)
+    models = sorted(catalog, key=lambda m: (m.name or m.id).lower())
     rows = [model.model_dump() for model in models]
     if quiet:
         for model in models:
@@ -105,8 +106,8 @@ def list_models(
             "✓" if model.is_trainable else "",
         )
     console.stdout.print(table)
-    console.stdout.print(f"\nGateway: {platform.gateway_url}", style="dim")
+    console.stdout.print(f"\nGateway: {platform.settings.gateway_url}", style="dim")
     console.stdout.print(
-        f"View a model in the browser: {platform.web_url}/models/<id>", style="dim"
+        f"View a model in the browser: {platform.settings.web_url}/models/<id>", style="dim"
     )
     return rows

@@ -29,7 +29,7 @@ from hud.telemetry.span import (
 from hud.types.content import TextContent
 from hud.types.trace import Step, TaskStep, UserStep
 from hud.utils.exceptions import HudRequestError
-from hud.utils.platform import PlatformClient
+from hud.utils.platform import PlatformClient, PlatformSettings
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -61,7 +61,7 @@ trace_app = CLI(
         hud trace get <trace-id>
         hud trace get <trace-id> --json[/not dim]""",
 )
-def get_command(
+async def get_command(
     trace_id: str = typer.Argument(..., help="Trace ID (UUID or 32-hex OTel id)"),
 ) -> Any:
     otel_id = normalize_trace_id(trace_id)
@@ -74,7 +74,8 @@ def get_command(
     else:
         source = "platform"
         try:
-            trace = PlatformClient.from_settings().get(f"/trace/{trace_id}/events", _Events)
+            async with PlatformClient() as platform:
+                trace = await platform.get(f"/trace/{trace_id}/events", _Events)
         except HudRequestError as exc:
             raise CliError.from_http(exc, resource="Trace", input={"trace_id": trace_id}) from exc
         events = [
@@ -127,7 +128,7 @@ def get_command(
             if event.get("error"):
                 console.stdout.print(Text(f"  error: {event['error']}", style="red"))
 
-    web = PlatformClient.from_settings().web_url
+    web = PlatformSettings().web_url
     console.stdout.print(f"\nView: {web}/trace/{UUID(otel_id)}", style="dim")
     return events
 

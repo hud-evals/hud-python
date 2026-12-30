@@ -50,15 +50,15 @@ async def test_a_telemetry_service_that_is_down_does_not_fail_the_run(
     [
         ("telemetry", "/trace/{id}/telemetry-upload", [503, 503, 200], False),
         ("api", "/v2/trace/job/{id}/enter", [500, 200], False),
-        ("api", "/v2/trace/job/{id}/enter", [500], True),
+        ("api", "/v2/trace/job/{id}/enter", [400], True),
     ],
     ids=[
         "span-uploads-answered-503-until-they-land",
-        "a-job-report-rejected-once",
-        "a-job-report-rejected-twice",
+        "a-job-report-answered-500-once",
+        "a-job-report-rejected",
     ],
 )
-async def test_a_rejected_report_is_retried_intact_and_never_fails_the_run(
+async def test_an_unavailable_platform_is_asked_again_and_a_rejection_never_fails_the_run(
     service: str,
     path: str,
     statuses: list[int],
@@ -77,6 +77,6 @@ async def test_a_rejected_report_is_retried_intact_and_never_fails_the_run(
     first, *retries = reporting.requests(service, "POST", path)
     warned = any(r.name == "hud.eval.job" and r.levelno == logging.WARNING for r in caplog.records)
     assert (trace.reward, trace.status) == (1.0, "completed")
-    assert retries
-    assert retries[-1].json == first.json
+    assert bool(retries) is not gave_up
+    assert all(retry.json == first.json for retry in retries[: len(statuses) - 1])
     assert warned is gave_up

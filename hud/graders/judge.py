@@ -10,7 +10,7 @@ from openai import AsyncOpenAI
 
 from hud.telemetry.context import get_trace_headers
 from hud.types.grade import SubScore
-from hud.utils.platform import PlatformClient
+from hud.utils.platform import PlatformSettings
 
 from .base import Grader
 
@@ -70,10 +70,10 @@ class LLMJudgeGrader(Grader):
         if not any(weight for _, weight in weighted):
             raise ValueError("LLMJudgeGrader needs at least one criterion with a weight above 0")
 
-        platform = PlatformClient.from_settings()
+        settings = PlatformSettings()
         client = AsyncOpenAI(
-            api_key=platform.require_key(),
-            base_url=platform.gateway_url,
+            api_key=settings.require_key(),
+            base_url=settings.gateway_url,
             max_retries=6,
             default_headers=get_trace_headers(),
         )

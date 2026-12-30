@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import time
+import asyncio
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -10,7 +10,7 @@ from pydantic import AliasPath, BaseModel, ConfigDict, Field
 from hud.utils.exceptions import HudError, HudNetworkError, HudRequestError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import AsyncIterator, Callable
     from pathlib import Path
     from typing import BinaryIO
 
@@ -85,11 +85,11 @@ class _ImportPage(_Record):
     total: int
 
 
-def list_formats(platform: PlatformClient) -> list[ImportFormat]:
-    return platform.get("/imports/formats", _Formats).formats
+async def list_formats(platform: PlatformClient) -> list[ImportFormat]:
+    return (await platform.get("/imports/formats", _Formats)).formats
 
 
-def upload_bundle(
+async def upload_bundle(
     platform: PlatformClient,
     path: Path,
     *,
@@ -99,7 +99,7 @@ def upload_bundle(
 ) -> str:
     """Store a local bundle in the caller's data store and return its file id once ready."""
     size = path.stat().st_size
-    reserved = platform.post(
+    reserved = await platform.post(
         "/imports/uploads",
         _Reservation,
         json={
@@ -111,38 +111,41 @@ def upload_bundle(
     )
     file_id = reserved.file_id
     try:
-        with path.open("rb") as stream, httpx2.Client(timeout=_TRANSFER_TIMEOUT) as client:
-            response = client.put(
+        with path.open("rb") as stream:
+            response = await platform.http.put(
                 reserved.upload_url,
                 content=_chunks(stream, on_progress),
                 headers={"Content-Type": content_type, "Content-Length": str(size)},
+                timeout=_TRANSFER_TIMEOUT,
             )
         if response.is_error:
             raise HudNetworkError(f"Storage refused the upload: HTTP {response.status_code}")
-        platform.post(f"/data/{file_id}/complete")
+        await platform.post(f"/data/{file_id}/complete", object)
     except BaseException as exc:
         try:
-            platform.delete(f"/data/{file_id}")
+            await platform.delete(f"/data/{file_id}")
         except HudError as cleanup:
             exc.add_note(f"The reserved data file {file_id} could not be deleted: {cleanup}")
         raise
     return file_id
 
 
-def start_import(platform: PlatformClient, *, format: str, file_id: str, taskset_id: str) -> Import:
+async def start_import(
+    platform: PlatformClient, *, format: str, file_id: str, taskset_id: str
+) -> Import:
     """Import an uploaded bundle into a taskset the caller can edit."""
-    return platform.post(
+    return await platform.post(
         "/imports",
         Import,
         json={"format": format, "file_id": file_id, "taskset_id": taskset_id},
     )
 
 
-def get_import(platform: PlatformClient, import_id: str) -> Import:
-    return platform.get(f"/imports/{import_id}", Import)
+async def get_import(platform: PlatformClient, import_id: str) -> Import:
+    return await platform.get(f"/imports/{import_id}", Import)
 
 
-def list_imports(
+async def list_imports(
     platform: PlatformClient,
     *,
     format: str | None = None,
@@ -155,26 +158,26 @@ def list_imports(
         params["format"] = format
     if taskset_id is not None:
         params["taskset_id"] = taskset_id
-    page = platform.get("/imports", _ImportPage, params=params)
+    page = await platform.get("/imports", _ImportPage, params=params)
     return page.imports, page.total
 
 
-def cancel_import(platform: PlatformClient, import_id: str) -> Import:
+async def cancel_import(platform: PlatformClient, import_id: str) -> Import:
     """Request cancellation of an import; one that has ended is returned unchanged."""
-    return platform.post(f"/imports/{import_id}/cancel", Import)
+    return await platform.post(f"/imports/{import_id}/cancel", Import)
 
 
-def get_report[T](platform: PlatformClient, import_id: str, reply: type[T]) -> T | None:
+async def get_report[T](platform: PlatformClient, import_id: str, reply: type[T]) -> T | None:
     """The report an import published, parsed as ``reply``; None when it published none."""
     try:
-        return platform.get(f"/imports/{import_id}/report", reply)
+        return await platform.get(f"/imports/{import_id}/report", reply)
     except HudRequestError as exc:
         if exc.status_code == 404:
             return None
         raise
 
 
-def wait_for_import(
+async def wait_for_import(
     platform: PlatformClient,
     import_id: str,
     *,
@@ -182,15 +185,17 @@ def wait_for_import(
     on_update: Callable[[Import], None] | None = None,
 ) -> Import:
     while True:
-        imported = get_import(platform, import_id)
+        imported = await get_import(platform, import_id)
         if on_update is not None:
             on_update(imported)
         if imported.ended:
             return imported
-        time.sleep(poll_seconds)
+        await asyncio.sleep(poll_seconds)
 
 
-def _chunks(stream: BinaryIO, on_progress: Callable[[int], None] | None) -> Iterator[bytes]:
+async def _chunks(
+    stream: BinaryIO, on_progress: Callable[[int], None] | None
+) -> AsyncIterator[bytes]:
     while chunk := stream.read(_CHUNK_BYTES):
         yield chunk
         if on_progress is not None:

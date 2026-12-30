@@ -17,7 +17,7 @@ from hud.runtimes import DockerRuntime, HUDRuntime, ModalRuntime, SubprocessRunt
 from hud.telemetry import trace_dir
 from hud.types.runtime import Runtime
 from hud.utils.exceptions import HudAuthenticationError
-from hud.utils.platform import PlatformClient
+from hud.utils.platform import PlatformSettings
 from hud.utils.process import run_until_terminated
 
 if TYPE_CHECKING:
@@ -140,7 +140,7 @@ def main() -> None:
             settings = read_settings(options.config, options.model)
             agent = kind(kind.config_cls.model_validate(settings))
             if options.runtime == "hud":
-                PlatformClient.from_settings().require_key()
+                PlatformSettings().require_key()
             job = run_until_terminated(
                 taskset.run(
                     agent,

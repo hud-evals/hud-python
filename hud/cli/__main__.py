@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
 import json
@@ -43,6 +44,7 @@ _FIRST_RUN_NOTICE = "hud collects anonymous CLI usage. Disable: hud set HUD_CLI_
 _VERSION_CACHE = Path(".hud") / ".cache" / "version_check.json"
 _VERSION_TTL_S = 6 * 60 * 60
 _PYPI = "https://pypi.org/pypi/hud/json"
+_BEST_EFFORT = httpx2.Timeout(1.0, connect=0.5)
 
 
 app = CLI(
@@ -74,20 +76,20 @@ def set_command(
     return {"path": str(path), "keys": list(updates)}
 
 
-def whoami() -> dict[str, object]:
-    platform = PlatformClient.from_settings()
-    identity = platform.get("/auth/me", Identity)
+async def whoami() -> dict[str, object]:
+    async with PlatformClient() as platform:
+        identity = await platform.get("/auth/me", Identity)
     console.stdout.print(
         console.key_value_table(
             {
-                "API": platform.api_url,
+                "API": platform.settings.api_url,
                 "User": identity.email or str(identity.user_id),
                 "Team": f"{identity.team_name} ({identity.team_slug})",
                 "Role": identity.role,
             }
         )
     )
-    return {"api_url": platform.api_url, **identity.model_dump(mode="json")}
+    return {"api_url": platform.settings.api_url, **identity.model_dump(mode="json")}
 
 
 def version() -> dict[str, str]:
@@ -184,11 +186,20 @@ def recorded_invocation(argv: list[str], cli: typer.Typer) -> Generator[None]:
                         }
                     ]
                 }
-                httpx2.post(
-                    f"{PlatformClient.from_settings().telemetry_url.rstrip('/')}/sdk-events/cli",
-                    json=payload,
-                    timeout=httpx2.Timeout(1.0, connect=0.5),
-                )
+                asyncio.run(_record_usage(payload))
+
+
+async def _record_usage(payload: dict[str, Any]) -> None:
+    async with PlatformClient() as platform:
+        await platform.http.post(
+            f"{platform.settings.telemetry_url}/sdk-events/cli", json=payload, timeout=_BEST_EFFORT
+        )
+
+
+async def _latest_version() -> str:
+    async with PlatformClient() as platform:
+        response = await platform.http.get(_PYPI, timeout=_BEST_EFFORT)
+    return response.json()["info"]["version"]
 
 
 def notify_if_outdated(argv: list[str]) -> None:
@@ -203,11 +214,7 @@ def notify_if_outdated(argv: list[str]) -> None:
             json.loads(cache.read_text()) if cache.exists() else {"checked_at": 0.0}
         )
         fetched = time.time() - cached["checked_at"] > _VERSION_TTL_S
-        latest = (
-            httpx2.get(_PYPI, timeout=httpx2.Timeout(1.0, connect=0.5)).json()["info"]["version"]
-            if fetched
-            else cached["latest"]
-        )
+        latest = asyncio.run(_latest_version()) if fetched else cached["latest"]
         if parse_version(latest) > parse_version(__version__):
             tool_install = "uv/tools/" in sys.prefix.replace("\\", "/")
             in_project_venv = not tool_install and (

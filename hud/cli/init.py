@@ -13,6 +13,7 @@ from packaging.version import Version
 
 from hud.cli import CliError, CLISettings, console
 from hud.utils.naming import normalize_environment_name
+from hud.utils.platform import PlatformClient
 from hud.version import __version__
 
 EXAMPLES: dict[str, str] = {
@@ -38,7 +39,7 @@ Examples:
     hud init my-env --template blank      # minimal scaffold → ./my-env[/not dim]"""
 
 
-def init_command(
+async def init_command(
     name: str | None = typer.Argument(
         None,
         help="Environment name (directory to create). Omit to choose an example interactively.",
@@ -110,12 +111,13 @@ def init_command(
             headers = {}
             if token := CLISettings().github_token:
                 headers["Authorization"] = f"Bearer {token}"
-            response = httpx2.get(
-                f"https://codeload.github.com/hud-evals/hud-python/tar.gz/refs/tags/v{version.public}",
-                headers=headers,
-                follow_redirects=True,
-                timeout=60.0,
-            )
+            async with PlatformClient() as platform:
+                response = await platform.http.get(
+                    f"https://codeload.github.com/hud-evals/hud-python/tar.gz/refs/tags/v{version.public}",
+                    headers=headers,
+                    follow_redirects=True,
+                    timeout=60.0,
+                )
             response.raise_for_status()
             target.mkdir(parents=True, exist_ok=True)
             target_root = target.resolve()
