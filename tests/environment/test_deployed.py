@@ -27,7 +27,7 @@ async def test_a_reported_run_opens_its_hosted_environment_under_its_trace(
     row = HudTask(env="checked", id="check").at("hud")
 
     async with serving(checked()) as served:
-        host_on_runtime(reporting, served.url)
+        host_on_runtime(reporting, served.name)
         job = await Taskset("remote", [row], taskset_id="ts-1").run(ScriptedAgent("yes"))
 
     (trace,) = job.traces
@@ -50,7 +50,7 @@ async def test_with_telemetry_off_the_hosted_environment_opens_without_a_trace(
     row = HudTask(env="checked", id="check").at("hud")
 
     async with serving(checked()) as served:
-        host_on_runtime(services, served.url)
+        host_on_runtime(services, served.name)
         job = await Taskset("remote", [row], taskset_id="ts-1").run(ScriptedAgent("yes"))
 
     (trace,) = job.traces
@@ -110,7 +110,7 @@ async def test_a_tunnel_that_answers_503_while_warming_up_is_dialed_again_until_
     services.route("runtime", "DELETE", SESSION, json={})
 
     async with serving(checked()) as served:
-        forward = tunnel(int(served.url.rsplit(":", 1)[1]))
+        forward = tunnel(int(served.name.rsplit(":", 1)[1]))
 
         async def warming(websocket: WebSocket, params: dict[str, str]) -> None:
             if len(services.requests("runtime", "WS")) == 1:

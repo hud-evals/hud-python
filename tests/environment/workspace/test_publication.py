@@ -11,8 +11,8 @@ import pytest
 from hud import Environment
 from hud.environment import Workspace
 from hud.environment.client import connect
-from hud.runtimes import LocalRuntime
 from tests.fixtures.environments import published_shell, scenario
+from tests.serving import serving
 
 from .conftest import shell
 
@@ -25,7 +25,7 @@ async def test_a_workspace_lives_exactly_while_its_environment_serves(tmp_path: 
     created_before_serving = (tmp_path / "root").exists()
 
     task = scenario(env)
-    async with LocalRuntime(env)(env.name, None) as runtime:
+    async with serving(env) as runtime:
         async with connect(runtime, "first") as client, client.setup(task.id, {}) as setup:
             first = published_shell(setup)
         async with connect(runtime, "again") as client, client.setup(task.id, {}) as setup:

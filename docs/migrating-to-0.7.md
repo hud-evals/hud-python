@@ -177,18 +177,25 @@ A run that was never graded is no longer reported as a run that scored 0.
 | `HUDRuntime(runtime_url=...)` | The `HUD_RUNTIME_URL` variable |
 | `runtime=Runtime("tcp://host:8765")` | `task.at("tcp://host:8765")`, with no `runtime=` |
 | `taskset.run(agent, runtime=HostedRuntime())` | `hud eval <source> <agent> --runtime hosted`, which takes `--agent-timeout` and no `rollout_timeout` |
-| `Runtime(url, params)` | `Runtime(url, headers=...)` |
 | `Runtime.snapshot_session`, `Runtime.restore_session` | Removed |
-| A provider of your own is called with the task | It is called with the environment's name and its `RuntimeConfig` or `None`. It raises when called if it cannot make that runtime, and returns a context manager that starts it |
+| A provider of your own is called with the task | It is called with the environment's name, its `RuntimeConfig` or `None`, and the keywords `ports` (what `connect` must reach) and `nested` (the image makes sandboxes of its own). It raises when called if it cannot make that runtime, and returns a context manager that starts it and gives a `Runtime` |
+| `Runtime(url)`, in a provider of your own | A subclass of `Runtime` with a `name`, a `config` and `connect(port)` |
 | `ModalRuntime` stops a sandbox without a `run_timeout_s` an hour after the agent's time limit | It stops it when the run ends, after an hour with no connection to it, or after 24 hours |
+| `DockerRuntime` counts `run_timeout_s` from when the environment serves | From when the container starts, as `ModalRuntime` does |
 | Changing a `RuntimeConfig` after it is built | It is frozen; use `with_overrides(...)` |
 | `ComposeConfig.from_file(path)` | `load_compose(path)` from `hud.runtimes.compose` |
 | `ComposeProject(document="app/compose.yaml", root=".")` | `ComposeProject(root=Path("."), file="app/compose.yaml")`. `root` is required, and `file` is `compose.yaml` when left out |
 | `hud deploy` and hosted runs send the Compose file's contents, filled in from the `.env` beside it | They send the file's place in the deployed folder, which must be the Compose root. Set the file's variables with `hud deploy --env-file` |
 | A Compose task uploaded without a `root` | `hud` can no longer download it; upload it again from its source with `hud sync tasks` |
-| `hud.connect`, `hud.clients` | `connect(runtime, run_id)` from `hud.environment.client`; `HudProtocolError` from `hud.environment` |
+| `hud.connect`, `hud.clients` | `connect(served, run_id)` from `hud.environment.client`, where a `Served` says how to reach the environment; `HudProtocolError` from `hud.environment`, no longer a `RuntimeError` |
 | `client.start_task(...)`, `client.grade(payload)` | `client.setup(task_id, args)`, `client.grade(task_id, args, rollouts)` |
-| `DockerBindMount(source, target, False)` | `DockerBindMount(source, target, read_only=False)` |
+| `DockerRuntime(env_vars=...)`, `ModalRuntime(env_vars=...)` | `runtime_config=RuntimeConfig(env=...)`. It is saved and uploaded with the task as written, so keep secrets out of it |
+| `DockerRuntime(bind_mounts=...)`, `DockerBindMount` | A named volume, in `RuntimeConfig(volumes=...)`; it is mounted read-only |
+| `DockerRuntime(run_args=...)` | The fields of `RuntimeConfig` |
+| `DockerRuntime(port=...)`, `ModalRuntime(port=...)` | Serve the environment on port 8765 |
+| `DockerRuntime(compose_service_socket=...)` | `service_access` needs Docker to listen on a unix socket on this machine |
+| `DockerEndpoint`, `ModalEndpoint` | `runtime.name`, which is `docker://<container>` or `modal://<sandbox>` |
+| A trace's `runtime` is the `tcp://` address it was reached at | It names the machine: `docker://<container>`, `modal://<sandbox>` or `this machine` |
 | `ModalRuntime` starts the image with `hud serve` | It starts it with `python -m hud.environment`, so `python` in the image must be one that imports `hud` |
 | `hud.settings.settings`, `PlatformClient.from_settings()` for an address or the key | `PlatformSettings()` from `hud.utils.platform` |
 | `platform.get`, `post` and `delete` without `await`; `aget`, `apost` | `async with PlatformClient() as platform`, then `await platform.get(path, reply)`, `post` and `delete` |

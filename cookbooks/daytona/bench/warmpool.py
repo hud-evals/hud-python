@@ -4,9 +4,11 @@ import argparse
 import asyncio
 import statistics
 import time
+from functools import partial
 
 from daytona import AsyncDaytona, Image
-from hud.environment.client import connect
+from hud.environment.client import Served, connect
+from hud.runtimes.serve import CONTROL_PORT
 
 import pool
 from env import fix_calc
@@ -17,9 +19,9 @@ from snapshot import snapshot_name
 async def one(provider) -> tuple[float | None, str]:
     t0 = time.perf_counter()
     try:
-        async with provider(fix_calc(variant=0).env, None) as rt:
+        async with provider(fix_calc(variant=0).env, None, ports=[CONTROL_PORT]) as rt:
             elapsed = time.perf_counter() - t0
-            async with connect(rt, "warmpool"):
+            async with connect(Served(rt.name, partial(rt.connect, CONTROL_PORT)), "warmpool"):
                 pass
             return elapsed, ""
     except Exception as exc:

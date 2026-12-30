@@ -1,19 +1,25 @@
 from __future__ import annotations
 
+import subprocess
 import sys
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from hud import Agent
+from hud import Agent, rollout
 from hud.capabilities import MCP, SSH
 from hud.integrations import harbor
-from hud.runtimes import DockerBindMount, DockerRuntime, Shared
+from hud.runtimes import DockerRuntime, Shared
+from hud.types import RuntimeConfig, Volume
+from tests.fixtures.agents import ScriptedAgent
 from tests.integrations.harbor.cases import assemble_case, read_expected
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from hud import Run, Trace
     from hud.types import Provider, SubScore
 
@@ -37,8 +43,8 @@ class Case:
     group: int | None
     shared_width: int | None
     probe: dict[str, Any] | None
-    env_vars: dict[str, str]
-    bind_mounts: tuple[DockerBindMount, ...]
+    env: dict[str, str]
+    volumes: dict[str, str]
     startup_error: str | None
 
     @property
@@ -66,11 +72,8 @@ def load_cases() -> list[Case]:
                     group=merged.get("group"),
                     shared_width=merged.get("shared_width"),
                     probe=merged.get("capability_probe"),
-                    env_vars=runtime.get("env_vars", {}),
-                    bind_mounts=tuple(
-                        DockerBindMount(root / mount["source"], mount["target"])
-                        for mount in runtime.get("bind_mounts", [])
-                    ),
+                    env=runtime.get("env", {}),
+                    volumes=runtime.get("volumes", {}),
                     startup_error=merged.get("startup_error"),
                 )
             )
@@ -116,6 +119,27 @@ def adapted(case: Case, sdk_wheel: Path, tmp_path: Path) -> harbor.AdaptResult:
     return result
 
 
+@pytest.fixture
+def docker(case: Case) -> Generator[DockerRuntime]:
+    volumes = []
+    for path, source in case.volumes.items():
+        volume = Volume(name=f"hud-test-{uuid.uuid4().hex}", path=path)
+        mount = f"type=volume,source={volume.name},target=/v"
+        filled = subprocess.run(
+            ["docker", "create", "--mount", mount, "python:3.12-slim"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        folder = TASKS / case.fixture / source
+        subprocess.run(["docker", "cp", f"{folder}/.", f"{filled}:/v"], check=True)
+        subprocess.run(["docker", "rm", filled], capture_output=True, check=True)
+        volumes.append(volume)
+    yield DockerRuntime(runtime_config=RuntimeConfig(env=case.env, volumes=volumes or None))
+    for volume in volumes:
+        subprocess.run(["docker", "volume", "rm", volume.name], capture_output=True, check=True)
+
+
 def scores(nodes: list[SubScore] | None, path: str = "") -> dict[str, float]:
     found = {}
     for node in nodes or []:
@@ -141,10 +165,9 @@ def report(trace: Trace) -> str:
 
 @pytest.mark.parametrize("case", RUNNABLE, ids=[case.id for case in RUNNABLE])
 async def test_a_harbor_task_grades_as_its_fixture_expects(
-    case: Case, sdk_wheel: Path, tmp_path: Path
+    case: Case, docker: DockerRuntime, sdk_wheel: Path, tmp_path: Path
 ) -> None:
     taskset = adapted(case, sdk_wheel, tmp_path).taskset
-    docker = DockerRuntime(env_vars=case.env_vars, bind_mounts=case.bind_mounts)
     runtime: Provider = Shared(docker, width=case.shared_width) if case.shared_width else docker
     oracle = Oracle(
         (tmp_path / "harbor-fixtures" / case.fixture / "solution" / "solve.sh").read_text("utf-8"),
@@ -169,14 +192,11 @@ async def test_a_harbor_task_grades_as_its_fixture_expects(
 
 @pytest.mark.parametrize("case", REFUSED, ids=[case.id for case in REFUSED])
 async def test_a_controller_with_an_unusable_configuration_refuses_to_serve(
-    case: Case, sdk_wheel: Path, tmp_path: Path
+    case: Case, docker: DockerRuntime, sdk_wheel: Path, tmp_path: Path
 ) -> None:
     (row,) = adapted(case, sdk_wheel, tmp_path).taskset
-    docker = DockerRuntime(env_vars=case.env_vars, bind_mounts=case.bind_mounts)
 
-    with pytest.raises(RuntimeError) as refused:
-        async with docker(row.env, row.runtime_config):
-            pass
+    trace = await rollout(row, ScriptedAgent("x"), runtime=docker)
 
     assert case.startup_error is not None
-    assert case.startup_error in str(refused.value)
+    assert case.startup_error in (trace.error or "")

@@ -13,14 +13,14 @@ from websockets.exceptions import ConnectionClosedOK, InvalidStatus, WebSocketEx
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
 
-LOGGER = logging.getLogger("hud.runtimes")
+    from hud.types.runtime import Streams
 
-Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+LOGGER = logging.getLogger("hud.runtimes")
 
 _CARRIERS: set[asyncio.Task[None]] = set()
 
 
-def dialer(url: str, headers: Mapping[str, str]) -> Callable[[], Awaitable[Streams]]:
+def dialer(url: str, headers: Mapping[str, str] | None = None) -> Callable[[], Awaitable[Streams]]:
     """Return a connector for ``url`` (``tcp``, ``tls``, ``ws`` or ``wss``)."""
     parts = urlsplit(url)
     host = parts.hostname or "127.0.0.1"
@@ -34,13 +34,12 @@ def dialer(url: str, headers: Mapping[str, str]) -> Callable[[], Awaitable[Strea
                 host, port or 443, ssl=context, server_hostname=host
             )
         case "ws" | "wss":
-            sent = dict(headers)
-            return lambda: _websocket(url, sent)
+            return lambda: _websocket(url, headers)
         case scheme:
             raise NotImplementedError(f"control transport {scheme!r} is not supported")
 
 
-async def _websocket(url: str, headers: dict[str, str]) -> Streams:
+async def _websocket(url: str, headers: Mapping[str, str] | None) -> Streams:
     try:
         websocket = await websockets.connect(url, additional_headers=headers, max_size=None)
     except InvalidStatus as exc:

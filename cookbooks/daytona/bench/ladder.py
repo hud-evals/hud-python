@@ -6,12 +6,14 @@ import csv
 import resource
 import statistics
 import time
+from functools import partial
 from pathlib import Path
 
 from daytona import Image
 from hud import rollout
 from hud.agents import ClaudeCLIAgent
-from hud.environment.client import connect
+from hud.environment.client import Served, connect
+from hud.runtimes.serve import CONTROL_PORT
 from timing import TimedProvider
 
 from env import fix_calc
@@ -27,10 +29,11 @@ async def one_infra(provider, idx: int) -> dict:
     t0 = time.perf_counter()
     row = {"idx": idx, "spin_up_s": None, "connect_s": None, "ok": False, "error": ""}
     try:
-        async with provider(fix_calc().env, None) as rt:
+        async with provider(fix_calc().env, None, ports=[CONTROL_PORT]) as rt:
             row["spin_up_s"] = time.perf_counter() - t0
             t1 = time.perf_counter()
-            async with connect(rt, f"bench-{idx}"):
+            served = Served(rt.name, partial(rt.connect, CONTROL_PORT))
+            async with connect(served, f"bench-{idx}"):
                 row["connect_s"] = time.perf_counter() - t1
             row["ok"] = True
     except Exception as exc:

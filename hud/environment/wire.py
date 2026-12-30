@@ -31,7 +31,7 @@ class Method(StrEnum):
     TUNNEL_OPEN = "tunnel.open"
 
 
-class HudProtocolError(RuntimeError):
+class HudProtocolError(Exception):
     """A JSON-RPC error reply, or a reply that is not its method's result."""
 
     def __init__(self, message: str, *, code: int = -32000) -> None:

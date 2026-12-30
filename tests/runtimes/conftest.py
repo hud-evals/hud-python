@@ -4,14 +4,31 @@ import asyncio
 import contextlib
 import os
 import subprocess
-from typing import TYPE_CHECKING
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from starlette.websockets import WebSocket
 
+    from hud.types import Provider, Runtime, RuntimeConfig
     from tests.fixtures.services import FakeServices
+
+
+class Recorded:
+    def __init__(self, inner: Provider) -> None:
+        self.inner = inner
+        self.ids: list[str] = []
+
+    @asynccontextmanager
+    async def __call__(
+        self, name: str, config: RuntimeConfig | None, /, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
+        async with self.inner(name, config, **wanted) as runtime:
+            self.ids.append(runtime.name.rpartition("/")[2])
+            yield runtime
+
 
 SESSIONS = "/runtime/sessions"
 SESSION = "/runtime/sessions/{id}"

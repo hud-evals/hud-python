@@ -5,7 +5,6 @@ import logging
 import shlex
 import sys
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
@@ -17,9 +16,9 @@ from hud.types.runtime import (
 )
 from hud.utils.process import finish_output, stream_output
 
-from .compose import SECCOMP_PROFILE, load_compose, stage
+from .compose import SECCOMP_PROFILE, load_compose, nested_security, stage
 from .resources import require_support
-from .serve import CONTROL_PORT, serve_command
+from .serve import serve_command
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
@@ -27,14 +26,24 @@ if TYPE_CHECKING:
 
     import modal
 
+    from hud.types.runtime import Streams
+
     from .compose import ComposeConfig
 
 logger = logging.getLogger("hud.runtimes")
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class ModalEndpoint(Runtime):
-    sandbox: modal.Sandbox
+class _Sandbox(Runtime):
+    def __init__(
+        self, sandbox_id: str, config: RuntimeConfig, tunnels: Mapping[int, modal.Tunnel]
+    ) -> None:
+        self.name = f"modal://{sandbox_id}"
+        self.config = config
+        self._tunnels = tunnels
+
+    async def connect(self, port: int, /) -> Streams:
+        host, forwarded = self._tunnels[port].tcp_socket
+        return await asyncio.open_connection(host, forwarded)
 
 
 class ModalRuntime:
@@ -49,24 +58,20 @@ class ModalRuntime:
         app: modal.App | None = None,
         app_name: str | None = None,
         workdir: str | None = None,
-        port: int = CONTROL_PORT,
         runtime_config: RuntimeConfig | dict[str, Any] | None = None,
-        env_vars: Mapping[str, str] | None = None,
         sandbox_secrets: Sequence[modal.Secret] | None = None,
         registry_secret: modal.Secret | None = None,
     ) -> None:
         if app is not None and app_name is not None:
             raise ValueError("ModalRuntime accepts either app or app_name, not both")
         self.image_name = image_name
-        self.port = port
-        self.env_vars = dict(env_vars or {})
         self.sandbox_secrets = tuple(sandbox_secrets or ())
         self.registry_secret = registry_secret
         self.workdir = workdir
         self.command = (
             tuple(command)
             if command is not None
-            else ("sh", "-c", f'PATH="$PWD/.venv/bin:$PATH" {serve_command("env.py", port)}')
+            else ("sh", "-c", f'PATH="$PWD/.venv/bin:$PATH" {serve_command("env.py")}')
         )
         self.app = app
         self.app_name = "hud-envs" if app_name is None else app_name
@@ -79,7 +84,13 @@ class ModalRuntime:
         self._image_lock = asyncio.Lock()
 
     def __call__(
-        self, name: str, config: RuntimeConfig | None, /
+        self,
+        name: str,
+        config: RuntimeConfig | None,
+        /,
+        *,
+        ports: Sequence[int] = (),
+        nested: bool = False,
     ) -> AbstractAsyncContextManager[Runtime]:
         config = (self.runtime_config or RuntimeConfig()).with_overrides(config)
         if config.volumes is not None:
@@ -109,12 +120,18 @@ class ModalRuntime:
                 f"or runtime_config.compose for {name!r}"
             )
         compose = None if project is None else load_compose(project.root / project.file)
-        return self._start(config, compose, gpu_type)
+        return self._start(config, compose, gpu_type, ports, nested=nested)
 
     @asynccontextmanager
     async def _start(
-        self, config: RuntimeConfig, compose: ComposeConfig | None, gpu_type: str | None
-    ) -> AsyncGenerator[ModalEndpoint]:
+        self,
+        config: RuntimeConfig,
+        compose: ComposeConfig | None,
+        gpu_type: str | None,
+        ports: Sequence[int],
+        *,
+        nested: bool,
+    ) -> AsyncGenerator[Runtime]:
         import modal
 
         project = config.compose
@@ -154,8 +171,8 @@ class ModalRuntime:
                 sandbox_kwargs["cpu"] = resources.cpu
             if resources.memory_mb is not None:
                 sandbox_kwargs["memory"] = resources.memory_mb
-            if self.env_vars:
-                sandbox_kwargs["env"] = self.env_vars
+            if config.env:
+                sandbox_kwargs["env"] = config.env
             if self.sandbox_secrets:
                 sandbox_kwargs["secrets"] = self.sandbox_secrets
         if gpu is not None:
@@ -166,13 +183,14 @@ class ModalRuntime:
         run_timeout = limits.run_timeout_s or 24 * 60 * 60
         startup_timeout = limits.startup_timeout_s
 
+        probe = modal.Probe.with_tcp(ports[0]) if ports and project is None else None
         sb = await modal.Sandbox.create.aio(
             *(self.command if project is None else ()),
             app=app,
             image=image,
             workdir=None if project is not None else self.workdir,
-            unencrypted_ports=[self.port],
-            readiness_probe=(None if project is not None else modal.Probe.with_tcp(self.port)),
+            unencrypted_ports=ports,
+            readiness_probe=probe,
             timeout=run_timeout,
             idle_timeout=60 * 60,
             runtime="vm" if project is not None else None,
@@ -186,9 +204,9 @@ class ModalRuntime:
             )
         compose_command: str | None = None
         try:
-            if project is None:
+            if probe is not None:
                 await sb.wait_until_ready.aio(timeout=startup_timeout)
-            else:
+            if project is not None:
                 compose_path = PurePosixPath("/hud/project") / project.file
                 compose_command = (
                     f"docker compose --project-directory {shlex.quote(str(compose_path.parent))} "
@@ -197,10 +215,9 @@ class ModalRuntime:
                 )
                 with stage(
                     config,
-                    f"{self.port}:{self.port}",
-                    seccomp="/hud/docker-seccomp.json",
+                    published=[f"{port}:{port}" for port in ports],
+                    security=nested_security("/hud/docker-seccomp.json") if nested else [],
                     service_socket=("/var/run/docker.sock" if project.service_access else None),
-                    env_vars=self.env_vars,
                     archive=True,
                 ) as files:
                     for name in ("project.tar.gz", "override.json", "ports.yaml"):
@@ -237,12 +254,7 @@ class ModalRuntime:
                     asyncio.create_task(stream_output(logs.stdout, sys.stdout)),
                     asyncio.create_task(stream_output(logs.stderr, sys.stderr)),
                 )
-            host, port = (await sb.tunnels.aio())[self.port].tcp_socket
-            yield ModalEndpoint(
-                url=f"tcp://{host}:{port}",
-                config=config,
-                sandbox=sb,
-            )
+            yield _Sandbox(sb.object_id, config, await sb.tunnels.aio())
         finally:
             if compose_command is not None:
                 try:

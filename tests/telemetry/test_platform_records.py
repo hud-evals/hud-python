@@ -5,7 +5,7 @@ import logging
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastmcp import FastMCP
@@ -184,9 +184,12 @@ async def test_a_rollout_that_never_launched_reports_where_it_failed(
     reporting: FakeServices,
 ) -> None:
     @asynccontextmanager
-    async def unavailable(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
+    async def unavailable(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
         raise RuntimeError("no host")
-        yield Runtime("tcp://127.0.0.1:1")
+        async with LocalRuntime(checked())(name, config, **wanted) as runtime:
+            yield runtime
 
     await rollout(HudTask(env="checked", id="check"), ScriptedAgent("yes"), runtime=unavailable)
 

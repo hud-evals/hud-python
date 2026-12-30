@@ -23,6 +23,7 @@ from hud.utils.futures import report_failure, settle, uninterrupted
 from .job import job_enter, reporting
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from contextlib import AbstractAsyncContextManager
 
     from hud.types.agent import Agent
@@ -231,11 +232,17 @@ async def _work(
 
 
 def _place(
-    runtime: Provider | None, name: str, config: RuntimeConfig | None, /
+    runtime: Provider | None,
+    name: str,
+    config: RuntimeConfig | None,
+    /,
+    *,
+    ports: Sequence[int] = (),
+    nested: bool = False,
 ) -> AbstractAsyncContextManager[Runtime]:
     if runtime is None:
         raise ValueError(f"{name!r} needs a runtime, such as runtime=DockerRuntime()")
-    return uninterrupted(runtime(name, config))
+    return uninterrupted(runtime(name, config, ports=ports, nested=nested))
 
 
 def _fail(run: Run, whose: str, exc: BaseException) -> None:

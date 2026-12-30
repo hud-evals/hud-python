@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -19,7 +20,7 @@ async def uninterrupted[T](context: AbstractAsyncContextManager[T]) -> AsyncGene
     try:
         yield await stack.enter_async_context(context)
     finally:
-        closing = asyncio.create_task(stack.aclose())
+        closing = asyncio.create_task(stack.__aexit__(*sys.exc_info()))
         try:
             await asyncio.shield(closing)
         except asyncio.CancelledError:

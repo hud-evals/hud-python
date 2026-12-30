@@ -4,7 +4,6 @@ import asyncio
 import logging
 import sys
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -19,14 +18,14 @@ from daytona import (
     Resources,
     SessionExecuteRequest,
 )
-from hud.runtimes.serve import CONTROL_PORT, serve_command
-from hud.types import Runtime
+from hud.runtimes.serve import serve_command
+from hud.types import Runtime, RuntimeConfig
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Mapping, Sequence
     from contextlib import AbstractAsyncContextManager
 
-    from hud.types import RuntimeConfig
+    from hud.types import Streams
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +38,16 @@ AUTO_STOP_MINUTES = 10
 REFRESH_EVERY_S = 60
 
 
-@dataclass(frozen=True, kw_only=True)
-class DaytonaEndpoint(Runtime):
-    sandbox: AsyncSandbox
+class DaytonaSandbox(Runtime):
+    config = RuntimeConfig()
+
+    def __init__(self, sandbox: AsyncSandbox, forwarded: Mapping[int, int]) -> None:
+        self.name = f"daytona://{sandbox.id}"
+        self.sandbox = sandbox
+        self.forwarded = forwarded
+
+    async def connect(self, port: int, /) -> Streams:
+        return await asyncio.open_connection("127.0.0.1", self.forwarded[port])
 
 
 async def keep_alive(sandbox: AsyncSandbox) -> None:
@@ -73,17 +79,23 @@ class DaytonaRuntime:
         self.snapshot_lock = asyncio.Lock()
 
     def __call__(
-        self, name: str, config: RuntimeConfig | None, /
-    ) -> AbstractAsyncContextManager[DaytonaEndpoint]:
+        self,
+        name: str,
+        config: RuntimeConfig | None,
+        /,
+        *,
+        ports: Sequence[int] = (),
+        nested: bool = False,
+    ) -> AbstractAsyncContextManager[DaytonaSandbox]:
         if config is not None:
             raise ValueError(
                 "DaytonaRuntime sizes sandboxes through its snapshot; "
                 f"{name!r} is given a runtime_config"
             )
-        return self._sandbox()
+        return self._sandbox(ports)
 
     @asynccontextmanager
-    async def _sandbox(self) -> AsyncGenerator[DaytonaEndpoint]:
+    async def _sandbox(self, ports: Sequence[int]) -> AsyncGenerator[DaytonaSandbox]:
         async with AsyncDaytona() as daytona, AsyncExitStack() as teardown:
             async with self.snapshot_lock:
                 if not self.snapshot_ready:
@@ -125,5 +137,8 @@ class DaytonaRuntime:
             ssh = await teardown.enter_async_context(
                 asyncssh.connect(SSH_GATEWAY, username=access.token, known_hosts=None)
             )
-            listener = await ssh.forward_local_port("127.0.0.1", 0, "127.0.0.1", CONTROL_PORT)
-            yield DaytonaEndpoint(f"tcp://127.0.0.1:{listener.get_port()}", sandbox=sandbox)
+            forwarded = {}
+            for port in ports:
+                listener = await ssh.forward_local_port("127.0.0.1", 0, "127.0.0.1", port)
+                forwarded[port] = listener.get_port()
+            yield DaytonaSandbox(sandbox, forwarded)

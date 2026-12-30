@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+import pytest
 
 from hud import Agent, Environment, HudTask, Taskset, rollout
 from hud.runtimes import LocalRuntime, Shared
+from hud.types import Runtime, RuntimeConfig, RuntimeLimits
 from tests.conftest import eventually
 from tests.fixtures.agents import ScriptedAgent
 
@@ -13,7 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from hud import Run
-    from hud.types import Runtime, RuntimeConfig
+    from hud.types.runtime import Streams
 
 
 async def test_a_pool_boots_once_and_holds_at_most_width_rollouts_at_a_time() -> None:
@@ -86,10 +90,12 @@ async def test_each_environment_and_runtime_configuration_gets_its_own_host() ->
         return env
 
     @asynccontextmanager
-    async def sized(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
+    async def sized(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
         assert config is not None and config.resources is not None
         placed.append((name, config.resources.cpu))
-        async with LocalRuntime(build)(name, None) as runtime:
+        async with LocalRuntime(build)(name, None, **wanted) as runtime:
             yield runtime
 
     rows = [
@@ -114,11 +120,13 @@ async def test_a_failed_boot_fails_its_own_lease_and_the_next_lease_boots_again(
         yield 1.0
 
     @asynccontextmanager
-    async def flaky(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
+    async def flaky(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
         attempts.append(name)
         if len(attempts) == 1:
             raise RuntimeError("boot failed")
-        async with LocalRuntime(env)(name, config) as runtime:
+        async with LocalRuntime(env)(name, config, **wanted) as runtime:
             yield runtime
 
     row = step()
@@ -133,6 +141,111 @@ async def test_a_failed_boot_fails_its_own_lease_and_the_next_lease_boots_again(
     assert len(attempts) == 2
 
 
+@pytest.mark.parametrize(
+    ("fault", "rollout_timeout", "reported"),
+    [
+        (
+            RuntimeError("exited with code 137"),
+            None,
+            "[task] RuntimeError: exited with code 137",
+        ),
+        (
+            ConnectionRefusedError(),
+            None,
+            "[task] TimeoutError: host-1 did not serve an environment within 1s",
+        ),
+        (
+            ConnectionRefusedError(),
+            0.2,
+            "rollout timed out after 0.2s, before the agent started",
+        ),
+    ],
+)
+async def test_a_host_that_fails_a_run_is_replaced_and_closes_when_its_last_run_ends(
+    fault: Exception, rollout_timeout: float | None, reported: str
+) -> None:
+    faults: dict[str, Exception] = {}
+    closed = []
+    numbers = itertools.count(1)
+
+    def build(name: str) -> Environment:
+        env = Environment(name)
+
+        @env.template()
+        async def step():
+            yield "go"
+            yield 1.0
+
+        return env
+
+    class Host(Runtime):
+        config = RuntimeConfig(limits=RuntimeLimits(startup_timeout_s=1))
+
+        def __init__(self, machine: Runtime) -> None:
+            self.name = f"host-{next(numbers)}"
+            self._machine = machine
+
+        async def connect(self, port: int, /) -> Streams:
+            if self.name in faults:
+                raise faults[self.name]
+            return await self._machine.connect(port)
+
+    @asynccontextmanager
+    async def place(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
+        async with LocalRuntime(build)(name, config, **wanted) as machine:
+            host = Host(machine)
+            yield host
+        closed.append(host.name)
+
+    working, release = asyncio.Event(), asyncio.Event()
+
+    class Stays(Agent):
+        async def __call__(self, run: Run) -> None:
+            working.set()
+            await release.wait()
+
+    row = HudTask(env="sim", id="step")
+    async with Shared(place, width=2) as pool:
+        staying = asyncio.create_task(rollout(row, Stays(), runtime=pool))
+        await working.wait()
+        faults["host-1"] = fault
+        failed = await rollout(
+            row, ScriptedAgent("x"), runtime=pool, rollout_timeout=rollout_timeout
+        )
+        moved = await rollout(row, ScriptedAgent("x"), runtime=pool)
+        assert closed == []
+        release.set()
+        stayed = await staying
+        assert closed == ["host-1"]
+
+    assert failed.error == reported
+    assert (moved.runtime, moved.reward) == ("host-2", 1.0)
+    assert (stayed.runtime, stayed.reward, stayed.error) == ("host-1", 1.0, None)
+
+
+async def test_a_task_that_raises_does_not_cost_the_pool_its_host() -> None:
+    events = []
+    env = Environment("sim")
+
+    @env.initialize
+    async def up() -> None:
+        events.append("up")
+
+    @env.template()
+    async def broken():
+        raise RuntimeError("no such dataset")
+        yield "go"
+
+    async with Shared(LocalRuntime(env), width=1) as pool:
+        first = await rollout(broken(), ScriptedAgent("x"), runtime=pool)
+        second = await rollout(broken(), ScriptedAgent("x"), runtime=pool)
+
+    assert first.error is not None and "no such dataset" in first.error
+    assert (second.error, events) == (first.error, ["up"])
+
+
 async def test_a_verifier_that_asks_for_the_same_host_shares_the_runs_own_lease() -> None:
     placed = []
     env = Environment("sim")
@@ -143,9 +256,11 @@ async def test_a_verifier_that_asks_for_the_same_host_shares_the_runs_own_lease(
         yield 1.0
 
     @asynccontextmanager
-    async def place(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
+    async def place(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
         placed.append(name)
-        async with LocalRuntime(env)(name, None) as runtime:
+        async with LocalRuntime(env)(name, None, **wanted) as runtime:
             yield runtime
 
     config = {"resources": {"cpu": 1}}
@@ -169,8 +284,10 @@ async def test_tasks_that_verify_on_each_others_hosts_do_not_wait_for_each_other
         return env
 
     @asynccontextmanager
-    async def place(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
-        async with LocalRuntime(build)(name, None) as runtime:
+    async def place(
+        name: str, config: RuntimeConfig | None, **wanted: Any
+    ) -> AsyncGenerator[Runtime]:
+        async with LocalRuntime(build)(name, None, **wanted) as runtime:
             yield runtime
 
     def row(env: str, judged_by: str) -> HudTask:
