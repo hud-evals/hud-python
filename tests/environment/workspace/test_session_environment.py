@@ -7,7 +7,6 @@ import pytest
 
 from hud import Environment
 from hud.capabilities import Connection
-from hud.environment.process_guard import process_connections_supported
 from hud.runtimes import LocalRuntime
 from hud.utils.process import inherit_environment
 from tests.conftest import SANDBOX
@@ -55,8 +54,6 @@ async def dropped_session_behind_a_policy(root: Path) -> dict[str, str]:
 
 
 async def bound_connection_session(root: Path) -> dict[str, str]:
-    if not process_connections_supported():
-        pytest.skip("process connection guards are unavailable")
     connection = Connection(
         name="inference",
         capability="shell",
