@@ -1,6 +1,0 @@
-services:
-  main:
-    volumes:
-      - outputs:/app/outputs
-volumes:
-  outputs: {}

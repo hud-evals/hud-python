@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from hud import Environment, HudTask
+from hud.environment.client import connect
 from hud.runtimes import LocalRuntime
 from hud.types import Runtime
 from hud.utils.process import inherit_environment
@@ -138,12 +139,11 @@ async def test_hud_serve_keeps_saved_keys_out_of_the_agents_shell(
         stderr=asyncio.subprocess.PIPE,
         env=inherit_environment({"NO_COLOR": "1"}),
     )
-    task = HudTask(env="shell", id="idle")
     try:
         runtime = Runtime(f"tcp://127.0.0.1:{await announced_port(process)}")
         async with (
-            task.session(runtime, "run") as session,
-            task.setup(session) as setup,
+            connect(runtime, "run") as client,
+            client.setup("idle", {}) as setup,
             published_shell(setup).open() as shell,
         ):
             seen = await shell.run("env")
@@ -179,10 +179,7 @@ async def test_initialize_hooks_finish_before_hello_and_shutdown_hooks_run_in_re
         log.append("second down")
 
     task = HudTask(env=env.name, id="scenario")
-    async with (
-        LocalRuntime(env)(task) as runtime,
-        task.session(runtime, "run"),
-    ):
+    async with task.session(LocalRuntime(env), "run"):
         seen_at_hello = list(log)
 
     assert seen_at_hello == ["first up", "second up"]

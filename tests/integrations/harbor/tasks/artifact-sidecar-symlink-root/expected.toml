@@ -1,4 +1,0 @@
-base = "sidecar-reachability"
-
-graded = false
-error = "artifact /link contains a symbolic link"

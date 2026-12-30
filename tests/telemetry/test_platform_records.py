@@ -10,13 +10,13 @@ from typing import TYPE_CHECKING
 import pytest
 from fastmcp import FastMCP
 
-from hud import Agent, Environment, HudTask, Job, Task, Taskset
+from hud import Agent, Environment, HudTask, Job, Taskset
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
 from hud.runtimes import LocalRuntime
 from hud.telemetry import flush
 from hud.telemetry.context import set_trace_context
-from hud.types import AgentConfig, Runtime
+from hud.types import AgentConfig, Runtime, RuntimeConfig
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import checked
@@ -176,7 +176,7 @@ async def test_a_rollout_whose_agent_raised_reports_its_error_beside_its_grade(
     assert (exited["status"], exited["reward"], exited["error"]) == (
         "error",
         1.0,
-        "[agent loop] RuntimeError: agent exploded",
+        "[agent] RuntimeError: agent exploded",
     )
 
 
@@ -184,7 +184,7 @@ async def test_a_rollout_that_never_launched_reports_where_it_failed(
     reporting: FakeServices,
 ) -> None:
     @asynccontextmanager
-    async def unavailable(task: Task) -> AsyncGenerator[Runtime]:
+    async def unavailable(name: str, config: RuntimeConfig | None) -> AsyncGenerator[Runtime]:
         raise RuntimeError("no host")
         yield Runtime("tcp://127.0.0.1:1")
 
@@ -193,7 +193,7 @@ async def test_a_rollout_that_never_launched_reports_where_it_failed(
     (exited,) = reporting.bodies("api", "POST", TRACE_EXIT)
     assert exited["status"] == "error"
     assert not exited.keys() & {"reward", "evaluation_result"}
-    assert exited["error"].startswith("[provisioning] ")
+    assert exited["error"].startswith("[task] ")
     assert "no host" in exited["error"]
 
 

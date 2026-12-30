@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-import tarfile
-import tempfile
 import uuid
 from collections import deque
 from contextlib import asynccontextmanager
@@ -28,12 +26,15 @@ from .compose import (
     stage,
 )
 from .resources import require_support
-from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT, SESSION_STATE_ROOT
+from .serve import CONTROL_PORT, PORT_ANNOUNCEMENT
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
+    from contextlib import AbstractAsyncContextManager
 
-    from hud.types.task import Task
+    from hud.types.runtime import ComposeProject
+
+    from .compose import ComposeConfig
 
 logger = logging.getLogger("hud.runtimes")
 
@@ -194,115 +195,128 @@ class DockerRuntime:
             config = config.with_overrides(RuntimeConfig.model_validate(runtime_config))
         self.runtime_config = config if config != RuntimeConfig() else None
 
-    @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
-        config = (self.runtime_config or RuntimeConfig()).with_overrides(task.runtime_config)
+    def __call__(
+        self, name: str, config: RuntimeConfig | None, /
+    ) -> AbstractAsyncContextManager[Runtime]:
+        config = (self.runtime_config or RuntimeConfig()).with_overrides(config)
         resources = config.resources or RuntimeResources()
-        limits = config.limits or RuntimeLimits()
-        startup_timeout, run_timeout = limits.startup_timeout_s, limits.run_timeout_s
         require_support(
             resources,
             provider="DockerRuntime",
             supported={"cpu", "memory_mb", "storage_mb", "gpu"},
         )
-        compose_project = config.compose
-        if compose_project is not None:
+        if resources.gpu is not None and resources.gpu.type is not None:
+            raise ValueError("DockerRuntime cannot select GPUs by type")
+        project = config.compose
+        if project is not None:
             if self.run_args:
                 raise ValueError("DockerRuntime run_args apply only to image environments")
-            compose = compose_project.root / compose_project.file
-            compose_config = load_compose(compose)
-            port_service = compose_config.network_owner("main")
-            if resources.gpu is not None and resources.gpu.type is not None:
-                raise ValueError("DockerRuntime cannot select Compose GPUs by type")
-            service_socket = None
-            if compose_project.service_access:
-                service_socket = self.compose_service_socket
-                if service_socket is None:
-                    endpoint, _ = await _docker(
-                        "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
-                    )
-                    parsed = urlsplit(endpoint.strip())
-                    if parsed.scheme != "unix" or not parsed.path:
-                        raise ValueError(
-                            "DockerRuntime Compose service access through a remote daemon "
-                            "requires compose_service_socket"
-                        )
-                    service_socket = parsed.path
-            project = f"hud-{uuid.uuid4().hex[:12]}"
-            with stage(
-                config,
-                f"127.0.0.1::{self.port}",
-                seccomp=SECCOMP_PROFILE,
-                service_socket=service_socket,
-                bind_mounts=self.bind_mounts,
-                env_vars=self.env_vars,
-            ) as files:
-                command = (
-                    "compose",
-                    "--project-name",
-                    project,
-                    "--project-directory",
-                    str(compose.parent),
-                    "--file",
-                    str(files / "compose.json"),
-                    "--file",
-                    str(files / "override.json"),
-                    "--file",
-                    str(files / "ports.yaml"),
+            return self._compose(config, project, load_compose(project.root / project.file))
+        if config.image is None:
+            raise ValueError(
+                "DockerRuntime requires runtime_config.image or runtime_config.compose "
+                f"for {name!r}"
+            )
+        return self._container(config, config.image)
+
+    @asynccontextmanager
+    async def _compose(
+        self, config: RuntimeConfig, compose_project: ComposeProject, compose_config: ComposeConfig
+    ) -> AsyncGenerator[DockerEndpoint]:
+        resources = config.resources or RuntimeResources()
+        limits = config.limits or RuntimeLimits()
+        startup_timeout, run_timeout = limits.startup_timeout_s, limits.run_timeout_s
+        compose = compose_project.root / compose_project.file
+        port_service = compose_config.network_owner("main")
+        service_socket = None
+        if compose_project.service_access:
+            service_socket = self.compose_service_socket
+            if service_socket is None:
+                endpoint, _ = await _docker(
+                    "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
                 )
-                teardown = (*command, "down", "--volumes", "--remove-orphans")
-                loop = asyncio.get_running_loop()
-                try:
-                    await _docker(*command, "create", "--build", "--remove-orphans")
-                    startup_deadline = loop.time() + startup_timeout
+                parsed = urlsplit(endpoint.strip())
+                if parsed.scheme != "unix" or not parsed.path:
+                    raise ValueError(
+                        "DockerRuntime Compose service access through a remote daemon "
+                        "requires compose_service_socket"
+                    )
+                service_socket = parsed.path
+        project = f"hud-{uuid.uuid4().hex[:12]}"
+        with stage(
+            config,
+            f"127.0.0.1::{self.port}",
+            seccomp=SECCOMP_PROFILE,
+            service_socket=service_socket,
+            bind_mounts=self.bind_mounts,
+            env_vars=self.env_vars,
+        ) as files:
+            command = (
+                "compose",
+                "--project-name",
+                project,
+                "--project-directory",
+                str(compose.parent),
+                "--file",
+                str(files / "compose.json"),
+                "--file",
+                str(files / "override.json"),
+                "--file",
+                str(files / "ports.yaml"),
+            )
+            teardown = (*command, "down", "--volumes", "--remove-orphans")
+            loop = asyncio.get_running_loop()
+            try:
+                await _docker(*command, "create", "--build", "--remove-orphans")
+                startup_deadline = loop.time() + startup_timeout
+                await _docker(
+                    *command,
+                    "up",
+                    "--detach",
+                    "--no-build",
+                    "--no-recreate",
+                    timeout_s=startup_timeout,
+                )
+                if awaited := compose_config.healthchecked_services():
                     await _docker(
                         *command,
                         "up",
-                        "--detach",
-                        "--no-build",
+                        "--wait",
+                        "--no-deps",
                         "--no-recreate",
-                        timeout_s=startup_timeout,
+                        "--no-build",
+                        *awaited,
+                        timeout_s=startup_deadline - loop.time(),
                     )
-                    if awaited := compose_config.healthchecked_services():
-                        await _docker(
-                            *command,
-                            "up",
-                            "--wait",
-                            "--no-deps",
-                            "--no-recreate",
-                            "--no-build",
-                            *awaited,
-                            timeout_s=startup_deadline - loop.time(),
+                out, _ = await _docker(*command, "ps", "--all", "--quiet", "main")
+                container = out.strip()
+                async with _docker_output(*command, "logs", "--follow", "--no-color"):
+                    await _wait_serving(
+                        container,
+                        "Compose main service",
+                        startup_deadline - loop.time(),
+                    )
+                    if resources.storage_mb is not None:
+                        await _require_free_disk(
+                            (*command, "exec", "-T", "main"), resources.storage_mb
                         )
-                    out, _ = await _docker(*command, "ps", "--all", "--quiet", "main")
-                    container = out.strip()
-                    async with _docker_output(*command, "logs", "--follow", "--no-color"):
-                        await _wait_serving(
-                            container,
-                            "Compose main service",
-                            startup_deadline - loop.time(),
+                    host_port = await _published_port(
+                        command, port_service, self.port, f"Compose {port_service} service"
+                    )
+                    async with _docker_deadline(run_timeout, teardown):
+                        yield DockerEndpoint(
+                            f"tcp://127.0.0.1:{host_port}",
+                            config=config,
+                            container=container,
                         )
-                        if resources.storage_mb is not None:
-                            await _require_free_disk(
-                                (*command, "exec", "-T", "main"), resources.storage_mb
-                            )
-                        host_port = await _published_port(
-                            command, port_service, self.port, f"Compose {port_service} service"
-                        )
-                        async with _docker_deadline(run_timeout, teardown):
-                            yield DockerEndpoint(
-                                f"tcp://127.0.0.1:{host_port}",
-                                config=config if config != RuntimeConfig() else None,
-                                sessions=DockerSessions(container),
-                                container=container,
-                            )
-                finally:
-                    await _docker(*teardown, check=False)
-            return
-        if config.image is None:
-            raise ValueError(
-                "DockerRuntime requires runtime_config.image or runtime_config.compose"
-            )
+            finally:
+                await _docker(*teardown, check=False)
+
+    @asynccontextmanager
+    async def _container(self, config: RuntimeConfig, image: str) -> AsyncGenerator[DockerEndpoint]:
+        resources = config.resources or RuntimeResources()
+        limits = config.limits or RuntimeLimits()
+        startup_timeout, run_timeout = limits.startup_timeout_s, limits.run_timeout_s
 
         resource_args: list[str] = []
         if resources.cpu is not None:
@@ -310,8 +324,6 @@ class DockerRuntime:
         if resources.memory_mb is not None:
             resource_args.extend(("--memory", f"{resources.memory_mb}m"))
         if resources.gpu is not None:
-            if resources.gpu.type is not None:
-                raise ValueError("DockerRuntime cannot select GPUs by type")
             resource_args.extend(("--gpus", str(resources.gpu.count)))
 
         env_args: list[str] = []
@@ -327,7 +339,6 @@ class DockerRuntime:
             if volume.sub_path is not None:
                 argument += f",volume-subpath={volume.sub_path}"
             mount_args.extend(("--mount", argument))
-        session_volume = f"hud-runtime-sessions-{uuid.uuid4().hex}"
         container = ""
         try:
             if config.volumes is not None:
@@ -337,7 +348,6 @@ class DockerRuntime:
                     *sorted({volume.name for volume in config.volumes}),
                     timeout_s=startup_timeout,
                 )
-            await _docker("volume", "create", session_volume, timeout_s=startup_timeout)
             out, _ = await _docker(
                 "create",
                 *self.run_args,
@@ -345,11 +355,9 @@ class DockerRuntime:
                 *resource_args,
                 *mount_args,
                 *_DOCKER_SECURITY_ARGS,
-                "--mount",
-                f"type=volume,source={session_volume},target={SESSION_STATE_ROOT}",
                 "--publish",
                 f"127.0.0.1::{self.port}",
-                config.image,
+                image,
             )
             container = out.strip()
             await _docker("start", container, timeout_s=startup_timeout)
@@ -357,100 +365,25 @@ class DockerRuntime:
             async with _docker_output("logs", "--follow", container):
                 await _wait_serving(
                     container,
-                    f"container for image {config.image!r}",
+                    f"container for image {image!r}",
                     startup_timeout,
                 )
                 if resources.storage_mb is not None:
                     await _require_free_disk(("exec", container), resources.storage_mb)
                 host_port = await _published_port(
-                    (), container, self.port, f"container for image {config.image!r}"
+                    (), container, self.port, f"container for image {image!r}"
                 )
                 async with _docker_deadline(run_timeout, teardown):
                     yield DockerEndpoint(
                         f"tcp://127.0.0.1:{host_port}",
                         config=config,
-                        sessions=DockerSessions(container),
                         container=container,
                     )
         finally:
             if container:
                 await _docker("rm", "--force", container, check=False)
-            await _docker("volume", "rm", "--force", session_volume, check=False)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DockerEndpoint(Runtime):
     container: str
-
-
-@dataclass(frozen=True, slots=True)
-class DockerSessions:
-    container: str
-
-    @asynccontextmanager
-    async def snapshot(self, session_id: str) -> AsyncGenerator[Path | None]:
-        root = str(SESSION_STATE_ROOT / session_id)
-        with tempfile.TemporaryDirectory(prefix="hud-session-") as directory:
-            destination = Path(directory) / "session.tar.gz"
-            exists, _ = await _docker(
-                "exec",
-                self.container,
-                "sh",
-                "-c",
-                'if [ -d "$1" ]; then printf 1; fi',
-                "hud-session",
-                root,
-            )
-            if not exists:
-                yield None
-                return
-            archive = f"/runtime/session-export-{uuid.uuid4().hex}.tar.gz"
-            script = """
-import sys
-import tarfile
-from pathlib import Path
-
-root = Path(sys.argv[1])
-entries = list(root.rglob("*"))
-if any(entry.is_symlink() for entry in entries):
-    raise ValueError("runtime session contains a symbolic link")
-if any(not (entry.is_file() or entry.is_dir()) for entry in entries):
-    raise ValueError("runtime session contains an unsupported entry")
-with tarfile.open(sys.argv[2], "w:gz") as output:
-    for entry in entries:
-        output.add(entry, arcname=entry.relative_to(root), recursive=False)
-"""
-            try:
-                await _docker(
-                    "exec",
-                    "--user",
-                    "0",
-                    self.container,
-                    "python3",
-                    "-c",
-                    script,
-                    root,
-                    archive,
-                )
-                await _docker("cp", f"{self.container}:{archive}", str(destination))
-            finally:
-                await _docker(
-                    "exec", "--user", "0", self.container, "rm", "-f", archive, check=False
-                )
-            yield destination
-
-    async def restore(self, session_id: str, source: Path) -> None:
-        target = str(SESSION_STATE_ROOT / session_id)
-        with tempfile.TemporaryDirectory(prefix="hud-session-import-") as directory:
-            root = Path(directory)
-            with tarfile.open(source, "r:gz") as archive:
-                if any(not (member.isfile() or member.isdir()) for member in archive.getmembers()):
-                    raise ValueError("runtime session archive contains an unsupported entry")
-                archive.extractall(root, filter="data")
-            await _docker("exec", "--user", "0", self.container, "rm", "-rf", target)
-            await _docker("exec", "--user", "0", self.container, "mkdir", "-p", target)
-            await _docker(
-                "cp",
-                f"{root}/.",
-                f"{self.container}:{target}",
-            )

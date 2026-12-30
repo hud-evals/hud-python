@@ -1,30 +1,30 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Generic, Self, final
+from typing import TYPE_CHECKING, Any, Generic, final
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     JsonValue,
+    SerializationInfo,
     SerializeAsAny,
     field_serializer,
-    model_validator,
 )
 from typing_extensions import TypeVar
 
 from .agent import AgentConfig
 from .capability import Action, Capability
 from .content import PromptMessage, TextContent
-from .runtime import RuntimeConfig
+from .runtime import RuntimeConfig, RuntimeLimits
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from contextlib import AbstractAsyncContextManager
 
     from .grade import Grade
-    from .runtime import Runtime
+    from .runtime import Provider
     from .trace import Observation, Trace
 
 
@@ -34,6 +34,9 @@ class Setup(BaseModel):
 
     prompt: list[PromptMessage]
     capabilities: list[SerializeAsAny[Capability]] = Field(default_factory=list)
+    runtime: str | None = Field(default=None, exclude=True)
+    limits: RuntimeLimits | None = Field(default=None, exclude=True)
+    arguments: dict[str, JsonValue] = Field(default_factory=dict, exclude=True)
 
     def __init__(
         self,
@@ -65,19 +68,18 @@ class Task(BaseModel, ABC):
     metadata: dict[str, JsonValue] = {}
     runtime_config: RuntimeConfig | None = None
     solution: Solution | None = None
-    verifier: Task | None = None
 
     @field_serializer("agent_config", "runtime_config")
     def _only_overrides(
-        self, value: AgentConfig | RuntimeConfig | None
+        self, value: AgentConfig | RuntimeConfig | None, info: SerializationInfo
     ) -> dict[str, JsonValue] | None:
         if value is None:
             return None
-        return value.model_dump(mode="json", exclude_unset=True)
+        return value.model_dump(mode="json", exclude_unset=True, context=info.context)
 
     @abstractmethod
-    def session(self, runtime: Runtime, run_id: str, /) -> AbstractAsyncContextManager[Any]:
-        """Open what ``setup`` and ``grade`` need of ``runtime`` for the run ``run_id``."""
+    def session(self, place: Provider, run_id: str, /) -> AbstractAsyncContextManager[Any]:
+        """Open what ``setup`` and ``grade`` need for run ``run_id``, on runtimes of ``place``."""
 
     @abstractmethod
     def setup(
@@ -88,9 +90,3 @@ class Task(BaseModel, ABC):
     @abstractmethod
     async def grade(self, session: Any, rollouts: Sequence[Trace], /) -> list[Grade]:
         """Grade ``rollouts`` against this row, one grade each."""
-
-    @model_validator(mode="after")
-    def _verifier_has_no_verifier(self) -> Self:
-        if self.verifier is not None and self.verifier.verifier is not None:
-            raise ValueError(f"verifier {self.verifier.slug!r} cannot have a verifier of its own")
-        return self

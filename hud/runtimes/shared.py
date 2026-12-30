@@ -2,19 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Self
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+    from contextlib import AbstractAsyncContextManager
 
-    from hud.types.runtime import Provider, Runtime
-    from hud.types.task import Task
+    from hud.types.runtime import Provider, Runtime, RuntimeConfig
 
 
 class Shared:
-    """Lease provider: up to ``width`` rollouts share each host, one host per runtime config."""
+    """Up to ``width`` rollouts share each host, one per name and config; verifiers don't count."""
 
     def __init__(self, inner: Provider, *, width: int) -> None:
         if width < 1:
@@ -22,10 +21,11 @@ class Shared:
         self.inner = inner
         self.width = width
         self._boot = asyncio.Lock()
-        self._semaphores: dict[str, asyncio.Semaphore] = {}
-        self._addresses: dict[str, Runtime] = {}
-        self._contexts: dict[str, contextlib.AsyncExitStack] = {}
-        self._deadlines: dict[str, float] = {}
+        self._semaphores: dict[tuple[str, str], asyncio.Semaphore] = {}
+        self._addresses: dict[tuple[str, str], Runtime] = {}
+        self._contexts: dict[tuple[str, str], contextlib.AsyncExitStack] = {}
+        self._deadlines: dict[tuple[str, str], float] = {}
+        self._leasing: set[asyncio.Task[object] | None] = set()
         self._opens = 0
 
     async def __aenter__(self) -> Self:
@@ -44,39 +44,48 @@ class Shared:
                 stack.push_async_callback(context.aclose)
             await stack.aclose()
 
-    @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[Runtime]:
+    def __call__(
+        self, name: str, config: RuntimeConfig | None, /
+    ) -> AbstractAsyncContextManager[Runtime]:
         if self._opens == 0:
             raise RuntimeError(
                 "Shared hosts outlive single rollouts; lease inside the scope "
                 "(Taskset.run opens it for you, or wrap calls in `async with Shared(...)`)"
             )
-        key = (
-            json.dumps(
-                task.runtime_config.model_dump(mode="python", exclude_unset=True),
-                sort_keys=True,
-                default=str,
-            )
-            if task.runtime_config is not None
-            else ""
-        )
-        semaphore = self._semaphores.setdefault(key, asyncio.Semaphore(self.width))
-        async with semaphore:
-            async with self._boot:
-                deadline = self._deadlines.get(key)
-                if deadline is not None and deadline <= asyncio.get_running_loop().time():
-                    self._addresses.pop(key)
-                    self._deadlines.pop(key)
-                    await self._contexts.pop(key).aclose()
-                if key not in self._addresses:
-                    context = contextlib.AsyncExitStack()
-                    address = await context.enter_async_context(self.inner(task))
-                    self._contexts[key] = context
-                    self._addresses[key] = address
-                    limits = address.config.limits if address.config is not None else None
-                    if limits is not None and limits.run_timeout_s is not None:
-                        self._deadlines[key] = (
-                            asyncio.get_running_loop().time() + limits.run_timeout_s
-                        )
-                addr = self._addresses[key]
-            yield addr
+        key = (name, config.model_dump_json(exclude_unset=True) if config else "")
+        return self._lease(key, self.inner(name, config))
+
+    @asynccontextmanager
+    async def _lease(
+        self, key: tuple[str, str], starting: AbstractAsyncContextManager[Runtime]
+    ) -> AsyncGenerator[Runtime]:
+        rollout = asyncio.current_task()
+        if rollout in self._leasing:
+            yield await self._host(key, starting)
+            return
+        async with self._semaphores.setdefault(key, asyncio.Semaphore(self.width)):
+            host = await self._host(key, starting)
+            self._leasing.add(rollout)
+            try:
+                yield host
+            finally:
+                self._leasing.remove(rollout)
+
+    async def _host(
+        self, key: tuple[str, str], starting: AbstractAsyncContextManager[Runtime]
+    ) -> Runtime:
+        async with self._boot:
+            deadline = self._deadlines.get(key)
+            if deadline is not None and deadline <= asyncio.get_running_loop().time():
+                self._addresses.pop(key)
+                self._deadlines.pop(key)
+                await self._contexts.pop(key).aclose()
+            if key not in self._addresses:
+                context = contextlib.AsyncExitStack()
+                address = await context.enter_async_context(starting)
+                self._contexts[key] = context
+                self._addresses[key] = address
+                limits = address.config.limits if address.config is not None else None
+                if limits is not None and limits.run_timeout_s is not None:
+                    self._deadlines[key] = asyncio.get_running_loop().time() + limits.run_timeout_s
+            return self._addresses[key]

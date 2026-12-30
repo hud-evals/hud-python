@@ -19,7 +19,7 @@ trace = await hud.rollout(task, agent, runtime=LocalRuntime(env))
 |---|---|
 | `Task(env=..., id=..., args=...)` | `hud.HudTask(env=..., id=..., args=...)`; `Task` is the base class of every task format |
 | `task.run(agent, runtime=...)` | `hud.rollout(task, agent, runtime=...)`, which returns the `Trace`, or `Taskset.run` |
-| `taskset.run(agent)` | `taskset.run(agent, runtime=...)`; `runtime=` is required |
+| `taskset.run(agent)` | `taskset.run(agent, runtime=...)`; only rows made with `task.at(...)` run without one |
 | `Taskset.from_module(path)` | `Taskset.from_file(path)` |
 | `Taskset.from_file("tasks.json")` | `Taskset.from_file("tasks.json", HudTask)`; the rows of a JSON or JSONL file do not name their class. A Python file needs none; if you pass one, each of its tasks must be of that class |
 | A Python tasks file may keep its tasks in any variable | List them in `tasks`, a list or a `Taskset`; no other variable is read |
@@ -28,6 +28,9 @@ trace = await hud.rollout(task, agent, runtime=LocalRuntime(env))
 | `taskset.items()` | `taskset.tasks.items()` |
 | `taskset.environment_names()` | Removed; read `env` from each task and its `verifier` |
 | `task.columns` | `task.metadata` |
+| `verifier=` on every task | On `HudTask` only; another task format grades in its own `grade` |
+| A verifier with a `runtime_config` runs once the task's environment has stopped, and can read the files of its session | It runs while that environment is still up, and is given the answer and no files |
+| The task's own grade, when it has a verifier, is a step of the trace, and its failure is the run's error | It is in the verdict, as `trace.grade.info["actor"]`; the run's error is the verifier's |
 | `task.validation` | `task.solution`, a `Solution(actions=[...], answer=...)` of `Command` and `MCPCall` actions; any other action, or a misspelled field, is refused when the row loads |
 | Changing a task's fields after it is built | Tasks are frozen; use `task.model_copy(update={...})` |
 | `timeout_seconds` in an agent's config or a task's `agent_config` | `Task.timeout`, `agent_timeout=` or `hud eval --agent-timeout` |
@@ -113,6 +116,7 @@ A task that cannot supply a parameter ends as an error before the agent runs.
 | `LLMJudgeGrader` with a negative weight | `ValueError`, where 0.6 warned |
 | `LLMJudgeGrader` scores 0.0 when every weight is 0 | `ValueError` |
 | A Harbor verifier that times out or writes no numeric reward leaves the run ungraded | It scores 0, with the reason in the grade |
+| A Harbor task whose verifier has an environment of its own | Refused when it is adapted, as `harbor.unsupported.separate_verifier` |
 
 ## Results and traces
 
@@ -167,13 +171,16 @@ A run that was never graded is no longer reported as a run that scored 0.
 | 0.6 | 0.7 |
 |---|---|
 | `LocalRuntime("env.py")` | `LocalRuntime(env)` with the environment imported, or `SubprocessRuntime("env.py")` |
-| `SubprocessRuntime(env)`, or a folder | `SubprocessRuntime("env.py")`; add the environment's name when the file has several |
-| `HUDRuntime()` | `HUDRuntime(name)` |
+| `LocalRuntime(build)`, where `build` takes the task | `build` takes the environment's name |
+| `SubprocessRuntime(env)`, or a folder | `SubprocessRuntime("env.py")`, which serves the environment each task names |
+| `runtime=HUDRuntime()` | `task.at("hud")`, with no `runtime=`. A task whose `runtime_config` sets `limits`, `volumes`, or a GPU, OS or TPU is refused there |
 | `HUDRuntime(runtime_url=...)` | The `HUD_RUNTIME_URL` variable |
-| `Shared` keeps one host per environment and runtime config | One host per runtime config; use one `Shared` per environment |
+| `runtime=Runtime("tcp://host:8765")` | `task.at("tcp://host:8765")`, with no `runtime=` |
 | `taskset.run(agent, runtime=HostedRuntime())` | `hud eval <source> <agent> --runtime hosted`, which takes `--agent-timeout` and no `rollout_timeout` |
 | `Runtime(url, params)` | `Runtime(url, headers=...)` |
-| `Runtime.snapshot_session`, `Runtime.restore_session` | `Runtime.sessions`, with `snapshot` and `restore` |
+| `Runtime.snapshot_session`, `Runtime.restore_session` | Removed |
+| A provider of your own is called with the task | It is called with the environment's name and its `RuntimeConfig` or `None`. It raises when called if it cannot make that runtime, and returns a context manager that starts it |
+| `ModalRuntime` stops a sandbox without a `run_timeout_s` an hour after the agent's time limit | It stops it when the run ends, after an hour with no connection to it, or after 24 hours |
 | Changing a `RuntimeConfig` after it is built | It is frozen; use `with_overrides(...)` |
 | `ComposeConfig.from_file(path)` | `load_compose(path)` from `hud.runtimes.compose` |
 | `ComposeProject(document="app/compose.yaml", root=".")` | `ComposeProject(root=Path("."), file="app/compose.yaml")`. `root` is required, and `file` is `compose.yaml` when left out |

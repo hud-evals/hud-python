@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -47,18 +46,12 @@ def observed(row: HudTask) -> dict[str, Any]:
     assert config is not None and config.compose is not None
     root = config.compose.root
     services = json.loads((root / config.compose.file).read_text("utf-8"))["services"]
-    verifier = row.verifier
     return {
         "placement": placement(config),
         "timeout": row.timeout,
         "task": row.args["task"],
         "service_access": config.compose.service_access,
         "services": sorted(services),
-        "verifier": verifier is not None
-        and {
-            "runtime_config": verifier.runtime_config is not None
-            and placement(verifier.runtime_config)
-        },
         "links": {
             entry.relative_to(root).as_posix(): str(entry.readlink())
             for entry in root.rglob("*")
@@ -111,15 +104,6 @@ def test_adapting_a_dataset_writes_the_projects_and_findings_its_case_expects(
     }
     for task, words in spec.get("mentions", {}).items():
         assert all(word in messages[task] for word in words), (task, messages[task])
-    if off_amd64 := spec.get("mentions_off_amd64"):
-        arch = subprocess.run(
-            ["docker", "version", "--format", "{{.Server.Arch}}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        for task, words in off_amd64.items():
-            assert all(word in messages[task] for word in words) is (arch != "amd64"), task
 
     projects = sorted((dataset / ".hud-adapt").iterdir())
     written = sorted(

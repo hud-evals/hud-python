@@ -15,8 +15,6 @@ from dotenv import dotenv_values
 from pydantic import BaseModel, Field, field_validator
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from .serve import SESSION_STATE_ROOT
-
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
 
@@ -296,9 +294,6 @@ def stage(
     document = load_compose(project.root / project.file)
     port_service = document.network_owner("main")
     mounts: list[dict[str, Any]] = [
-        {"type": "volume", "source": "hud-runtime-sessions", "target": str(SESSION_STATE_ROOT)}
-    ]
-    mounts.extend(
         {
             "type": "bind",
             "source": str(mount.source),
@@ -306,7 +301,7 @@ def stage(
             "read_only": mount.read_only,
         }
         for mount in bind_mounts
-    )
+    ]
     external: dict[str, dict[str, Any]] = {}
     for index, volume in enumerate(config.volumes or ()):
         source = f"hud-volume-{index}"
@@ -358,12 +353,7 @@ def stage(
             encoding="utf-8",
         )
         (root / "override.json").write_text(
-            json.dumps(
-                {
-                    "services": {"main": main},
-                    "volumes": {"hud-runtime-sessions": {}, **external},
-                }
-            ),
+            json.dumps({"services": {"main": main}, "volumes": external}),
             encoding="utf-8",
         )
         (root / "ports.yaml").write_text(

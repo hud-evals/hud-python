@@ -1,9 +1,0 @@
-base = "verifier-credentials-shared"
-[[case]]
-name = "missing"
-graded = false
-error = "HARBOR_VERIFIER_KEY"
-
-[[case]]
-name = "provided"
-runtime.env_vars = { HARBOR_VERIFIER_KEY = "judge-value" }

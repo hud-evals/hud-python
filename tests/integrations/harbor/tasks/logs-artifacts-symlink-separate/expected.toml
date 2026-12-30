@@ -1,3 +1,0 @@
-base = "agent-answer-separate"
-graded = false
-error = "artifact /logs/artifacts contains a symbolic link"

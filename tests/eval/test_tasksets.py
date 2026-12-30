@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Literal
 
 import pytest
 
-from hud import Agent, Environment, HudTask, Task, Taskset
+from hud import Agent, Environment, HudTask, Taskset
 from hud.runtimes import LocalRuntime
 from hud.types import Action, Capability, ComposeProject, RuntimeConfig, Solution, Volume
 from tests.conftest import eventually
@@ -207,12 +207,12 @@ async def test_every_rollout_gets_its_own_env_and_max_concurrent_bounds_them(
 ) -> None:
     started = []
 
-    def build(task: Task) -> Environment:
-        env = Environment("sums")
+    def build(name: str) -> Environment:
+        env = Environment(name)
 
         @env.initialize
         async def up() -> None:
-            started.append(task.slug)
+            started.append(name)
 
         @env.template()
         async def add(a: int, b: int):
@@ -300,8 +300,8 @@ async def test_a_jobs_reward_averages_its_graded_runs_and_its_errors_are_the_res
 async def test_cancelling_a_run_cancels_every_rollout_and_stops_their_envs() -> None:
     events = []
 
-    def build(task: Task) -> Environment:
-        env = Environment("sums")
+    def build(name: str) -> Environment:
+        env = Environment(name)
 
         @env.shutdown
         async def down() -> None:
@@ -331,4 +331,4 @@ async def test_cancelling_a_run_cancels_every_rollout_and_stops_their_envs() -> 
 
     with pytest.raises(asyncio.CancelledError):
         await pending
-    await eventually(lambda: events == ["stopped"] * 4)
+    assert events == ["stopped"] * 4

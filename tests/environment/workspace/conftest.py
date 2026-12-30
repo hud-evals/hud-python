@@ -25,8 +25,7 @@ async def shell(root: Path, **options: Any) -> AsyncGenerator[tuple[Workspace, S
     workspace = env.workspace(root, track_files=False, **options)
     task = scenario(env)
     async with (
-        LocalRuntime(env)(task) as runtime,
-        task.session(runtime, "run") as client,
+        task.session(LocalRuntime(env), "run") as client,
         task.setup(client) as setup,
         published_shell(setup).open() as ssh,
     ):

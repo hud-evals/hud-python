@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import uuid
 from collections import Counter
 from pathlib import Path
@@ -22,26 +21,15 @@ from .job import Job, job_enter
 from .run import parameters, rollout
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Iterable, Iterator
 
     from hud.types.agent import Agent
-    from hud.types.runtime import Provider, RuntimeConfig
+    from hud.types.runtime import Provider
     from hud.types.trace import Trace
 
 logger = logging.getLogger("hud.eval.taskset")
 
 TaskT_co = TypeVar("TaskT_co", bound=Task, covariant=True, default=Task)
-
-
-def _with_compose_roots[TaskT: Task](task: TaskT, convert: Callable[[Path], Path]) -> TaskT:
-    changes: dict[str, RuntimeConfig | Task] = {}
-    config = task.runtime_config
-    if config is not None and config.compose is not None:
-        moved = config.compose.model_copy(update={"root": convert(config.compose.root)})
-        changes["runtime_config"] = config.model_copy(update={"compose": moved})
-    if task.verifier is not None:
-        changes["verifier"] = _with_compose_roots(task.verifier, convert)
-    return task.model_copy(update=changes)
 
 
 class Taskset(Generic[TaskT_co]):
@@ -113,10 +101,9 @@ class Taskset(Generic[TaskT_co]):
         rows: list[Task] = []
         for number, entry in enumerate(entries, start=1):
             try:
-                task = task_type.model_validate(entry)
+                rows.append(task_type.model_validate(entry, context=base))
             except ValidationError as exc:
                 raise ValueError(f"{source}: task {number}: {validation_problems(exc)}") from exc
-            rows.append(_with_compose_roots(task, lambda path: (base / path).resolve()))
         return Taskset(source.stem, rows)
 
     def to_file(self, path: str | Path) -> Path:
@@ -127,12 +114,7 @@ class Taskset(Generic[TaskT_co]):
             )
         target.parent.mkdir(parents=True, exist_ok=True)
         base = target.parent.resolve()
-        data = [
-            _with_compose_roots(
-                task, lambda path: Path(os.path.relpath(path.resolve(), base))
-            ).model_dump(mode="json", exclude_none=True)
-            for task in self
-        ]
+        data = [task.model_dump(mode="json", exclude_none=True, context=base) for task in self]
         if target.suffix == ".json":
             text = json.dumps(data, indent=2) + "\n"
         else:
@@ -164,7 +146,7 @@ class Taskset(Generic[TaskT_co]):
         self,
         agent: Agent,
         *,
-        runtime: Provider,
+        runtime: Provider | None = None,
         group: int | None = None,
         max_concurrent: int | None = None,
         job: Job | None = None,
@@ -215,13 +197,16 @@ class Taskset(Generic[TaskT_co]):
         group_ids = [uuid.uuid4().hex for _ in self]
         shared = isinstance(runtime, contextlib.AbstractAsyncContextManager)
         async with runtime if shared else contextlib.nullcontext():
-            traces = await asyncio.gather(
-                *(
-                    run_one(task, group_id)
-                    for task, group_id in zip(self, group_ids, strict=True)
-                    for _ in range(group)
-                )
-            )
+            rollouts = [
+                asyncio.create_task(run_one(task, group_id))
+                for task, group_id in zip(self, group_ids, strict=True)
+                for _ in range(group)
+            ]
+            try:
+                traces = await asyncio.gather(*rollouts)
+            finally:
+                if rollouts:
+                    await asyncio.wait(rollouts)
         job.traces.extend(traces)
         if not await asyncio.to_thread(flush, timeout=120.0):
             logger.warning("telemetry flush did not fully drain within 120s; some spans may lag")

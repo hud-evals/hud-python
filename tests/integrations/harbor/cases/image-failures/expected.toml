@@ -1,13 +1,8 @@
 findings = [
   ["broken", "harbor.invalid.image"],
   ["missing-sidecar-image", "harbor.invalid.image"],
-  ["verifier-on-arm", "harbor.invalid.image"],
 ]
 
 [mentions]
 broken = ["registry.invalid/missing"]
 missing-sidecar-image = ["cache", "registry.invalid"]
-verifier-on-arm = ["--platform linux/amd64"]
-
-[mentions_off_amd64]
-verifier-on-arm = ["DOCKER_DEFAULT_PLATFORM=linux/amd64"]

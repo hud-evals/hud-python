@@ -58,7 +58,7 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 @asynccontextmanager
 async def served(row: HudTask):
-    async with SubprocessRuntime(ENV_SOURCE)(row) as runtime, row.session(runtime, "run") as client:
+    async with row.session(SubprocessRuntime(ENV_SOURCE), "run") as client:
         yield client
 
 

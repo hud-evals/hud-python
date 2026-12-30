@@ -1,12 +1,9 @@
 ARG BASE_IMAGE
-ARG VERIFIER_IMAGE
 
 FROM ${BASE_IMAGE} AS authored-root
 USER root
 COPY install.sh /tmp/hud-install.sh
 RUN sh /tmp/hud-install.sh --system-only && rm /tmp/hud-install.sh
-
-FROM ${VERIFIER_IMAGE} AS verifier-root
 
 # bubblewrap cannot sandbox under emulation, so the controller builds natively.
 FROM --platform=$BUILDPLATFORM ghcr.io/astral-sh/uv:0.8.15 AS uv
@@ -31,6 +28,3 @@ FROM runtime AS plain
 
 FROM runtime AS service-access
 COPY --from=docker-cli /usr/local/bin/docker /controller/bin/docker
-
-FROM service-access AS verifier
-COPY --from=verifier-root / /verifier

@@ -10,6 +10,7 @@ import pytest
 
 from hud import Environment
 from hud.environment import Workspace
+from hud.environment.client import connect
 from hud.runtimes import LocalRuntime
 from tests.fixtures.environments import published_shell, scenario
 
@@ -24,10 +25,10 @@ async def test_a_workspace_lives_exactly_while_its_environment_serves(tmp_path: 
     created_before_serving = (tmp_path / "root").exists()
 
     task = scenario(env)
-    async with LocalRuntime(env)(task) as runtime:
-        async with task.session(runtime, "first") as client, task.setup(client) as setup:
+    async with LocalRuntime(env)(env.name, None) as runtime:
+        async with connect(runtime, "first") as client, client.setup(task.id, {}) as setup:
             first = published_shell(setup)
-        async with task.session(runtime, "again") as client, task.setup(client) as setup:
+        async with connect(runtime, "again") as client, client.setup(task.id, {}) as setup:
             again = published_shell(setup)
         backing_port = env.capability("shell").url.port
 

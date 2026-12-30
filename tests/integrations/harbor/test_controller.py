@@ -175,7 +175,7 @@ async def test_a_controller_with_an_unusable_configuration_refuses_to_serve(
     docker = DockerRuntime(env_vars=case.env_vars, bind_mounts=case.bind_mounts)
 
     with pytest.raises(RuntimeError) as refused:
-        async with docker(row):
+        async with docker(row.env, row.runtime_config):
             pass
 
     assert case.startup_error is not None

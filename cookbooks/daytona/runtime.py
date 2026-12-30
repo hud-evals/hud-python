@@ -24,8 +24,9 @@ from hud.types import Runtime
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+    from contextlib import AbstractAsyncContextManager
 
-    from hud import Task
+    from hud.types import RuntimeConfig
 
 logger = logging.getLogger(__name__)
 
@@ -71,13 +72,18 @@ class DaytonaRuntime:
         self.snapshot_ready = False
         self.snapshot_lock = asyncio.Lock()
 
-    @asynccontextmanager
-    async def __call__(self, task: Task) -> AsyncGenerator[DaytonaEndpoint]:
-        if task.runtime_config:
+    def __call__(
+        self, name: str, config: RuntimeConfig | None, /
+    ) -> AbstractAsyncContextManager[DaytonaEndpoint]:
+        if config is not None:
             raise ValueError(
                 "DaytonaRuntime sizes sandboxes through its snapshot; "
-                f"task {task.slug!r} sets runtime_config"
+                f"{name!r} is given a runtime_config"
             )
+        return self._sandbox()
+
+    @asynccontextmanager
+    async def _sandbox(self) -> AsyncGenerator[DaytonaEndpoint]:
         async with AsyncDaytona() as daytona, AsyncExitStack() as teardown:
             async with self.snapshot_lock:
                 if not self.snapshot_ready:
