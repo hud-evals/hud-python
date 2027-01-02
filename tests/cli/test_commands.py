@@ -62,15 +62,15 @@ MUTATING: dict[str, tuple[list[str], dict[str, str], dict[str, Any]]] = {
             f"GET /v2/tasksets/{TASKSET_ID}/export": {"name": "demo", "tasks": []},
         },
     ),
-    "harbor import": (
-        ["harbor", "import", "tasks", "run-1", "--taskset", "tb2"],
-        {"tasks/hello/task.toml": "version = '1.0'\n", "run-1/config.json": "{}"},
+    "upload": (
+        ["upload", "tasks", "--taskset", "tb2"],
         {
-            "GET /v2/imports/formats": {
-                "formats": [{"format": "harbor", "title": "Harbor", "max_input_bytes": 1024**3}]
-            },
-            "GET /v2/tasksets": {"items": [], "total": 0},
+            "tasks/hello/task.toml": "version = '1.0'\n",
+            "tasks/hello/instruction.md": "Say hello.\n",
+            "tasks/hello/environment/Dockerfile": "FROM ubuntu:24.04\n",
+            "tasks/hello/tests/test.sh": "exit 0\n",
         },
+        {"GET /v2/tasksets": {"items": [], "total": 0}},
     ),
     "jobs cancel": (["jobs", "cancel", JOB_ID], {}, {}),
 }
