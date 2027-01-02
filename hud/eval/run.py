@@ -19,6 +19,7 @@ from hud.types.capability import Capability
 from hud.types.content import PromptMessage, TextContent
 from hud.types.task import Solution, Task
 from hud.types.trace import SystemStep, TaskCall, TaskStep, Trace, UserStep
+from hud.utils.exceptions import HudError
 from hud.utils.futures import report_failure
 
 from .job import job_enter, reporting
@@ -299,4 +300,5 @@ def _fail(run: Run, phase: str, exc: BaseException) -> None:
     detail = "".join(traceback.format_exception_only(exc)).strip()
     if run.trace.status != "timeout":
         run.trace.status = "error"
+    run.trace.failure = exc.failure if isinstance(exc, HudError) else None
     run.record(SystemStep(error=f"[{phase}] {detail}"))

@@ -13,6 +13,7 @@ from fastmcp import FastMCP
 from hud import Agent, Environment, HudTask, Job, Task, Taskset
 from hud.capabilities import MCPClient
 from hud.eval.run import rollout
+from hud.graders import LLMJudgeGrader, combine
 from hud.runtimes import LocalRuntime
 from hud.telemetry import flush
 from hud.telemetry.context import set_trace_context
@@ -20,12 +21,15 @@ from hud.types import AgentConfig, Runtime
 from tests.fixtures.agents import ScriptedAgent
 from tests.fixtures.asgi import mcp_server
 from tests.fixtures.environments import checked
+from tests.fixtures.models import Turn
+from tests.fixtures.services import Reply
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from hud import Run
     from tests.conftest import HudEnv
+    from tests.fixtures.models import Models
     from tests.fixtures.services import FakeServices
 
 JOB_ENTER = "/v2/trace/job/{id}/enter"
@@ -195,6 +199,55 @@ async def test_a_rollout_that_never_launched_reports_where_it_failed(
     assert not exited.keys() & {"reward", "evaluation_result"}
     assert exited["error"].startswith("[provisioning] ")
     assert "no host" in exited["error"]
+
+
+HUD_REFUSAL = {
+    "error": "invalid_api_key",
+    "source": "user",
+    "detail": "Invalid API key",
+    "type": "authentication_error",
+    "code": "invalid_api_key",
+    "message": "Invalid API key",
+    "param": None,
+    "details": {},
+    "doc_url": None,
+    "request_id": "req-1",
+}
+UPSTREAM_REFUSAL = {
+    "error": {"message": "Incorrect API key provided", "type": "invalid_request_error"}
+}
+
+
+@pytest.mark.parametrize(
+    ("refusal", "classified"),
+    [
+        (HUD_REFUSAL, {"error_code": "invalid_api_key", "error_source": "user"}),
+        (UPSTREAM_REFUSAL, {}),
+    ],
+    ids=["hud-envelope-is-forwarded", "an-upstream-body-is-unclassified"],
+)
+async def test_a_rollout_whose_grader_the_gateway_refused_reports_the_refusals_classification(
+    refusal: dict[str, object],
+    classified: dict[str, str],
+    reporting: FakeServices,
+    models: Models,
+) -> None:
+    models.respond(lambda _request: Turn(fail=Reply(status=401, json=refusal)))
+    env = Environment("judged")
+
+    @env.template()
+    async def check():
+        answer = yield "Name the capital of France."
+        yield await combine(LLMJudgeGrader.grade(weight=1.0, answer=answer, criteria=["Paris"]))
+
+    await rollout(check(), ScriptedAgent("Paris"), runtime=LocalRuntime(env))
+
+    (exited,) = reporting.bodies("api", "POST", TRACE_EXIT)
+    assert exited["status"] == "error"
+    assert exited["error"].startswith("[grading] ")
+    assert {key: exited[key] for key in ("error_code", "error_source") if key in exited} == (
+        classified
+    )
 
 
 async def test_a_cancelled_rollout_still_closes_its_trace(reporting: FakeServices) -> None:
