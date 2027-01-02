@@ -85,6 +85,10 @@ modal = [
 train = [
     "torch>=2,<3",
 ]
+harbor = [
+    "dirhash>=0.5,<0.6 ; python_full_version >= '3.12'",
+    "harbor>=0.28,<0.29 ; python_full_version >= '3.12'",
+]
 
 [dependency-groups]
 dev = [
@@ -146,6 +150,7 @@ lint.ignore = [
 "hud/cli/*.py" = ["TC003"]
 # Imports inside functions: optional extras and provider SDKs load where they are used.
 "hud/runtime/modal.py" = ["PLC0415"]
+"hud/cli/upload.py" = ["PLC0415"]
 "hud/train/client.py" = ["PLC0415"]
 "hud/utils/gateway.py" = ["PLC0415"]
 "hud/clients/client.py" = ["PLC0415"]

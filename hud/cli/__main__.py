@@ -22,7 +22,6 @@ from hud.cli import CLI, CliError, Identity, parse_key_value, set_env_values
 from hud.cli.deploy import deploy_command
 from hud.cli.download import download_command
 from hud.cli.eval import eval_command
-from hud.cli.harbor import harbor_app
 from hud.cli.init import init_command
 from hud.cli.jobs import cancel_job_command, jobs_app
 from hud.cli.models import models_app
@@ -32,6 +31,7 @@ from hud.cli.serve import serve_command
 from hud.cli.sync import sync_app
 from hud.cli.task import task_app
 from hud.cli.trace import trace_app
+from hud.cli.upload import upload_command
 from hud.settings import Settings, accept_dotfiles
 from hud.utils.deprecation import warn_deprecated
 from hud.utils.exceptions import HudDeprecationWarning
@@ -318,10 +318,10 @@ app.command(name="serve")(serve_command)
 app.command(name="deploy")(deploy_command)
 app.command(name="eval")(eval_command)
 app.command(name="download")(download_command)
+app.command(name="upload")(upload_command)
 app.add_typer(task_app, name="task")
 app.add_typer(project_app, name="project")
 app.add_typer(sync_app, name="sync")
-app.add_typer(harbor_app, name="harbor")
 app.add_typer(qa_app, name="qa")
 app.add_typer(jobs_app, name="jobs")
 app.command(name="cancel", hidden=True, deprecated=True)(cancel_job_command)

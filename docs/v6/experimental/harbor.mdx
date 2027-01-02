@@ -1,6 +1,6 @@
 ---
 title: "Harbor interoperability"
-description: "Adapt Harbor tasks into runnable HUD tasksets and Compose artifacts, import Harbor tasks and job runs into HUD, export HUD tasks to Harbor folders, or download Harbor tasks and their rollouts from the platform."
+description: "Adapt Harbor tasks into runnable HUD tasksets and Compose artifacts, upload Harbor tasks and job runs into HUD, export HUD tasks to Harbor folders, or download Harbor tasks and their rollouts from the platform."
 icon: "ship"
 tag: "Experimental"
 ---
@@ -12,7 +12,7 @@ The **Harbor adapter** (`hud/integrations/harbor/`) translates between Harbor
 task directories and HUD's native `Environment`, `Task`, and `Taskset`
 contracts. `adapt()` packages Harbor tasks without publishing
 images. `export()` materializes HUD tasks as self-contained Harbor folders.
-`hud harbor import` brings Harbor tasks and the runs Harbor recorded into a HUD
+`hud upload` brings Harbor tasks and the runs Harbor recorded into a HUD
 taskset, to browse and compare them on the platform without running them again.
 `hud download` writes Harbor tasks and their rollouts back out as Harbor task folders and trials.
 
@@ -166,40 +166,40 @@ variables only the host environment could supply
 with findings of kind `invalid`, such as a project whose main service has
 neither an image nor a valid build recipe.
 
-## Import into HUD
+## Upload into HUD
 
-`hud harbor import` copies Harbor task folders and job runs into a taskset, the way
+`hud upload` copies Harbor task folders and job runs into a taskset, the way
 `harbor publish` and `harbor upload` send them to Harbor Hub:
 
 | Harbor | HUD |
 | --- | --- |
-| `harbor publish ./tasks` | `hud harbor import ./tasks --taskset <name>` |
-| `harbor upload ./jobs/<job>` | `hud harbor import ./jobs/<job> --taskset <name>` |
+| `harbor publish ./tasks` | `hud upload ./tasks --taskset <name>` |
+| `harbor upload ./jobs/<job>` | `hud upload ./jobs/<job> --taskset <name>` |
 
-One import can take both:
+One upload can take both:
 
 ```bash
-hud harbor import ./terminal-bench ./jobs/2026-10-01__12-00 --taskset tb2
+hud upload ./terminal-bench ./jobs/2026-10-01__12-00 --taskset tb2
 ```
 
-The command zips the folders it is given (or takes one prepared zip), checks the zip
-against the 1 GiB limit, uploads it to your team's data store, and imports it into the
-taskset. It follows the import until it ends and prints a report of every task, job,
-and trial, with the reason for anything skipped or failed. `--no-wait` returns once the
-import starts; `hud harbor imports` lists imports, `hud harbor report <import-id>` prints
-a report later, and `hud harbor cancel <import-id>` stops a running import. The
-[`hud harbor` reference](/v6/reference/cli#hud-harbor) covers taskset selection and
-every option.
+The command reads the folders it is given (or one zip of them) and checks them on your
+machine with Harbor's own models before it sends anything; folders it cannot use are listed
+with the reason. It then builds each task folder as an environment, adds the tasks to the
+taskset, and records each job's trials as traces of the tasks they ran, printing a report
+of every task, job, and trial. Uploading the same folders again resumes an upload that
+stopped, and a job can be uploaded on its own once its tasks are in HUD. It needs Python
+3.12 or later and the `harbor` extra:
 
-`hud harbor import` exits `1` when the import did not complete (stopped, failed, or
-cancelled). Skipped and failed items are listed in the report and do not fail the
-command; `--json` returns the import and the full report for scripts.
+```bash
+uv tool install 'hud[harbor]' --python 3.12
+```
 
-[Harbor import](/platform/harbor-import) describes the zip layout, what an import
-creates, the report, reruns, and limits. The web app's **Import from Harbor** takes the
-same zip, and the taskset's **Imports** tab lists the same imports.
+The [`hud upload` reference](/v6/reference/cli#hud-upload) covers taskset selection and
+every option. `hud upload` exits `1` when the upload stopped partway; skipped and refused
+items are listed in the report and do not fail the command, and `--json` returns the full
+report for scripts.
 
-Imported tasks are for browsing and comparing runs; HUD cannot run them. To run Harbor
+Uploaded tasks are for browsing and comparing runs; HUD cannot run them. To run Harbor
 tasks on HUD, [adapt](#adapt-harbor-tasks) and deploy them.
 
 ## Export HUD tasks to Harbor
@@ -251,8 +251,8 @@ becomes a trial under `jobs/`, in a folder named after the rollout's job (`hud-e
 rollouts without a job), with a `config.json` and `result.json` for that folder, as Harbor's
 layout needs. HUD converts each rollout to a Harbor trial with an ATIF
 trajectory; a rollout with no conversation steps, such as one run by Harbor's `oracle`
-agent, becomes a trial without a trajectory. The zip imports back with
-`hud harbor import`.
+agent, becomes a trial without a trajectory. The zip uploads back with
+`hud upload`.
 
 Only Harbor tasks can be downloaded for now: a taskset or rollout of a HUD task is refused.
 A rollout that has not ended, or a job with one, is refused. Tasks and rollouts HUD cannot convert
