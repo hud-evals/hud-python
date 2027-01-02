@@ -77,6 +77,10 @@ packages = ["hud"]
 modal = [
     "modal>=1.7,<2",
 ]
+harbor = [
+    "dirhash>=0.5,<0.6",
+    "harbor>=0.28,<0.29",
+]
 
 [dependency-groups]
 dev = [
@@ -143,6 +147,7 @@ lint.ignore = [
 "hud/cli/*.py" = ["ASYNC109", "ASYNC240", "TC003"]
 # Imports inside functions: optional extras and provider SDKs load where they are used.
 "hud/runtimes/modal.py" = ["PLC0415"]
+"hud/cli/upload.py" = ["PLC0415"]
 "tests/conftest.py" = ["PLC0415"]
 "tests/test_platform.py" = ["TID251"]
 "tests/runtimes/test_runtimes.py" = ["PLC0415"]
