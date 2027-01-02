@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hud.types.capability import Capability
 from hud.types.content import PromptMessage
-from hud.types.trace import Observation
+from hud.types.trace import Failure, Observation
+from hud.utils.exceptions import HudError
 from hud.utils.validation import validation_problems
 
 if TYPE_CHECKING:
@@ -31,13 +32,16 @@ class Method(StrEnum):
     TUNNEL_OPEN = "tunnel.open"
 
 
-class HudProtocolError(RuntimeError):
+class HudProtocolError(HudError, RuntimeError):
     """A JSON-RPC error reply, or a reply that is not its method's result."""
 
-    def __init__(self, message: str, *, code: int = -32000) -> None:
-        super().__init__(f"hud rpc error {code}: {message}")
+    def __init__(self, message: str, *, code: int = -32000, failure: Failure | None = None) -> None:
+        super().__init__(message)
         self.code = code
-        self.message = message
+        self.failure = failure
+
+    def __str__(self) -> str:
+        return f"hud rpc error {self.code}: {self.message}"
 
 
 class InvalidFrameError(ValueError): ...
@@ -170,9 +174,29 @@ def reply(msg_id: int | str, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
 
-def error(msg_id: int | str | None, code: int, message: str) -> dict[str, Any]:
-    """A JSON-RPC 2.0 error response."""
-    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
+def error(
+    msg_id: int | str | None, code: int, message: str, *, failure: Failure | None = None
+) -> dict[str, Any]:
+    """A JSON-RPC 2.0 error response; its ``data`` is ``failure``, HUD's classification."""
+    body: dict[str, Any] = {"code": code, "message": message}
+    if failure is not None:
+        body["data"] = failure.model_dump()
+    return {"jsonrpc": "2.0", "id": msg_id, "error": body}
+
+
+def _refusal(body: dict[str, Any]) -> HudProtocolError:
+    message = str(body.get("message", ""))
+    code = int(body.get("code", -32000))
+    if (data := body.get("data")) is None:
+        return HudProtocolError(message, code=code)
+    try:
+        failure = Failure.model_validate(data)
+    except ValidationError as exc:
+        return HudProtocolError(
+            f"{message} (its data is not a HUD error classification: {validation_problems(exc)})",
+            code=code,
+        )
+    return HudProtocolError(message, code=code, failure=failure)
 
 
 async def call[Result: BaseModel](
@@ -197,10 +221,8 @@ async def call[Result: BaseModel](
     answer = await read_frame(reader, max_bytes=max_bytes)
     if answer is None:
         raise EOFError(f"the peer closed the stream during {name!r}")
-    if (failure := answer.get("error")) is not None:
-        raise HudProtocolError(
-            str(failure.get("message", "")), code=int(failure.get("code", -32000))
-        )
+    if (refused := answer.get("error")) is not None:
+        raise _refusal(refused)
     if answer.get("id") != msg_id:
         raise InvalidFrameError(f"{name!r}: the reply answers request {answer.get('id')!r}")
     try:

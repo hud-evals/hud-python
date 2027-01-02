@@ -98,10 +98,13 @@ async def _report_end(
     trace: Trace, identity: dict[str, JsonValue], started_at: AwareDatetime
 ) -> None:
     error = trace.error if trace.is_error else None
+    failure = trace.failure if trace.status == "error" else None
     outcome: dict[str, JsonValue] = {
         "status": trace.status or "completed",
         "reward": trace.reward,
         "error": error,
+        "error_code": None if failure is None else failure.code,
+        "error_source": None if failure is None else failure.source,
         "evaluation_result": None if trace.grade is None else trace.grade.to_summary(),
         "metadata": trace.extra or None,
     }

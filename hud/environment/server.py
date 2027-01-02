@@ -15,6 +15,7 @@ from pydantic import (
 )
 
 from hud.runtimes.serve import PORT_ANNOUNCEMENT
+from hud.utils.exceptions import HudError
 from hud.utils.futures import settle
 from hud.utils.validation import validation_problems
 
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
 
     from hud.types.grade import Grade
     from hud.types.task import Setup
+    from hud.types.trace import Failure
 
     from .env import Environment, TaskTemplate
 
@@ -98,13 +100,21 @@ def _params[Result: BaseModel](model: type[Result], request: _Request) -> Result
         raise HudProtocolError(f"{request.method}: {validation_problems(exc)}") from exc
 
 
-async def _send_error(writer: asyncio.StreamWriter, msg_id: int | str | None, message: str) -> None:
+async def _send_error(
+    writer: asyncio.StreamWriter,
+    msg_id: int | str | None,
+    message: str,
+    *,
+    failure: Failure | None = None,
+) -> None:
     try:
         await send_frame(
-            writer, error(msg_id, -32000, message), max_bytes=CONTROL_FRAME_LIMIT_BYTES
+            writer,
+            error(msg_id, -32000, message, failure=failure),
+            max_bytes=CONTROL_FRAME_LIMIT_BYTES,
         )
     except FrameTooLargeError as exc:
-        await send_frame(writer, error(msg_id, -32000, str(exc)))
+        await send_frame(writer, error(msg_id, -32000, str(exc), failure=failure))
 
 
 @final
@@ -232,11 +242,12 @@ class _Connection:
                 raise
         except HudProtocolError as exc:
             if request.id is not None:
-                await _send_error(self.writer, request.id, exc.message)
+                await _send_error(self.writer, request.id, exc.message, failure=exc.failure)
         except Exception as exc:
             LOGGER.exception("error handling %s", request.method)
             if request.id is not None:
-                await _send_error(self.writer, request.id, str(exc))
+                failure = exc.failure if isinstance(exc, HudError) else None
+                await _send_error(self.writer, request.id, str(exc), failure=failure)
 
 
 def _task_entry(task: TaskTemplate[Any]) -> _TaskEntry:

@@ -29,6 +29,8 @@ from .runtime import (
 )
 from .task import Solution
 from .trace import (
+    ErrorSource,
+    Failure,
     Observation,
     Step,
     SystemStep,
@@ -47,6 +49,8 @@ __all__ = [
     "ComposeProject",
     "ContentBlock",
     "EmbeddedResource",
+    "ErrorSource",
+    "Failure",
     "ImageContent",
     "Observation",
     "PromptMessage",

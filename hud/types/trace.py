@@ -60,6 +60,17 @@ StepT = TypeVar("StepT", bound=Step, default=Step)
 
 type TraceStatus = Literal["completed", "error", "cancelled", "timeout"]
 
+type ErrorSource = Literal["user", "platform", "provider"]
+
+
+class Failure(BaseModel):
+    """HUD's classification of an error: its stable code and who is at fault."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    code: str = Field(min_length=1)
+    source: ErrorSource
+
 
 @final
 @dataclass(frozen=True, slots=True)
@@ -76,6 +87,7 @@ class Trace(BaseModel, Generic[StepT]):
     steps: list[SerializeAsAny[StepT]] = Field(default_factory=list)
 
     status: TraceStatus | None = None
+    failure: Failure | None = None
     content: str | None = Field(default=None)
     grade: Grade | None = None
 

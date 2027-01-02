@@ -3,6 +3,8 @@ from __future__ import annotations
 import contextlib
 from typing import TYPE_CHECKING, Any
 
+from hud.types.trace import Failure
+
 if TYPE_CHECKING:
     from typing import Self
 
@@ -10,18 +12,26 @@ if TYPE_CHECKING:
 
 
 class HudError(Exception):
-    """Base class for HUD API and credential errors."""
+    """Base class for HUD API, credential and control-channel errors."""
 
     def __init__(self, message: str = "", response_json: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.message = message
         self.response_json = response_json
+        self.failure = _envelope_failure(response_json)
 
     def __str__(self) -> str:
         if self.response_json:
             prefix = f"{self.message} | " if self.message else ""
             return f"{prefix}Response: {self.response_json}"
         return self.message
+
+
+def _envelope_failure(body: dict[str, Any] | None) -> Failure | None:
+    match body:
+        case {"error": str(code), "source": "user" | "platform" | "provider" as source} if code:
+            return Failure.model_validate({"code": code, "source": source})
+    return None
 
 
 class HudRequestError(HudError):

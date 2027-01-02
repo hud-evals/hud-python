@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
 from typing import Any
 
-from openai import AsyncOpenAI
+from openai import APIStatusError, AsyncOpenAI
 
 from hud.telemetry.context import get_trace_headers
 from hud.types.grade import SubScore
+from hud.utils.exceptions import HudRequestError
 from hud.utils.platform import PlatformSettings
 
 from .base import Grader
@@ -86,14 +88,17 @@ class LLMJudgeGrader(Grader):
                 f"{query}"
                 f"<response>\n{answer}\n</response>"
             )
-            response = await client.chat.completions.create(
-                model=model,
-                max_tokens=1024,
-                messages=[
-                    {"role": "system", "content": _SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-            )
+            try:
+                response = await client.chat.completions.create(
+                    model=model,
+                    max_tokens=1024,
+                    messages=[
+                        {"role": "system", "content": _SYSTEM_PROMPT},
+                        {"role": "user", "content": prompt},
+                    ],
+                )
+            except APIStatusError as exc:
+                raise _gateway_refusal(exc) from exc
             met, reason = _parse_verdict(response.choices[0].message.content or "")
             return SubScore(
                 name=requirement,
@@ -112,6 +117,20 @@ class LLMJudgeGrader(Grader):
             children=verdicts,
             info={"model": model},
         )
+
+
+def _gateway_refusal(exc: APIStatusError) -> HudRequestError:
+    body: Any = None
+    with contextlib.suppress(ValueError):
+        body = exc.response.json()
+    envelope = body if isinstance(body, dict) else None
+    return HudRequestError(
+        "LLMJudgeGrader: the HUD gateway refused the judge call",
+        exc.status_code,
+        response_text=None if envelope is not None else exc.response.text,
+        response_json=envelope,
+        url=str(exc.request.url),
+    )
 
 
 def _parse_verdict(content: str) -> tuple[bool, str]:
