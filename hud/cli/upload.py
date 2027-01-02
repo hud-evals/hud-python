@@ -13,16 +13,16 @@ from rich.table import Table
 from rich.text import Text
 
 from hud.cli import AuthScope, CliError, DirectoryLink, DirectoryState, Result, console
+from hud.cli.harbor_upload import TaskStatus, UploadReport, upload_bundle
 from hud.cli.project import Placement, Project
 from hud.cli.tasksets import TasksetRecord, find_taskset
-from hud.integrations.harbor.importing import ImportReport, TaskStatus, import_bundle
 from hud.utils.naming import normalize_environment_name
 from hud.utils.platform import PlatformClient
 
 if TYPE_CHECKING:
     from rich.console import Console
 
-    from hud.integrations.harbor.bundle import Bundle, Problem
+    from hud.cli.harbor_bundle import Bundle, Problem
 
 UPLOAD_HELP = """Upload Harbor tasks and job runs into a taskset.
 
@@ -93,7 +93,7 @@ async def upload_command(
 ) -> Any:
     archive = _given_archive(paths)
     try:
-        from hud.integrations.harbor.bundle import BundleError, read_archive, read_folders
+        from hud.cli.harbor_bundle import BundleError, read_archive, read_folders
     except ModuleNotFoundError as exc:
         raise CliError(
             "usage",
@@ -142,7 +142,7 @@ async def upload_command(
                 state.update(DirectoryLink(taskset_id=uuid.UUID(taskset_id)))
             try:
                 with console.stderr.status("Uploading") as status:
-                    report = await import_bundle(
+                    report = await upload_bundle(
                         platform,
                         bundle,
                         taskset_id,
@@ -292,7 +292,7 @@ def _status(status: TaskStatus, text: str) -> Text:
     return Text(text, style=_STATUS_STYLE[status])
 
 
-def _print_report(report: ImportReport) -> None:
+def _print_report(report: UploadReport) -> None:
     out = console.stdout
     if report.tasks:
         table = Table(title="Tasks", title_justify="left")
@@ -338,7 +338,7 @@ def _print_report(report: ImportReport) -> None:
     )
 
 
-def _summary(report: ImportReport) -> str:
+def _summary(report: UploadReport) -> str:
     tasks = Counter(task.status for task in report.tasks)
     trials = Counter(trial.status for job in report.jobs for trial in job.trials)
     summary = (

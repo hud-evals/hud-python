@@ -18,9 +18,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
+    from hud.cli.harbor_bundle import Bundle, Job, Problem, TaskFolder, Trial
     from hud.utils.platform import PlatformClient
-
-    from .bundle import Bundle, Job, Problem, TaskFolder, Trial
 
 EXTERNAL_SYSTEM = "harbor"
 ItemStatus = Literal["imported", "unchanged", "skipped", "failed"]
@@ -85,14 +84,14 @@ class ReportProblem(_Item):
 
 
 class ReportError(_Item):
-    """The step an import stopped at."""
+    """The step an upload stopped at."""
 
     step: str
     message: str
 
 
-class ImportReport(_Item):
-    """What an import did with each task, job, and trial."""
+class UploadReport(_Item):
+    """What an upload did with each task, job, and trial."""
 
     taskset_id: str
     tasks: list[ReportTask]
@@ -203,7 +202,7 @@ class _TaskState:
     def report(self) -> ReportTask:
         status, reason = self.status, self.reason
         if status is None:
-            status, reason = "skipped", "the import stopped before the task joined the taskset"
+            status, reason = "skipped", "the upload stopped before the task joined the taskset"
         return ReportTask(
             name=self.name,
             source=self.source,
@@ -253,14 +252,14 @@ class _JobState:
         )
 
 
-async def import_bundle(
+async def upload_bundle(
     platform: PlatformClient,
     bundle: Bundle,
     taskset_id: str,
     *,
     on_step: Callable[[str], object] | None = None,
-) -> ImportReport:
-    """Import Harbor folders into a taskset; importing them again resumes where it stopped."""
+) -> UploadReport:
+    """Upload Harbor folders into a taskset; uploading them again resumes where it stopped."""
     importer = _Importer(platform, bundle, taskset_id, on_step)
     try:
         await importer.run()
@@ -334,8 +333,8 @@ class _Importer:
         }
         self._superseded: dict[str, str] = {}
 
-    def report(self, error: ReportError | None) -> ImportReport:
-        return ImportReport(
+    def report(self, error: ReportError | None) -> UploadReport:
+        return UploadReport(
             taskset_id=self.taskset_id,
             tasks=[task.report() for task in self.tasks],
             jobs=[job.report() for job in [*self.jobs, *self._skipped_jobs]],
